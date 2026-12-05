@@ -1,0 +1,46 @@
+# Copied to config.toml on first run (by any script in scripts/), with a random device key.
+
+[server]
+host = "0.0.0.0"          # the badge connects over the LAN (or through 27-usb-badge.command)
+port = 8765               # 8001 is ASR / TTS (1-speech-service)
+device_key = "change-me"  # replaced with a random string on first run (test clients); the badge gets its own when paired
+admin_from_lan = false    # admin page / API are localhost-only (they show conversations and can speak to the badge)
+
+[llm]                     # the language model: any OpenAI-compatible chat service (OpenAI here)
+# The key goes in the environment, never in this file:
+#   export JARVIS_LLM_API_KEY=...   (e.g. in ~/.zprofile), then start 3-jarvis-server.command
+url = "https://api.openai.com/v1"
+model = "gpt-6-luna"
+temperature = 1.0         # OpenAI's default; a model that takes no other gets none (found on the first request)
+max_tokens = 4096         # a reply's limit, reasoning included (sent as max_completion_tokens to api.openai.com)
+extra = { reasoning_effort = "none" }   # merged verbatim into every request; gpt-6-luna takes tools in chat completions only without reasoning
+history_tokens = 8000     # about how much of the conversation Jarvis remembers, in tokens; past it, trimmed to the newest half at once
+# history_messages = 0    # optionally also a cap in messages (each turn adds a status note, a question and a reply); 0 = none
+
+[asr]                     # speech recognition: mlx-audio (scripts/start_audio.sh)
+backend = "mlx"           # mlx | mock
+url = "http://127.0.0.1:8001/v1"
+model = "mlx-community/Qwen3-ASR-0.6B-8bit"
+language = ""             # empty = auto-detect (English and Mandarin both work); or force e.g. "English"
+
+[tts]                     # speech synthesis: the same mlx-audio service
+backend = "mlx"           # mlx | say (macOS built-in, no model) | tone (beeps only)
+url = "http://127.0.0.1:8001/v1"
+model = "mlx-community/Kokoro-82M-bf16"   # 0.4 GB, ~14x faster than real time on an M2 (or mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16, 2.3 GB)
+voice = "bm_george"       # Kokoro: British male; others: bm_daniel, bm_lewis, am_michael (Qwen3-TTS: Ryan, Aiden, Vivian, ...)
+voice_zh = "zm_yunxi"     # Kokoro: the voice for sentences in Chinese
+instruct = ""             # speaking style (Qwen3-TTS 1.7B models only)
+lang_code = "auto"        # follows the reply language (Jarvis speaks English by default)
+streaming_interval = 0.32 # seconds of audio per streamed chunk; smaller = earlier first audio
+say_voice = "Tingting"    # macOS voice used when the TTS service is unreachable
+
+[jarvis]
+name = "Jarvis"
+system_prompt = ""        # empty = built-in prompt
+error_phrase = "Sorry, something went wrong on my end."   # spoken to the user when a turn fails
+
+[standing]                # standing instructions (README: everyday agents without code)
+quiet = ""                # e.g. "23:00-07:00": timed ones wait (skipped after 30 minutes)
+
+[scripts]                 # Lua scripts on the badge (badge_scripts/README.md)
+fetch = true              # their fetch(url): public web pages and APIs only, never this Mac or the LAN

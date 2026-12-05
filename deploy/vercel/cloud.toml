@@ -1,0 +1,49 @@
+# Jarvis on Vercel (deploy/vercel/deploy.py writes this; start.sh fills in the device key).
+
+[llm]
+url = "https://api.openai.com/v1"
+model = "gpt-6-luna"
+temperature = 1.0
+max_tokens = 4096
+extra = {"reasoning_effort" = "none"}
+history_tokens = 8000
+
+[jarvis]
+name = "Jarvis"
+system_prompt = ""
+error_phrase = "Sorry, something went wrong on my end."
+
+[standing]
+quiet = ""
+
+[scripts]
+fetch = true
+
+[server]
+host = "0.0.0.0"
+port = 8080
+discovery_port = 0
+device_key = "@DEVICE_KEY@"
+devices_file = "/tmp/jarvis/devices.json"
+log_dir = "/tmp/jarvis/logs"
+log_cap_mb = 40
+standing_file = "/tmp/jarvis/standing.json"
+grants_file = "/tmp/jarvis/grants.json"
+scripts_dir = "/tmp/jarvis/badge_scripts"
+face_dir = "/tmp/jarvis/face_styles"
+
+[asr]
+backend = "openai"
+url = "https://api.openai.com/v1"
+model = "gpt-transcribe"
+language = ""
+timeout = 30
+
+[tts]
+backend = "openai"
+url = "https://api.openai.com/v1"
+model = "gpt-4o-mini-tts"
+voice = "fable"
+instruct = "A calm, composed British butler. Speak naturally; Mandarin when the text is Chinese."
+sample_rate = 24000
+timeout = 60

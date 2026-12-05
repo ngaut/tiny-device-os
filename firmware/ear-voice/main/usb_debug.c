@@ -1,0 +1,234 @@
+/* Bounded diagnostic worker. No rendering, storage or USB writes on input/RX tasks. */
+#include "usb_debug.h"
+#include "debug_image.h"
+#include "kernel.h"
+#include "lua_runtime.h"
+#include "wifi.h"
+#include "voice.h"
+#include "badge_hal.h"
+#include "jv_crypto.h"
+#include "cJSON.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include <strings.h>
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+#define SCREEN_BYTES (360u*360*2)
+typedef struct { uint8_t cid; char json[1025]; } request_t;
+static QueueHandle_t queue;
+static usb_debug_send_fn send_frame;
+static atomic_bool busy;
+
+static void error(uint8_t cid, const char *message)
+{
+    cJSON *o=cJSON_CreateObject();
+    cJSON_AddBoolToObject(o,"ok",false);
+    cJSON_AddStringToObject(o,"error",message);
+    char *s=cJSON_PrintUnformatted(o);
+    if (s) send_frame('q',cid,0,(const uint8_t *)s,strlen(s));
+    free(s); cJSON_Delete(o);
+}
+
+static void reply(uint8_t cid, const char *format, const void *bytes, size_t n)
+{
+    char hash[65],header[220];
+    jv_sha256_text(bytes,n,hash);
+    int len=snprintf(header,sizeof header,"{\"ok\":true,\"protocol\":1,\"format\":\"%s\",\"bytes\":%u,\"sha256\":\"%s\"}",format,(unsigned)n,hash);
+    if (!send_frame('q',cid,0,(const uint8_t *)header,len)) return;
+    uint8_t seq=0;
+    const uint8_t *p=bytes;
+    while (n) {
+        size_t chunk=n>1024 ? 1024 : n;
+        if (!send_frame('B',cid,seq++,p,chunk)) return;
+        n-=chunk; p+=chunk;
+    }
+    send_frame('B',cid,seq,NULL,0);
+}
+
+static char *status(void)
+{
+    char *runtime=script_debug_state();
+    cJSON *o=runtime ? cJSON_Parse(runtime) : NULL;
+    free(runtime);
+    if (!o) return NULL;
+    const esp_app_desc_t *app=esp_app_get_description();
+    cJSON_AddStringToObject(o,"firmware",app->version);
+    char elf[65];
+    for (int i=0;i<32;i++) snprintf(elf+i*2,3,"%02x",app->app_elf_sha256[i]);
+    cJSON_AddStringToObject(o,"firmware_elf_sha256",elf);
+    uint8_t mac[6]; char id[18];
+    esp_read_mac(mac,ESP_MAC_WIFI_STA);
+    snprintf(id,sizeof id,"%02X:%02X:%02X:%02X:%02X:%02X",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
+    cJSON_AddStringToObject(o,"badge",id);
+    cJSON_AddNumberToObject(o,"uptime_ms",esp_timer_get_time()/1000);
+    cJSON_AddNumberToObject(o,"internal_heap_free",heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(o,"psram_free",heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    cJSON_AddNumberToObject(o,"backlight",hal_lcd_get_backlight());
+    char wifi[4096];
+    if (wifi_debug_state_json(wifi,sizeof wifi)) {
+        cJSON *w=cJSON_Parse(wifi);
+        if (w) cJSON_AddItemToObject(o,"wifi",w);
+    }
+    voice_snapshot_t voice; voice_snapshot(&voice);
+    cJSON_AddNumberToObject(o,"cloud_link",voice.link);
+    cJSON_AddNumberToObject(o,"voice_phase",voice.phase);
+    cJSON_AddStringToObject(o,"link_detail",voice.detail);
+    char *s=cJSON_PrintUnformatted(o); cJSON_Delete(o);
+    return s;
+}
+
+static bool integer(cJSON *o,const char *name,int *out)
+{
+    cJSON *v=cJSON_GetObjectItemCaseSensitive(o,name);
+    if (!cJSON_IsNumber(v) || v->valuedouble!=v->valueint) return false;
+    *out=v->valueint; return true;
+}
+
+static esp_err_t probe_header(esp_http_client_event_t *e)
+{
+    cJSON *o=e->user_data;
+    if (e->event_id==HTTP_EVENT_ON_HEADER && !strcasecmp(e->header_key,"Location"))
+        cJSON_AddStringToObject(o,"location",e->header_value);
+    if (e->event_id==HTTP_EVENT_ON_HEADER && !strcasecmp(e->header_key,"Set-Cookie")) {
+        cJSON *cookies=cJSON_GetObjectItemCaseSensitive(o,"cookies");
+        if (!cookies) cookies=cJSON_AddArrayToObject(o,"cookies");
+        if (cJSON_GetArraySize(cookies)<8 && strlen(e->header_value)<1024)
+            cJSON_AddItemToArray(cookies,cJSON_CreateString(e->header_value));
+    }
+    return ESP_OK;
+}
+
+/* Detect captive portals from the badge's own address, without following
+   redirects, submitting data or weakening HTTPS certificate checks. */
+static char *network_probe(cJSON *request)
+{
+    cJSON *o=cJSON_CreateObject();
+    if (!o) return NULL;
+    cJSON *u=cJSON_GetObjectItemCaseSensitive(request,"url");
+    cJSON *data=cJSON_GetObjectItemCaseSensitive(request,"body");
+    cJSON *cookie=cJSON_GetObjectItemCaseSensitive(request,"cookie");
+    const char *url=cJSON_IsString(u) ? u->valuestring : "http://connectivitycheck.gstatic.com/generate_204";
+    if ((strncmp(url,"http://",7) && strncmp(url,"https://",8)) || strlen(url)>768 ||
+        (data && !cJSON_IsString(data)) || (cookie && !cJSON_IsString(cookie)) ||
+        (cookie && (strchr(cookie->valuestring,'\r') || strchr(cookie->valuestring,'\n')))) {
+        cJSON_Delete(o); return strdup("{\"result\":\"Invalid HTTP request\"}");
+    }
+    cJSON_AddStringToObject(o,"url",url);
+    esp_http_client_config_t config={.url=url,.timeout_ms=4000,
+        .disable_auto_redirect=true,.event_handler=probe_header,.user_data=o,
+        .crt_bundle_attach=esp_crt_bundle_attach};
+    esp_http_client_handle_t h=esp_http_client_init(&config);
+    if (h && cookie) esp_http_client_set_header(h,"Cookie",cookie->valuestring);
+    size_t body_len=data ? strlen(data->valuestring) : 0;
+    if (h && data) {
+        esp_http_client_set_method(h,HTTP_METHOD_POST);
+        esp_http_client_set_header(h,"Content-Type","application/x-www-form-urlencoded");
+    }
+    esp_err_t err=h ? esp_http_client_open(h,(int)body_len) : ESP_ERR_NO_MEM;
+    if (err==ESP_OK && body_len && esp_http_client_write(h,data->valuestring,body_len)!=(int)body_len) err=ESP_FAIL;
+    if (err==ESP_OK) {
+        int64_t length=esp_http_client_fetch_headers(h);
+        if (length<0) err=ESP_FAIL;
+        else {
+            int code=esp_http_client_get_status_code(h);
+            cJSON_AddNumberToObject(o,"http_status",code);
+            char *body=malloc(16385);
+            if (body) {
+                int n=code==204 ? 0 : esp_http_client_read_response(h,body,16384);
+                if (n>0) { body[n]=0; cJSON_AddStringToObject(o,"body",body); }
+                cJSON_AddBoolToObject(o,"truncated",n==16384);
+                free(body);
+            }
+        }
+    }
+    cJSON_AddStringToObject(o,"result",esp_err_to_name(err));
+    if (h) { esp_http_client_close(h); esp_http_client_cleanup(h); }
+    char *json=cJSON_PrintUnformatted(o); cJSON_Delete(o); return json;
+}
+
+static void execute(uint8_t cid,cJSON *o)
+{
+    cJSON *op=cJSON_GetObjectItemCaseSensitive(o,"op");
+    if (!cJSON_IsString(op)) { error(cid,"missing op"); return; }
+    if (!strcmp(op->valuestring,"network.probe")) {
+        char *s=network_probe(o);
+        if (s) reply(cid,"json",s,strlen(s)); else error(cid,"probe unavailable");
+        free(s);
+    } else if (!strcmp(op->valuestring,"status")) {
+        char *s=status();
+        if (s) reply(cid,"json",s,strlen(s)); else error(cid,"status unavailable");
+        free(s);
+    } else if (!strcmp(op->valuestring,"screen")) {
+        uint8_t *pixels=heap_caps_malloc(SCREEN_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        if (!pixels || !script_screen_snapshot((uint16_t *)pixels)) error(cid,"screen unavailable");
+        else {
+            uint8_t *rle=heap_caps_malloc(SCREEN_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+            size_t n=rle ? debug_image_rle(pixels,SCREEN_BYTES,rle) : 0;
+            reply(cid,n ? "rgb565be-rle" : "rgb565be",n ? rle : pixels,n ? n : SCREEN_BYTES);
+            free(rle);
+        }
+        free(pixels);
+    } else if (!strcmp(op->valuestring,"gesture")) {
+        debug_gesture_t g;
+        if (!integer(o,"x0",&g.x0) || !integer(o,"y0",&g.y0) || !integer(o,"x1",&g.x1) ||
+            !integer(o,"y1",&g.y1) || !integer(o,"duration_ms",&g.duration_ms) || !debug_gesture_valid(&g)) {
+            error(cid,"coordinates must be 0..359; duration 40..5000 ms"); return;
+        }
+        const char *why=kernel_debug_gesture(&g);
+        if (why) error(cid,why);
+        else reply(cid,"json","{\"released\":true}",17);
+    } else if (!strcmp(op->valuestring,"wifi.scan")) {
+        wifi_scan(); reply(cid,"json","{\"queued\":true}",15);
+    } else if (!strcmp(op->valuestring,"wifi.join")) {
+        cJSON *ssid=cJSON_GetObjectItemCaseSensitive(o,"ssid"), *pass=cJSON_GetObjectItemCaseSensitive(o,"password");
+        if (!cJSON_IsString(ssid) || !ssid->valuestring[0] || strlen(ssid->valuestring)>32 ||
+            (pass && !cJSON_IsString(pass))) { error(cid,"invalid network"); return; }
+        const char *password=pass ? pass->valuestring : "";
+        if (strlen(password)>64 || (password[0] && strlen(password)<8)) { error(cid,"invalid password length"); return; }
+        if (wifi_set(ssid->valuestring,password)) reply(cid,"json","{\"queued\":true}",15);
+        else error(cid,"Wi-Fi queue busy");
+    } else error(cid,"unknown op");
+}
+
+static void worker(void *unused)
+{
+    request_t request;
+    for (;;) {
+        if (xQueueReceive(queue,&request,portMAX_DELAY)!=pdTRUE) continue;
+        cJSON *o=cJSON_ParseWithOpts(request.json,NULL,true);
+        if (cJSON_IsObject(o)) execute(request.cid,o); else error(request.cid,"invalid JSON");
+        cJSON_Delete(o);
+        memset(&request,0,sizeof request); /* do not retain network passwords */
+        busy=false;
+    }
+}
+
+void usb_debug_start(usb_debug_send_fn send)
+{
+    send_frame=send;
+    queue=xQueueCreate(1,sizeof(request_t));
+    if (queue && xTaskCreate(worker,"usb_debug",12288,NULL,1,NULL)!=pdPASS) {
+        vQueueDelete(queue); queue=NULL;
+    }
+}
+
+void usb_debug_request(uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
+{
+    if (!queue || !cid || seq || !len || len>1024 || memchr(data,0,len)) { error(cid,"invalid request or debug unavailable"); return; }
+    bool expected=false;
+    if (!atomic_compare_exchange_strong(&busy,&expected,true)) { error(cid,"debug busy"); return; }
+    request_t request={.cid=cid};
+    memcpy(request.json,data,len);
+    if (xQueueSend(queue,&request,0)!=pdTRUE) { busy=false; error(cid,"debug busy"); }
+    memset(&request,0,sizeof request);
+}

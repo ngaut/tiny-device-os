@@ -1,0 +1,529 @@
+-- Trusted system shell. App drawing and touch stay on their own layer.
+-- Bottom opens Kept. Top opens quick controls. Only the key can stop the app.
+local ui, G = use 'ui', use 'gestures'
+local apps,settings,widgets,wifi=use 'apps',use 'settings',use 'widgets',use 'wifi'
+
+local C = use 'chrome'
+local DIM, RED, AMBER, CYAN, WHITE, KEY = C.dim, C.danger, C.warn, C.accent, C.ink, 0xff00ff
+local TALK_MS, DOUBLE_MS, SWIPE_PX = 250, 400, 50
+local BOTTOM = 240                               -- (on the square: the screen's bottom 60 px)
+
+local link, detail, phase, heard = 'finding', '', 'idle', ''
+local jarvis_mood, app_mood, flash_mood, flash_until, mood_told = 'neutral', nil, nil, 0, nil
+local app = {running = false, screen = false, touch = false, frames = false}
+local app_line                                   -- the app's show(): {text, rgb, until}
+local caption                                    -- {text, rgb, until | nil}
+local talking, layers = false, nil
+local owner, indicator, press, redraw
+local overlay_drawn                              -- what the overlay shows now (redrawn when it changes)
+
+local function say_caption(text, rgb, ms) caption = {text = text, rgb = rgb or DIM, ['until'] = ms and now() + ms} end
+
+-- The kernel's frame rate (sys('frame_rate')): 5 a second while nothing happens (the face library takes
+-- about 60 ms a frame: at 30 a second, both CPUs were 80% busy and the badge warm).
+-- Voice uses 8 Hz; moving panels use 30. Static Wi-Fi pages use the idle
+-- cadence; their status poll is only 2 Hz. App frames keep their own clock.
+local FPS_IDLE, FPS_LIVE, FPS_VOICE, fps_now = 5, 30, 8, nil
+local function frame_rate(fps)
+  if fps ~= fps_now then fps_now = fps sys('frame_rate', fps) end
+end
+
+-- Idle standby turns the screen and unused motion sensor off. Native wake-word
+-- detection keeps the microphone running. Touch, the key or Jarvis restores the screen.
+local REST_MS, last_use, resting = 30000, now(), sys('backlight')==0
+-- Native state replay finishes with the initial app snapshot. It restores
+-- content after a UI reload; it must not count as an interaction and wake us.
+local restoring_sleep=resting
+local gest_timer,manual_standby
+local function gestures(on)                      -- gestures.lua's detector on the motion sensor, 50 a second
+  if on and not gest_timer then
+    local d = G.new()
+    gest_timer = every(20, function()
+      local p, r, _, gx, gy, gz, _, _, az, still = imu()
+      if not p then return end
+      local name = d:update(p, r, az, gx, gy, gz, still, 0.02, now())
+      if name then last_use = now() sys('gesture', name) end
+    end)
+  elseif not on and gest_timer then
+    cancel(gest_timer)
+    gest_timer = nil
+  end
+end
+local function rest(on)
+  if on == resting then return end
+  resting = on
+  if on then sys('backlight',0) print('standby: screen off')
+  else brightness() end                       -- native saved brightness survives Lua replacement
+  sys('sensors', not on, not on)                 -- (imu, mic)
+  gestures(not on)
+  frame_rate(on and 0 or FPS_IDLE)
+end
+local function used(interaction)
+  if restoring_sleep and not interaction then return end
+  if interaction then restoring_sleep=false end
+  manual_standby=false
+  last_use = now()
+  if resting then rest(false) end
+end
+
+local function talk(on)
+  if on == talking then return end
+  talking = on
+  if on then frame_rate(FPS_LIVE) end
+  sys('talk', on)
+end
+
+-- ------------------------------------------------------------------ the face style
+local default = use('facekit').new {}
+local style, tries, tried, told = default, 0, 0, true
+do
+  local ok, s = pcall(use, 'face')
+  if ok and type(s) == 'table' and type(s.draw) == 'function' then
+    style, tried, told = s, 0, false
+    tries = s.kit and 8 or 32                     -- every mood once (a facekit style), else in every phase
+  elseif not ok and not tostring(s):find('no library', 1, true) then
+    send('face_error', tostring(s))
+  end
+end
+local MOODS = {'neutral', 'happy', 'sad', 'angry', 'surprised', 'sleepy', 'thinking', 'love'}
+local PHASES = {'idle', 'listening', 'thinking', 'speaking'}
+
+local function mood()
+  if link == 'pairing' then return 'neutral' end
+  if link ~= 'online' then return link == 'offline' and 'sad' or 'sleepy' end
+  if talking or phase == 'listening' then return 'surprised' end
+  if phase == 'thinking' then return 'thinking' end
+  if flash_mood and now() < flash_until then return flash_mood end
+  return app_mood or jarvis_mood
+end
+
+-- ------------------------------------------------------------------ what this layer draws
+local function text_line(text, y, rgb, size)
+  C.label(120,y,text,rgb,size,238)
+end
+
+local stage,route='Finding Jarvis','Cloud'
+local function lines_over_face()
+  if caption and caption['until'] and now() > caption['until'] then caption = nil end
+  if caption and caption.status then
+    C.box(4,165,232,48,C.bg)
+    C.label(120,170,stage,caption.rgb,16,224)
+    C.label(120,191,'Swipe down for controls',DIM,16,224)
+  elseif caption then C.label(120,192,caption.text,caption.rgb,16,236) end
+  if app_line then text_line(app_line.text, 136, app_line.rgb, 32) end
+end
+
+local function overlay()                         -- over the app: only the lines it needs
+  local w=widgets.current()
+  local note=caption and not caption.voice and caption
+  local key = (app_line and app_line.text or '') .. '|' .. (w and ui.line(w) or '') .. '|' .. (note and note.text or '')
+  if key == overlay_drawn then return end
+  overlay_drawn = key
+  gfx.clear(KEY)
+  if app_line then text_line(app_line.text, 136, app_line.rgb, 32) end
+  if w then text_line(ui.line(w), 20, w.color or CYAN) end
+  if note then text_line(note.text, 192, note.rgb) end
+  gfx.present()
+end
+
+wifi.setup(say_caption)
+
+-- Offset is in physical display pixels. Lua arbitrates gestures and the
+-- kernel translates the shell layer without redrawing or reloading the app.
+local offset,settle
+local function shift(y)
+  if y~=offset then
+    if y==nil then sys('panel',false) layers=nil
+    else sys('panel',y) end
+    offset=y
+  end
+end
+local function end_slide(view,opened)
+  settle=nil
+  if opened then shift(0)
+  else
+    if view=='apps' then apps.close() else settings.close() end
+    shift(nil)
+  end
+end
+local function animate()
+  local a=settle
+  if not a then return end
+  local t=math.min(1,(now()-a.start)/140)
+  if t>=1 then end_slide(a.view,a.opened)
+  else shift(math.floor(a.to+(a.from-a.to)*(1-t)^2+0.5)) end
+end
+local function cancel_press()
+  C.release()
+  if settle then end_slide(settle.view,settle.opened) end
+  if press and press.sliding then end_slide(press.owner,press.closing) end
+  if press and press.app then sys('app_touch',false,press.x0,press.y0) end
+  press=nil
+end
+
+local function surface()
+  if widgets.asking() then return 'question' end
+  if wifi.active() then return 'wifi' end
+  if settings.active() then return 'settings' end
+  if apps.active() then return 'apps' end
+  if app.screen then return 'app' end
+  if widgets.current() then return 'widget' end
+  return 'face'
+end
+
+on('message',function(d)
+  used(true)
+  if type(d)=='table' and type(d.widget)=='table' then
+    if d.widget.kind=='ask' or widgets.asking() then cancel_press() end
+    widgets.open(d.widget,phase=='idle')
+    redraw()
+  end
+end)
+on('navigation',function()
+  used(true)
+  cancel_press()
+  widgets.cancel()
+  apps.close()
+  settings.close()
+  wifi.close()
+  say_caption('Home',DIM,1500)
+  redraw()
+end)
+
+-- ------------------------------------------------------------------ the kernel's events
+on('link', function(state, why)
+  -- Repeated status is not interaction.
+  if state=='offline' and link==state and detail==(why or '') then return end
+  link, detail = state, why or ''
+  stage,route=settings.link(link,detail)
+  if state~='online' and widgets.asking() then widgets.cancel('offline') end
+  if (sys('catalog','active') or 0)>0 then caption=nil
+  elseif state == 'online' then
+    say_caption(sys('wake_word') and 'Say "Jarvis"' or route..' connected', CYAN, 4000)
+  else
+    say_caption(stage,state=='offline' and RED or AMBER)
+    caption.status=true
+  end
+  if state ~= 'online' then phase='idle' talk(false) end
+end)
+
+on('standby',function()
+  if phase=='idle' and not talking then manual_standby=true rest(true) end
+end)
+
+on('voice_wake',function(online)
+  local received=now()
+  used(true)
+  if online then phase='listening' frame_rate(FPS_VOICE) end
+  say_caption(online and 'Listening' or 'Connect Wi-Fi to talk',DIM,3000)
+  if caption then caption.voice=online end
+  redraw()
+  if online then print('voice: local Listening frame submitted; render_ms='..(now()-received)) end
+end)
+
+on('phase', function(p)
+  -- An idle notification during reconnect is not a voice interaction.
+  if p~='idle' or phase~='idle' then used() end
+  if p ~= 'idle' then frame_rate(FPS_LIVE) end
+  phase = p
+  if link ~= 'online' then return end
+  if p == 'listening' then say_caption('Listening', DIM)
+  elseif p == 'thinking' then say_caption(heard ~= '' and heard or 'Thinking', DIM, 6000)
+  elseif p == 'idle' then
+    if caption then caption['until'] = now() + 1500 end
+    widgets.idle()
+  end
+  if caption and p~='idle' then caption.voice=true end
+end)
+
+on('text', function(kind, text) if kind == 'transcript' then heard = text or '' end end)
+on('jarvis_face', function(m) used() jarvis_mood = m or 'neutral' end)
+on('app_face', function(m) used() app_mood = m end)
+on('app_show', function(text, ms, rgb)
+  used()
+  app_line = text and {text = text, rgb = rgb or WHITE, ['until'] = ms and ms > 0 and now() + ms or nil} or nil
+end)
+on('app', function(st)
+  if restoring_sleep then restoring_sleep=false else used() end
+  app = st
+  if not st.screen then overlay_drawn = nil end
+end)
+
+-- ------------------------------------------------------------------ a finger on the screen
+local last_tap
+local function system_view(v)
+  return v=='apps' or v=='settings' or v=='wifi' or v=='question' or v=='widget'
+end
+
+local function activate(v,id,held)
+  if v=='apps' then apps.tap(id,held)
+  elseif v=='settings' then
+    local action=settings.tap(id)
+    if action=='wifi' or action=='saved' then wifi.open(action)
+    elseif action=='apps' then apps.open(true) end
+  elseif v=='wifi' then wifi.activate(id)
+  else widgets.tap(id) end
+end
+
+local function capture(x,y,at)
+  if settle then
+    -- Accept the next tap as soon as the visible and resting targets
+    -- agree. Never retarget a press onto another row or the app below.
+    local a=settle
+    if a.opened then
+      local visible=C.hit(x,y-offset)
+      animate()
+      if settle then
+        if not visible or C.hit(x,y)~=visible then print("Touch: panel moving") return end
+        end_slide(a.view,true)
+      end
+    else
+      animate()
+      if settle then print("Touch: panel closing") return end
+    end
+    redraw()
+  end
+  cancel_press()
+  local v=surface()
+  if not owner then redraw() end
+  if owner~=v then print("Touch: screen changed") redraw() return end
+  local p={owner=v,x0=x,y0=y,t0=at,bottom=y>=BOTTOM}
+  press=p
+  p.widget_edge=v=='widget' and (y<0 or p.bottom)
+  if system_view(v) and not p.widget_edge then
+    p.id,p.epoch=C.capture(x,y)
+    if v=='apps' and apps.is_grid() then p.dir=1
+    elseif v=='settings' and settings.is_quick() then p.dir=-1 end
+    p.closing=p.dir~=nil
+    return
+  end
+  p.top=y<0
+  p.dir=p.top and 1 or p.bottom and -1 or nil
+  local inside=app.canvas==360 or (x>=0 and x<240 and y>=0 and y<240)
+  p.app=v=='app' and app.touch and inside and not p.top and not p.bottom
+  if p.app then sys('app_touch',true,x,y) end
+
+end
+
+-- Lock the axis early. An acquired drag never becomes a tap, even if the
+-- finger returns to the starting point. Reversing 30px cancels a long pull.
+local function slide(p,dx,dy,release)
+  if not p.dir then return false end
+  local distance=math.max(0,math.min(360,p.dir*dy))
+  if not p.sliding then
+    if math.abs(dx)>=18 and math.abs(dx)>math.abs(dy) then
+      p.dir=nil
+      return false
+    end
+    local slop=p.closing and p.id and 22 or 10
+    -- A small vertical roll inside a button is still a press.
+    if p.closing and p.id and distance<40 and C.retains(p.id,p.epoch,p.x0+dx,p.y0+dy) then return false end
+    if distance<slop or distance<=math.abs(dx) then return false end
+    if p.owner~=surface() then cancel_press() return true end
+    p.sliding,p.peak=true,0
+    C.release()
+    frame_rate(FPS_LIVE)
+    if not p.closing then
+      p.owner=p.dir<0 and 'apps' or 'settings'
+      shift(-360*p.dir)
+      if p.owner=='apps' then apps.open(true) else settings.quick() end
+      redraw()
+    end
+  end
+  p.peak=math.max(p.peak,distance)
+  local hidden=p.owner=='apps' and 360 or -360
+  shift(p.closing and p.dir*distance or hidden+p.dir*distance)
+  if release then
+    local commit=distance>=SWIPE_PX and p.peak-distance<30
+    local opened=commit~=(p.closing==true)
+    press=nil
+    settle={view=p.owner,opened=opened,start=now(),from=offset,to=opened and 0 or hidden}
+    if settle.to==offset then end_slide(p.owner,opened) end
+    redraw()
+  end
+  return true
+end
+
+on('finger',function(state,x,y,at)
+  used(true)
+  at=at or now() -- older kernels supplied only coordinates
+  if state=='down' then capture(x,y,at) return end
+  local p=press
+  if not p then return end
+  if state~='move' and state~='up' then cancel_press() redraw() return end
+  local dx,dy=x-p.x0,y-p.y0
+  if slide(p,dx,dy,state=='up') then return end
+  if dx*dx+dy*dy>=40*40 then p.drag=true end
+  if p.epoch then
+    local id,epoch=C.hit(x,y)
+    -- Leaving into empty space only disarms the press until it returns.
+    -- Crossing another control or changing screens cancels it permanently.
+    if epoch~=p.epoch or (id and id~=p.id) then p.cancel=true end
+    if state=='up' and not C.retains(p.id,p.epoch,x,y) then p.cancel=true end
+  end
+  if state=='move' then
+    if p.app then sys('app_touch',true,x,y) end
+    return
+  end
+  press=nil
+  C.release()
+  if p.app then sys('app_touch',false,x,y) end
+  local v,held=p.owner,(at-p.t0)&0xffffffff
+  local delay=(now()-at)&0xffffffff
+  if delay>=100 then print("Touch: delayed",v,delay) end
+  local up=p.bottom and -dy>=SWIPE_PX and -dy>math.abs(dx)
+  if v~=surface() then return
+  elseif system_view(v) and not p.widget_edge then
+    local _,epoch=C.hit(x,y)
+    if epoch~=p.epoch then print("Touch: layout changed",v) return end
+    if v=='apps' and apps.trace_dialog then apps.trace_dialog(p,x,y) end
+    if up then
+      if v=='apps' then apps.close()
+      elseif v=='settings' then settings.close()
+      elseif v=='wifi' then wifi.close() settings.close()
+      elseif v=='question' then widgets.cancel()
+      else widgets.tap('dismiss') end
+    elseif v=='apps' and math.abs(dx)>=48 and math.abs(dx)>math.abs(dy) then apps.swipe(dx)
+    elseif p.id and not p.cancel and not p.drag then activate(v,p.id,held)
+    else print("Touch:",v,not p.id and "no target" or p.cancel and "left target" or "drag",
+      p.x0,p.y0,x,y,held) end
+  elseif not p.drag then
+    if app.running and not p.top and not p.bottom and held<500 then
+      local second=last_tap and ((at-last_tap.t)&0xffffffff)<DOUBLE_MS
+        and (p.x0-last_tap.x)^2+(p.y0-last_tap.y)^2<=16^2
+      sys('app_tap',second and 'double_tap' or 'tap',p.x0,p.y0)
+      last_tap=not second and {t=at,x=p.x0,y=p.y0} or nil
+    end
+  end
+  redraw()
+end)
+
+-- ------------------------------------------------------------------ the power key
+local key = {}
+on('key', function(state, ms)
+  used(true)
+  if state == 'down' then
+    key.talk_t = after(TALK_MS, function()
+      key.talk_t = nil
+      if sys('input').key then cancel_press() key.talk = true talk(true) redraw() end
+    end)
+  else
+    if key.talk_t then cancel(key.talk_t) key.talk_t = nil end
+    if key.talk then key.talk = false talk(false) end
+  end
+end)
+
+-- ------------------------------------------------------------------ gestures (awake: see rest())
+sys('sensors', not resting, not resting)
+gestures(not resting)
+
+-- ------------------------------------------------------------------ offline without Wi-Fi: its screen
+local offline_since, offered
+every(5000, function()
+  if link == 'online' or link == 'pairing' then offline_since, offered = nil, false return end
+  offline_since = offline_since or now()
+  if system_view(surface()) or (sys('catalog','active') or 0)>0 or offered or wifi.active() or now() - offline_since < 60000 then return end
+  local s = sys('wifi')
+  if type(s) == 'table' and s.status ~= 'connected' and s.status ~= 'joining' then
+    offered = true
+    used()
+    wifi.open()
+  end
+end)
+
+-- ------------------------------------------------------------------ the frame
+local st, acc = {mood = 'neutral', phase = 'idle', level = 0, t = 0}, 0
+local function lively()
+  return talking or phase ~= 'idle' or (flash_mood and now() < flash_until) or wifi.active()
+end
+local function face_frame(dt,m)
+  acc = acc + (dt or 33)
+  if tried < tries then                          -- a new style: every mood once, before it shows
+    local mo, ph = MOODS[tried % 8 + 1], style.kit and 'speaking' or PHASES[tried // 8 + 1]
+    tried = tried + 1
+    local ok, err = pcall(style.draw, {mood = mo, phase = ph, level = ph == 'speaking' and 60 or 0, t = now(),
+      dt = 33, trial = true}, 33)
+    if not ok then
+      send('face_error', 'in mood ' .. mo .. ', phase ' .. ph .. ': ' .. tostring(err))
+      style, tries, told = default, 0, true
+    end
+    return
+  end
+  if not told then told = true send('face_ok', tries) end
+  st.mood, st.phase, st.level, st.t, st.dt = m, phase, voice_level(), now(), acc
+  acc = 0
+  local ok, err = pcall(style.draw, st, st.dt)
+  if not ok then
+    send('face_error', tostring(err))
+    style = default
+    return
+  end
+  lines_over_face()
+  gfx.present()
+end
+
+local function draw_frame(dt)
+  if manual_standby or resting then return end
+  animate()
+  if caption and caption['until'] and now()>caption['until'] then caption=nil end
+  if app_line and app_line['until'] and now()>app_line['until'] then app_line=nil end
+  local v=surface()
+  local voice_state=talking and 'listening' or phase~='idle' and phase or nil
+  local ring_state=voice_state or settings.signal()
+  local flag=ring_state or widgets.alert() and 'Timer done' or nil
+  local changed=v~=owner
+  local force=changed or flag~=indicator
+  if changed then
+    if press and not press.talk and not (press.sliding and press.owner==v) then cancel_press() end
+    C.begin(v)
+    owner=v
+    last_tap=nil
+  end
+  if v=='apps' or v=='settings' or v=='wifi' then
+    if not offset then shift(0) end
+  elseif offset and v~='question' then shift(nil) end
+  indicator=flag
+  if force then overlay_drawn=nil end
+  local want='shell'
+  if v=='app' then want=(app_line or widgets.current() or caption or flag) and 'app+shell' or 'app' end
+  if want~=layers then layers=want sys('layers',want) overlay_drawn=nil end
+  if lively() then used() end
+  if not system_view(v) and not widgets.current() and (not caption or caption.status) and not app_line and now()-last_use>REST_MS then
+    rest(true)
+    return
+  end
+  frame_rate((settle or (press and press.sliding) or (v=='apps' and apps.fast()))
+    and FPS_LIVE or voice_state and FPS_VOICE or FPS_IDLE)
+  local m=mood()
+  if m~=mood_told then mood_told=m sys('mood',m) end
+  if v=='apps' then
+    apps.draw(force,settle or press and press.sliding)
+    if not apps.active() then
+      wifi.close()
+      app_line,caption=nil,nil
+      return draw_frame(dt)
+    end
+  elseif v=='settings' then settings.draw(force)
+  elseif v=='wifi' then wifi.draw(force)
+  elseif v=='question' or v=='widget' then widgets.draw(force)
+  elseif v=='app' then overlay()
+  else face_frame(dt,m) end
+  if ring_state and system_view(v) then
+    -- Panels use the reserved status area. A wide rim would cover their
+    -- headings, tabs and bottom navigation; apps retain the breathing ring.
+    local text=ring_state=='listening' and 'Mic on' or ring_state=='thinking' and 'Thinking'
+      or ring_state=='speaking' and 'Speaking' or ring_state=='error' and 'Check link' or 'Connecting'
+    C.indicator(text,ring_state=='error' and C.danger or voice_state and C.accent or C.warn)
+  elseif ring_state then C.voice_ring(ring_state,now())
+  elseif flag then C.indicator(flag) end
+end
+redraw=function(dt) C.compose(draw_frame,dt) end
+on('frame',redraw)
+if resting then frame_rate(0) end
+
+do                                               -- a hotspot left on by the shell before this one
+  local s = sys('wifi')
+  if type(s) == 'table' and s.setup then wifi.phone() end
+end
+
+send('shell_started', {})                        -- Jarvis puts back the widget it showed

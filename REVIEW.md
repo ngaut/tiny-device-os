@@ -1,0 +1,49 @@
+# Review checklist
+
+These checks come from mistakes in this project: treating missed taps as a button-size problem, leaving alternate UI paths in place, blocking the network with storage work, and describing local changes as though the badge or Cloud already had them.
+
+Before changing code, trace the failing operation and identify which firmware, UI package and server version are actually running. Apply the checks relevant to the change.
+
+1. **Find the cause before changing the appearance.** Trace touch down, capture, movement, release, action dispatch and completion. Distinguish a missing sensor event from a cancelled press or failed operation. A larger-looking button is not evidence that the fault is fixed.
+
+2. **Use the shared UI components.** `badge_scripts/lib/display.lua` owns controls, colors, hit targets and refresh handling. `chrome.lua` adds badge-specific elements; `ui.lua` supplies shapes using the same palette. Audit every affected screen, including dialogs, keyboards and configuration pages. Include text actions, tabs, arrows and rows; check narrow footer labels on paginated screens. Do not copy a second button or hit-test implementation.
+
+3. **Keep a press attached to what the user saw.** The touch target must cover the visible button. Capture its identity on down; preserve its pixels and hit map through status refreshes and reordered lists. Release may tolerate small drift, but must not activate a neighbour, a disabled control or a newly opened confirmation.
+
+4. **Keep input and networking responsive.** Do not run flash writes or thumbnail generation inline on those paths. Bound queued work, acknowledge storage only after it succeeds, preserve the old data on failure, and discard replies belonging to disconnected sessions. A continuously producing microphone must not monopolize the network loop: bound each upload burst, seal the sample boundary at stop, and test slower-than-real-time uplinks with the mic still running. Verify that stop reaches the server and replies/pings still run. Check protected UI ownership before writing anything.
+
+5. **Update one complete UI package.** Include its dependencies and report hashes of the code actually used. Keep recovery working. Remove obsolete implementations and compatibility branches when replacing them; do not leave a blocking fallback reachable. Never remove the user's apps or Mac originals as cleanup. Lua-only design changes should use the installer; native changes need firmware.
+
+6. **Make retries reflect current conditions.** Automatic Wi-Fi joins require a visible saved network. If none is nearby, back off discovery scans and say so on screen. Keep explicit user retries responsive and separate from automatic recovery. Selecting an unchanged current network must not disconnect it. Diagnose association, DHCP, captive-portal access and TLS separately; a laptop on another Wi-Fi band is not proof of badge coverage. A public-network login redirect plus a wrong-host certificate is evidence to inspect the portal, not a reason to disable TLS checks. Verify Internet and Jarvis connectivity after sign-in.
+
+7. **Keep the prompt honest.** Update `server/jarvis/scripts.py`, examples and documentation together with public library changes. Advertise APIs supported by the badge's effective library version. Run the actual prompt example. Do not invent graphics calls or revive removed screen gestures.
+
+8. **Test the failure, then the workflow.** Cover delayed rendering, refresh during a press, slow/failed storage, reconnects and interrupted updates where relevant. Measure rendering against the production budget before raising limits. Run suites sharing ports sequentially. Do not edit sources or rebuild shared test binaries during a suite; use a fixed snapshot. After an edit, rerun the affected checks. Do not weaken assertions simply to make a changed test pass.
+
+9. **Report exactly what shipped.** Record the tested source, firmware and UI hashes. Distinguish local edits, a GitHub push, a successful Vercel deployment, and installation on the badge. Check deployment status for the pushed commit. Simulator gestures do not prove physical touch reliability; state when hardware testing remains. Respect a request to defer flashing.
+
+10. **Inspect and operate the actual badge.** Use [USB screen capture and input](USB_DEBUG.md) to inspect the rendered UI, send a single gesture, and verify the resulting screen and state. A transport acknowledgement is not proof that a control acted. Keep injected input distinguishable from physical sensor evidence, and never let a screenshot consume display damage or interfere with an LCD transfer.
+
+Background connection/idle notifications may update status, but must not wake a sleeping screen or motion sensor. Status rings share one painter and its buffers; test color changes under the production memory and frame budgets, over a running app, through recovery, and while asleep.
+Preview tests must assert the composed pixels after cached redraws and status-ring frames. A successful cache request does not prove an image survived publication; native UI drawing must share the Lua framebuffer transaction. Text editing must preserve complete UTF-8 characters.
+Install the UI while already asleep, then test key, touch and voice wake. Brightness restoration belongs to the native session state, not a Lua variable lost on reload; replayed app/mood state must not wake the screen. A framebuffer image is not proof the backlight is on.
+Button checks must cover native debounce and the delayed single-click action as well as Lua wake: a wake press must not put the screen back to sleep after release. Run `tests.test_physical_key` and `tests.test_ui_sleep`; confirm the physical switch separately with key/backlight telemetry and no injected touch.
+
+Before handing off, state: the root cause, the change, the evidence that it works, and anything not yet installed or verified. Documentation-only edits need link and diff checks, not a firmware rebuild.
+
+Long-running app generation must acknowledge the user's request before starting, including silent tool calls. Test actual audio ordering, a model-supplied acknowledgement, retries, cancellation and TTS failure. Confirm success only after the tool succeeds; keep fast resets quiet until their result. Preserve the badge's voice-reply preference.
+Clarification popups need the same voice check before waiting for input. Test silent question tool calls and later question rounds, not just speech after the user answers. Keep a model-supplied question without adding a duplicate acknowledgement.
+
+Graphics tests must use the production call and frame limits. Exercise a complete board with more than 64 commands, native clipping at extreme coordinates, resource exhaustion through pcall/coroutines, and pixel output after composition. Native drawing needs its own bounded work budget. Long input simulations must yield between samples rather than silently increasing the test VM limit. Bump the kernel interface when lowering limits, and prevent sending new libraries to firmware lacking their native API.
+
+Footer audits must include secondary text actions such as Empty Trash, not just filled buttons. They share `display.footer` touch coverage toward the rim; appearance is independent. Replay missed coordinates from hardware logs through down/up and check that the first tap opens confirmation, a repeat cannot confirm it, and Cancel preserves data. Do not encode a known missed touch as an expected miss.
+
+Performance changes need a workload measurement: frame callbacks, paints, font measurements or transport wakeups, not just a lower requested frame rate. Keep caches bounded by entry count and source size. Compare visible Wi-Fi state rather than raw RSSI jitter. Preserve immediate input, moving-panel cadence and sleep/wake behavior. A local-app ownership rejection is not a code error: check before generation and installation, and never regenerate or roll back over it.
+
+Missing text needs font evidence: compare each code point's lookup, measured advance and painted pixels. Generate coverage from the font cmap rather than application-specific lists; keep the server manifest paired with the firmware. Test fallback sizing, supplementary characters and visible replacements for unsupported glyphs. Verify the same stored Lua app before and after a renderer fix, without replacing its labels.
+
+An interactive app must change state, not merely draw its controls. Test selection and a subsequent action on the actual saved source. Shared drawing primitives must publish incremental changes without requiring an unrelated region/dirty call. Check composed pixels, clearing of old marks, rapid successive taps, and unchanged paints that should remain idle.
+Run app control checks through the shell as well as the Lua VM: controls drawn in the top/bottom system gesture strips never receive app taps. Keep app targets in the central square.
+Prompt guidance and shared controls must agree on app bounds. Reject unreachable app controls during generation with actionable errors; preserve the shell's own edge controls. Test the unchanged spoken request again through deployed Jarvis, not a hand-edited replacement app.
+Online USB tests must share the bridge's reader. A second reader can consume encrypted Cloud frames and lose a pending question even during a short capture. Verify complete debug responses and Cloud traffic together, including a slow or disconnected debugger; do not pause the bridge to test popup answers.
+For clarification before app generation, verify the popup waits, a single answer reaches the next model round, and the generated app uses that choice. Test cancellation and stale popup answers. Inspect the result's visible values as well as its buttons; a running timer with truncated digits is not a readable app. Restarting the USB bridge must close orphaned streams so the badge reconnects.

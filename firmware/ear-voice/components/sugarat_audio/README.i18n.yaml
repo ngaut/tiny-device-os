@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write assets/components/sugarat-audio/components/sugarat_audio/README.md
+/sugarat-audio:
+  en: 8228e143e2546c4a
+  zh: e611c81abf064317
+/sugarat-audio/operations:
+  en: f58a5993548e49d4
+  zh: 3c93e29e02b7f18e
+/sugarat-audio/streaming:
+  en: fa63eceb99a62407
+  zh: fbca2408ea54df28
+/sugarat-audio/verification-limits:
+  en: 2bda3491cec5c30e
+  zh: 803df810440d3eb2

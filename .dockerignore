@@ -1,0 +1,12 @@
+# Only public runtime inputs may enter the cloud build context.
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!abi/kernel.toml
+!server/jarvis/*.py
+!server/jarvis/admin.html
+!server/jarvis/data/badge_builtin16.txt
+!badge_scripts/lib/*.lua
+!deploy/vercel/start.sh
+!deploy/vercel/cloud.toml

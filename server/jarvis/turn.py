@@ -1,0 +1,423 @@
+"""One conversation turn: ASR -> LLM (possibly several tool rounds) -> sentence-by-sentence TTS -> badge."""
+import asyncio
+import json
+import logging
+import re
+import time
+
+from . import protocol as P
+from .badge import Badge
+from . import grants, scripts, standing, tools
+
+log = logging.getLogger("jarvis.turn")
+
+SYSTEM_PROMPT = """You are {name}, a calm voice assistant on a round touchscreen badge with no camera.
+Speak naturally in the user's language (English by default). Keep it brief and use plain spoken words.
+Answer questions directly. Before creating or updating an app, briefly acknowledge what the user
+wants in natural words, then use badge_program. Skip technical phrases such as 'writing a Lua script'.
+When you need more information, briefly say what you need, then use badge_ask and wait for the answer.
+For other actions, use the tools quietly. Wait for the result before claiming success.
+Say what changed and how to use it if helpful. Skip code and tool details unless asked.
+If something failed, explain why in plain language. If permission is pending, ask for it.
+Mention battery or time only when asked. Use the spoken time from the status note."""
+
+FAST_ACTIONS = {"badge_face", "badge_show"}
+
+_CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+MOOD_ZH = {"neutral": "平静", "happy": "开心", "sad": "难过", "angry": "生气", "surprised": "惊讶",
+           "sleepy": "犯困", "thinking": "思考", "love": "爱心"}
+
+
+def quick_ack(text, calls):
+    """Confirm a single successful mood change without another model round."""
+    if len(calls) != 1 or calls[0]["name"] != "badge_face":
+        return None
+    try:
+        args = json.loads(calls[0]["arguments"])
+    except (TypeError, ValueError):
+        return None
+    mood = args.get("mood") if isinstance(args, dict) else None
+    if not isinstance(mood, str) or mood not in MOOD_ZH:
+        return None
+    return f"表情换成{MOOD_ZH[mood]}。" if _CJK.search(text or "") else f"Face set to {mood}."
+
+
+def effective_caps(sess, ctx):
+    """What Jarvis may use on the badge: what it reported, and "script" when it runs scripts."""
+    return Badge(ctx, sess).caps
+
+
+def generates_app(call):
+    """Resets and invalid requests do not start the slow app generator."""
+    if call["name"] != "badge_program":
+        return False
+    try:
+        args = tools._parse(call["arguments"])
+    except (TypeError, ValueError):
+        return False
+    request = args.get("request")
+    return isinstance(request, str) and bool(request.strip()) and not (
+        args.get("reset") or scripts.RESET.fullmatch(request))
+
+
+END_CHARS = set("。！？!?；;\n")
+SOFT_CHARS = set("，,、：:")
+MD_RE = re.compile(r"[*#`>_~|]+")
+NON_BMP_RE = re.compile(r"[\U00010000-\U0010FFFF]")       # emoji etc.
+
+
+DASH_RE = re.compile(r"\s*(?:—+|–|--+|…+|\.\.\.)\s*")       # read as odd pauses or not at all
+
+
+def _pause(m):
+    """A dash or ellipsis becomes the comma a speaker would pause at."""
+    before = m.string[m.start() - 1] if m.start() else ""
+    return "，" if _CJK.match(before or " ") else ", "
+
+
+def speakable(s):
+    s = NON_BMP_RE.sub("", MD_RE.sub("", s))
+    s = DASH_RE.sub(_pause, s).lstrip(" ,，")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+class Splitter:
+    """Cut streamed text into sentences. The first sentence may also be cut at a comma once it is
+    long enough, so Jarvis starts speaking sooner (thresholds in characters: CJK text packs more
+    speech per character than English)."""
+
+    def __init__(self, first_soft_cjk=8, first_soft_latin=24):
+        self.buf = ""
+        self.first = True
+        self.first_soft_cjk, self.first_soft_latin = first_soft_cjk, first_soft_latin
+
+    def _soft_ok(self):
+        cjk = sum(1 for ch in self.buf if "\u3000" <= ch <= "\u9fff")
+        return len(self.buf) >= (self.first_soft_cjk if cjk * 2 >= len(self.buf) else self.first_soft_latin)
+
+    def feed(self, text):
+        out = []
+        for ch in text:
+            self.buf += ch
+            cut = ch in END_CHARS or (ch == "." and len(self.buf) > 1 and not self.buf[-2].isdigit())
+            if ch in "?!" and len(self.buf) < 3:                    # lone "?!" stays with the next text
+                cut = False
+            if not cut and self.first and ch in SOFT_CHARS and self._soft_ok():
+                cut = True
+            if cut:
+                s = speakable(self.buf)
+                if len(s) >= 2:
+                    out.append(s)
+                    self.buf = ""
+                    self.first = False
+        return out
+
+    def flush(self):
+        s = speakable(self.buf)
+        self.buf = ""
+        return [s] if s else []
+
+
+def system_prompt(cfg, caps):
+    if cfg["jarvis"]["system_prompt"]:
+        return cfg["jarvis"]["system_prompt"]
+    return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"])
+
+
+async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None):
+    """origin: who started the turn: "wearer" (the user, in the code's older word), "standing" (an
+    instruction the user gave earlier) or "program" (a badge script's tell(): its tools are what
+    `allowed` permits, grants.py)."""
+    allowed = frozenset(grants.PERMS if allowed is None else allowed)
+    grants.origin.set((origin, allowed))                     # (this turn's task: tools.execute checks it)
+    cfg, asr, llm, tts = ctx["cfg"], ctx["asr"], ctx["llm"], ctx["tts"]
+    t0 = time.monotonic()
+    m = {"input": "text" if text is not None else "audio"}
+
+    def mark(k):
+        if k not in m:
+            m[k] = round((time.monotonic() - t0) * 1000)
+
+    queue: asyncio.Queue = asyncio.Queue()
+    speaker = None
+    replies = []
+    new = []
+    try:
+        await sess.set_phase("thinking")
+        if text is None:
+            m["audio_s"] = round(len(pcm) / (2 * P.AUDIO_RATE), 2)
+            text = await asr.transcribe(pcm)
+            mark("asr_ms")
+        text = (text or "").strip()
+        await sess.send(P.TRANSCRIPT, text=text)
+        if not text:
+            return
+        m["transcript"] = text
+        hv = Badge(ctx, sess)
+
+        async def speak():
+            while True:
+                s = await queue.get()
+                if s is None:
+                    break
+                await sess.send(P.REPLY, text=s)
+                async for chunk in tts.synth(s):
+                    mark("first_audio_ms")
+                    await sess.set_phase("speaking")
+                    await sess.send_audio(chunk)
+                queue.task_done()
+            await sess.send(P.AUDIO_END)
+
+        speaker = asyncio.create_task(speak())
+        splitter = Splitter()
+
+        def say(s):
+            mark("first_sentence_ms")
+            replies.append(s)
+            queue.put_nowait(s)
+
+        async def heard(phase="idle"):
+            """Finish this speech segment before a question or a long-running tool."""
+            for s in splitter.flush():
+                say(s)
+            drained = asyncio.create_task(queue.join())
+            try:
+                done, _ = await asyncio.wait((drained, speaker), return_when=asyncio.FIRST_COMPLETED)
+                if speaker in done:
+                    await speaker                 # propagate TTS failure instead of hanging on join
+                await drained
+            finally:
+                if not drained.done():
+                    drained.cancel()
+            await asyncio.sleep(max(0.0, getattr(sess, "_play_until", 0.0) - time.monotonic()))
+            await sess.send(P.AUDIO_END)
+            await sess.set_phase(phase)
+
+        def on_text(piece):
+            mark("llm_first_ms")
+            for s in splitter.feed(piece):
+                say(s)
+
+        caps = effective_caps(sess, ctx)
+        system = system_prompt(cfg, caps)
+        # The status note is kept in the history too, so that every prompt extends the previous one
+        # exactly: the service reuses its cached prompt only for a strict prefix.
+        status = {"role": "system", "content": live_status(hv, caps)}
+        agreed = grants.confirm(ctx, text) if origin == "wearer" else None
+        if agreed:                                   # a permission Jarvis asked for: the wearer's answer
+            status["content"] += " " + agreed
+        new = [status, {"role": "user", "content": text}]
+        tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
+            + scripts.command_schemas(hv)              # what the badge's script added (command())
+        if origin == "program":                        # a program's turn: its own permissions, no more
+            tool_list = [t for t in tool_list if grants.tool_ok(t["function"]["name"], allowed)]
+        if origin == "standing":                       # an instruction being carried out makes no new ones:
+            tool_list = [t for t in tool_list
+                         if t["function"]["name"] not in standing.CHANGES]
+        m["tools"] = []
+        program_failed = False        # badge_program failed this turn: not again (it was tried 4 times, 2026-12-01)
+        program_announced = False
+        for _ in range(4):                                  # at most 4 tool rounds
+            speech_before_round = len(replies)
+            messages = [{"role": "system", "content": system}] + sess.history + [status] + new[1:]
+            st = {}
+            content, calls = await llm.stream(messages, tool_list, on_text, st)
+            m.setdefault("rounds", []).append({"ms": round((time.monotonic() - t0) * 1000), "said": len(content or ""),
+                                               "calls": len(calls),
+                                               "reasoning": st.get("reasoning_chars", 0)})
+            for s in splitter.flush():
+                say(s)
+            splitter.first = False
+            # Reasoning the model added of its own is left out: sent back, it made the model reason
+            # in more and more later turns.
+            msg = {"role": "assistant", "content": content or ""}
+            if calls:
+                msg["tool_calls"] = [{"id": c["id"], "type": "function",
+                                      "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                                     for c in calls]
+            new.append(msg)
+            if not calls:
+                break
+            results = []
+            for c in calls:
+                t1 = time.monotonic()
+                if c["name"] == "badge_program" and program_failed:
+                    result = {"ok": False, "error": "not carried out: badge_program already failed in this turn (it "
+                                                    "tries three times itself). Do not call it again: tell the user "
+                                                    "in one short sentence what went wrong."}
+                else:
+                    if origin == "wearer" and not program_announced and generates_app(c):
+                        if not replies:
+                            ack = "好，我来试试。" if _CJK.search(text) else "I'll work on that."
+                            say(ack)
+                            msg["content"] = ack    # the model and history must know what was spoken
+                        await heard("thinking")
+                        mark("program_ack_ms")
+                        program_announced = True
+                    if c["name"] == "badge_ask":
+                        # Tool calls may have no spoken text. An earlier round's
+                        # acknowledgement does not announce this new question.
+                        if len(replies) == speech_before_round:
+                            ack = "请看一下屏幕，选一下。" if _CJK.search(text) else "Please choose on your badge."
+                            say(ack)
+                            msg["content"] = (msg["content"] + " " + ack).strip()
+                        await heard()
+                        mark("question_ack_ms")
+                    result = await tools.execute(hv, c["name"], c["arguments"])
+                    if c["name"] == "badge_ask":
+                        await sess.set_phase("thinking")
+                if c["name"] == "badge_program" and not result.get("ok"):
+                    program_failed = True
+                results.append(result)
+                m["tools"].append({"name": c["name"], "args": c["arguments"], "ok": result.get("ok"),
+                                   "ms": round((time.monotonic() - t1) * 1000)})
+                new.append({"role": "tool", "tool_call_id": c["id"],
+                            "content": json.dumps(result, ensure_ascii=False)})
+            if all(c["name"] in FAST_ACTIONS for c in calls) and all(r.get("ok") for r in results):
+                if (content or "").strip():
+                    m["fast_path"] = "llm"
+                    break
+                ack = quick_ack(text, calls)
+                if ack:
+                    say(ack)
+                    m["fast_path"] = "ack"
+                    break
+        mark("llm_done_ms")
+        await queue.put(None)
+        await speaker
+        speaker = None
+        mark("audio_sent_ms")
+        _remember(sess, ctx, new)
+        # Stay in this turn until the audio has played, so the badge knows when to listen again.
+        # A barge-in during this wait cancels the turn and flushes the rest (below).
+        left = sess.audio_left()
+        if left:
+            await asyncio.sleep(left)
+    except asyncio.CancelledError:
+        m["cancelled"] = True
+        await sess.flush_audio()
+        if new and "audio_sent_ms" not in m:                 # keep what was said so far in the history
+            _remember(sess, ctx, new[:2] + [{"role": "assistant", "content": "".join(replies) + "…"}]
+                      if replies else new[:2])
+        raise
+    except Exception as e:
+        log.exception("turn failed")
+        m["error"] = str(e) or repr(e)
+        await sess.send(P.ERROR, message=m["error"])
+        if speaker and not speaker.done():
+            speaker.cancel()
+        try:                                       # let the wearer hear that something went wrong
+            async for chunk in tts.synth(cfg["jarvis"]["error_phrase"]):
+                await sess.send_audio(chunk)
+            await sess.send(P.AUDIO_END)
+        except Exception:
+            pass
+    finally:
+        if speaker and not speaker.done():
+            speaker.cancel()
+        m["reply"] = "".join(replies)
+        mark("total_ms")
+        try:
+            await sess.set_phase("idle")
+            await sess.send(P.METRICS, **m)
+        except Exception:
+            pass
+        ctx["log_turn"](sess, m)
+
+
+STATUS_TOOLS = {"status_get", "time_now"}     # answered from the live status note instead
+
+
+_CN_DIGITS = "零一二三四五六七八九"
+
+
+def _cn_number(n):
+    if n < 10:
+        return _CN_DIGITS[n]
+    tens, ones = divmod(n, 10)
+    return ("" if tens == 1 else _CN_DIGITS[tens]) + "十" + (_CN_DIGITS[ones] if ones else "")
+
+
+def zh_time(hour, minute):
+    """The time as said in Mandarin, e.g. 晚上十点零三分 (given ready-made in the status note: the
+    model otherwise sometimes reasons its way to it)."""
+    part = ("凌晨" if hour < 6 else "早上" if hour < 9 else "上午" if hour < 12 else "中午" if hour < 13
+            else "下午" if hour < 18 else "晚上")
+    h = hour % 12 or (0 if hour == 0 else 12)          # midnight is 凌晨零点
+    hs = "两" if h == 2 else _cn_number(h)
+    ms = "整" if minute == 0 else ("零" + _cn_number(minute) + "分" if minute < 10 else _cn_number(minute) + "分")
+    return f"{part}{hs}点{ms}"
+
+
+def live_status(hv, caps):
+    """A short note sent just before the user's words: the badge's state and the time. Sent as a
+    system message at the end, not in the system prompt, so the cached prompt prefix survives."""
+    st, bits = hv.state, []
+    if "battery" in caps and isinstance(st.get("battery"), (int, float)):
+        bits.append(f"battery {st['battery']:.0f}%")
+    now = time.localtime()
+    h12 = now.tm_hour % 12 or 12
+    spoken = f"{h12}:{now.tm_min:02d} {'am' if now.tm_hour < 12 else 'pm'}; {zh_time(now.tm_hour, now.tm_min)}"
+    bits.append(f"local time {now.tm_hour:02d}:{now.tm_min:02d} ({spoken}), " + time.strftime("%A %d %B %Y", now))
+    s = hv.sess
+    if getattr(s, "script_status", None):      # what the badge's script reports (status())
+        bits.append(f"badge script: {s.script_status}")
+    if getattr(s, "script_hash", None) and hasattr(hv, "ctx"):     # what it may do through Jarvis (grants.py)
+        perms = grants.clean(grants.running(hv.ctx, s))
+        bits.append("the badge script may use: " + (", ".join(perms) if perms else "nothing beyond the badge"))
+    line = scripts.widget_status(s) if getattr(s, "widget", None) else ""     # what badge_show put there
+    if line:
+        bits.append(line)
+    if hasattr(hv, "ctx") and "script" in caps:          # the face styles (badge_face_style's names)
+        from . import faces
+        kept = faces.titles(hv.ctx)
+        if kept:
+            cur = faces.current(hv.ctx)
+            bits.append("badge face styles kept: " + ", ".join(kept) + "; in use: "
+                        + (faces.title(hv.ctx, cur) if cur else "normal"))
+    if hasattr(hv, "ctx"):
+        line = standing.status_line(hv)
+        if line:
+            bits.append(line)
+    return "Live status (mention it only when asked): " + "; ".join(bits) + "."
+
+
+def _remember(sess, ctx, msgs):
+    llm = ctx["cfg"]["llm"]
+    sess.history = _trim(sess.history + msgs, llm.get("history_messages") or 0, llm.get("history_tokens") or 0)
+    ctx["history"] = sess.history                                         # survives reconnects
+
+
+def _tokens(msg):
+    """About how many tokens a message takes: a CJK character is about one, other text about four
+    characters a token, plus the tool calls' arguments and a little per message."""
+    text = msg.get("content")
+    text = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
+    for c in msg.get("tool_calls") or []:
+        text += json.dumps(c, ensure_ascii=False)
+    cjk = len(_CJK.findall(text))
+    return cjk + (len(text) - cjk) // 4 + 4
+
+
+def _trim(history, n=0, tokens=0):
+    """Past n messages (0 = any number) or about `tokens` tokens (0 = any), drop to the newest half
+    at once rather than one turn at a time: every cut changes the prompt right after the system
+    prompt and so discards the server's prompt cache, which a cut every turn would do on every turn."""
+    sizes = [_tokens(m) for m in history] if tokens else []
+    if (not n or len(history) <= n) and (not tokens or sum(sizes) <= tokens):
+        return history
+    keep = max(n // 2, 2) if n and len(history) > n else len(history)
+    if tokens:
+        total, k = 0, 0
+        for size in reversed(sizes):                         # the newest half of the budget
+            if total + size > tokens // 2 and k >= 2:
+                break
+            total += size
+            k += 1
+        keep = min(keep, k)
+    h = history[-keep:]
+    while h and h[0]["role"] not in ("user", "system"):     # never start in the middle of a tool round
+        h = h[1:]
+    if h and h[0]["role"] == "user" and len(history) > len(h) and history[-len(h) - 1]["role"] == "system":
+        h = [history[-len(h) - 1]] + h                      # keep a turn's status note with it
+    return h

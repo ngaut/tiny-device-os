@@ -1,0 +1,208 @@
+"""Tools Jarvis can call. Only tools whose capability (cap) the badge reported are offered (face:
+its face; script: it runs Lua scripts). The badge checks a command again; this validation is only the
+first line."""
+import datetime
+import json
+import math
+
+from . import grants, standing
+from . import protocol as P
+
+PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
+MOODS = list(P.MOODS)                # abi/kernel.toml
+
+SPECS = {
+    "badge_face": {
+        "cap": "face",
+        "description": "Set the mood of the face on the badge's screen.",
+        "parameters": {"type": "object", "properties": {
+            "mood": {"type": "string", "enum": MOODS}}, "required": ["mood"]},
+    },
+    "badge_face_style": {
+        "cap": "script",
+        "description": "Change how the face looks (its style); badge_face only sets the mood. make: design a "
+                       "new style from the user's description, or change one (takes a few seconds); use: switch "
+                       "to a kept style, or 'normal'; list; remove.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["make", "use", "list", "remove"]},
+            "name": {"type": "string", "description": "the style's short name"},
+            "request": {"type": "string", "description": "make: the look, with every detail the user gave"}},
+            "required": ["action"]},
+    },
+    "badge_program": {
+        "cap": "script",
+        "description": "Create or update a badge app for drawings, animations, games, clocks or reactions "
+                       "to touch, tilt or shaking. Takes a few seconds. Use reset to return to the normal face.",
+        "parameters": {"type": "object", "properties": {
+            "request": {"type": "string", "description": "Describe what the app should do in detail. Call "
+                                                         "yourself 'Jarvis' and the user 'the user'"},
+            "reset": {"type": "boolean"},
+            "allow": {"type": "array", "items": {"type": "string", "enum": PERMS},
+                      "description": "only if needed: internet, speak (Jarvis says its words), converse (it "
+                                     "starts a conversation), commands (new voice commands)"}},
+            "required": ["request"]},
+    },
+    "badge_permissions": {
+        "cap": "script",
+        "description": "List, grant or revoke what the badge's script may do through Jarvis. A grant waits "
+                       "for the user's spoken yes.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["list", "grant", "revoke"]},
+            "permissions": {"type": "array", "items": {"type": "string", "enum": PERMS}}},
+            "required": ["action"]},
+    },
+    "badge_show": {
+        "cap": "script",
+        "description": "Show a card, countdown timer, counter, list or progress bar on the badge's screen at "
+                       "once (clear removes it). Use it for a quick note, fact, joke or timer. Short text, "
+                       "English or common Chinese.",
+        "parameters": {"type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["card", "countdown", "counter", "list", "progress", "clear"]},
+            "title": {"type": "string"},
+            "text": {"type": "string", "description": "card"},
+            "items": {"type": "array", "items": {"type": "string"}, "description": "list: up to 6"},
+            "seconds": {"type": "number", "description": "countdown"},
+            "say_at_end": {"type": "string", "description": "countdown: what Jarvis says when it ends"},
+            "value": {"type": "number", "description": "counter, progress"},
+            "max": {"type": "number", "description": "progress (100)"},
+            "color": {"type": "string", "enum": ["white", "red", "green", "blue", "yellow", "orange", "cyan",
+                                                 "magenta", "purple", "pink", "gray"]},
+            "for_seconds": {"type": "number", "description": "close it after this long"}},
+            "required": ["kind"]},
+    },
+    "badge_ask": {
+        "cap": "script",
+        "description": "Ask the user 1 to 4 multiple-choice questions on the badge's screen and wait for the "
+                       "answers (tapped or said). Say a short line like 'Have a look at the badge' first. Not "
+                       "for permissions.",
+        "parameters": {"type": "object", "properties": {
+            "questions": {"type": "array", "items": {"type": "object", "properties": {
+                "question": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}, "description": "2 to 4"},
+                "recommended": {"type": "string"},
+                "multi_select": {"type": "boolean"}},
+                "required": ["question", "options"]}}},
+            "required": ["questions"]},
+    },
+    "status_get": {
+        "cap": None, "local": True,
+        "description": "Read the badge's status: battery and what it can do.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    "time_now": {
+        "cap": None, "local": True,
+        "description": "Read the current date and time.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    **standing.SPECS,               # standing_add / standing_list / standing_remove (standing.py)
+}
+
+
+def schemas(caps):
+    out = []
+    for name, s in SPECS.items():
+        if s["cap"] and s["cap"] not in caps:
+            continue
+        out.append({"type": "function", "function": {
+            "name": name, "description": s["description"], "parameters": s["parameters"]}})
+    return out
+
+
+def _check(name, args):
+    props = SPECS[name]["parameters"]["properties"]
+    for k in SPECS[name]["parameters"].get("required", []):
+        if k not in args:
+            raise ValueError(f"missing argument {k}")
+    clean = {}
+    for k, v in args.items():
+        p = props.get(k)
+        if p is None:
+            continue
+        if p["type"] == "boolean":
+            if isinstance(v, str) and v.lower() in ("true", "false"):
+                v = v.lower() == "true"
+            if not isinstance(v, bool):
+                raise ValueError(f"{k} must be true or false")
+        if p["type"] == "number":
+            v = float(v)
+            if not math.isfinite(v):
+                raise ValueError(f"{k} must be a finite number")
+            if ("minimum" in p and v < p["minimum"]) or ("maximum" in p and v > p["maximum"]):
+                raise ValueError(f"{k}={v} is outside {p.get('minimum')}..{p.get('maximum')}")
+        if p["type"] == "array" and p.get("items", {}).get("type") == "object":
+            if not isinstance(v, list):                # (its items: the tool checks them)
+                raise ValueError(f"{k} must be a list")
+        elif p["type"] == "array":
+            if isinstance(v, str):                     # (models sometimes send one word for a list)
+                v = [x.strip() for x in v.split(",") if x.strip()]
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise ValueError(f"{k} must be a list of words")
+            bad = [x for x in v if "enum" in p.get("items", {}) and x not in p["items"]["enum"]]
+            if bad:
+                raise ValueError(f"{k}: {bad} are not among {p['items']['enum']}")
+        if "enum" in p and v not in p["enum"]:
+            raise ValueError(f"{k}={v} is not one of {p['enum']}")
+        clean[k] = v
+    return clean
+
+
+def _parse(arguments):
+    args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else (arguments or {})
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    return args
+
+
+async def _jarvis_side(session, name, args):
+    """The tools Jarvis carries out itself (on the Mac), or None for one the badge does."""
+    from . import badge_tools, scripts             # (they import tools' users: imported here, not at the top)
+    if name in standing.SPECS:
+        return standing.tool(session, name, args)
+    if name == "badge_show":
+        return await scripts.show(session, args)
+    if name == "badge_ask":
+        return await scripts.ask(session, args)
+    if name == "badge_permissions":
+        return await badge_tools.permissions_tool(session, args)
+    if name == "badge_face_style":
+        from . import faces
+        return await faces.tool(session, args)
+    if name == "badge_program":
+        return await scripts.program(session, str(args["request"]), bool(args.get("reset")), args.get("allow") or ())
+    return None
+
+
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_face_style",
+               *standing.SPECS}
+
+
+async def execute(session, name, arguments):
+    """Return the result handed back to the LLM (a dict). Errors are dicts too, so Jarvis can say them."""
+    who, allowed = grants.origin.get()
+    if who == "program" and not grants.tool_ok(name, allowed):
+        return {"ok": False, "error": f"a conversation the badge program started may not use {name}"}
+    if name.startswith("cmd_") and hasattr(session, "ctx"):        # a command of the badge's script
+        from . import scripts
+        try:
+            args = _parse(arguments)
+        except (ValueError, json.JSONDecodeError):
+            args = {}
+        return await scripts.invoke(session, name, args)
+    if name not in SPECS:
+        return {"ok": False, "error": f"no such tool: {name}"}
+    spec = SPECS[name]
+    if spec["cap"] and spec["cap"] not in session.caps:
+        return {"ok": False, "error": "the badge cannot do that"}
+    try:
+        args = _check(name, _parse(arguments))
+    except (ValueError, TypeError, json.JSONDecodeError) as e:
+        return {"ok": False, "error": str(e)}
+    if name == "status_get":
+        return {"ok": True, **session.state, "parts_online": sorted(session.caps)}
+    if name == "time_now":
+        return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A")}
+    if name in JARVIS_SIDE:
+        if not hasattr(session, "ctx"):
+            return {"ok": False, "error": "not available here"}
+        return await _jarvis_side(session, name, args)
+    return await session.call(name, args)

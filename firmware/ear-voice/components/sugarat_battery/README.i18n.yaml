@@ -1,0 +1,13 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write assets/components/sugarat-battery/components/sugarat_battery/README.md
+/sugarat-battery-monitor:
+  en: bfbed472883f467c
+  zh: 8faf013a9822fb6f
+/sugarat-battery-monitor/readings-and-events:
+  en: 471b30869549c537
+  zh: 5659aa9b3555aa20
+/sugarat-battery-monitor/accuracy:
+  en: 710e824eaf3d1342
+  zh: 13b9b18f38d3e9b4

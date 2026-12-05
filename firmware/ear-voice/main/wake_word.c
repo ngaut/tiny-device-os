@@ -1,0 +1,153 @@
+#include "wake_word.h"
+#include "wake_session.h"
+#include "esp_wn_iface.h"
+#include "esp_wn_models.h"
+#include "esp_vad.h"
+#include "model_path.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_pm.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <stdatomic.h>
+#include <string.h>
+#include <stdlib.h>
+
+#define RING 8192
+static const char *TAG = "wake_word";
+extern const uint8_t wake_model_start[] asm("_binary_wake_model_bin_start");
+static int16_t *ring;
+static atomic_uint wr, rd, dropped, frames, detections, elapsed_us, worst_us, mic_peak;
+static atomic_bool ready, cancel_requested;
+static TaskHandle_t task;
+static wake_allowed_fn allowed;
+static wake_trigger_fn trigger;
+
+bool wake_word_ready(void) { return ready; }
+void wake_word_cancel(void) { cancel_requested = true; }
+
+void wake_word_feed(const int16_t *pcm, size_t count)
+{
+    if (!ready || !count) return;
+    unsigned w = atomic_load_explicit(&wr, memory_order_relaxed);
+    unsigned r = atomic_load_explicit(&rd, memory_order_acquire);
+    if (count > RING - (w-r)) { dropped += count; return; }
+    unsigned peak=0;
+    for (size_t i=0; i<count; i++) {
+        ring[(w+i)%RING]=pcm[i];
+        unsigned amplitude=abs((int)pcm[i]);
+        if (amplitude>peak) peak=amplitude;
+    }
+    unsigned old=mic_peak;
+    while (peak>old && !atomic_compare_exchange_weak(&mic_peak,&old,peak)) {}
+    atomic_store_explicit(&wr, w+count, memory_order_release);
+    xTaskNotifyGive(task);
+}
+
+static void worker(void *arg)
+{
+    srmodel_list_t *models = srmodel_load(wake_model_start);
+    char *name = models ? esp_srmodel_filter(models, "wn", "jarvis") : NULL;
+    const esp_wn_iface_t *wn = name ? esp_wn_handle_from_name(name) : NULL;
+    model_iface_data_t *model = wn ? wn->create(name, DET_MODE_90) : NULL;
+    int n = model ? wn->get_samp_chunksize(model) : 0;
+    vad_handle_t vad = vad_create(VAD_MODE_2);
+    int16_t *pcm = n>0 && n<=2048 ? heap_caps_malloc(n*2, MALLOC_CAP_SPIRAM) : NULL;
+    if (!model || !pcm || !vad || wn->get_samp_rate(model)!=16000 || wn->get_channel_num(model)!=1) {
+        ESP_LOGE(TAG,"initialization failed; physical button remains available");
+        free(pcm);
+        if (vad) vad_destroy(vad);
+        if (model) wn->destroy(model);
+        vTaskDelete(NULL);
+        return;
+    }
+    esp_pm_lock_handle_t cpu;
+    ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX,0,"wake_model",&cpu));
+    ready = true;
+    ESP_LOGI(TAG,"ready: Jarvis, %d samples, local detection, threshold %.3f",n,
+             (double)wn->get_det_threshold(model,1));
+    int16_t vad_pcm[480];
+    int vad_n=0;
+    bool recording=false;
+    unsigned last_dropped=0;
+    int64_t cooldown=esp_timer_get_time()+1500000, recording_since=0;
+    wake_session_t session={0};
+    for (;;) {
+        if (recording && (atomic_load(&cancel_requested) || !allowed() ||
+                          esp_timer_get_time()-recording_since >= 15000000)) {
+            trigger(false); recording=false; vad_n=0;
+            cooldown=esp_timer_get_time()+1500000;
+            ESP_LOGI(TAG,"turn stopped: interrupted or time limit");
+        }
+        unsigned r=atomic_load_explicit(&rd,memory_order_relaxed);
+        unsigned w=atomic_load_explicit(&wr,memory_order_acquire);
+        if (w-r<(unsigned)n) { ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(100)); continue; }
+        for (int i=0;i<n;i++) pcm[i]=ring[(r+i)%RING];
+        atomic_store_explicit(&rd,r+n,memory_order_release);
+        bool can=allowed();
+        bool cancelled=atomic_exchange(&cancel_requested,false);
+        unsigned lost=dropped;
+        if (cancelled || !can || lost!=last_dropped) {
+            if (recording) { trigger(false); recording=false; cooldown=esp_timer_get_time()+1500000; }
+            vad_n=0;
+        }
+        if (!can || cancelled || lost!=last_dropped) cooldown=esp_timer_get_time()+1500000;
+        last_dropped=lost;
+        if (recording) {
+            for (int i=0;i<n && recording;i++) {
+                vad_pcm[vad_n++]=pcm[i];
+                if (vad_n==480) {
+                    vad_n=0;
+                    bool speech=vad_process(vad,vad_pcm,16000,30)==VAD_SPEECH;
+                    if (wake_session_step(&session,speech,30)) {
+                        trigger(false); recording=false;
+                        cooldown=esp_timer_get_time()+1500000;
+                        ESP_LOGI(TAG,"turn ended: %u ms, speech %u ms",session.elapsed,session.speech);
+                    }
+                }
+            }
+        }
+        /* WakeNet is a continuous stream. Keep advancing its history during a
+           turn; feed silence during playback so its own answer cannot wake it.
+           A continuous stream needs no per-turn model reset. */
+        if (!can || cancelled) memset(pcm,0,n*sizeof(*pcm));
+        esp_pm_lock_acquire(cpu);
+        int64_t begin=esp_timer_get_time();
+        int detected=wn->detect(model,pcm);
+        unsigned cost=esp_timer_get_time()-begin;
+        esp_pm_lock_release(cpu);
+        frames++; elapsed_us+=cost;
+        if (cost>worst_us) worst_us=cost;
+        if (can && !cancelled && !recording && esp_timer_get_time()>=cooldown &&
+            detected==WAKENET_DETECTED) {
+            detections++;
+            ESP_LOGI(TAG,"detected Jarvis");
+            recording=trigger(true);
+            recording_since=esp_timer_get_time();
+            session=(wake_session_t){0}; vad_n=0;
+            cooldown=esp_timer_get_time()+1500000;
+        }
+        taskYIELD();
+    }
+}
+
+bool wake_word_start(wake_allowed_fn a, wake_trigger_fn t)
+{
+    allowed=a; trigger=t;
+    ring=heap_caps_malloc(RING*sizeof(*ring),MALLOC_CAP_SPIRAM);
+    if (!ring) return false;
+    if (xTaskCreatePinnedToCoreWithCaps(worker,"wake_word",12288,NULL,2,&task,0,
+                                      MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)!=pdPASS) {
+        free(ring); ring=NULL; return false;
+    }
+    return true;
+}
+
+void wake_word_report(void)
+{
+    unsigned f=atomic_exchange(&frames,0), us=atomic_exchange(&elapsed_us,0);
+    ESP_LOGI(TAG,"ready=%d detections=%u dropped_samples=%u mean_us=%u max_us=%u mic_peak=%u",
+             (int)ready,(unsigned)detections,(unsigned)dropped,f?us/f:0,
+             atomic_exchange(&worst_us,0),atomic_exchange(&mic_peak,0));
+}

@@ -1,0 +1,227 @@
+# Jarvis on a badge
+
+A small round badge with a touch screen (an ESP32-S3: `firmware/ear-voice/`) is Jarvis's face,
+microphone and speaker; Jarvis itself and its speech run on a Mac, its language model in the cloud
+(OpenAI). Say “Jarvis” or hold the physical button to talk.
+`22-update-from-github.command` updates the checkout from its configured Git remote. Protocol:
+`protocol/PROTOCOL.md`.
+
+```
+the badge (firmware/ear-voice)
+   │  WebSocket :8765 (PCM 16 kHz + JSON, its own key), over Wi-Fi or its USB cable
+   ▼
+Jarvis server (server/jarvis)
+   ├─ ASR ─┐
+   ├─ TTS ─┴→ mlx-audio :8001 (Qwen3-ASR-0.6B; Kokoro-82M or Qwen3-TTS)
+   └─ LLM  → a cloud service (OpenAI gpt-6-luna; any OpenAI-compatible one)
+```
+
+## Running
+
+Double-click in Finder (Terminal opens; output also goes to `logs/`):
+
+| File | What it does |
+| --- | --- |
+| `0-keep-awake.command` | Keeps the Mac awake and the screen unlocked while its window is open |
+| `1-speech-service.command` | ASR + TTS service (the first run downloads the models) |
+| `2-self-check.command` | Checks the LLM settings (url, model, key; no request to the paid model) and tests TTS and ASR with latencies → `logs/check.log` |
+| `3-jarvis-server.command` | Jarvis server; admin page at http://127.0.0.1:8765/ |
+| `27-usb-badge.command` | The badge talks to Jarvis over its USB cable instead of Wi-Fi (no 2.4 GHz network needed); keep it open; the badge's log goes to `logs/badge_usb.log` |
+| `7-badge-inspect.command` | Read-only look at the badge on USB: chip, flash, partition table, installed app |
+| `8-badge-flash.command` | Writes the badge's firmware (shows the plan, asks, backs up first) |
+| `22-update-from-github.command` | Updates this folder from GitHub (fast-forward only; the first run asks you to sign in to GitHub) |
+
+Or from a terminal:
+
+```bash
+scripts/start_audio.sh
+scripts/check.sh
+scripts/start_jarvis.sh     # -v for debug logging
+```
+
+- Needs Python 3.11+ (`uv` preferred). The scripts create their own virtualenvs and reinstall when `requirements.txt` changes.
+- The first run creates `config.toml` from `config.defaults.toml` with a random device key (for test clients; the badge gets its own key when it is paired).
+- If the TTS service is down, Jarvis falls back to macOS `say` and retries the service after a minute.
+- Per-turn latencies go to `logs/turns.jsonl` and the admin page.
+
+## The badge
+
+`firmware/ear-voice/` is a small kernel: it reads the hardware, talks to Jarvis and runs Lua; what the
+badge shows and what a press means is the system shell, Lua Jarvis sends (`badge_scripts/lib/shell.lua`),
+and what crosses between them is listed once in `abi/kernel.toml`. The badge reaches Jarvis over its
+USB cable (`27-usb-badge.command`) or Wi-Fi (up to 5 networks, set on the admin page or, away from the
+Mac, on the badge itself: swipe down for Quick Controls, tap Wi-Fi, pick a network, type its password;
+discovery by UDP
+broadcast, port 8766), or the cloud: Jarvis also runs on Vercel (`deploy/vercel/`, OpenAI's models
+for everything), and a configured cloud address takes priority even with USB plugged in.
+Run `27-usb-badge.command --cloud` to explicitly route that Cloud connection through
+the Mac's internet instead. TLS verification remains on the badge; unplugging returns
+to direct Wi-Fi. Ordinary USB/local bridges do not override Cloud. Clear the Cloud
+address in setup only when switching to a local Jarvis. The badge registers and then uses the
+protocol in `protocol/PROTOCOL.md`: say “Jarvis” or hold the physical key to talk. Details:
+`firmware/ear-voice/README.md`.
+`python tests/test_badge_client.py` builds the badge's firmware for the PC and runs it against this
+server.
+
+Jarvis keeps one badge: a newer connection replaces an older one, and the conversation goes on
+across reconnects. What the badge can do comes from its hello (`face`, `battery`; `script` when it
+runs Lua), and Jarvis only offers the tools for those.
+
+The badge has a motion sensor. The shell's detectors (`badge_scripts/lib/gestures.lua`) turn a shake,
+a tilt to the left or right held a moment, a tip forward or back, and laying it face down into gestures (`shake`, `tilt_left`,
+`tilt_right`, `tip_forward`, `tip_back`, `face_down`) for its Lua script and for Jarvis, where
+standing instructions can run on them.
+
+### Lua scripts on the badge (no reflashing)
+
+The badge runs one sandboxed Lua 5.4 script that can draw on the screen, play sounds, react to taps,
+to the badge being tilted or shaken, to Jarvis's phases and replies, run timers and talk to Jarvis.
+It is `badge_scripts/badge.lua`: Jarvis sends it, signed with the badge's key, when the badge
+connects, and `POST /api/script` changes it live (a script the badge refuses is not kept, and the old
+one goes on). The badge keeps it across restarts. Or just ask Jarvis ("a ball I roll by tilting the
+badge", "show a clock"): its `badge_program` tool has the language model write the script, which the
+badge checks before it is kept. Libraries in `badge_scripts/lib/` are kept on the badge too (sent
+when they change; `motion` reads the badge's pose for games), the system shell among them, which runs
+beside the script: Jarvis's `badge_show` tool puts a card, a countdown, a counter, a list or a
+progress bar on the badge at once, with no script. What a script may do through Jarvis (speak, start a
+conversation, the internet, new voice commands) is granted by the user (`server/jarvis/grants.py`).
+API and limits: `badge_scripts/README.md`.
+
+### Face styles on request
+
+Nothing is preset: ask Jarvis for a look ("make my face Matrix style, green code rain", "a
+geometric face") and its `badge_face_style` tool has the language model describe the style as a
+short JSON spec (palette, background, eye and mouth shapes, letters, motion, per-mood changes), which
+the badge library `facekit` draws for every mood, listening, thinking, and speaking with the voice's
+level. Writing a spec takes the model a few seconds and cannot crash; with `[llm] face_mode =
+"code"` the model writes the whole style as Lua instead (`face.draw(s, dt)`: freer, but slower).
+Jarvis tries it on the badge: the shell draws it once in every mood (and phase, for a code style) and
+answers `face_ok` or `face_error`, and a style that fails is sent back to the model with the error,
+up to three tries. Letter and glyph faces are alive: every block of a letter is a particle on a
+spring, so the letters fly apart and land in each mood's shape and squash, overshoot and settle
+(`motion.morph`, 0-2, sets how much; 0 keeps plain letters). Jarvis keeps a style by name in
+`face_styles/<name>.lua` (and `<name>.json`, its spec; local data); "switch to the matrix face" picks
+a kept one, "normal face" goes back to the built-in face, and the choice stays after a restart
+(`face_styles/current.txt`). Code: `server/jarvis/faces.py`, `badge_scripts/lib/facekit.lua`,
+`badge_scripts/lib/shell.lua`.
+
+## Standing instructions: everyday agents without code
+
+Tell Jarvis what to do later or again, and it keeps a standing instruction (`server/jarvis/standing.py`):
+"remind me in 20 minutes to stretch", "every morning at 8 tell me the weather", "when I shake the
+badge, tell me the time". Each is a trigger (once, daily with weekdays, every N minutes, or an event:
+the badge coming online, one of its gestures, or its script sending a named message, `badge:<name>`)
+and one sentence. When it is due, the sentence goes to Jarvis as a turn of its own, so it can use
+every tool; nothing new runs on the Mac ("Say: ..." is said at once, without the model). Jarvis
+manages them with its tools `standing_add` / `standing_list` / `standing_remove` and sees them in its
+status note; `GET /api/standing` lists them. They live in `standing.json` (local data). A timed one
+waits while the user or Jarvis talks, or while the badge is offline or in `[standing] quiet` hours,
+and is skipped if that lasts over 30 minutes; event ones run at most once a minute (the online one
+once an hour).
+
+## Latency
+
+- A live status note (battery, time) goes with each question, so "what is the battery level?" needs
+  no tool round.
+- The conversation is append-only (the status notes stay in the history), and the history is cut by
+  half at once when it reaches `[llm] history_tokens`, not a turn at a time, so each prompt extends
+  the last one and the service's prompt cache can reuse it.
+- Jarvis can confirm a mood change as soon as the badge accepts it, without a second model request.
+  For apps and face styles, the model gets the result and describes what changed or what went wrong.
+
+## Security
+
+- The server listens on the LAN (the badge must reach it), so the device key must not be the default: the server refuses to start on the LAN with `change-me`.
+- The admin page and `/api` answer localhost only, because they show conversations and can speak for the user. They also refuse unexpected `Host` headers (DNS rebinding) and non-JSON POSTs (cross-site requests). Set `server.admin_from_lan = true` to open them to the LAN.
+- Jarvis only gets tools for what the badge reported. The badge re-checks every command.
+- The badge gets its own key when it is paired (`devices.json`, beside `config.toml`, mode 0600)
+  and can be revoked on the admin page. Test clients use `server.device_key` as device `shared`.
+- Anyone who can reach the server can register and use paid services, even after revocation by registering again.
+- After registration, no key crosses the network. `hello` names the device, the server proves it knows the key
+  (`challenge`), then the client proves it (`auth`), both HMAC-SHA256 over fresh nonces
+  (`server/jarvis/auth.py`, `protocol/PROTOCOL.md`). A device on the LAN that answers the badge's
+  discovery broadcast gets no key and no audio; the badge tries every answer until one proves the
+  key. To reset registration, open Settings → Wi-Fi & Jarvis → Advanced → Reset pairing → Erase key.
+- Badge scripts (`badge_scripts/`) are signed per connection (only the Jarvis that proved the key,
+  no replay), are Lua source only (no bytecode), and run sandboxed: no files, network, keys or
+  audio, with memory and instruction limits. What they reach through Jarvis needs a grant.
+- Not covered yet: the connection is not encrypted (audio and text after the handshake can be read
+  by a device that intercepts LAN traffic); the first pairing trusts the first Jarvis that answers;
+  the badge keeps its key in NVS without flash encryption.
+- Transcripts and replies are logged in `logs/turns.jsonl` and `logs/jarvis.log`.
+
+## Changing models / voice
+
+In `config.toml`:
+
+- `[llm]`: the language model, any OpenAI-compatible chat service that does tool calls (it is paid
+  per request):
+  - `url` (`https://api.openai.com/v1`) and `model` (`gpt-6-luna`);
+  - the key goes in the environment, never in a file: `export JARVIS_LLM_API_KEY=...` in
+    `~/.zprofile`, then a new Terminal window;
+  - `max_tokens` (4096; sent as `max_completion_tokens` to api.openai.com, or as `token_field`
+    names) and `temperature` (a model that takes only its default gets none, found on the first
+    request);
+  - `extra`: fields merged into every request; gpt-6-luna needs `reasoning_effort = "none"` to call
+    tools in chat completions.
+
+  Speech recognition and synthesis stay local (`1-speech-service.command`).
+- `[asr] model`: e.g. `mlx-community/Qwen3-ASR-1.7B-8bit` (more accurate, slower).
+- Jarvis speaks English by default and switches to the user's language when spoken to in another
+  one (`lang_code = "auto"` lets the TTS follow).
+- `[tts] model`, `voice`, `voice_zh`: Kokoro-82M (`bm_george`, and `zm_yunxi` for Chinese), or
+  Qwen3-TTS (English: Ryan, Aiden; Mandarin: Vivian, Serena, Uncle_Fu, Dylan, Eric; `instruct` sets
+  the speaking style on the 1.7B models).
+
+## Version control
+
+`22-update-from-github.command` updates this checkout from its configured `origin` remote (fast-forward only, so local edits are never overwritten). `.gitignore` keeps private and
+generated files out (config.toml, devices.json, grants.json, standing.json, face_styles, the badge's
+script and its memory, logs, venvs, builds). Keys, passwords and the like never go in the
+repository: they live in config.toml or the environment.
+
+## Tests (no models needed)
+
+Use the [review checklist](REVIEW.md) when changing badge UI, firmware, synchronization or LLM prompts.
+
+```bash
+bash tests/run_all.sh                  # every suite below
+.venv/bin/python tests/test_e2e.py     # fake LLM / ASR / TTS + the real server + a fake badge
+```
+
+Covers:
+- typed and spoken input; English and Mandarin; tool calls; tool calls written into the text; bad arguments (non-object, NaN);
+- a face the badge refuses reported honestly; LLM failure (error event + spoken apology);
+- barge-in while generating and while the reply is still playing; interrupted exchanges kept in history;
+- wrong device key; junk messages; history across reconnects; a newer connection replacing an older one;
+- reasoning / Markdown removal; sentence splitting; TTS sample-rate probing; continuous chunked resampling;
+- admin guards (cross-site POST, bad JSON, DNS rebinding);
+- the files from before one badge (devices.json, standing.json, badge_scripts/main) migrated;
+- the badge's firmware built for the PC against the server (`tests/test_badge_client.py`): pairing,
+  scripts, libraries, permissions, the IMU and a shake running a standing instruction;
+- standing instructions (`tests/test_standing.py`), script permissions (`tests/test_grants.py`),
+  the flash tool (`tests/test_badge_tool.py`), and the firmware's host tests (Lua sandbox, stored
+  data, motion).
+
+## Layout
+
+```
+abi/             kernel.toml: the badge kernel's interface (wire messages, Lua calls and events, names,
+                   limits); scripts/gen_abi.py makes the firmware's header from it
+firmware/        ear-voice: the badge's kernel (USB or Wi-Fi to Jarvis, two Lua states, safe mode)
+                 common/: the hardware (badge_hal, sugarat_imu), the data store (app_data_store), the
+                   motion fusion (motion), the Lua sandbox (badge_script, lua: Lua 5.4.7), kernel_abi
+badge_scripts/   the badge's Lua: the system shell and libraries (lib/), the app (badge.lua, local data)
+server/jarvis/   gateway (WebSocket + admin page), turn pipeline, tools, backends (ASR / LLM / TTS), self-check
+protocol/        protocol description
+tests/           fake services, a fake badge, the test suites
+scripts/         start scripts, the flash tool, the USB bridge (*.command are the double-click versions)
+```
+
+## Not done yet
+
+- Opus encoding.
+- Server-side endpointing (today the badge sends `turn end` when the screen is released).
+- Persistent memory (history is in memory and lost on restart).
+- Echo cancellation / talking over Jarvis.
+- Encrypting the badge connection (see Security).

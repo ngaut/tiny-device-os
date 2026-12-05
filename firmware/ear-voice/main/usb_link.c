@@ -1,0 +1,472 @@
+/*
+ * The USB link to Jarvis (jv_port.h jv_usb_*): Jarvis's connection carried over the badge's USB
+ * serial port (USB-Serial-JTAG) when the badge is plugged into the Mac running the USB bridge
+ * (scripts/usb_bridge.py, 27-usb-badge.command), for places without a 2.4 GHz Wi-Fi network.
+ *
+ * Frames both ways are SLIP (0xC0 ... 0xC0; 0xDB 0xDC for 0xC0 and 0xDB 0xDD for 0xDB inside); this
+ * file's own task reads the port (rx_task), and bytes between frames are ignored. A frame, unescaped:
+ *     'J', type, connection id, number, data..., CRC-16/CCITT-FALSE (big-endian) of all before it
+ *   Mac -> badge: 'H' hello (twice a second), 'A' connected to Jarvis, 'D' data, 'C' closed
+ *   badge -> Mac: 'O' open a connection to Jarvis, 'D' data, 'C' close
+ * A connection id is new for every connection, so bytes of an old one are never taken for the new.
+ * Data frames are numbered (0, 1, ... 255, 0 ...) in each direction from each connection's start:
+ * a frame that went missing ends the connection, instead of a gap in Jarvis's byte stream.
+ *
+ * Log lines keep going out between frames (the bridge writes them to logs/badge_usb.log). Frames
+ * and ESP-IDF log lines go out under one lock (a log hook), so a log line never lands inside a
+ * frame; a frame that is damaged anyway fails its CRC and ends the connection (the client then
+ * reconnects), rather than handing Jarvis wrong bytes.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "usb_link.h"
+#include "usb_debug.h"
+#include "app_catalog.h"
+#include "lua_runtime.h"
+#include "system_ui.h"
+#include <stdlib.h>
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/stream_buffer.h"
+#include "freertos/task.h"
+#include "hal/usb_serial_jtag_ll.h"
+
+#include "jv_port.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+
+static const char *TAG = "usb_link";
+
+#define DATA_MAX 1024                /* data bytes in one frame */
+#define HEAD 4                       /* 'J', type, connection id, number */
+#define FRAME_MAX (HEAD + DATA_MAX + 2)
+#define RX_BYTES (32 * 1024)         /* from Jarvis, waiting for the network task (PSRAM) */
+#define HELLO_FRESH_US 2000000       /* the bridge says hello twice a second */
+#define TX_STALL_US 200000           /* the host takes nothing for this long: the bridge is gone */
+#define TX_SPIN_US 1000              /* wait this long busily for the host, then sleep a tick at a time */
+#define TX_FRAME_US 1000000          /* a frame still not out after this: give up (the link closes) */
+
+enum { ST_CLOSED, ST_OPENING, ST_OPEN, ST_GONE };
+
+static SemaphoreHandle_t s_tx;       /* frames and log lines, one at a time */
+static StreamBufferHandle_t s_rx;
+static volatile int64_t s_hello_us = -HELLO_FRESH_US;
+static portMUX_TYPE s_route_lock = portMUX_INITIALIZER_UNLOCKED;
+static char s_cloud_host[64];
+static volatile int s_state = ST_CLOSED;
+static volatile uint8_t s_cid;       /* the current connection's id (1..255) */
+static const char *volatile s_why;   /* why the connection ended (logged once by the network task) */
+static uint8_t s_tx_seq, s_rx_seq;   /* the next data frame's number, each way */
+
+/* the frame being received (console task) */
+static uint8_t s_in[FRAME_MAX];
+static size_t s_in_len;
+static bool s_in_esc, s_in_over;
+
+/* the frame being sent (under s_tx) */
+static uint8_t s_out[2 * FRAME_MAX + 2];
+
+static uint16_t crc16_more(uint16_t c, const uint8_t *p, size_t n)
+{
+    while (n--) {
+        c ^= (uint16_t)(*p++) << 8;
+        for (int i = 0; i < 8; i++) {
+            c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
+        }
+    }
+    return c;
+}
+
+static uint16_t crc16(const uint8_t *p, size_t n) { return crc16_more(0xFFFF, p, n); }
+
+/* ------------------------------------------------------------------ sending */
+/* Bytes to the USB FIFO (64 bytes, the host takes a packet about every millisecond). While the host
+   is slow the sender sleeps instead of spinning (a spin with a trickle of progress held CPU 1 for
+   5 s: the task watchdog fired, 2026-12-01), and a frame that takes over a second is given up. */
+static bool fifo_write(const uint8_t *p, size_t n)
+{
+    int64_t start = esp_timer_get_time(), last = start;
+    while (n) {
+        if (usb_serial_jtag_ll_txfifo_writable()) {
+            uint32_t w = usb_serial_jtag_ll_write_txfifo(p, n);
+            p += w;
+            n -= w;
+            last = esp_timer_get_time();
+            if (n) usb_serial_jtag_ll_txfifo_flush();
+            continue;
+        }
+        usb_serial_jtag_ll_txfifo_flush();
+        int64_t now = esp_timer_get_time();
+        if (now - last > TX_STALL_US || now - start > TX_FRAME_US) {
+            return false;
+        }
+        if (now - last < TX_SPIN_US) {
+            esp_rom_delay_us(30);             /* usually the host takes the packet within microseconds */
+        } else {
+            vTaskDelay(1);                    /* slow host: let the other tasks (and idle) run */
+        }
+    }
+    usb_serial_jtag_ll_txfifo_flush();
+    return true;
+}
+
+static bool send_frame(char type, uint8_t cid, uint8_t seq, const uint8_t *data, size_t len)
+{
+    if (!s_tx || len > DATA_MAX) {
+        return false;
+    }
+    uint8_t head[HEAD] = {'J', (uint8_t)type, cid, seq};
+    uint16_t crc = crc16_more(crc16(head, HEAD), data, len);
+    uint8_t tail[2] = {(uint8_t)(crc >> 8), (uint8_t)crc};
+    if (xSemaphoreTake(s_tx, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return false;
+    }
+    size_t o = 0;
+    s_out[o++] = 0xC0;
+    const uint8_t *parts[3] = {head, data, tail};
+    size_t lens[3] = {HEAD, len, 2};
+    for (int k = 0; k < 3; k++) {
+        for (size_t i = 0; i < lens[k]; i++) {
+            uint8_t b = parts[k][i];
+            if (b == 0xC0) {
+                s_out[o++] = 0xDB;
+                s_out[o++] = 0xDC;
+            } else if (b == 0xDB) {
+                s_out[o++] = 0xDB;
+                s_out[o++] = 0xDD;
+            } else {
+                s_out[o++] = b;
+            }
+        }
+    }
+    s_out[o++] = 0xC0;
+    bool ok = fifo_write(s_out, o);
+    xSemaphoreGive(s_tx);
+    if (!ok) {
+        s_hello_us = -HELLO_FRESH_US;            /* nobody reads: no bridge until it says hello */
+    }
+    return ok;
+}
+
+/* ESP-IDF's log lines, kept out of the middle of a frame. */
+static int log_vprintf(const char *fmt, va_list ap)
+{
+    if (!s_tx || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING || xPortInIsrContext()
+        || xSemaphoreTake(s_tx, pdMS_TO_TICKS(500)) != pdTRUE) {
+        return vprintf(fmt, ap);
+    }
+    int r = vprintf(fmt, ap);
+    fflush(stdout);
+    xSemaphoreGive(s_tx);
+    return r;
+}
+
+/* ------------------------------------------------------------------ receiving (console task) */
+static void gone(const char *why)
+{
+    if (s_state == ST_OPEN || s_state == ST_OPENING) {
+        s_why = why;
+        s_state = ST_GONE;
+    }
+}
+
+/* USB-only review import. L/0 carries SHA256 (64 hex bytes) and a
+   UTF-8 title. Subsequent numbered chunks end with an empty frame.
+   U uses the same framing with a binary system UI package and the tag JUI1.
+   R acknowledges L; V acknowledges U. Nonzero status ends a transfer. */
+static char *upload;
+static int64_t upload_at;
+static void import_frame(uint8_t kind,uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
+{
+    static uint8_t transfer,next,type;
+    bool system = kind=='U';
+    size_t limit = system ? UI_BYTES : KABI_LIMIT_SCRIPT_CODE;
+    static size_t used;
+    static char id[65],title[81];
+    uint8_t status=255;
+    if (!seq) {
+        free(upload);
+        upload=NULL;
+        if (len>64 && len<=144 && !memchr(data,0,len)) {
+            memcpy(id,data,64); id[64]=0;
+            memcpy(title,data+64,len-64); title[len-64]=0;
+            if (!system || !strcmp(title,"JUI1")) upload=jv_alloc_big(limit + 1);
+            type=kind;
+            used=0; transfer=cid; next=1;
+            if (upload) status=0;
+        }
+    } else if (upload && type==kind && transfer==cid && seq==next && seq<255) {
+        if (!len && used) {
+            upload[used]=0;
+            status=system ? script_install_ui(id,upload,used) : (uint8_t)app_catalog_import(id,title,upload);
+        } else if (len && len<=limit-used && (system || !memchr(data,0,len))) {
+            memcpy(upload+used,data,len);
+            used+=len; next++; status=0;
+        }
+    }
+    upload_at=esp_timer_get_time();
+    if (status) { free(upload); upload=NULL; }
+    send_frame(system?'V':'R',cid,seq,&status,1);
+}
+
+static void frame_in(const uint8_t *f, size_t n)
+{
+    if (n < HEAD + 2 || f[0] != 'J') {
+        return;                                  /* not ours (an esptool probe, say) */
+    }
+    uint16_t crc = (uint16_t)(f[n - 2] << 8 | f[n - 1]);
+    if (crc16(f, n - 2) != crc) {
+        if (f[1]=='D') gone("a damaged frame from the bridge");  /* do not hand Jarvis's stream on */
+        return;
+    }
+    if (f[1]=='Q') {
+        usb_debug_request(f[2],f[3],f+HEAD,n-HEAD-2);
+        return;
+    }
+    if (f[1]=='L' || f[1]=='U') {
+        import_frame(f[1],f[2],f[3],f+HEAD,n-HEAD-2);
+        return;
+    }
+    if (f[1]!='H' && f[1]!='A' && f[1]!='C' && f[1]!='D') return;
+    s_hello_us = esp_timer_get_time();
+    uint8_t type = f[1], cid = f[2], seq = f[3];
+    const uint8_t *data = f + HEAD;
+    size_t len = n - HEAD - 2;
+    if (type == 'H') {
+        taskENTER_CRITICAL(&s_route_lock);
+        s_cloud_host[0]=0;
+        if (len>4 && len<sizeof s_cloud_host+4 && !memcmp(data,"TLS ",4) && !memchr(data+4,0,len-4)) {
+            memcpy(s_cloud_host,data+4,len-4);
+            s_cloud_host[len-4]=0;
+        }
+        taskEXIT_CRITICAL(&s_route_lock);
+        return;
+    }
+    if (cid != s_cid) {
+        return;
+    }
+    if (type == 'A') {
+        if (s_state == ST_OPENING) s_state = ST_OPEN;
+    } else if (type == 'C') {
+        gone("the bridge closed it (Jarvis ended the connection, or a frame from the badge was damaged)");
+    } else if (type == 'D' && s_state == ST_OPEN) {
+        if (seq != s_rx_seq) {
+            gone("a frame from the bridge went missing");
+            return;
+        }
+        s_rx_seq++;
+        /* The network task reads it soon; while the buffer is full the console waits, so the USB
+           host waits too (it cannot send into a full FIFO): nothing is lost. */
+        int64_t until = esp_timer_get_time() + 3000000;
+        while (len && s_state == ST_OPEN && cid == s_cid) {
+            size_t w = xStreamBufferSend(s_rx, data, len, pdMS_TO_TICKS(50));
+            data += w;
+            len -= w;
+            if (len && esp_timer_get_time() > until) {
+                gone("Jarvis's data waited 3 s for the network task");
+            }
+        }
+    }
+}
+
+static void slip_byte(uint8_t b, bool end)
+{
+    if (!s_rx) {
+        return;
+    }
+    if (end) {
+        if (!s_in_over && s_in_len) frame_in(s_in, s_in_len);
+        s_in_len = 0;
+        s_in_esc = s_in_over = false;
+        return;
+    }
+    if (s_in_esc) {
+        b = b == 0xDC ? 0xC0 : b == 0xDD ? 0xDB : b;
+        s_in_esc = false;
+    } else if (b == 0xDB) {
+        s_in_esc = true;
+        return;
+    }
+    if (s_in_len < sizeof s_in) {
+        s_in[s_in_len++] = b;
+    } else {
+        s_in_over = true;
+    }
+}
+
+/* The port's receiving side: polled (the console owns the USB-Serial-JTAG driver). While the link
+   runs, bytes come every few microseconds: spin briefly before napping a tick, or 10 ms naps would
+   cap the link at ~6 KB/s. A frame cut short (bytes lost) times out, so the next one is read in step. */
+static void rx_task(void *arg)
+{
+    static uint8_t buf[64];
+    bool inside = false, empty = true;
+    int64_t last_rx = 0, last_byte = 0;
+    for (;;) {
+        uint32_t n = usb_serial_jtag_ll_rxfifo_data_available() ? usb_serial_jtag_ll_read_rxfifo(buf, sizeof buf) : 0;
+        int64_t now = esp_timer_get_time();
+        if (upload && now-upload_at>10000000) { free(upload); upload=NULL; }
+        if (!n) {
+            if (inside && now - last_byte > (jv_usb_up() ? 1000000 : 200000)) {
+                inside = false;
+                slip_byte(0, true);                     /* (a half frame: dropped by its CRC) */
+            }
+            if (!jv_usb_up()) {                                 /* no bridge: hellos are small and slow */
+                vTaskDelay(pdMS_TO_TICKS(usb_serial_jtag_is_connected() ? 20 : 250));   /* (no cable: rest) */
+            }
+            else if (now - last_rx < 3000) esp_rom_delay_us(100);
+            else vTaskDelay(1);
+            continue;
+        }
+        last_rx = now;
+        for (uint32_t i = 0; i < n; i++) {
+            uint8_t b = buf[i];
+            if (b == 0xC0) {
+                /* An empty frame (0xC0 right after 0xC0) is a frame's start, not its end: a reader that
+                   got out of step is back in step at the next frame. */
+                if (inside && !empty) {
+                    slip_byte(0, true);
+                    inside = false;
+                } else {
+                    inside = true;
+                }
+                empty = true;
+                last_byte = now;
+            } else if (inside) {
+                slip_byte(b, false);
+                empty = false;
+                last_byte = now;
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ jv_port.h */
+bool jv_usb_up(void)
+{
+    return s_rx && esp_timer_get_time() - s_hello_us < HELLO_FRESH_US;
+}
+
+bool jv_usb_cloud_up(const char *host)
+{
+    taskENTER_CRITICAL(&s_route_lock);
+    bool match=host && host[0] && !strcmp(host,s_cloud_host);
+    taskEXIT_CRITICAL(&s_route_lock);
+    return match && jv_usb_up();
+}
+
+int jv_usb_open(uint32_t timeout_ms)
+{
+    if (!jv_usb_up()) {
+        return -1;
+    }
+    s_state = ST_CLOSED;                          /* the console stops filling the buffer */
+    s_cid = (uint8_t)(s_cid % 255 + 1);
+    for (int i = 0; i < 20 && xStreamBufferReset(s_rx) != pdPASS; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));            /* the console may still be in a send */
+    }
+    s_why = NULL;
+    s_tx_seq = s_rx_seq = 0;
+    s_state = ST_OPENING;
+    if (!send_frame('O', s_cid, 0, NULL, 0)) {
+        s_state = ST_CLOSED;
+        return -1;
+    }
+    int64_t until = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    while (s_state == ST_OPENING && esp_timer_get_time() < until) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (s_state != ST_OPEN) {
+        ESP_LOGW(TAG, "the bridge could not reach Jarvis");
+        s_state = ST_CLOSED;
+        return -1;
+    }
+    ESP_LOGI(TAG, "connected to Jarvis over USB (#%u)", s_cid);
+    return 0;
+}
+
+int jv_usb_send(const void *data, size_t len)
+{
+    const uint8_t *p = data;
+    while (len) {
+        if (s_state != ST_OPEN) {
+            return -1;
+        }
+        size_t n = len < DATA_MAX ? len : DATA_MAX;
+        if (!send_frame('D', s_cid, s_tx_seq++, p, n)) {
+            gone("sending stalled (the Mac took nothing for 0.2 s)");
+            ESP_LOGW(TAG, "connection #%u ended: %s", s_cid, s_why);
+            return -1;
+        }
+        p += n;
+        len -= n;
+    }
+    return 0;
+}
+
+int jv_usb_recv(void *buf, size_t cap, uint32_t timeout_ms)
+{
+    int64_t until = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    for (;;) {
+        int64_t left = until - esp_timer_get_time();
+        uint32_t slice = left <= 0 ? 0 : left > 50000 ? 50 : (uint32_t)(left / 1000);
+        /* At least a tick when there is time left: pdMS_TO_TICKS rounds 5 ms down to 0 at 100 Hz, and
+           a 0-tick receive in the client's 5 ms poll loop spun this task (priority 5) without end,
+           starving its CPU (the scripts froze on it). */
+        TickType_t ticks = pdMS_TO_TICKS(slice);
+        if (slice && !ticks) ticks = 1;
+        size_t n = xStreamBufferReceive(s_rx, buf, cap, ticks);
+        if (n) {
+            return (int)n;
+        }
+        if (s_state == ST_OPEN && !jv_usb_up()) {
+            gone("no hello from the bridge for 2 s (unplugged, or the bridge stopped)");
+        }
+        if (s_state != ST_OPEN) {
+            if (s_why) {
+                ESP_LOGW(TAG, "connection #%u ended: %s", s_cid, s_why);
+                s_why = NULL;
+            }
+            return -1;
+        }
+        if (left <= 0) {
+            return 0;
+        }
+    }
+}
+
+void jv_usb_close(void)
+{
+    if (s_state == ST_OPEN || s_state == ST_OPENING) {
+        send_frame('C', s_cid, 0, NULL, 0);
+    }
+    s_state = ST_CLOSED;
+}
+
+/* ------------------------------------------------------------------ start */
+void usb_link_start(void)
+{
+    if (s_rx) {
+        return;
+    }
+    s_tx = xSemaphoreCreateMutex();
+    s_rx = xStreamBufferCreateWithCaps(RX_BYTES, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_tx || !s_rx) {
+        ESP_LOGE(TAG, "no memory: no USB link");
+        s_rx = NULL;
+        return;
+    }
+    usb_debug_start(send_frame);
+    esp_log_set_vprintf(log_vprintf);
+    usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_LF);   /* no CR added inside frames */
+    if (xTaskCreate(rx_task, "usb_rx", 6144, NULL, 4, NULL) != pdPASS) ESP_LOGE(TAG, "no rx task");
+    ESP_LOGI(TAG, "ready: run the USB bridge on the Mac (27-usb-badge.command) to talk without Wi-Fi");
+}

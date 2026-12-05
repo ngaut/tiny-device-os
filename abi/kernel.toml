@@ -1,0 +1,196 @@
+# The badge kernel's interface: the one list of what crosses between the badge's C kernel, the Lua
+# that runs on it, and Jarvis. The C header (firmware/common/kernel_abi/include/kernel_abi.h) is made
+# from this file by scripts/gen_abi.py; Jarvis reads it at start (server/jarvis/protocol.py);
+# tests/test_abi.py fails when the code and this file disagree.
+#
+# version: bump it when anything here changes meaning (a name renamed or removed, a limit lowered).
+# The badge says its version in hello ("abi"); Jarvis warns when it is not its own.
+version = 6
+
+# ---------------------------------------------------------------- the wire
+# Text frames: JSON {"v": 1, "type": <name>, ...}. Binary frames: one kind byte, then audio.
+[wire.names]
+path = "/badge"                 # the WebSocket path on Jarvis
+node = "badge"                  # the badge's name (hello, pair, discover; its scripts' name)
+
+[wire.audio]
+rate = 16000                    # pcm16, mono, little endian
+frame_ms = 20
+
+[wire.binary]
+audio_up = 1                    # badge -> Jarvis: the microphone
+audio_down = 2                  # Jarvis -> badge: Jarvis's voice
+
+[wire.up]                       # badge -> Jarvis: type = its fields
+hello = "{node, fw, abi, caps:[...], device, cnonce, codec, script, files, managed_files?:[names], script_note?}"
+auth = "{mac}  the answer to challenge"
+pair = "{node, code}  instead of hello, from a badge without a key"
+state = "{battery, wifi, ..., files?: {name: SHA-256}, managed_files?: [name]}  state and effective library manifest updates"
+turn = "{action: start | end | cancel}"
+text = "{text}  typed input, no speech recognition"
+ack = "{id, ok, result | error}"
+gesture = "{name}  a gesture (names.gestures) or a system one (names.system_gestures)"
+script_status = "{name, ok, error?, hash}  the answer to script"
+script_event = "{name, data}  the script's send(); name script_error: it failed"
+script_call = "{id, op, args}  a service request from the script (services below)"
+file_status = "{name, ok, error?, hash, managed?}  after storage commit; managed returns effective UI hash without a write; hash '' = removed"
+
+[wire.down]                     # Jarvis -> badge
+challenge = "{snonce, proof}  Jarvis proves it knows the key"
+welcome = "{session, tools:[...]}"
+pairing = "{state: waiting}  the request is on the admin page"
+paired = "{device, key}"
+error = "{message}"
+status = "{phase}  names.phases"
+transcript = "{text}"
+reply = "{text}  a sentence at a time"
+cmd = "{id, name, args}"
+audio_end = "{}  all audio of this turn is sent"
+audio_flush = "{}  barge-in: drop audio not played yet"
+metrics = "{...}  per-stage latency (ms)"
+script = "{name, code, sig}  code '' removes it"
+script_msg = "{data}  for on('message')"
+script_reply = "{id, ok, result | error}  the answer to script_call"
+script_picture = "{w, h, data}  RGB565 little endian, base64"
+script_invoke = "{id, name, args}  run a command the script registered"
+file = "{name, data | b64, sig}  a library kept on the badge (the system shell is the one named shell); empty removes it"
+shell_msg = "{data}  for the system shell's on('message'): widgets (badge_show, badge_ask)"
+wifi = "{ssid, password} keep this network (first of 5) and join it | {forget: ssid} forget one; ssid '' forgets them all"
+
+[wire.udp]                      # discovery on server.discovery_port
+discover = "{node}  badge broadcast"
+here = "{port, name}  Jarvis's answer"
+
+# ---------------------------------------------------------------- Lua on the badge
+# Two Lua states run on the badge: the system shell (badge_scripts/lib/shell.lua, trusted: it alone has
+# sys, gets every press and draws the face) and the app (the program Jarvis writes, sandboxed).
+# The kernel's own calls (C, badge_script.c): name = signature. Names starting with _ are the
+# prelude's internals, not for scripts.
+[lua.calls]
+print = "(...)"
+now = "() -> ms"
+after = "(ms, fn) -> id"
+every = "(ms, fn) -> id"
+cancel = "(id)"
+on = "(event, fn)"
+face = "(mood | nil)  the app's wish: the shell draws the face"
+send = "(name, data) -> ok"
+show = "(text [, ms [, color]])  the app's line: the shell shows it"
+tone = "(freq, ms [, volume]) -> ok"
+melody = "(notes) -> ok"
+battery = "() -> percent | nil"
+brightness = "(percent | nil)"
+mic_level = "() -> 0..100 | nil"
+voice_level = "() -> 0..100"
+use = "(name) -> value"
+touch = "() -> down, x, y"
+perf = "() -> {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb}"
+imu = "() -> pitch, roll, yaw, gx, gy, gz, ax, ay, az, still"
+_call = "(op, args [, fn]) -> ok"
+_hooks = "({sync, invoke})"
+sys = "(op, ...) -> value  the system shell only: lua.sys"
+
+[lua.gfx]                       # the screen is round, 360 x 360; a script draws on its canvas in it
+canvas = "([size]) -> size  360: the whole round screen; 240: the square in the middle (the default)"
+clear = "(color)  the whole screen (the ring around the square too)"
+circle = "(x, y, radius, color [, filled [, width]])  native, clipped to canvas"
+line = "(x1, y1, x2, y2, color [, width])  native round-ended stroke"
+arc = "(x, y, radius, start_deg, end_deg, color [, width])  clockwise, equal angles make a full ring"
+roundrect = "(x, y, w, h, color [, radius])  filled rounded rectangle"
+rect = "(x, y, w, h, color)"
+pixels = "(x, y, w, h, rgb565_le)"
+indexed = "(x, y, w, h, byte_indices, rgb565_le_palette)  1 to 256 colours"
+text = "(x, y, text, color [, size [, align]]) -> width  size: pixels, 8 to 200"
+present = "()"
+compose = "(draw, ...)  defer presents until draw succeeds; nested scopes publish once"
+release = "()"
+
+[lua.prelude]                   # Lua the kernel loads before every script (badge_script.c PRELUDE)
+draw = "(shapes | nil)  fill, circle, rect, line, arc, text: drawn with gfx"
+
+[lua.sys]                       # sys(op, ...): the system shell's calls into the kernel (lua_runtime.c h_sys)
+catalog = "(operation, index, value) app snapshots, labels, folders and launch requests"
+talk = "(on)  hold-to-talk down / up"
+layers = "(mode)  shell | app | app+shell (the app, the shell over it but where it drew #ff00ff)"
+panel = "(offset | false)  translate shell vertically over the running app, false restores the underlying view"
+volume = "(percent? | previous) -> requested speaker volume (0..100, 0 mutes) or the level before mute"
+retry = "() -> ok  wake connection retries, keeping the badge key"
+wifi_edit = "(ssid, password) -> queued  verify a saved network password before storing it; wifi.edit reports pending | saved | failed | storage"
+backlight = "(percent?) -> current percent  set brightness for this session (0 off, 1..100 lit)"
+voice_replies = "(enabled?) -> boolean  speak Jarvis answers; persisted locally, default on, independent of app sounds"
+wake_word = "() -> ready  local Jarvis wake recognition is running"
+home = "()  stop the app and preserve the saved source"
+power = "(how)  off (when the key is let go) | sleep"
+forget = "()  pair again"
+gesture = "(name)  to Jarvis and the app's on('gesture')"
+mood = "(mood)  the face's mood now: the app's on('mood')"
+app = "() -> {running, screen, touch, frames, canvas, name}"
+input = "() -> {finger, key}  down now (a timer that ran late must not take a press that ended)"
+frame_rate = "(fps)  the shell's target frame rate, 0 to 60 (30 at startup, 0 at rest). Apps target 60 when visible and 15 behind a fully open system panel."
+sensors = "(imu, mic)  what the shell uses now: the motion sensor (its gestures) and microphone capture; a running wake detector or physical press keeps the microphone active, and app imu() keeps motion active"
+wifi = "() -> {status, ssid, ip, networks, jarvis, scanning, nearby: [{ssid, rssi, open}], setup: {name, password, url}}  status: off | searching | joining | connected | not here"
+wifi_scan = "()  listen for networks: nearby fills in (scanning while it does)"
+wifi_join = "(ssid, password) -> ok  keep it and join it ('' password: an open one, or a kept one's own)"
+wifi_forget = "(ssid) -> ok"
+wifi_setup = "(on)  the setup hotspot: a phone joins it (name, password) and picks a network on its page"
+app_touch = "(down, x, y)  the finger on the app's square, for its touch()"
+app_tap = "(kind, x, y)  a tap for the app's on('touch')"
+
+# Services: Lua functions the prelude builds on _call; each is a script_call op Jarvis answers
+# (server/jarvis/scripts.py). function = op.
+[lua.services]
+say = "say"
+ask = "ask"
+jarvis = "tool"
+clock = "clock"
+remember = "remember"
+recall = "recall"
+fetch = "fetch"
+tell = "turn"
+status = "status"
+picture = "picture"
+command = "commands"            # (and "result": a command's answer)
+
+[lua.events]                    # on(event, fn): event = its arguments
+start = "()"
+phase = "(phase)"
+link = "(state, detail)"
+text = "(kind, text)"
+message = "(data)"
+mood = "(mood)"
+touch = "(kind, x, y)"
+gesture = "(name)"
+frame = "(dt_ms, n)"
+finger = "(state, x, y, sampled_ms?)  the shell: up | down | move | cancel, on the square (the ring: -60..299)"
+key = "(state, ms)  the shell: the power key down | up, held ms"
+app = "(state)  the shell: {running, screen, touch, frames, canvas} when it changes"
+standby = "()  the shell: turn the screen off while local voice recognition stays active"
+voice_wake = "(online)  the shell: local wake phrase detected, online indicates a voice turn started"
+navigation = "(name)  the shell: home after stopping the running app"
+app_face = "(mood | nil)  the shell: the app's face()"
+app_show = "(text | nil, ms, rgb)  the shell: the app's show()"
+jarvis_face = "(mood)  the shell: Jarvis's badge_face"
+
+# ---------------------------------------------------------------- names
+[names]
+phases = ["idle", "listening", "thinking", "speaking"]
+links = ["finding", "pairing", "connecting", "online", "offline"]
+text_kinds = ["transcript", "reply"]
+touch_kinds = ["tap", "double_tap"]
+gestures = ["shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down"]
+system_gestures = ["home"]      # the wearer's, never a script's (power key, swipe up)
+# (policy, not kernel: they move to the Lua shell with the face; listed so every copy agrees)
+moods = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"]
+
+# ---------------------------------------------------------------- limits
+[limits]
+script_code = 32768             # bytes of Lua in a script
+rx_frame = 65536                # one WebSocket frame the badge takes (a script, escaped, fits)
+send_json = 16384               # bytes of JSON in one send() or script_msg
+json_depth = 8                  # deeper JSON becomes null
+timers = 16
+files = 16                      # libraries kept on the badge
+file_bytes = 32768
+file_name = 24                  # a library's name: a-z, 0-9, _
+commands = 8                    # command() at most
+shell_call_base = 1048576       # the system shell's requests to Jarvis: ids from here (trusted)

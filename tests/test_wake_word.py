@@ -1,0 +1,104 @@
+"""Hands-free endpoint bounds, model packaging and screen-off restoration."""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "server"))
+
+from scripts.pack_wake_model import pack
+from scripts.update_badge_ui import package, LIB, NAMES
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class WakeWordTests(unittest.TestCase):
+    def test_endpoint_bounds(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = str(Path(d) / 'endpoint')
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror',
+                            str(ROOT / 'firmware/ear-voice/tests/host/test_wake_session.c'),
+                            '-o', exe], check=True)
+            subprocess.run([exe], check=True)
+
+    def test_model_offsets(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root / 'model/wakenet_model/wn9_jarvis_tts'
+            folder.mkdir(parents=True)
+            parts = {'_MODEL_INFO_': b'metadata', 'wn9_index': b'index', 'wn9_data': bytes(range(256))}
+            for name, data in parts.items():
+                (folder / name).write_bytes(data)
+            blob = pack(root)
+            count, model, files = struct.unpack_from('<I32sI', blob)
+            self.assertEqual((count, model.rstrip(b'\0'), files), (1, b'wn9_jarvis_tts', 3))
+            for i, (name, data) in enumerate(parts.items()):
+                entry, offset, size = struct.unpack_from('<32sII', blob, 40 + 40 * i)
+                self.assertEqual(entry.rstrip(b'\0').decode(), name)
+                self.assertEqual(blob[offset:offset + size], data)
+            self.assertEqual(offset + size, len(blob))
+
+    def test_voice_wake_restores_screen_and_keeps_app(self):
+        self.assertTrue(Path('/tmp/badge_sim').exists(), 'Run firmware/ear-voice/tests/host/build.sh first')
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files = root / 'files'
+            files.mkdir()
+            lib=root/'ui';lib.mkdir()
+            for name in NAMES:
+                (lib/(name+'.lua')).write_bytes((LIB/(name+'.lua')).read_bytes())
+            with (lib / 'shell.lua').open('a') as f:
+                f.write("\nafter(400,function() assert(sys('wake_word')) sys('backlight',40) end)\n")
+            (files/'.system-ui').write_bytes(package(lib))
+            source = "every(100,function() print('app tick '..now()) end)\n"
+            (root / 'key.lua').write_text(source)
+            env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'),
+                       JV_IP_DELAY_MS='5000', JV_WAKE_READY='1', JV_STANDBY_AT='1000',
+                       JV_WAKE_AT='2000', JV_HOME_AT='', JV_TAPS='', JV_KEYS='', JV_FINGERS='',
+                       ASAN_OPTIONS='detect_leaks=0')
+            for name in ('JV_HOME_AT', 'JV_TAPS', 'JV_KEYS', 'JV_FINGERS'):
+                env.pop(name, None)
+            run = subprocess.run(['/tmp/badge_sim', '127.0.0.1', '1', '-', '3'],
+                                 capture_output=True, text=True, check=True, timeout=10, env=env)
+            self.assertNotIn('runtime error', run.stderr)
+            self.assertIn('BRIGHTNESS 0', run.stdout, run.stdout + run.stderr)
+            dark = run.stdout.index('BRIGHTNESS 0')
+            wake = run.stdout.index('VOICE_WAKE')
+            self.assertLess(dark, wake)
+            self.assertNotIn('BRIGHTNESS', run.stdout[dark + len('BRIGHTNESS 0'):wake])
+            self.assertIn('BRIGHTNESS 40', run.stdout[wake:])
+            self.assertGreater(run.stderr.count('app tick'), 18)
+            self.assertEqual((root / 'key.lua').read_text(), source)
+
+    def test_voice_ring_preserves_app_and_clears(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); files=root/'files'; files.mkdir()
+            (files/'.system-ui').write_bytes(package())
+            source="gfx.canvas(360) gfx.clear(0x00ff00) gfx.present() on('touch',function() print('app tapped') end)"
+            (root/'key.lua').write_text(source)
+            env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
+                     JV_IP_DELAY_MS='6000',JV_WAKE_READY='1',JV_WAKE_AT='600',
+                     JV_VOICE_PHASES='1',JV_TAPS='1700@120:120',ASAN_OPTIONS='detect_leaks=0')
+            for name in ('JV_HOME_AT','JV_STANDBY_AT','JV_KEYS','JV_FINGERS'):
+                env.pop(name,None)
+            for probe in ('180,180','180,5'):
+                run=subprocess.run(['/tmp/badge_sim','127.0.0.1','1','-','4'],
+                    capture_output=True,text=True,check=True,timeout=10,env=dict(env,JV_PROBE=probe))
+                self.assertNotIn('runtime error',run.stderr)
+                self.assertIn('app tapped',run.stderr)
+                active=run.stdout.split('VOICE_WAKE',1)[1].split('VOICE_PHASE 3',1)[0]
+                pixels=[line.split()[-1] for line in active.splitlines() if line.startswith('SCREEN app+shell')]
+                self.assertGreater(len(pixels),10,run.stdout+run.stderr)
+                if probe=='180,180':
+                    self.assertEqual(set(pixels),{'07e0'},'Voice obscured the app')
+                else:
+                    self.assertTrue(any(p!='07e0' for p in pixels),'No activity ring')
+                    idle=run.stdout.split('VOICE_PHASE 3',1)[1]
+                    self.assertIn('07e0',idle,'Ring was not cleared')
+                self.assertEqual((root/'key.lua').read_text(),source)
+
+
+if __name__ == '__main__':
+    unittest.main()

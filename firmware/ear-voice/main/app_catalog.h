@@ -1,0 +1,35 @@
+#pragma once
+#include "jv_port.h"
+
+/* Stable internal slot numbers. Lua sees the saved app after the last local slot. */
+enum { APP_LOCAL_LIMIT = 64, APP_SAVED_SLOT = APP_LOCAL_LIMIT + 1 };
+
+/* Storage jobs hold switch_lock and may call run, which waits for Lua.
+   Never take switch_lock on the Lua task. Lua owns the view of the directory
+   while holding vm_lock. Writers take it only to publish changes. */
+typedef struct {
+    jv_mutex_t *vm_lock, *switch_lock;
+    int (*active)(void);
+    bool (*paused)(void);
+    bool (*run)(int slot);
+    bool (*stop)(void);    /* switch_lock held. Leave the manager open. */
+    void (*saved_deleted)(void);
+    void (*wake)(void);
+} app_catalog_host_t;
+
+void app_catalog_init(app_catalog_host_t host);
+bool app_catalog_busy(void);
+/* Lua task only. The caller owns the returned JSON. */
+char *app_catalog_op(const char *op, int slot, int value, const char *name, bool marked);
+
+/* Borrow source only at startup or while holding switch_lock or vm_lock. */
+const char *app_catalog_source(int slot);
+void app_catalog_set_saved(char *owned_source, const char *digest);
+bool app_catalog_saved_kept(void);
+bool app_catalog_keep_saved(void);
+
+#ifdef ESP_PLATFORM
+int app_catalog_import(const char *id, const char *title, const char *code);
+#endif
+/* Storage worker only (simulator: kernel loop). */
+void app_catalog_flush(void);
