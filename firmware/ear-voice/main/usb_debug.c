@@ -5,6 +5,7 @@
 #include "lua_runtime.h"
 #include "wifi.h"
 #include "voice.h"
+#include "sugarat_imu.h"
 #include "badge_hal.h"
 #include "jv_crypto.h"
 #include "cJSON.h"
@@ -61,6 +62,15 @@ static char *status(void)
     cJSON *o=runtime ? cJSON_Parse(runtime) : NULL;
     free(runtime);
     if (!o) return NULL;
+    cJSON *motion=cJSON_GetObjectItemCaseSensitive(o,"motion");
+    sugarat_imu_state_t imu;
+    if (motion && sugarat_imu_get_state(&imu)) {
+        cJSON_AddBoolToObject(motion,"running",imu.running);
+        cJSON_AddBoolToObject(motion,"calibrated",imu.gyro_bias_learned);
+        cJSON_AddNumberToObject(motion,"samples",imu.samples);
+        cJSON_AddNumberToObject(motion,"hz",imu.sample_hz);
+        cJSON_AddNumberToObject(motion,"read_errors",imu.read_errors);
+    }
     const esp_app_desc_t *app=esp_app_get_description();
     cJSON_AddStringToObject(o,"firmware",app->version);
     char elf[65];
@@ -178,6 +188,11 @@ static void execute(uint8_t cid,cJSON *o)
             free(rle);
         }
         free(pixels);
+    } else if (!strcmp(op->valuestring,"motion.tilt")) {
+        int p,r,ms;
+        if (!integer(o,"pitch",&p) || !integer(o,"roll",&r) || !integer(o,"ms",&ms) ||
+            !script_debug_tilt(p,r,ms)) error(cid,"Invalid tilt or no motion app");
+        else reply(cid,"json","{}",2);
     } else if (!strcmp(op->valuestring,"gesture")) {
         debug_gesture_t g;
         if (!integer(o,"x0",&g.x0) || !integer(o,"y0",&g.y0) || !integer(o,"x1",&g.x1) ||

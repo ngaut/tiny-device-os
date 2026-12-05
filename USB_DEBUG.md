@@ -44,7 +44,28 @@ Controls identify `Cloud via USB`.
 
 ## Firmware contract
 
-`Q` requests use the existing SLIP/CRC16 frame: `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `wifi.scan`, `wifi.join`, `network.probe`. Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
+### Motion
+
+Run `badge_debug.py --badge A1:B2 motion` with your badge suffix. Compare
+`sensor` with `last_app`, including sample age, angles in degrees, acceleration
+in g and angular velocity in degrees per second. `samples` and `read_errors`
+belong to the current sensor session. `reads`, `missing` and `injected`
+belong to the running app. No sensor pose means data is unavailable or stale.
+An old app sample with fresh sensor data means the app hasn't polled recently.
+
+During gameplay, use `tilt 90 25 --ms 800` to simulate face-up with the
+right edge down. Match the pitch and vary the roll around the app's neutral
+position. Capture the screen and verify the resulting movement. The USB
+`motion.tilt` request takes integer `pitch` (−180 to 180), `roll` (−90 to 90)
+and `ms` (0 to 5000). Zero cancels it. It supplies a stationary pose to the
+current app only. It can change gameplay. The override expires automatically
+and clears on app replacement. `override_active` describes the current override,
+while `last_simulated` describes the last successful read. The shell and
+sensor telemetry remain physical. Replay cannot verify physical axis alignment.
+
+### Transport
+
+`Q` requests use the existing SLIP/CRC16 frame: `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `motion.tilt`, `wifi.scan`, `wifi.join`, `network.probe`. Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
 
 A successful `q` header contains `ok`, `protocol:1`, `format`, `bytes` and the body's SHA-256. Numbered `B` frames carry at most 1,024 bytes each, starting at sequence 0; an empty final frame completes the response. The body is bounded to 259,200 bytes. Errors are a single `q` frame with `ok:false,error`. CRC, sequence, total length and SHA-256 must all match. No mutation is retried automatically. A timeout may mean an action happened but its reply was lost: inspect state before trying again.
 

@@ -17,8 +17,10 @@ static jv_mutex_t *s_mu;
 void pose_init(void)
 {
     if (!s_mu) s_mu = jv_mutex_new();
+    jv_lock(s_mu);
     motion_fusion_init(&s_fusion);
     s_have = false;
+    jv_unlock(s_mu);
 }
 
 
@@ -26,12 +28,13 @@ void pose_init(void)
 static void angles(const float q[4], float *pitch, float *roll, float *yaw)
 {
     float w = q[0], x = q[1], y = q[2], z = q[3];
-    float r01 = 2 * (x * y - w * z), r11 = 1 - 2 * (x * x + z * z);
+    float r10 = 2 * (x * y + w * z), r00 = 1 - 2 * (y * y + z * z);
     float r20 = 2 * (x * z - w * y), r21 = 2 * (y * z + w * x), r22 = 1 - 2 * (x * x + y * y);
-    r21 = r21 > 1 ? 1 : (r21 < -1 ? -1 : r21);
-    *pitch = -asinf(r21) * R2D;
-    *roll = atan2f(-r20, r22) * R2D;
-    *yaw = -atan2f(-r01, r11) * R2D;
+    /* Measure bank and heading from the right edge. The old projection
+       collapsed at face-up, making tiny movements look like half turns. */
+    *pitch = atan2f(-r21, r22) * R2D;
+    *roll = atan2f(-r20, sqrtf(r21*r21 + r22*r22)) * R2D;
+    *yaw = -atan2f(r10, r00) * R2D;
 }
 
 void pose_sample(const float dev_g[3], const float dev_a[3], float dt, bool still, uint32_t now)
@@ -41,6 +44,7 @@ void pose_sample(const float dev_g[3], const float dev_a[3], float dt, bool stil
     motion_mount_apply(MOTION_MOUNT_HAND, dev_g, g);
     motion_mount_apply(MOTION_MOUNT_HAND, dev_a, a);
     motion_fusion_update(&s_fusion, g, a, dt, still);
+    if (!s_fusion.started) return;
     pose_state_t st;
     angles(s_fusion.q, &st.pitch, &st.roll, &st.yaw);
     memcpy(st.gyro, dev_g, sizeof st.gyro);
@@ -57,7 +61,7 @@ bool pose_get(pose_state_t *out)
 {
     if (!s_mu) return false;
     jv_lock(s_mu);
-    bool have = s_have;
+    bool have = s_have && (uint32_t)(jv_now_ms() - s_state.at_ms) <= 250;
     if (have) *out = s_state;
     jv_unlock(s_mu);
     return have;

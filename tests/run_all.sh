@@ -29,6 +29,8 @@ $PY -m unittest tests.test_ws_send tests.test_physical_key tests.test_halo_mask 
 $PY -m unittest tests.test_ui_sleep tests.test_ui_performance tests.test_app_preview_pixels tests.test_chess_app tests.test_voice_uplink tests.test_tls_usb
 bash firmware/ear-voice/tests/host/build.sh --screen-test
 ASAN_OPTIONS=detect_leaks=0 /tmp/badge_screen_test
+bash firmware/ear-voice/tests/host/build.sh --motion-test
+ASAN_OPTIONS=detect_leaks=0 /tmp/badge_motion_test
 bash firmware/common/badge_script/tests/run.sh | tail -1
 bash firmware/ear-voice/tests/host/run_app_data_store.sh
 (cd firmware/common/motion/tests && cc -O1 -I.. test_motion_fusion.c ../motion_fusion.c -lm -o /tmp/test_motion_fusion \

@@ -31,6 +31,11 @@ Button checks must cover native debounce and the delayed single-click action as 
 
 Before handing off, state: the root cause, the change, the evidence that it works, and anything not yet installed or verified. Documentation-only edits need link and diff checks, not a firmware rebuild.
 
+For motion, test flat and upright gravity vectors, stale samples, sensor restart,
+library-only consumers and previews. Compare the live sensor with Lua reads over
+USB. Verify both directions and recovery in the saved app. Distinguish injected
+tilts from physical motion and check gyro calibration at rest on hardware.
+
 Long-running app generation must acknowledge the user's request before starting, including silent tool calls. Test actual audio ordering, a model-supplied acknowledgement, retries, cancellation and TTS failure. Confirm success only after the tool succeeds; keep fast resets quiet until their result. Preserve the badge's voice-reply preference.
 Clarification popups need the same voice check before waiting for input. Test silent question tool calls and later question rounds, not just speech after the user answers. Keep a model-supplied question without adding a duplicate acknowledgement.
 

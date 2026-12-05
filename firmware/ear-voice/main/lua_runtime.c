@@ -10,6 +10,7 @@
 #include "frame_clock.h"
 
 #include <stdatomic.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -385,10 +386,45 @@ static void h_release(void *u)
     if (vm_of(u) == APP) s_app_screen = false;
 }
 
+/* Owned by the script task under s_mu. Preview VMs must never acquire
+   the sensor or consume a debug pose intended for the live application. */
+static struct {
+    bool requested, simulated;
+    uint32_t reads, missing, injected, until;
+    pose_state_t last, test;
+} app_motion;
+
+static void release_motion(void)
+{
+    if (app_motion.requested && s_hooks.sensors) s_hooks.sensors(1,false,false);
+    memset(&app_motion,0,sizeof app_motion);
+}
+
 static bool h_imu(float v[10], void *u)
 {
+    bool app = u == &s_vm[APP];
+    if (app && !app_motion.requested) {
+        app_motion.requested = true;
+        if (s_hooks.sensors) s_hooks.sensors(1,true,false);
+    }
     pose_state_t st;
-    if (!pose_get(&st)) return false;
+    bool injected = app && app_motion.until && (int32_t)(app_motion.until-jv_now_ms())>0;
+    if (injected) {
+        st=app_motion.test;
+        st.at_ms=jv_now_ms();
+        app_motion.injected++;
+    } else {
+        if (app) app_motion.until=0;
+        if (!pose_get(&st)) {
+            if (app) app_motion.missing++;
+            return false;
+        }
+    }
+    if (app) {
+        app_motion.reads++;
+        app_motion.last=st;
+        app_motion.simulated=injected;
+    }
     v[0] = st.pitch, v[1] = st.roll, v[2] = st.yaw;
     for (int i = 0; i < 3; i++) v[3 + i] = st.gyro[i], v[6 + i] = st.accel[i];
     v[9] = st.still;
@@ -840,15 +876,17 @@ static void replay(int vm)              /* where things stand, to one that just 
 
 static const char *load_here(int vm, const char *name, const char *code)   /* s_mu held */
 {
-    if (vm == APP) s_app_budget = 0;
+    if (vm == APP) {
+        s_app_budget = 0;
+        release_motion();
+    }
     badge_script_t *bs = s_vm[vm].bs;
     if (vm == SHELL && s_panel) panel_position(false, 0);
     const char *err = badge_script_load(bs, name, code);
     if (vm == APP) {
         jv_script_running(!local_app && badge_script_running(bs));
         if (!badge_script_running(bs)) s_app_screen = false;
-        /* the motion sensor for an app that reads it (imu()), from the start: its first reading is real */
-        if (s_hooks.sensors) s_hooks.sensors(1, badge_script_running(bs) && code && strstr(code, "imu("), false);
+        if (!badge_script_running(bs)) release_motion();
     }
     if (!err && badge_script_running(bs)) {
         replay(vm);
@@ -973,6 +1011,7 @@ static void tick_here(void)
             s_frames[i]++;
         }
         bool wants = badge_script_wants_frames(s_vm[i].bs);
+        if (i==APP && app_motion.requested && !badge_script_running(s_vm[i].bs)) release_motion();
         if (s_wants[i] != wants) {
             s_wants[i] = wants;
             wake();
@@ -1495,6 +1534,34 @@ void script_frame(void)
 }
 
 /* USB inspection never runs Lua, changes the catalog or consumes display damage. */
+bool script_debug_tilt(int pitch,int roll,int ms)
+{
+    if (!s_mu || pitch < -180 || pitch > 180 || roll < -90 || roll > 90 || ms<0 || ms>5000)
+        return false;
+    jv_lock(s_mu);
+    bool ok=app_motion.requested && app_vm_loaded;
+    if (ok) {
+        float p=pitch*0.01745329252f, r=roll*0.01745329252f;
+        app_motion.test=(pose_state_t){.pitch=pitch,.roll=roll,.yaw=app_motion.last.yaw,
+            .accel={-sinf(r),cosf(r)*cosf(p),cosf(r)*sinf(p)},.still=true};
+        app_motion.until=ms ? jv_now_ms()+ms : 0;
+    }
+    jv_unlock(s_mu);
+    return ok;
+}
+
+static void debug_pose(cJSON *o,const char *key,const pose_state_t *st)
+{
+    cJSON *p=cJSON_AddObjectToObject(o,key);
+    cJSON_AddNumberToObject(p,"age_ms",(uint32_t)(jv_now_ms()-st->at_ms));
+    cJSON_AddNumberToObject(p,"pitch",st->pitch);
+    cJSON_AddNumberToObject(p,"roll",st->roll);
+    cJSON_AddNumberToObject(p,"yaw",st->yaw);
+    cJSON_AddItemToObject(p,"accel_g",cJSON_CreateFloatArray(st->accel,3));
+    cJSON_AddItemToObject(p,"gyro_dps",cJSON_CreateFloatArray(st->gyro,3));
+    cJSON_AddBoolToObject(p,"still",st->still);
+}
+
 char *script_debug_state(void)
 {
     if (!s_mu) return strdup("{}");
@@ -1513,6 +1580,16 @@ char *script_debug_state(void)
     cJSON_AddNumberToObject(o,"app_taps_rejected",taps_rejected);
     cJSON_AddNumberToObject(o,"shell_frames",s_frames[SHELL]);
     cJSON_AddNumberToObject(o,"app_frames",s_frames[APP]);
+    cJSON *motion=cJSON_AddObjectToObject(o,"motion");
+    cJSON_AddBoolToObject(motion,"app_requested",app_motion.requested);
+    cJSON_AddNumberToObject(motion,"reads",app_motion.reads);
+    cJSON_AddNumberToObject(motion,"missing",app_motion.missing);
+    cJSON_AddNumberToObject(motion,"injected",app_motion.injected);
+    cJSON_AddBoolToObject(motion,"override_active",app_motion.until && (int32_t)(app_motion.until-jv_now_ms())>0);
+    cJSON_AddBoolToObject(motion,"last_simulated",app_motion.simulated);
+    if (app_motion.reads) debug_pose(motion,"last_app",&app_motion.last);
+    pose_state_t st;
+    if (pose_get(&st)) debug_pose(motion,"sensor",&st);
     if (s_panel) cJSON_AddItemToArray(busy,cJSON_CreateString("panel"));
     if (s_finger_now) cJSON_AddItemToArray(busy,cJSON_CreateString("finger"));
     if (s_key_now) cJSON_AddItemToArray(busy,cJSON_CreateString("key"));

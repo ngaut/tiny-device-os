@@ -111,6 +111,7 @@ void script_transfer_done(uint16_t **out);
 bool script_screen_snapshot(uint16_t *out);
 /* Caller frees JSON. No credentials, transcripts or app source. */
 char *script_debug_state(void);
+bool script_debug_tilt(int pitch,int roll,int ms);
 /* Safe mode draws the shell's layer itself: the rectangle of fb (360 x 360 RGB565) to that layer. */
 void script_safe_present(const uint16_t *fb, int x0, int y0, int x1, int y1);
 void script_set_text(int (*fn)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size));

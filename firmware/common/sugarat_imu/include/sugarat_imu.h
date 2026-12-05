@@ -119,6 +119,7 @@ typedef struct {
     uint32_t pickup_count;
     uint32_t step_count;
     uint32_t samples;
+    int64_t sampled_us;         /* acquisition time, before any bus backoff */
     uint32_t read_errors;
     uint32_t config_repairs;     /* times another owner changed the sensor ranges */
     float sample_hz;             /* samples counted over the last second */

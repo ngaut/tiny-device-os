@@ -179,6 +179,11 @@ def main():
     parser.add_argument('--badge', required=True, help='Badge MAC or suffix, e.g. A1:B2')
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('status')
+    sub.add_parser('motion', help='Compare the live sensor and the last reading delivered to Lua')
+    p = sub.add_parser('tilt', help='Temporarily feed an absolute pose to the running motion app')
+    p.add_argument('pitch', type=int)
+    p.add_argument('roll', type=int)
+    p.add_argument('--ms', type=int, default=1000, help='0 to cancel, maximum 5000')
     p=sub.add_parser('network', help='Check Internet access/captive portal from the badge')
     p.add_argument('--url', help='Explicit URL to inspect; redirects are never followed automatically')
     p.add_argument('--data-stdin', action='store_true', help='Explicitly submit a form body from stdin')
@@ -201,6 +206,14 @@ def main():
         client = Client(device)
         if args.command == 'status':
             print(json.dumps(client.status(), indent=2))
+        elif args.command in ('motion', 'tilt'):
+            if args.command == 'tilt':
+                client.request('motion.tilt', pitch=args.pitch, roll=args.roll, ms=args.ms)
+                time.sleep(.1)
+            motion = client.status().get('motion')
+            if motion is None:
+                raise RuntimeError('Motion diagnostics require updated badge firmware')
+            print(json.dumps(motion, indent=2))
         elif args.command == 'network':
             fields={}
             if args.url: fields['url']=args.url

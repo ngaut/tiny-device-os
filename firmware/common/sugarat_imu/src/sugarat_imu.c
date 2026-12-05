@@ -76,6 +76,7 @@ typedef struct {
     uint32_t bias_samples;
     bool still;
     int64_t calm_since_us;
+    sugarat_imu_vec3_t calm_acc, calm_gyro;
     bool pickup_armed;
     int64_t still_end_us;
     sugarat_imu_orientation_t orientation;
@@ -195,15 +196,29 @@ static void push_event(event_batch_t *batch, sugarat_imu_event_type_t type, uint
     }
 }
 
+static float distance_sq(sugarat_imu_vec3_t a, sugarat_imu_vec3_t b)
+{
+    float x=a.x-b.x, y=a.y-b.y, z=a.z-b.z;
+    return x*x+y*y+z*z;
+}
+
 static void detect_still(detector_t *d, sugarat_imu_vec3_t gyro_raw, float gyro_mag, int64_t now,
                          event_batch_t *ev, uint32_t *pickups)
 {
-    /* Before a bias is learned the gyro offset is unknown, so rest is judged from acceleration only. */
-    const bool accel_calm = fabsf(d->mag_lp - d->mag_mean) < s_cfg.still_accel_g;
-    const bool calm = accel_calm && (!d->bias_learned || gyro_mag < s_cfg.still_gyro_dps);
+    /* A stationary uncalibrated gyro can exceed the normal still threshold.
+       Compare against the start of the quiet interval, including gravity's
+       direction: a slow tilt can leave its magnitude unchanged. */
+    float ag=s_cfg.still_accel_g, rate=s_cfg.still_gyro_dps;
+    bool stable = !d->calm_since_us ||
+        (distance_sq(d->acc_lp,d->calm_acc)<ag*ag &&
+         distance_sq(gyro_raw,d->calm_gyro)<rate*rate);
+    bool calm = stable && fabsf(d->mag_lp-d->mag_mean)<ag &&
+        (d->bias_samples ? gyro_mag<rate : gyro_mag<12.0f);
     if (calm) {
         if (d->calm_since_us == 0) {
             d->calm_since_us = now;
+            d->calm_acc = d->acc_lp;
+            d->calm_gyro = gyro_raw;
         }
         if (!d->still && now - d->calm_since_us >= (int64_t)s_cfg.still_ms * 1000) {
             d->still = true;
@@ -225,6 +240,10 @@ static void detect_still(detector_t *d, sugarat_imu_vec3_t gyro_raw, float gyro_
         return;
     }
     d->calm_since_us = 0;
+    if (!d->bias_learned) {
+        d->bias_samples=0;
+        d->bias=(sugarat_imu_vec3_t){0};
+    }
     if (d->still) {
         d->still = false;
         d->still_end_us = now;
@@ -409,6 +428,7 @@ static void process_sample(detector_t *d, const uint8_t b[14], int64_t now)
     s_state.pickup_count = pickups;
     s_state.step_count = steps;
     s_state.samples++;
+    s_state.sampled_us = now;
     portEXIT_CRITICAL(&s_lock);
 
     if (s_cfg.on_event) {
@@ -421,7 +441,8 @@ static void process_sample(detector_t *d, const uint8_t b[14], int64_t now)
 static void imu_task(void *arg)
 {
     (void)arg;
-    detector_t d = { 0 };
+    detector_t d = { .bias=s_state.gyro_bias_dps, .bias_learned=s_state.gyro_bias_learned,
+                     .bias_samples=s_state.gyro_bias_learned ? 100 : 0 };
     TickType_t period = pdMS_TO_TICKS(1000 / s_cfg.sample_hz);
     if (period == 0) {
         period = 1;
@@ -568,9 +589,16 @@ esp_err_t sugarat_imu_start(const sugarat_imu_config_t *config)
             return ESP_ERR_NO_MEM;
         }
     }
+    bool same_axes=memcmp(s_cfg.axis_map,cfg.axis_map,sizeof cfg.axis_map)==0;
     s_cfg = cfg;
     portENTER_CRITICAL(&s_lock);
+    bool calibrated=same_axes && s_state.gyro_bias_learned;
+    sugarat_imu_vec3_t bias=s_state.gyro_bias_dps;
     memset(&s_state, 0, sizeof(s_state));
+    if (calibrated) {
+        s_state.gyro_bias_learned=true;
+        s_state.gyro_bias_dps=bias;
+    }
     s_state.running = true;
     s_state.chip_id = id;
     s_state.sample_hz = cfg.sample_hz;

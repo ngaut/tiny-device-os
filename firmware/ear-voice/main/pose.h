@@ -35,7 +35,7 @@ void pose_init(void);
    rest (bias learned, rates small). */
 void pose_sample(const float gyro_dps[3], const float accel_g[3], float dt, bool still, uint32_t now_ms);
 
-/* The latest, false before the first sample. Any task. */
+/* The latest, false before the first sample or after 250 ms without data. */
 bool pose_get(pose_state_t *out);
 
 

@@ -589,8 +589,10 @@ local ui=use 'ui' supplies shapes for draw() via ui.card{title=t,text=s},
 ui.counter{title=t,value=n}, ui.list{title=t,items=list}, ui.countdown{title=t,left=ms,total=ms},
 ui.progress{title=t,value=n,max=m}. ui.clock(ms) formats time.
 local sfx=use 'sfx' supports sfx.play('beep'), tick, ok, error, chime, alarm, win, lose.
-local motion=use 'motion' supports motion.pose(), center(), steer('tilt' or 'tip') in -1..1
-and motion.on('shake',fn), tilt, tip, face_down or still. Avoid system libraries.
+local motion=use 'motion'. Center with motion.center() when play starts. Each frame read
+motion.steer('tilt') for right or -motion.steer('tip') for down (-1..1). motion.pose()
+can be nil while starting. motion.on('shake',fn) and tilt/tip events are discrete.
+Avoid system libraries.
 
 Jarvis calls
 Handle offline sends (false) and callbacks fn(result) or fn(nil,error).

@@ -9,16 +9,18 @@
 #include "sugarat_imu.h"
 
 #include "pose.h"
+#include "jv_port.h"
+#include <stdatomic.h>
 
 static const char *TAG = "imu";
 
 static TaskHandle_t s_pose;
 static volatile unsigned s_want;                    /* who wants the sensor: IMU_SHELL | IMU_APP */
-static bool s_on;
+static atomic_bool s_on;
+static jv_mutex_t *s_sampling;
 
 static void imu_task(void *arg)
 {
-    uint32_t last_samples = 0;
     int64_t last_us = 0;
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
@@ -28,11 +30,15 @@ static void imu_task(void *arg)
             last_us = 0;
             continue;
         }
-        vTaskDelayUntil(&wake, 1);                  /* FREERTOS_HZ = 100: one tick = 10 ms */
+        if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(10))) wake=xTaskGetTickCount();
         sugarat_imu_state_t st;
-        if (!sugarat_imu_get_state(&st) || !st.running || st.samples == last_samples) continue;
-        last_samples = st.samples;
-        int64_t now_us = esp_timer_get_time();
+        jv_lock(s_sampling);
+        if (!s_on || !sugarat_imu_get_state(&st) || !st.running || !st.samples ||
+            st.sampled_us == last_us) {
+            jv_unlock(s_sampling);
+            continue;
+        }
+        int64_t now_us = st.sampled_us;
         float dt = last_us ? (now_us - last_us) / 1e6f : 0.01f;
         last_us = now_us;
         float dev_g[3] = {st.gyro_dps.x, st.gyro_dps.y, st.gyro_dps.z};
@@ -40,6 +46,7 @@ static void imu_task(void *arg)
         bool still = st.still && st.gyro_bias_learned
                      && dev_g[0] * dev_g[0] + dev_g[1] * dev_g[1] + dev_g[2] * dev_g[2] < 9.0f;
         pose_sample(dev_g, dev_a, dt, still, (uint32_t)(now_us / 1000));
+        jv_unlock(s_sampling);
     }
 }
 
@@ -67,7 +74,10 @@ void imu_want(unsigned who, bool on)
         xTaskNotifyGive(s_pose);
         ESP_LOGI(TAG, "motion sensor on");
     } else {
+        jv_lock(s_sampling);
         s_on = false;
+        pose_init(); /* invalidate the cached reading and reseed from gravity on wake */
+        jv_unlock(s_sampling);
         sugarat_imu_stop();
         ESP_LOGI(TAG, "motion sensor off (nobody uses it)");
     }
@@ -76,6 +86,8 @@ void imu_want(unsigned who, bool on)
 esp_err_t imu_start(void)
 {
     pose_init();
+    s_sampling=jv_mutex_new();
+    if (!s_sampling) return ESP_ERR_NO_MEM;
     esp_err_t err = sensor_on();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IMU start failed: %s", esp_err_to_name(err));

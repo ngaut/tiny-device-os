@@ -308,6 +308,13 @@ do not maintain application-specific character lists.
 The badge reads its own IMU (the QMI8658, through `sugarat_imu` on the touch controller's I2C
 bus, 100 Hz) into the fusion of `firmware/common/motion`; the shell sees the gestures in it
 (`lib/gestures.lua`).
+The first app read, including through `motion`, requests the sensor until
+that app stops. Screen-off standby preserves these readings. System gesture
+events run only while awake. Before the first sample or after a 250 ms gap,
+`imu()` and `motion.pose()` return nil and steering returns zero. Retry on
+the next frame. Pitch is near 0 upright and 90 face up. Center steering in
+the playing position. Heading drifts and becomes unreliable with the right
+edge pointing vertically. See [USB motion diagnostics](../USB_DEBUG.md#motion).
 
 ## Private app directory
 

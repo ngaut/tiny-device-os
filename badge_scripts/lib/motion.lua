@@ -36,7 +36,7 @@ function motion.pose()
   local p, r, y, _, _, _, _, _, az, still = imu()
   if not p then return nil end
   if not mid then mid = {p, r, y} end
-  return {tilt = r - mid[2], tip = p - mid[1], turn = wrap(y - mid[3]), still = still, face_down = az < -0.75}
+  return {tilt = wrap(r - mid[2]), tip = wrap(p - mid[1]), turn = wrap(y - mid[3]), still = still, face_down = az < -0.75}
 end
 
 local AXES = {tilt = true, tip = true, turn = true}
