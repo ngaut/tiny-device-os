@@ -248,7 +248,8 @@ class Prompt(unittest.TestCase):
             ("tap counter", True, scripts.DISPLAY_EXAMPLE),
             ("greeting", False, scripts.CARD_EXAMPLE),
             ("game", True, scripts.FRAME_EXAMPLE),
-            ("tilt game", True, scripts.MOTION_EXAMPLE),
+            ("tilt game", True, scripts.MOTION_DISPLAY_EXAMPLE),
+            ("tilt game", False, scripts.MOTION_EXAMPLE),
         ]:
             prompt = scripts.gen_system(set(), request, display=display)
             self.assertEqual(prompt.count("```lua"), 1)

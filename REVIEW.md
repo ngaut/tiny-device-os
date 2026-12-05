@@ -1,5 +1,9 @@
 # Review checklist
 
+Run the selected motion prompt example with the native display library. Check
+label, rectangle and circle arguments together with a tap and a moving object.
+Repeat the spoken request after deployment and check startup and frame errors.
+
 These checks come from mistakes in this project: treating missed taps as a button-size problem, leaving alternate UI paths in place, blocking the network with storage work, and describing local changes as though the badge or Cloud already had them.
 
 Before changing code, trace the failing operation and identify which firmware, UI package and server version are actually running. Apply the checks relevant to the change.

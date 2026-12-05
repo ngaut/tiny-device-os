@@ -10,7 +10,7 @@ import tempfile
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "server"))
-from jarvis.scripts import compact, DISPLAY_EXAMPLE, _code_of
+from jarvis.scripts import compact, DISPLAY_EXAMPLE, MOTION_DISPLAY_EXAMPLE, _code_of
 
 LIB = REPO / "badge_scripts" / "lib"
 
@@ -36,6 +36,20 @@ def display_example(saved, env):
                          capture_output=True, text=True, check=True, timeout=8, env=env)
     assert "count=2" in run.stderr and "runtime error" not in run.stderr, run.stderr
     print("Jarvis's display example counts taps on the button only.")
+
+
+def motion_example(saved, env):
+    # Exercise the prompt's real drawing calls and tap map with the native renderer.
+    saved.write_text(_code_of(MOTION_DISPLAY_EXAMPLE) + """
+after(500,function() x,y=45,55 update() end)
+after(1900,function() assert(x==120 and y==110) print('centered') end)
+""")
+    env = dict(env, JV_FINGERS="", JV_TAPS="1200@120:213", JV_IP_DELAY_MS="5000")
+    env.pop("JV_HOME_AT", None)
+    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "3"],
+                   capture_output=True, text=True, check=True, timeout=8, env=env)
+    assert "centered" in run.stderr and "runtime error" not in run.stderr, run.stderr
+    print("Jarvis's motion example renders and recenters on one tap.")
 
 
 def sliding_panels(saved, env):
@@ -257,6 +271,7 @@ def main():
         assert states[:2] == ["LINK OFFLINE no Wi-Fi", "LINK FINDING"], states
         print("Jarvis waited for the IP address and woke early.")
         display_example(saved, env)
+        motion_example(saved, env)
         sliding_panels(saved, env)
         slow_display(saved, env)
         slow_preview(saved, files, env)

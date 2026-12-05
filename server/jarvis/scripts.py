@@ -612,7 +612,10 @@ For bottom actions and Back, use these same controls inside that area. The shell
 d.footer and d.back layouts extend into its gesture strips; do not use them for app navigation.
 For text-only actions use d.text_action(id,x,y,w,h,label,color,pad,size), with the same bounds.
 Do not replace controls with labels and separate hit tests to evade a layout error.
-d.box, d.circle, d.line and d.arc use the native renderer with the same arguments as gfx.
+Text uses d.label(x,y,text,color,size,maxWidth,align), centered by default.
+Rectangles use d.box(x,y,w,h,color,radius) with a numeric radius (0 for square corners).
+Filled dots use d.circle(x,y,r,color,true). Outlines use d.circle(x,y,r,color,false,width).
+There is no d.text or d.rect. d.line and d.arc take the same arguments as gfx.
 For grouped choices use d.segments(x,y,w,h,{{id,label},...},selected_index,pad).
 Reuse d.bg, d.ink, d.dim,
 d.accent and d.danger. ui cards and widgets use the same palette.
@@ -686,7 +689,7 @@ _FRAME_WORDS = re.compile(r"\b(game|animat\w*|drag\w*|follow\w*|paint\w*|paddle)
 def gen_system(allowed, request="", *, display=False):
     """One worked example. Only advertise the display API on a synced badge."""
     if _MOTION_WORDS.search(request):
-        example = MOTION_EXAMPLE
+        example = MOTION_DISPLAY_EXAMPLE if display else MOTION_EXAMPLE
     elif _FRAME_WORDS.search(request):
         example = FRAME_EXAMPLE
     else:
@@ -695,6 +698,38 @@ def gen_system(allowed, request="", *, display=False):
     return "\n".join([GEN_SYSTEM, *permitted, _perm_note(allowed),
                       DISPLAY_GUIDE if display else "", example])
 
+
+MOTION_DISPLAY_EXAMPLE = """Example for continuous steering with a control
+```lua
+local d=use 'display'
+local motion=use 'motion'
+local x,y=120,110
+local function paint(full)
+  if full then
+    d.label(120,8,'Tilt to move',d.ink,18,220)
+    d.control('center',60,192,120,40,'Center',d.accent)
+  end
+  local a,b=math.floor(x),math.floor(y)
+  if d.region('field',0,36,240,148,a,b) then
+    d.circle(a,b,8,d.accent,true)
+  end
+end
+local function update() d.render('play',paint,false,0) end
+update()
+on('frame',function(dt)
+  local step=math.min(dt,50)*0.2
+  x=math.max(10,math.min(230,x+motion.steer('tilt')*step))
+  y=math.max(46,math.min(174,y-motion.steer('tip')*step))
+  update()
+end)
+on('touch',function(kind,xTap,yTap)
+  if d.hit(xTap,yTap)=='center' then
+    motion.center()
+    x,y=120,110
+    update()
+  end
+end)
+```"""
 
 MOTION_EXAMPLE = """Example for tilt steering
 ```lua
