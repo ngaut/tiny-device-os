@@ -88,7 +88,7 @@
  *                               nothing); later calls return the same value. name: a-z, 0-9, _
  *   string, table, math, utf8, coroutine and the safe base functions
  *
- * Limits: memory (default 256 KB), VM instructions per call (default 200,000; pattern-matching
+ * Limits: memory (default 256 KB), VM instructions per call (default 20,000,000; pattern-matching
  * steps count too, with Lua built with LUA_BADGE), nested C calls (LUAI_MAXCCALLS, 40 on the
  * badge: each can take over 1 KB of C stack), timers (16), native graphics work
  * (16 full-screen pixel visits per call, including scanning and palette checks).
@@ -112,8 +112,8 @@ extern "C" {
 #endif
 
 enum {
-    BADGE_SCRIPT_STEP_LIMIT = 200000,
-    BADGE_SCRIPT_FRAME_STEPS = 60000,
+    BADGE_SCRIPT_STEP_LIMIT = KABI_LIMIT_APP_EVENT_STEPS,
+    BADGE_SCRIPT_FRAME_STEPS = KABI_LIMIT_FRAME_STEPS,
     BADGE_SCRIPT_DRAW_PIXELS = 16 * 360 * 360, /* native pixel visits per call */
     BADGE_SCRIPT_MAX_CODE = KABI_LIMIT_SCRIPT_CODE,     /* bytes of Lua source */
 };

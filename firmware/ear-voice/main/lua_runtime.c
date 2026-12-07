@@ -27,6 +27,7 @@
    the network task's 16 / 8 KB. The stack is in PSRAM, so that task never touches flash: the storage
    worker loads and saves incoming code, the kernel's task does home and power. */
 #define TASK_STACK (96 * 1024)
+#define UI_EVENT_STEPS 200000  /* Keep shell actions and unattended tile previews short. */
 #define FRAME_STEPS BADGE_SCRIPT_FRAME_STEPS               /* VM instructions a frame may take (a few ms on the S3) */
 #ifndef SCRIPT_SCREEN_SWAP
 #define SCRIPT_SCREEN_SWAP 1            /* the display takes RGB565 high byte first */
@@ -822,7 +823,7 @@ static bool preview(const char *code, uint16_t *pixels)
     badge_script_host_t h = {.now_ms = h_now, .now_us = h_now_us, .lib = h_lib, .log = h_log,
         .present = snapshot, .text = h_text, .imu = h_imu, .user = &snap,
         .realloc = jv_realloc_slow, .mem_limit = 256 * 1024,
-        .step_limit = BADGE_SCRIPT_STEP_LIMIT, .frame_step_limit = FRAME_STEPS};
+        .step_limit = UI_EVENT_STEPS, .frame_step_limit = FRAME_STEPS};
     badge_script_t *vm = badge_script_new(&h);
     if (!vm) return false;
     if (!badge_script_load(vm, "preview", code)) {
@@ -1212,8 +1213,7 @@ void script_init(jv_client_t *client)
     for (int i = 0; i < N_VM; i++) {
         s_layer[i] = jv_alloc_big(SQ * SQ * 2);
         if (s_layer[i]) memset(s_layer[i], 0, SQ * SQ * 2);
-        /* 200k VM instructions per call: a few tens of ms on the S3; the Lua states in PSRAM. The
-           shell draws the face (facekit) and keeps the widgets: more memory. */
+        /* The shell keeps the face and widgets. Foreground apps can spend longer on a turn. */
         badge_script_host_t h = {.now_ms = h_now, .log = h_log, .lock = h_lock, .unlock = h_unlock, .face = h_face,
                                  .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                                  .show = h_show, .release = h_release, .sound = h_sound, .battery = h_battery,
@@ -1221,7 +1221,8 @@ void script_init(jv_client_t *client)
                                  .voice_level = h_voice_level, .present = h_present, .text = h_text,
                                  .now_us = h_now_us, .imu = h_imu, .user = &s_vm[i],
                                  .sys = i == SHELL ? h_sys : NULL,
-                                 .mem_limit = i == SHELL ? 512 * 1024 : 256 * 1024, .step_limit = BADGE_SCRIPT_STEP_LIMIT,
+                                 .mem_limit = i == SHELL ? 512 * 1024 : 256 * 1024,
+                                 .step_limit = i == SHELL ? UI_EVENT_STEPS : BADGE_SCRIPT_STEP_LIMIT,
                                  .frame_step_limit = FRAME_STEPS};
         s_vm[i].bs = badge_script_new(&h);
     }

@@ -107,3 +107,5 @@ Submit malformed Lua to Kept and verify that the badge rejects it before saving.
 
 Check the CPU retention allocation at boot before assessing sleep power. For multi-sentence speech, delay audio delivery and verify that synthesis can advance while playback and popup acknowledgements stay ordered. When investigating a grid miss, compare both touch coordinates with the occupied cells in that folder at that moment.
 Exercise a complete spoken turn after USB reauthentication. A driver may emit a log with the AES lock held. The log hook must never perform encryption or wait for USB, and queued logs belong to the authenticated session that produced them.
+
+When testing a generated opponent, play a legal move and verify the reply on the board. For a local neural opponent, inspect the installed Lua for the forward pass and move selection, then repeat with Jarvis unreachable. For a Cloud opponent, confirm its response is validated against the current legal moves. Include move generation and input callbacks when measuring Lua budgets.

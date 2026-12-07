@@ -623,10 +623,10 @@ do not approximate text by drawing individual strokes or replace labels with app
 
 Badge API
 now() is uptime in ms. after(ms,fn) and every(ms,fn) return a timer ID. cancel(id) before
-replacing it. Limits: 16 timers, 20 ms minimum period, 256 KB, 200000 Lua instructions per
-startup/event call, 60000 per frame. Native graphics work is capped at 2073600 pixel visits
+replacing it. Limits: 16 timers, 20 ms minimum period, 256 KB. The badge-specific instruction budgets follow below. Native graphics work is capped at 2073600 pixel visits
 per call (16 full screens); clipping happens before painting. Keep static boards cached;
-redraw on changes. Split expensive game AI across callbacks instead of blocking input.
+redraw on changes. Split expensive searches into bounded batches using after(20,step).
+When asked for on-device inference, evaluate the neural network in Lua with local weights.
 on(event,fn) replaces one handler. Events include start(), phase(p), mood(m), link(state,detail),
 text(kind,text), message(data). Phase is listening, thinking, speaking or idle. Text is the user's
 transcript or Jarvis's reply. Link is finding, pairing, connecting, online or offline.
@@ -736,7 +736,7 @@ LIBRARY_GUIDES = {
 }
 
 
-def gen_system(allowed, *, libraries=(), interaction="static"):
+def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION):
     """Use the caller's interaction design and the badge's effective display API."""
     display = "display" in libraries
     if interaction == "motion" and "motion" in libraries:
@@ -749,7 +749,9 @@ def gen_system(allowed, *, libraries=(), interaction="static"):
         example = DISPLAY_EXAMPLE if display else CARD_EXAMPLE
     permitted = [api for perm, api in PERMISSION_API.items() if perm in allowed]
     guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
-    return "\n".join([GEN_SYSTEM, *permitted, _perm_note(allowed), *guides, example])
+    steps = P.LIMITS["app_event_steps"] if abi >= 7 else 200000
+    budget = f"Lua instructions per startup/event call: {steps}. Per frame: {P.LIMITS['frame_steps']}."
+    return "\n".join([GEN_SYSTEM, budget, *permitted, _perm_note(allowed), *guides, example])
 
 
 MOTION_DISPLAY_EXAMPLE = """Example for continuous steering with a control
@@ -993,7 +995,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
     allowed = asked | (grants.recorded(ctx, current) or set())
     llm = ctx["llm"]
     libraries = program_libraries(sess, ctx)
-    system = gen_system(allowed, interaction=interaction, libraries=libraries)
+    system = gen_system(allowed, interaction=interaction, libraries=libraries, abi=sess.abi)
     instruction = "Edit the supplied revision." if current else "Create a separate app."
     messages = [{"role": "system", "content": system + "\n" + instruction}, *program_dialogue(hv)]
     if current:

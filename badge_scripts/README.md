@@ -122,9 +122,8 @@ the screen redraws only the rectangle that changed (on the badge the millisecond
 to the screen are not measured yet). A frame has its own budget (60 000 instructions); the
 Lua state uses generational garbage collection, for short pauses.
 
-Limits on the badge: 32 KB of source, 256 KB of memory, 200 000 VM instructions per call (pattern
-matching counts too), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
-metamethods), 16 timers. Over a limit the call gets a Lua error; errors are reported to Jarvis as
+Limits on the badge: 32 KB of source, 256 KB of memory, 20 million VM instructions per app startup/event call on ABI 7 (200,000 on ABI 6), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
+metamethods), 16 timers. Lua pattern matching counts toward the instruction budget. Tile previews and shell actions retain a 200,000-instruction budget. Over a limit the call gets a Lua error; errors are reported to Jarvis as
 `script_error` and the badge carries on. The script runs on its own task (96 KB stack in PSRAM).
 
 ## Libraries and the shell
@@ -227,7 +226,7 @@ They do not present automatically. Use `gfx.present()` or the shared renderer.
 `draw(shapes)` uses the same painters, clears the background and presents the finished picture.
 There is no fixed command count; Lua memory and computation limits still apply.
 
-The device and host tests use **200,000 instructions per startup/event call** and
+The device and host tests use **20,000,000 instructions per foreground app startup/event call** and
 **60,000 per frame callback**. Native painting has a separate **2,073,600 pixel-visit
 budget per call** (16 full 360×360 screens, including scanning and palette validation).
 Repeated overdraw cannot bypass Lua limits by moving work into C. `perf().instructions`

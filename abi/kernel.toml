@@ -5,7 +5,7 @@
 #
 # version: bump it when anything here changes meaning (a name renamed or removed, a limit lowered).
 # The badge says its version in hello ("abi"); Jarvis warns when it is not its own.
-version = 6
+version = 7
 
 # ---------------------------------------------------------------- the wire
 # Text frames: JSON {"v": 1, "type": <name>, ...}. Binary frames: one kind byte, then audio.
@@ -184,6 +184,8 @@ moods = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", 
 
 # ---------------------------------------------------------------- limits
 [limits]
+app_event_steps = 20000000      # Lua VM instructions per foreground app startup/event callback
+frame_steps = 60000             # Lua VM instructions per frame callback
 script_code = 32768             # bytes of Lua in a script
 rx_frame = 65536                # one WebSocket frame the badge takes (a script, escaped, fits)
 send_json = 16384               # bytes of JSON in one send() or script_msg

@@ -273,7 +273,7 @@ class LibrarySync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, ["motion"])
 
     async def test_old_firmware_does_not_receive_new_graphics_libraries(self):
-        sess = SimpleNamespace(abi=scripts.P.ABI_VERSION-1, files={}, send=AsyncMock())
+        sess = SimpleNamespace(abi=scripts.NATIVE_GRAPHICS_ABI-1, files={}, send=AsyncMock())
         self.assertEqual(await scripts.sync_files(sess, {}), scripts.GRAPHICS_UPDATE)
         sess.send.assert_not_awaited()
         from jarvis.badge import Badge
@@ -322,6 +322,11 @@ class Prompt(unittest.TestCase):
             self.assertIn(api, scripts.DISPLAY_GUIDE)
         self.assertIn("d.hit", scripts.DISPLAY_GUIDE)
         self.assertNotIn("covers the app while Jarvis talks", scripts.GEN_SYSTEM)
+
+    def test_writer_uses_the_target_badge_instruction_budget(self):
+        for abi, steps in ((6, 200000), (7, 20000000)):
+            prompt = scripts.gen_system(set(), abi=abi)
+            self.assertIn(f"per startup/event call: {steps}. Per frame: 60000.", prompt)
 
     def test_library_guide_requires_its_own_installed_hash(self):
         source = {"motion": b"one", "sfx": b"two", "ui": b"three"}

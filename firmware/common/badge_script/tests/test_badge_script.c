@@ -1403,6 +1403,11 @@ int main(void)
     e = badge_script_load(s, "boom", "error('nope')");
     CHECK(e && strstr(e, "nope"), "top-level error: %s", e ? e : "");
 
+    reset();
+    e = badge_script_load(s, "large turn", "local n=0 for i=1,2000000 do n=n+i end "
+                          "assert(n==2000001000000 and perf().instructions>200)");
+    CHECK(!e, "bounded computation above the old app budget completes: %s", e ? e : "");
+
     /* an endless loop is stopped, also through pcall / xpcall / coroutines */
     const char *loops[] = {
         "while true do end",
@@ -1621,7 +1626,7 @@ int main(void)
     /* Real board complexity, using the badge's production call/frame budgets. */
     {
         badge_script_host_t hs=h;
-        hs.step_limit=200000; hs.frame_step_limit=60000;
+        hs.step_limit=BADGE_SCRIPT_STEP_LIMIT; hs.frame_step_limit=BADGE_SCRIPT_FRAME_STEPS;
         badge_script_t *board=badge_script_new(&hs);
         char code[14000];
         FILE *f=fopen(LIB_DIR "/../../tests/fixtures/xiangqi_board.lua","rb");
