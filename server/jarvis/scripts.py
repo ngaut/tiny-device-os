@@ -663,7 +663,9 @@ There is no d.text or d.rect. d.line and d.arc take the same arguments as gfx.
 For grouped choices use d.segments(x,y,w,h,{{id,label},...},selected_index,pad).
 Reuse d.bg, d.ink, d.dim,
 d.accent and d.danger. ui cards and widgets use the same palette.
-Call d.render(view,paint) on startup. For static updates use d.render(view,paint,true).
+d.render(view,paint) draws a static view once. Calling it again with the same view
+skips paint, even if Lua state changed. For tap-driven screens, call
+d.render(view,paint,true) after selection, a move, or an asynchronous reply.
 For incremental updates call d.render(view,paint,false,0) when data changes.
 Shared drawing calls mark the frame changed. Erase previous marks before drawing moved or
 resized content; use a full static redraw when that is simpler than tracking old regions.
