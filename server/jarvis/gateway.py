@@ -32,6 +32,38 @@ def is_local(remote):
         return False
 
 
+def token_matches(value, token):
+    return hmac.compare_digest(value.encode(), token.encode())
+
+
+def admin_sign_in(invalid=False):
+    error = '<p id="error" role="alert">That token didn’t match. Try again.</p>' if invalid else ""
+    return web.Response(status=401, content_type="text/html", headers={"Cache-Control": "no-store"}, text=f"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to Jarvis Admin</title>
+<style>
+:root {{ color-scheme: light dark; }}
+body {{ font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 24px; }}
+main {{ max-width: 24rem; margin: 12vh auto 0; }}
+label, input, button {{ display: block; }}
+input, button {{ font: inherit; padding: .65rem .8rem; border-radius: .5rem; }}
+input {{ width: 100%; box-sizing: border-box; margin: .4rem 0 1rem; }}
+</style>
+<main>
+<h1>Jarvis Admin</h1>
+<p>Enter the admin token from your Jarvis server settings.</p>
+<form action="/" method="post">
+<label for="token">JARVIS_ADMIN_TOKEN</label>
+<input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+{error}
+<button type="submit">Sign in</button>
+</form>
+</main>
+</html>""")
+
+
 @web.middleware
 async def admin_guard(request, handler):
     """The admin page and /api show conversation logs and can speak through the badge, so by
@@ -39,16 +71,24 @@ async def admin_guard(request, handler):
     if request.path == P.WS_PATH:
         return await handler(request)
     token = request.app[CTX]["cfg"]["server"].get("admin_token")
-    if token:                                       # a server anyone can reach (the cloud): the token's holder
-        if hmac.compare_digest(request.query.get("token", ""), token):
-            secure = request.secure or request.headers.get("X-Forwarded-Proto") == "https"
-            r = web.HTTPFound(request.rel_url.with_query({}))
-            r.set_cookie(ADMIN_COOKIE, token, max_age=30 * 86400, httponly=True, secure=secure, samesite="Strict")
-            raise r
+    if token:
+        if request.path == "/" and request.method == "POST":
+            if request.content_type != "application/x-www-form-urlencoded":
+                return web.Response(status=415)
+            form = await request.post()
+            if not token_matches(form.get("token", ""), token):
+                return admin_sign_in(invalid=True)
+            response = web.HTTPSeeOther("/")
+            response.headers["Cache-Control"] = "no-store"
+            response.set_cookie(ADMIN_COOKIE, token, max_age=30 * 86400, httponly=True,
+                                secure=request.secure or request.headers.get("X-Forwarded-Proto") == "https",
+                                samesite="Strict")
+            return response
         bearer = request.headers.get("Authorization", "").removeprefix("Bearer ")
-        if not (hmac.compare_digest(request.cookies.get(ADMIN_COOKIE, ""), token)
-                or hmac.compare_digest(bearer, token)):
-            return web.Response(status=401, text="This Jarvis wants its admin token: open /?token=<JARVIS_ADMIN_TOKEN> once.")
+        if not (token_matches(request.cookies.get(ADMIN_COOKIE, ""), token) or token_matches(bearer, token)):
+            if request.path == "/" and request.method in ("GET", "HEAD"):
+                return admin_sign_in()
+            return web.Response(status=401, text="Sign in to Jarvis Admin or provide an admin bearer token.")
     elif not request.app[CTX]["cfg"]["server"].get("admin_from_lan"):
         if not is_local(request.remote):
             return web.Response(status=403, text="admin page is local-only (server.admin_from_lan in config.toml)")

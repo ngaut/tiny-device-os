@@ -83,18 +83,23 @@ async def test_admin_token():
             out["wrong"] = r.status
         async with s.get(base + "/badge") as r:
             out["badge"] = r.status
+        async with s.get(base + "/") as r:
+            out["form"] = r.status == 401 and 'type="password"' in await r.text()
+        async with s.post(base + "/", data={"token": "wrong-é"}) as r:
+            out["invalid"] = r.status == 401 and "didn’t match" in await r.text() and not r.cookies
         async with s.get(base + "/?token=s3cret", allow_redirects=False) as r:
+            out["query_rejected"] = r.status == 401 and not r.cookies
+        async with s.post(base + "/", data={"token": "s3cret"}, allow_redirects=False) as r:
             out["sign_in"] = r.status, r.headers.get("Location"), "HttpOnly" in r.headers.get("Set-Cookie", "")
-        s.cookie_jar.update_cookies({gateway.ADMIN_COOKIE: "s3cret"})
         async with s.get(base + "/api/status") as r:
             out["cookie"] = r.status
     async with aiohttp.ClientSession() as s:
         async with s.get(base + "/api/status", headers={"Authorization": "Bearer s3cret"}) as r:
             out["bearer"] = r.status
     await runner.cleanup()
-    check("the admin token: without it 401 (a wrong one too); ?token= signs in (an HttpOnly cookie, then the "
-          "page without it); the cookie or a bearer header passes; the badge's path never asks",
-          out["none"] == 401 and out["wrong"] == 401 and out["badge"] == 200 and out["sign_in"] == (302, "/", True)
+    check("admin form rejects invalid and URL tokens; POST signs in; bearer and cookie authenticate",
+          out["none"] == 401 and out["wrong"] == 401 and out["badge"] == 200 and out["sign_in"] == (303, "/", True)
+          and out["form"] and out["invalid"] and out["query_rejected"]
           and out["cookie"] == 200 and out["bearer"] == 200, out)
 
 

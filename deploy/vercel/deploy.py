@@ -8,7 +8,7 @@ Both need VERCEL_TOKEN, VERCEL_PROJECT_ID and VERCEL_TEAM_ID in the environment 
 ~/.zprofile like JARVIS_LLM_API_KEY). --secrets copies from this computer to the project, without printing
 them: JARVIS_LLM_API_KEY (the cloud models: chat, speech recognition and speech), JARVIS_DEVICES (the
 badge's pairing, from devices.json: no new pairing needed) and JARVIS_ADMIN_TOKEN (new; printed once: open
-your deployment's /?token=<it> URL to sign in to the admin page). Run it again after pairing a
+your deployment URL and enter the token on the sign-in page). Run it again after pairing a
 new badge, then deploy.
 
 What is sent: requirements.txt, server/jarvis, abi/kernel.toml, badge_scripts/lib,
@@ -128,7 +128,7 @@ def set_secrets(token):
         e.update(type="sensitive", target=["production"])
     call("POST", f"/v10/projects/{PROJECT}/env?teamId={TEAM}&upsert=true", token, env)
     print(f"Set {', '.join(e['key'] for e in env)} on {PROJECT} ({len(badges)} paired badge(s)).")
-    print(f"Admin sign-in: append /?token={admin} to your deployment URL (shown only now).")
+    print(f"Admin sign-in: open your deployment URL and enter {admin} (shown only now).")
 
 
 def deploy(token):

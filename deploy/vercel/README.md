@@ -56,7 +56,7 @@ Its secrets are the project's environment variables (Settings, Environment Varia
 | Variable | What |
 | --- | --- |
 | `JARVIS_LLM_API_KEY` | the OpenAI key: chat, speech recognition and speech |
-| `JARVIS_ADMIN_TOKEN` | any long random string; open `https://tiny-device-os.vercel.app/?token=<it>` once to sign in |
+| `JARVIS_ADMIN_TOKEN` | any long random string; enter it on the sign-in page at `https://tiny-device-os.vercel.app/` |
 | `JARVIS_BADGE_PINS` | whitespace-separated fingerprints for registered P-256 badges |
 | `JARVIS_DEVICES` | the paired badge, from the Mac's `devices.json`, so the badge needs no new pairing |
 
