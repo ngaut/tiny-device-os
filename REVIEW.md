@@ -109,3 +109,5 @@ Check the CPU retention allocation at boot before assessing sleep power. For mul
 Exercise a complete spoken turn after USB reauthentication. A driver may emit a log with the AES lock held. The log hook must never perform encryption or wait for USB, and queued logs belong to the authenticated session that produced them.
 
 When testing a generated opponent, play a legal move and verify the reply on the board. For a local neural opponent, inspect the installed Lua for the forward pass and move selection, then repeat with Jarvis unreachable. For a Cloud opponent, confirm its response is validated against the current legal moves. Include move generation and input callbacks when measuring Lua budgets.
+
+Exercise a maximum-size script with PSRAM allocations denied during flash verification. A source read must preserve the file and report failure when PSRAM is exhausted. Verify source retrieval from a cold Cloud worker and launch the saved app after reconnecting. Count the signed header and UTF-8 bytes at the source limit, exercise JSON escaping in both directions, and reject a one-byte overflow on USB and Cloud.

@@ -43,10 +43,10 @@ enum { SHELL, APP, N_VM };
 typedef struct {
     badge_script_t *bs;
     const char *tag;
-    struct {                            /* a load handed to the script task; code: heap, freed by it */
+    struct {                            /* source borrowed from the waiting caller while pending */
         char name[32];
-        char *code;
-        bool pending, done, syntax_only;
+        const char *code;
+        bool pending, syntax_only;
         char err[256];
     } req;
 } vm_t;
@@ -1014,10 +1014,7 @@ static void tick_here(void)
         vm_t *v = &s_vm[i];
         if (v->req.pending) {
             run_load_request(i, v->req.name, v->req.code, v->req.syntax_only, v->req.err);
-            free(v->req.code);
-            v->req.code = NULL;
             v->req.pending = false;
-            v->req.done = true;
         }
     }
     unsigned frames = atomic_exchange(&s_frame_due, 0);
@@ -1105,23 +1102,27 @@ static const char *request_load(int vm, const char *name, const char *code, bool
         return err[0] ? err : NULL;
     }
     jv_lock(s_mu);
-    free(v->req.code);                                     /* one left by a load we gave up on */
-    size_t n = code ? strlen(code) : 0;
-    v->req.code = jv_alloc_big(n + 1);                     /* PSRAM: up to 32 KB */
-    if (v->req.code) memcpy(v->req.code, code ? code : "", n + 1);
+    if (v->req.code) {
+        jv_unlock(s_mu);
+        return "another script load is pending";
+    }
+    v->req.code = code ? code : "";
     snprintf(v->req.name, sizeof v->req.name, "%s", name ? name : "main");
-    v->req.done = false;
     v->req.syntax_only = syntax_only;
-    bool queued = v->req.code != NULL;
-    v->req.pending = queued;
+    v->req.pending = true;
     jv_unlock(s_mu);
-    if (!queued) return "no memory for the script";
     if (s_wake) jv_event_set(s_wake);
     for (uint32_t waited = 0; waited < LOAD_WAIT_MS; waited += 5) {
         jv_sleep_ms(5);
         jv_lock(s_mu);
-        bool done = v->req.done;
+        bool done = !v->req.pending;
         if (done) snprintf(err, sizeof err, "%s", v->req.err);
+        if (done || waited + 5 >= LOAD_WAIT_MS) {
+            /* The VM consumes the source under this same mutex. Cancel an
+               unstarted load before its caller releases the borrowed bytes. */
+            v->req.pending = false;
+            v->req.code = NULL;
+        }
         jv_unlock(s_mu);
         if (done) return err[0] ? err : NULL;
     }
@@ -1417,11 +1418,12 @@ static bool apply_update(int slot, const char *code)
     return !error;
 }
 
-char *script_kept_read(const char *operation, void *user)
+cJSON *script_kept_read(const char *operation, const char **error, void *user)
 {
     jv_lock(app_switch);
-    char *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :
-               !strncmp(operation,"source@",7) ? app_catalog_revision_copy(operation+7) : NULL;
+    cJSON *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :
+               !strncmp(operation,"source@",7) ? app_catalog_revision_json(operation+7,error) : NULL;
+    if (!code && !*error && !strcmp(operation,"catalog")) *error="Insufficient memory to read Kept.";
     jv_unlock(app_switch);
     return code;
 }

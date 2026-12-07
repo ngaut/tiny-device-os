@@ -353,6 +353,18 @@ class Prompt(unittest.TestCase):
         self.assertIsNotNone(scripts.lint(code, [], [], needs_screen=True))
         self.assertNotIn(scripts.DISPLAY_EXAMPLE, scripts.gen_system(set(), libraries={"display"}, interaction="background"))
 
+    def test_source_limits_follow_the_installed_interface(self):
+        escaped = "\x01" * scripts.MAX_FILE
+        self.assertIsNone(scripts.check(escaped))
+        for abi in (7, None):
+            self.assertIn("once escaped", scripts.check(escaped, abi))
+            self.assertIn("32768", scripts.check("x" * 32769, abi))
+        self.assertIsNotNone(scripts.check("x" * (scripts.MAX_FILE + 1), library=True))
+        self.assertIsNotNone(scripts.check("return 1\0return 2"))
+        self.assertIsNone(scripts.check("x" * scripts.MAX_CODE))
+        self.assertIsNotNone(scripts.check("x" * (scripts.MAX_CODE + 1)))
+        self.assertLess(6 * scripts.MAX_CODE + 512, scripts.P.LIMITS["rx_frame"])
+
     def test_one_example_and_permission_boundaries(self):
         for interaction, display, example in [
             ("static", True, scripts.DISPLAY_EXAMPLE),

@@ -183,15 +183,18 @@ static int t_read(jv_ws_t *ws, uint8_t *buf, size_t cap, uint32_t timeout_ms)
 }
 
 /* ------------------------------------------------------------------ WebSocket */
+#define RX_IDLE_BYTES 8192
+
 int jv_ws_connect(jv_ws_t *ws, const char *host, uint16_t port, const char *path, size_t rx_cap, uint32_t timeout_ms)
 {
     memset(ws, 0, sizeof *ws);
     ws->fd = -1;
-    ws->rx = jv_alloc_big(rx_cap);
+    ws->rx_limit = rx_cap;
+    ws->rx_cap = rx_cap < RX_IDLE_BYTES ? rx_cap : RX_IDLE_BYTES;
+    ws->rx = jv_alloc_big(ws->rx_cap);
     if (!ws->rx) {
         return -1;
     }
-    ws->rx_cap = rx_cap;
     if (strcmp(host, JV_WS_USB) == 0) {
         if (jv_usb_open(timeout_ms) < 0) {
             jv_ws_close(ws);
@@ -341,15 +344,20 @@ static size_t frame_at(jv_ws_t *ws, int *opcode, size_t *plen)
         if (ws->rx_len < 10) return 0;
         uint64_t l = 0;
         for (int i = 0; i < 8; i++) l = l << 8 | b[2 + i];
-        if (l > ws->rx_cap) return (size_t)-1;
+        if (l > ws->rx_limit) return (size_t)-1;
         len = (size_t)l;
         h = 10;
     }
     if (b[1] & 0x80) {
         h += 4;              /* servers do not mask, but tolerate it */
     }
-    if (h + len + 1 > ws->rx_cap) {
-        return (size_t)-1;   /* frame larger than the buffer */
+    size_t required = h + len + 1;  /* includes a terminator even for a full text frame */
+    if (required > ws->rx_limit) return (size_t)-1;
+    if (required > ws->rx_cap) {
+        b = jv_realloc_slow(ws->rx, required);
+        if (!b) return (size_t)-1;
+        ws->rx = b;
+        ws->rx_cap = required;
     }
     if (ws->rx_len < h + len) {
         return 0;
@@ -371,13 +379,20 @@ int jv_ws_poll(jv_ws_t *ws, uint32_t timeout_ms, int *opcode, uint8_t **data, si
         memmove(ws->rx, ws->rx + ws->consumed, ws->rx_len - ws->consumed);
         ws->rx_len -= ws->consumed;
         ws->consumed = 0;
+        if (ws->rx_cap > RX_IDLE_BYTES && ws->rx_len < RX_IDLE_BYTES) {
+            uint8_t *small = jv_realloc_slow(ws->rx, RX_IDLE_BYTES);
+            if (small) {
+                ws->rx = small;
+                ws->rx_cap = RX_IDLE_BYTES;
+            }
+        }
     }
     uint32_t start = jv_now_ms();
     for (;;) {
         int op;
         size_t plen, h = frame_at(ws, &op, &plen);
         if (h == (size_t)-1) {
-            jv_log("ws: frame too large");
+            jv_log("ws: frame exceeds receive limit or available PSRAM");
             return -1;
         }
         if (h) {

@@ -332,20 +332,11 @@ static void network_task(void *arg)
     jv_client_run(s_client);              /* never returns */
 }
 
-/* cJSON: large blocks in PSRAM. A script from Jarvis (up to 32 KB) arrives as one JSON string, and
-   internal RAM (~156 KB) is what the display's DMA and Wi-Fi need; small ones stay internal. */
-static void *json_malloc(size_t n)
-{
-    return n >= 1024 ? jv_alloc_big(n) : malloc(n);
-}
-
 esp_err_t voice_start(void)
 {
     if (s_client) {
         return ESP_OK;
     }
-    cJSON_Hooks hooks = {.malloc_fn = json_malloc, .free_fn = free};
-    cJSON_InitHooks(&hooks);
     s_audio_mu = jv_mutex_new();
     s_talk_mu = jv_mutex_new();
     s_radio_mu = jv_mutex_new();

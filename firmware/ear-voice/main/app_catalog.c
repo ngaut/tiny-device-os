@@ -178,13 +178,17 @@ static int kept_revision(const char *digest)
     return 0;
 }
 
-char *app_catalog_revision_copy(const char *digest)
+cJSON *app_catalog_revision_json(const char *digest, const char **error)
 {
-    int slot=kept_revision(digest);
-    return slot ? strdup(catalog[slot].code) : NULL;
+    int slot = kept_revision(digest);
+    if (!slot) return NULL;
+    /* The reply outlives switch_lock. Give it one owned PSRAM snapshot. */
+    cJSON *value = cJSON_CreateString(catalog[slot].code);
+    if (!value) *error = "Insufficient memory to read app source.";
+    return value;
 }
 
-char *app_catalog_kept_json(void)
+cJSON *app_catalog_kept_json(void)
 {
     cJSON *apps=cJSON_CreateArray();
     if (!apps) return NULL;
@@ -202,9 +206,7 @@ char *app_catalog_kept_json(void)
             return NULL;
         }
     }
-    char *out=cJSON_PrintUnformatted(apps);
-    cJSON_Delete(apps);
-    return out;
+    return apps;
 }
 
 /* The immutable 32-byte ID immediately follows the header prefix. */

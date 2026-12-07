@@ -52,6 +52,15 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
             r.name = "staged-edit"
             title = secrets.token_hex(4)
             swatch = (Path(__file__).parent / "fixtures/preview_swatch.lua").read_text().replace("Preview swatch", title)
+            # Exercise the byte ceiling in both directions, including JSON expansion.
+            # The app only draws after Lua has counted every byte in the asset blocks.
+            header_size = len(f"-- jarvis-app {'0' * 32} {title}\n".encode())
+            block = "count = count + #[[" + "\x01" * 4096 + "]]\n"
+            main = "local count = 0\n" + block * 31 + f"assert(count == {31 * 4096})\n"
+            swatch = swatch.replace("gfx.canvas", main + "gfx.canvas")
+            spare = scripts.MAX_CODE - header_size - len(swatch.encode()) - len("--[[]]\n")
+            self.assertGreaterEqual(spare, 0)
+            swatch += "--[[" + "x" * spare + "]]\n"
             peer = "-- " + secrets.token_hex(4) + "\ngfx.clear(0xff0000)\ngfx.present()\n"
 
             async def select(slot):
@@ -77,6 +86,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                         result = await scripts.program(Badge(space, sess), "Create a new app")
                         self.assertTrue(result["ok"], result)
                     original = (root / ".jarvis-01").read_text()
+                    self.assertEqual(len(original.encode()), scripts.MAX_CODE)
                     other = (root / ".jarvis-02").read_text()
                     await select(1)
                     await wait_for(lambda: sess.script_hash == scripts.sha(original))
@@ -160,7 +170,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     ctx["llm"].stream.assert_not_awaited()
 
                     # A candidate may pass lint and still fail during Lua startup.
-                    broken = candidate + "\nerror('startup fixture')\n"
+                    broken = candidate.replace("gfx.present()", "error('bad')")
                     staged = await scripts.revision_request(sess, ctx["workspaces"][device], "stage",
                                                             scripts.sha(candidate), broken)
                     self.assertEqual(staged.get("staged"), scripts.sha(broken))

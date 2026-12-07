@@ -94,7 +94,7 @@ bool jv_storage_thread_start(void (*fn)(void *arg), void *arg);
 void jv_script_running(bool on);
 bool jv_script_crashed(void);
 
-/* Large buffers (PSRAM on the badge). */
+/* Large buffers use PSRAM exclusively on the badge. Failure leaves internal memory for drivers. */
 void *jv_alloc_big(size_t size);
 /* realloc for many small blocks that need not be fast (a script's Lua state): PSRAM on the badge.
    size 0 frees. */

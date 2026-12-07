@@ -18,7 +18,7 @@ typedef int esp_err_t;
 #define MALLOC_CAP_8BIT 8
 static inline size_t heap_caps_get_free_size(int c) { (void)c; return 100000; }
 static inline size_t heap_caps_get_largest_free_block(int c) { (void)c; return 50000; }
-static inline void *heap_caps_malloc(size_t n, int c) { (void)c; return malloc(n); }
+void *heap_caps_malloc(size_t n, int caps);
 uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t *buf, uint32_t len);
 const char *esp_err_to_name(esp_err_t e);
 typedef struct { char project_name[32]; } esp_app_desc_t;

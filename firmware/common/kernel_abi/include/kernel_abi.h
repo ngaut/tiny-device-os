@@ -2,7 +2,7 @@
    change abi/kernel.toml and run python3 scripts/gen_abi.py. */
 #pragma once
 
-#define KABI_VERSION 7
+#define KABI_VERSION 8
 
 /* the wire: audio, binary frame kinds */
 #define KABI_AUDIO_RATE 16000
@@ -100,8 +100,8 @@
 /* limits */
 #define KABI_LIMIT_APP_EVENT_STEPS 20000000
 #define KABI_LIMIT_FRAME_STEPS 60000
-#define KABI_LIMIT_SCRIPT_CODE 32768
-#define KABI_LIMIT_RX_FRAME 65536
+#define KABI_LIMIT_SCRIPT_CODE 131072
+#define KABI_LIMIT_RX_FRAME 790528
 #define KABI_LIMIT_SEND_JSON 16384
 #define KABI_LIMIT_JSON_DEPTH 8
 #define KABI_LIMIT_TIMERS 16

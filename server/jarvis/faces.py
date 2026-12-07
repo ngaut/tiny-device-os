@@ -98,7 +98,7 @@ def code(ctx):
         data = (_dir(ctx) / f"{n}.lua").read_bytes()
     except OSError:
         return None
-    return data if len(data) <= scripts.MAX_CODE else None
+    return data if len(data) <= scripts.MAX_FILE else None
 
 
 def _set_current(ctx, name):
@@ -455,10 +455,10 @@ async def make(hv, name, description):
         if spec_mode:
             spec, err = spec_of(text)
             src = spec_lib(spec, f"{name or n}: {description}") if spec is not None else ""
-            err = err or scripts.check(src)
+            err = err or scripts.check(src, library=True)
         else:
             src = scripts._code_of(text)
-            err = (scripts.check(src) if src else "the answer had no library in it") or (
+            err = (scripts.check(src, library=True) if src else "the answer had no library in it") or (
                 None if "draw" in src and "return" in src else "it must return a table with draw(s, dt)")
         t2 = time.monotonic()
         if not err:

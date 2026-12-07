@@ -211,8 +211,7 @@ bool jv_key_save(const char *key)
     return ok;
 }
 
-/* The script: a file in the app's appdata directory (app_data_store: atomic, CRC-checked, up to
-   32 KB), else an NVS blob (the 24 KB NVS partition: at most 8 KB; a larger script runs but is not
+/* The script: a file in the app's appdata directory (app_data_store: atomic and CRC-checked), else an NVS blob (the 24 KB NVS partition: at most 8 KB; a larger script runs but is not
    kept, and Jarvis sends it again after a restart). One kept in NVS by an earlier firmware moves
    to the file. Flash writes happen inside the HAL's flash window (badge_hal.h). */
 #define SCRIPT_FILE "script.lua"
@@ -400,8 +399,7 @@ bool jv_script_crashed(void)
 
 void *jv_alloc_big(size_t size)
 {
-    void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return p ? p : malloc(size);
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
 void *jv_realloc_slow(void *p, size_t size)
@@ -410,6 +408,5 @@ void *jv_realloc_slow(void *p, size_t size)
         free(p);
         return NULL;
     }
-    void *q = heap_caps_realloc(p, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return q ? q : (p ? NULL : malloc(size));      /* no PSRAM block: internal RAM for a new one */
+    return heap_caps_realloc(p, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }

@@ -24,7 +24,7 @@ typedef struct {
     int usb;              /* USB byte stream; tls may wrap it for Cloud */
     void *tls;            /* certificate-verified TLS, over Wi-Fi or USB */
     uint8_t *rx;          /* receive buffer */
-    size_t rx_cap, rx_len;
+    size_t rx_cap, rx_limit, rx_len;
     size_t consumed;      /* bytes of the frame handed out by the last poll, dropped on the next */
 } jv_ws_t;
 

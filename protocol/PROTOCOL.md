@@ -143,11 +143,11 @@ again whenever the file changes through `POST /api/script`:
 - `sig = HMAC-SHA256(key, "jarvis-script:" + snonce + ":" + cnonce + ":" + name + ":" + sha256hex(code))`,
   with this connection's handshake nonces: only the server that proved the key can send a
   script, and a captured one does not verify on a later connection. `name` is 1-31 characters.
-- `code` is Lua source (never bytecode), at most 32 KB; `""` removes the script.
+- `code` is Lua source (never bytecode), at most 128 KiB on ABI 8 (32 KiB on earlier badges); `""` removes the script.
 - The badge answers `script_status {name, ok, error?, hash}`. `hash` is what it runs and keeps
   now: after a refusal (a syntax error, an error at the top level) it runs the script it had. It
   keeps the script across restarts and runs it at once.
-- The whole `script` message must fit the badge's 64 KB frame limit; Jarvis checks before sending.
+- ABI 8 allocates receive space in PSRAM on demand and accepts a full-size script even with six-byte JSON escapes. Jarvis checks the smaller wire limit before sending to older firmware.
 - `script_msg {data}` (Jarvis → badge): any JSON value for the app's `on("message")`.
 - `shell_msg {data}` (Jarvis → badge): for the system shell's `on("message")`: the widgets of
   `badge_show` and `badge_ask` (`{"widget": {...}}`). The shell answers with `script_event`s

@@ -1,16 +1,18 @@
 /* Verify masked wire bytes across chunk/header boundaries and transport failures. */
 #include "jv_ws.h"
 #include "jv_port.h"
+#include "kernel_abi.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 static unsigned calls, fail_at, tls_calls;
-static size_t used;
+static size_t used, read_at, read_end, realloc_limit = SIZE_MAX;
 static unsigned char wire[70000];
 uint32_t jv_random(void) { return 0x12345678; }
 uint32_t jv_now_ms(void) { return 0; }
 void jv_log(const char *fmt, ...) { (void)fmt; }
 void *jv_alloc_big(size_t n) { return malloc(n); }
+void *jv_realloc_slow(void *p, size_t n) { return n <= realloc_limit ? realloc(p,n) : NULL; }
 int jv_usb_send(const void *data,size_t n) {
     calls++;
     if (calls==fail_at) return -1;
@@ -23,9 +25,46 @@ void *jv_tls_open(const char *h,uint16_t p,uint32_t ms,bool usb) { (void)h;(void
 int jv_tls_recv(void *t,void *b,size_t n,uint32_t ms) { (void)t;(void)b;(void)n;(void)ms;return -1; }
 void jv_tls_close(void *t) { (void)t; }
 int jv_usb_open(uint32_t ms) { (void)ms;return -1; }
-int jv_usb_recv(void *b,size_t n,uint32_t ms) { (void)b;(void)n;(void)ms;return -1; }
+int jv_usb_recv(void *b,size_t n,uint32_t ms) {
+    (void)ms;
+    if (n > read_end - read_at) n = read_end - read_at;
+    memcpy(b, wire + read_at, n);
+    read_at += n;
+    return (int)n;
+}
 void jv_usb_close(void) {}
+static void test_receive_capacity(void)
+{
+    /* A server frame using the 64-bit length field, followed by a small text frame. */
+    size_t large = sizeof wire - 16;
+    wire[0] = 0x81;
+    wire[1] = 127;
+    for (int i = 0; i < 8; i++) wire[9-i] = (uint8_t)((uint64_t)large >> (8*i));
+    memset(wire + 10, 'x', large);
+    memcpy(wire + 10 + large, "\x81\x02ok", 4);
+    read_end = large + 14;
+    for (int allow = 0; allow <= 1; allow++) {
+        read_at = 0;
+        jv_ws_t ws = {.fd=-1, .usb=1, .rx=malloc(8192), .rx_cap=8192, .rx_limit=KABI_LIMIT_RX_FRAME};
+        int op;
+        size_t n;
+        uint8_t *data;
+        realloc_limit = allow ? SIZE_MAX : ws.rx_cap;
+        int got = jv_ws_poll(&ws, 0, &op, &data, &n);
+        if (allow) {
+            assert(got == 1 && op == JV_WS_TEXT && n == large && data[n] == 0);
+            assert(!memcmp(data, wire + 10, n) && ws.rx_cap == large + 11);
+            assert(jv_ws_poll(&ws, 0, &op, &data, &n) == 1 && n == 2 && !strcmp((char *)data, "ok"));
+            assert(ws.rx_cap == 8192);
+        } else {
+            assert(got < 0 && ws.rx_cap == 8192 && read_at < read_end);
+        }
+        free(ws.rx);
+    }
+}
+
 int main(void) {
+    test_receive_capacity();
     const size_t lengths[]={0,1,125,126,641,1016,1017,1024,2048,65535,65536};
     unsigned char input[65536];
     for (size_t i=0;i<sizeof input;i++) input[i]=(unsigned char)(i*37);

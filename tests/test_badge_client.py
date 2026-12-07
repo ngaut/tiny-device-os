@@ -300,14 +300,13 @@ async def main():
     check("POST /api/script with empty code removes it: the file goes, the badge stops and forgets it",
           s3.get("gone", {}).get("ok") and s3.get("hash") == "" and not (sdir / "badge.lua").exists()
           and "SHELL app_face [null]" in sout3, (s3, sout3[-4:]))
-    sizes = []
-    for code in ("x = 1 " * 6000, "s = '" + "\x01" * 20000 + "'"):     # 36 KB; 20 KB that escapes to 120 KB
-        async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": code}) as r:
-            sizes.append((r.status, (await r.json()).get("error", "")))
-    check("a script the badge could not take (over 32 KB, or over its 64 KB frame once escaped) is refused up front",
-          [x[0] for x in sizes] == [400, 400] and "at most 32768" in sizes[0][1] and "escaped" in sizes[1][1]
-          and not (sdir / "badge.lua").exists(), sizes)
+    from jarvis.scripts import MAX_CODE
+    for code in ("x" * (MAX_CODE + 1), "棋" * (MAX_CODE // 3 + 1)):
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": code}) as r:
+            size_error = (await r.json()).get("error", "")
+            check(f"{len(code.encode())} source bytes refused before saving",
+                  r.status == 400 and f"at most {MAX_CODE}" in size_error
+                  and not (sdir / "badge.lua").exists(), size_error)
     # the rest of the API: the screen, sound, the battery, and what scripts ask of Jarvis
     rich = """
 show('Hello', 0, 'cyan')

@@ -44,7 +44,8 @@ from . import protocol as P
 
 log = logging.getLogger("jarvis.scripts")
 MAX_CODE = P.LIMITS["script_code"]      # abi/kernel.toml
-MAX_FRAME = P.LIMITS["rx_frame"] - 5536  # the whole script message as sent, with room under the badge's frame
+MAX_FILE = P.LIMITS["file_bytes"]
+LARGE_APP_ABI = 8
 MAX_MSG = P.LIMITS["send_json"]         # what the badge's send() allows, used for script_msg too
 STATUS_WAIT = 6.0               # the badge answers within its own 5 s load timeout
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,31}$")
@@ -110,10 +111,10 @@ def libs(ctx):
                 continue
             if not data.strip():
                 continue
-            if len(data) <= MAX_CODE:
+            if len(data) <= MAX_FILE:
                 out[p.stem] = data
             else:
-                log.warning("library %s is %d bytes, over the badge's %d: not sent", p.stem, len(data), MAX_CODE)
+                log.warning("library %s is %d bytes, over the badge's %d: not sent", p.stem, len(data), MAX_FILE)
     style = faces.code(ctx)
     if style:
         out["face"] = style
@@ -186,15 +187,37 @@ def wanted(ctx):
         return ""
 
 
-def check(code):
+def source_limit(abi):
+    return MAX_CODE if (abi or 0) >= LARGE_APP_ABI else 32 * 1024
+
+
+def check(code, abi=P.ABI_VERSION, *, library=False):
     """Why the badge could not take `code` at all, or None."""
-    if len(code.encode()) > MAX_CODE:
-        return f"the script is {len(code.encode())} bytes, the badge takes at most {MAX_CODE}"
+    size = len(code.encode())
+    limit = MAX_FILE if library else source_limit(abi)
+    if size > limit:
+        return f"the script is {size} bytes, the badge takes at most {limit}"
+    if "\0" in code:
+        return "Lua source cannot contain a NUL byte"
+    # ABI 8 fits the longest JSON escape for every source byte. Older clients
+    # used a fixed receive buffer and a 60000-byte serialized message budget.
+    if (abi or 0) >= LARGE_APP_ABI:
+        return None
     frame = json.dumps({"v": P.VERSION, "type": P.SCRIPT, "name": "x" * 71, "code": code, "sig": "0" * 64},
                        ensure_ascii=False)
-    if len(frame.encode()) > MAX_FRAME:
-        return f"the script is {len(frame.encode())} bytes once escaped for sending, at most {MAX_FRAME}"
+    if len(frame.encode()) > 60000:
+        return f"the script is {len(frame.encode())} bytes once escaped for sending, at most 60000"
     return None
+
+
+def transfer_wait(code, *, reading_abi=None):
+    """Allow a slow link to drain in addition to the badge's load and commit time."""
+    if reading_abi is not None:
+        # A cold worker only knows the revision hash until the response arrives.
+        wire_bytes = source_limit(reading_abi) * 6
+    else:
+        wire_bytes = len(json.dumps(code, ensure_ascii=False).encode()) if code else 0
+    return STATUS_WAIT + wire_bytes / (16 * 1024)
 
 
 def sha(code):
@@ -229,7 +252,7 @@ async def try_on(sess, ctx, code, settle=0.0, *, target=None, command=None):
         try:
             if not await push(sess, ctx, code, target=target, command=command):
                 return sess.script_error or "this badge does not run scripts"
-            answer = await asyncio.wait_for(fut, STATUS_WAIT)
+            answer = await asyncio.wait_for(fut, transfer_wait(code))
         except asyncio.TimeoutError:
             return "the badge did not answer"
         finally:
@@ -269,7 +292,7 @@ async def push(sess, ctx, code, *, target=None, command=None):
         if why:
             sess.script_error = why
             return False
-    why = check(code)
+    why = check(code, getattr(sess, "abi", 0))
     if why:
         sess.script_error = why
         log.warning("badge: script not sent: %s", why)
@@ -317,6 +340,9 @@ async def revision_request(sess, ctx, operation, digest="", code=""):
     """Authenticate a Kept revision read or stage. Neither changes the running session."""
     if operation != "catalog" and not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
         return {"error": APP_CHANGED}
+    why = check(code, getattr(sess, "abi", 0))
+    if why:
+        return {"error": why}
     name = operation if operation == "catalog" else f"{operation}@{digest}"
     key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
     cn, sn = sess.nonces
@@ -325,7 +351,8 @@ async def revision_request(sess, ctx, operation, digest="", code=""):
         sess.revision_waiter = (name, reply)
         try:
             await sess.send(P.SCRIPT, name=name, code=code, sig=auth.script_sig(key, sn, cn, name, code))
-            return await asyncio.wait_for(reply, STATUS_WAIT)
+            read_abi = (getattr(sess, "abi", None) or 0) if operation == "source" else None
+            return await asyncio.wait_for(reply, transfer_wait(code, reading_abi=read_abi))
         except asyncio.TimeoutError:
             return {"error": "The badge did not acknowledge the revision. Check Kept before retrying."}
         finally:
@@ -751,8 +778,8 @@ def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION
         example = DISPLAY_EXAMPLE if display else CARD_EXAMPLE
     permitted = [api for perm, api in PERMISSION_API.items() if perm in allowed]
     guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
-    steps = P.LIMITS["app_event_steps"] if abi >= 7 else 200000
-    budget = f"Lua instructions per startup/event call: {steps}. Per frame: {P.LIMITS['frame_steps']}."
+    steps = P.LIMITS["app_event_steps"] if (abi or 0) >= 7 else 200000
+    budget = f"Source limit: {source_limit(abi)} UTF-8 bytes including the app header. Lua instructions per startup/event call: {steps}. Per frame: {P.LIMITS['frame_steps']}."
     return "\n".join([GEN_SYSTEM, budget, *permitted, _perm_note(allowed), *guides, example])
 
 
@@ -1030,7 +1057,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
             title = header[2] if header else (description or request or "Jarvis app").splitlines()[0]
             title = " ".join(title.split()).encode("utf-8")[:96].decode("utf-8","ignore") or "Jarvis app"
             code = f"-- jarvis-app {app_id} {title}\n" + code
-        last_err = (check(code) or lint(code, allowed, libraries, needs_screen=interaction != "background")) if code else "Return one complete Lua script and close its code block."
+        last_err = (check(code, sess.abi) or lint(code, allowed, libraries, needs_screen=interaction != "background")) if code else "Return one complete Lua script and close its code block."
         if not last_err:
             if stage:
                 if code == current:
@@ -1088,7 +1115,7 @@ FETCH_BYTES, FETCH_BODY = 1024 * 1024, 15000     # read at most; bytes of text h
 ASK_SYSTEM = ("A small program on the badge asks you something. Answer in plain text, in the "
               "language of the question, as long as the question needs (briefly unless it asks for more); "
               "no Markdown.")
-ASK_PROMPT, ASK_ANSWER = 64000, 16000      # characters in; bytes back (the badge's frames are 64 KB)
+ASK_PROMPT, ASK_ANSWER = 64000, 16000      # characters in; bytes back
 
 
 def _depth(v):

@@ -9,9 +9,52 @@ import unittest
 import zlib
 
 from scripts.badge_debug import Client, SCREEN_BYTES, decode_screen, png
-from scripts.usb_bridge import Deframer, frame
+from scripts.usb_bridge import Deframer, crc16, frame
+from scripts.send_app_to_inbox import install
+from scripts.gen_abi import load as load_abi
 
 ROOT=Path(__file__).resolve().parents[1]
+
+
+class InboxCapacity(unittest.TestCase):
+    def test_full_app_uses_distinct_packet_numbers(self):
+        limit = load_abi()["limits"]["script_code"]
+        code = b"x" * limit
+        digest = hashlib.sha256(code).hexdigest()
+        packets = []
+
+        class Receiver:
+            response = b""
+
+            def write(self, wire):
+                Deframer(packets.append, self.fail_log).feed(wire)
+                packet = packets[-1]
+                seq = len(packets) - 1
+                if packet[:2] != b"JL" or seq >= 255 or packet[3] != seq:
+                    raise AssertionError("invalid import sequence")
+                if crc16(packet[:-2]) != int.from_bytes(packet[-2:], "big"):
+                    raise AssertionError("invalid import checksum")
+                self.response = frame(b"R", packet[2], bytes([0 if packet[4:-2] else 1]), seq)
+
+            @staticmethod
+            def fail_log(line):
+                raise AssertionError(line)
+
+            @property
+            def in_waiting(self):
+                return len(self.response)
+
+            def read(self, n):
+                data, self.response = self.response[:n], self.response[n:]
+                return data
+
+        receiver = Receiver()
+        self.assertEqual(install(receiver, "Sample", code), (1, digest))
+        self.assertEqual(packets[0][4:-2], digest.encode() + b"Sample")
+        self.assertEqual(b"".join(p[4:-2] for p in packets[1:]), code)
+        self.assertEqual(packets[-1][4:-2], b"")
+        with self.assertRaises(ValueError):
+            install(None, "Oversize", code + b"x")
 
 
 class Device:

@@ -12,9 +12,11 @@ from contextlib import contextmanager
 import serial
 from serial.tools.list_ports import comports
 if __package__:
+    from .gen_abi import load as load_abi
     from .usb_bridge import Deframer, crc16, frame, is_bridge_command
     from .usb_secure import open_secure
 else:
+    from gen_abi import load as load_abi
     from usb_bridge import Deframer, crc16, frame, is_bridge_command
     from usb_secure import open_secure
 
@@ -61,8 +63,9 @@ def connection(suffix, *, pause_bridge=True):
 
 
 def install(device, title, code):
-    if not 1 <= len(code) <= 32768 or b"\0" in code:
-        raise ValueError("Expected 1–32768 bytes of Lua source")
+    limit = load_abi()["limits"]["script_code"]
+    if not 1 <= len(code) <= limit or b"\0" in code:
+        raise ValueError(f"Expected 1–{limit} bytes of Lua source")
     code.decode("utf-8")
     title = title.encode("utf-8")[:80].decode("utf-8",errors="ignore").encode("utf-8")
     slot, digest = transfer(device, b"L", b"R", title, code)

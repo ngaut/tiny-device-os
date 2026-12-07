@@ -7,10 +7,20 @@
 #include <signal.h>
 #include <sys/resource.h>
 
+#include "kernel_abi.h"
 #include "app_data_store.h"
 #include "app_source_store.h"
 #include "jv_crypto.h"
 #include "esp_stubs.h"
+
+static size_t psram_limit = SIZE_MAX;
+static unsigned psram_allocations;
+void *heap_caps_malloc(size_t n, int caps)
+{
+    if (caps != (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) abort();
+    psram_allocations++;
+    return n > psram_limit ? NULL : malloc(n);
+}
 
 static char g_dir[256];
 static int g_window, g_window_open;
@@ -87,6 +97,18 @@ static void test_source_records(void)
     CHECK(app_source_delete(5) && app_source_missing(5) && app_source_read(64, &out) &&
           !strcmp(out.title_json, "[\"Test\"]"), "delete only the requested slot");
     app_source_release(&out);
+
+    static char full[KABI_LIMIT_SCRIPT_CODE + 2];
+    memset(full, 'x', KABI_LIMIT_SCRIPT_CODE);
+    jv_sha256_text(full, KABI_LIMIT_SCRIPT_CODE, digest);
+    src.code = full;
+    CHECK(app_source_import(1, &src, &out) && !strcmp(full, out.code),
+          "Inbox record fits maximum source plus title and digest");
+    app_source_release(&out);
+    full[KABI_LIMIT_SCRIPT_CODE] = 'x';
+    jv_sha256_text(full, KABI_LIMIT_SCRIPT_CODE + 1, digest);
+    CHECK(!app_source_import(2, &src, &out) && app_source_missing(2), "oversized import leaves slot vacant");
+    CHECK(app_source_delete(1), "remove test import");
 }
 
 int main(int argc, char **argv)
@@ -130,13 +152,32 @@ int main(int argc, char **argv)
     free(d);
     CHECK(app_data_store_save(id, NULL, 0), "clean up test record");
 
-    char big[32768];
+    static char big[KABI_LIMIT_SCRIPT_CODE];
     for (size_t i = 0; i < sizeof big; i++) big[i] = (char)('a' + i % 26);
-    CHECK(app_data_store_save("script.lua", big, sizeof big) && g_window_open == 0 && g_window >= 200 + 32768 / 64,
-          "save 32 KB inside the touch window (%d ms)", g_window);
+    unsigned before = psram_allocations;
+    psram_limit = 0;
+    CHECK(app_data_store_save("script.lua", big, sizeof big) && g_window_open == 0 && g_window >= 200 + (int)sizeof big / 64,
+          "save maximum-size source inside the touch window (%d ms)", g_window);
+    CHECK(psram_allocations == before, "save verification uses fixed memory");
+    CHECK(!app_data_store_load("script.lua", &d, &n) && !d && !n,
+          "PSRAM exhaustion cannot spill the source into internal RAM");
+    psram_limit = SIZE_MAX;
     CHECK(app_data_store_load("script.lua", &d, &n) && n == sizeof big && !memcmp(d, big, n) && d[n] == 0, "load it back");
     free(d);
     CHECK(access(path("script.lua.new"), F_OK) != 0, "no .new left");
+
+    /* A restart before unlink leaves a committed app beside a valid but
+       uncommitted update. Only the smaller update fits in PSRAM here. */
+    CHECK(app_data_store_save("candidate", "return 2", 8) &&
+          rename(path("candidate"), path("script.lua.new")) == 0, "stage a smaller update");
+    psram_limit = 9;
+    CHECK(!app_data_store_load("script.lua", &d, &n) && !d && !n,
+          "memory pressure must never select the uncommitted update");
+    free(d);
+    psram_limit = SIZE_MAX;
+    CHECK(app_data_store_load("script.lua", &d, &n) && n == sizeof big && !memcmp(d, big, n),
+          "retry reads the original committed source after memory recovers");
+    free(d);
 
     /* replaced */
     CHECK(app_data_store_save("script.lua", "print(1)", 8), "replace");

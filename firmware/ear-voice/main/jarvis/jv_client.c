@@ -23,7 +23,7 @@
 #define UPLINK_DRAIN_MS 1000         /* stop may drain a sealed tail, never chase the live mic */
 #define RING (RATE * 3)              /* 3 s of microphone history */
 #define EVENTS 24                    /* a script's sends and requests waiting for the network task */
-#define RX_CAP KABI_LIMIT_RX_FRAME          /* one frame: a script (32 KB of Lua, escaped) fits */
+#define RX_CAP KABI_LIMIT_RX_FRAME          /* includes JSON escaping and the frame header */
 #define KEY_MAX 128
 #define MAX_HOSTS 4
 #define DEVICE_LEN 12                /* hex id from pairing */
@@ -566,17 +566,18 @@ static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
 }
 
 static const char *queue_storage(jv_client_t *c, bool script, const char *name,
-                                 const char *data, size_t len, const char *hash)
+                                 char **data, size_t len, const char *hash)
 {
     if (!c->storage_started) return "storage worker unavailable";
-    if (len>KABI_LIMIT_FILE_BYTES) return "source exceeds storage limit";
+    if (len > (script ? KABI_LIMIT_SCRIPT_CODE : KABI_LIMIT_FILE_BYTES)) return "source exceeds storage limit";
     jv_lock(c->mu);
     if (c->storage_busy) { jv_unlock(c->mu); return "storage busy; retry after acknowledgement"; }
-    char *copy=jv_alloc_big(len+1);
-    if (!copy) { jv_unlock(c->mu); return "no memory for storage operation"; }
-    memcpy(copy,data,len); copy[len]=0;
+    /* The parsed text (or decoded binary) is already owned and terminated.
+       Move it to the worker before the network task destroys the envelope. */
+    c->storage_data = *data;
+    *data = NULL;
     c->storage_busy=c->storage_pending=true;
-    c->storage_data=copy; c->storage_len=len; c->storage_script=script;
+    c->storage_len=len; c->storage_script=script;
     c->storage_generation=c->generation;
     snprintf(c->storage_name,sizeof c->storage_name,"%s",name);
     snprintf(c->storage_hash,sizeof c->storage_hash,"%s",len ? hash : "");
@@ -598,13 +599,13 @@ static void storage_task(void *arg)
         if (!pending) continue;
         const char *error=NULL;
         uint32_t started=jv_now_ms();
-        char *source=NULL;
+        cJSON *source=NULL;
         bool catalog=c->storage_script && !strcmp(c->storage_name,"catalog");
         bool reading=catalog || (c->storage_script && !strncmp(c->storage_name,"source@",7));
         if (current && reading) {
             if (!c->storage_len && c->c.kept_read)
-                source=c->c.kept_read(c->storage_name,c->c.user);
-            if (!source) error="Revision unavailable in Kept.";
+                source=c->c.kept_read(c->storage_name,&error,c->c.user);
+            if (!source && !error) error="Revision unavailable in Kept.";
         } else if (current) {
             error=c->storage_script ? c->c.on_script(c->storage_name,c->storage_data,c->c.user) :
                 c->c.on_file(c->storage_name,c->storage_data,c->storage_len,c->c.user);
@@ -612,10 +613,15 @@ static void storage_task(void *arg)
         }
         cJSON *reply=current ? storage_result(c,c->storage_script,c->storage_name,c->storage_hash,error) : NULL;
         if (source && reply) {
-            if (catalog) cJSON_AddRawToObject(reply,"apps",source);
-            else cJSON_AddStringToObject(reply,"source",source);
+            if (cJSON_AddItemToObjectCS(reply, catalog ? "apps" : "source", source)) {
+                source = NULL; /* reply now owns the snapshot */
+            } else {
+                cJSON_Delete(reply);
+                error="Insufficient memory to send Kept data.";
+                reply=storage_result(c,true,c->storage_name,c->storage_hash,error);
+            }
         }
-        free(source);
+        cJSON_Delete(source);
         if (current) jv_log("jarvis: %s %s (%u bytes) %s",c->storage_script ? "script" : "file",
             c->storage_name,(unsigned)c->storage_len,error ? error : "accepted");
         jv_log("storage: %s %s %s (%u ms)",c->storage_script ? "script" : "file",
@@ -649,14 +655,17 @@ static int flush_storage_reply(jv_client_t *c)
 /* A script from Jarvis: {name, code, sig}; code "" removes it. */
 static int on_script(jv_client_t *c, const cJSON *j)
 {
-    const char *name = str_of(j, "name"), *code = str_of(j, "code"), *sig = str_of(j, "sig");
+    const char *name = str_of(j, "name"), *sig = str_of(j, "sig");
+    cJSON *body = cJSON_GetObjectItem(j, "code");
+    const char *code = cJSON_IsString(body) ? body->valuestring : "";
     char hash[65];
     jv_sha256_text(code, strlen(code), hash);
     const char *err = NULL;
     if (!*name || strlen(name) >= sizeof c->storage_name || strchr(name, ':')) err = "bad script name";
     else if (!signed_by_jarvis(c, name, hash, sig)) err = "bad signature";
     else if (!c->c.on_script) err = "this badge runs no scripts";
-    else err = queue_storage(c,true,name,code,strlen(code),hash);
+    else if (!cJSON_IsString(body)) err = "missing script body";
+    else err = queue_storage(c,true,name,&body->valuestring,strlen(code),hash);
     if (!err) return 0; /* Acknowledged only after the worker commits. */
     return send_json(c,storage_result(c,true,name,"",err));
 }
@@ -665,12 +674,12 @@ static int on_script(jv_client_t *c, const cJSON *j)
 static int on_file(jv_client_t *c, const cJSON *j)
 {
     const char *name = str_of(j, "name"), *sig = str_of(j, "sig");
-    const cJSON *d = cJSON_GetObjectItem(j, "data"), *b = cJSON_GetObjectItem(j, "b64");
-    uint8_t *bytes = NULL;
+    cJSON *d = cJSON_GetObjectItem(j, "data"), *b = cJSON_GetObjectItem(j, "b64");
+    char *bytes = NULL;
     size_t len = 0;
     const char *err = NULL;
     if (cJSON_IsString(b)) {
-        bytes = decode_b64(b->valuestring, &len);
+        bytes = (char *)decode_b64(b->valuestring, &len);
         if (!bytes) err = "no memory for the file";
     } else if (cJSON_IsString(d)) {
         len = strlen(d->valuestring);
@@ -689,7 +698,8 @@ static int on_file(jv_client_t *c, const cJSON *j)
         cJSON_AddBoolToObject(reply,"managed",true);
         jv_log("library %s: protected UI package; sync skipped",name);
         return send_json(c,reply);
-    } else err = queue_storage(c,false,name,data,len,hash);
+    } else if (!bytes && !cJSON_IsString(d)) err = "missing file body";
+    else err = queue_storage(c,false,name,bytes ? &bytes : &d->valuestring,len,hash);
     free(bytes);
     if (!err) return 0;
     return send_json(c,storage_result(c,false,name,"",err));

@@ -20,7 +20,7 @@ Only lib/ is tracked here. The other files are local user data, like devices.jso
 
 On reconnect the badge reports the active revision. Jarvis preserves catalog selections. For the separate admin slot, if a readable, nonblank server copy differs, Jarvis sends the file, signed with the badge's own key over
 this connection's nonces (so nobody else can send one, and an old one cannot be replayed). The
-badge keeps it in flash (a file in its appdata directory, up to 32 KB, replaced atomically and
+badge keeps it in flash (a file in its appdata directory, up to 128 KiB on ABI 8, replaced atomically and
 CRC-checked; NVS, up to 8 KB, only on a firmware without the appdata partition) and runs it at
 once, and after every restart. A missing, unreadable or blank server copy leaves the installed app alone.
 Use Home or send an explicit stop while the badge is online. Removing the server file offline
@@ -122,7 +122,7 @@ the screen redraws only the rectangle that changed (on the badge the millisecond
 to the screen are not measured yet). A frame has its own budget (60 000 instructions); the
 Lua state uses generational garbage collection, for short pauses.
 
-Limits on the badge: 32 KB of source, 256 KB of memory, 20 million VM instructions per app startup/event call on ABI 7 (200,000 on ABI 6), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
+Limits on the badge: 128 KiB of UTF-8 source on ABI 8 (32 KiB on earlier firmware), 256 KiB of Lua VM memory, 20 million VM instructions per app startup/event call since ABI 7 (200,000 on ABI 6), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
 metamethods), 16 timers. Lua pattern matching counts toward the instruction budget. Tile previews and shell actions retain a 200,000-instruction budget. Over a limit the call gets a Lua error; errors are reported to Jarvis as
 `script_error` and the badge carries on. The script runs on its own task (96 KB stack in PSRAM).
 
@@ -352,7 +352,7 @@ over USB with the badge ID or its last four hex digits.
 The uploader reads the originals and pauses the local USB bridge during transfer.
 The badge checks the SHA-256 digest and reads back the file. Changed versions
 arrive in Inbox for review. An identical file keeps its current folder and
-number. There are 64 local slots, each up to 32 KiB. Vacant slots can be reused.
+number. There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
 A separate slot holds the saved Jarvis app. Emptying that slot parks automatic
 app sync until you explicitly install a new app.
 

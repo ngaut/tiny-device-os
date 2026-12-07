@@ -6,6 +6,7 @@
  * Built on the SDGOODS badge platform (Apache-2.0): the panel, touch and power code are in
  * firmware/common/badge_hal. SPDX-License-Identifier: Apache-2.0
  */
+#include <stdlib.h>
 #include "esp_pm.h"
 #include "esp_sleep.h"
 #include "esp_log.h"
@@ -13,6 +14,8 @@
 #include "freertos/task.h"
 
 #include "badge_hal.h"
+#include "cJSON.h"
+#include "jv_port.h"
 #include "imu.h"
 #include "kernel.h"
 #include "kernel_abi.h"
@@ -28,6 +31,8 @@ static const char *TAG = "main";
 
 void app_main(void)
 {
+    cJSON_Hooks hooks = {.malloc_fn = jv_alloc_big, .free_fn = free};
+    cJSON_InitHooks(&hooks);   /* JSON strings can own whole scripts. Install before starting any producer. */
     hal_power_latch();                 /* on battery: keep the power on (hal_power_off lets it go) */
 #if CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP
     /* The S3 needs aligned internal RAM to retain CPU state. Reserve it before the

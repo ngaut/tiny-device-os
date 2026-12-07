@@ -1,5 +1,6 @@
 #pragma once
 #include "jv_port.h"
+struct cJSON;
 
 /* Stable internal slot numbers. Lua sees the saved app after the last local slot. */
 enum { APP_LOCAL_LIMIT = 64, APP_SAVED_SLOT = APP_LOCAL_LIMIT + 1 };
@@ -26,8 +27,8 @@ int app_catalog_startup_generated(void);
 void app_catalog_remember_launch(int slot);
 int app_catalog_save_generated(int target, const char *code);
 /* switch_lock held. Only signed Kept apps participate in Cloud edits. */
-char *app_catalog_kept_json(void);
-char *app_catalog_revision_copy(const char *digest);
+struct cJSON *app_catalog_kept_json(void);
+struct cJSON *app_catalog_revision_json(const char *digest, const char **error);
 const char *app_catalog_stage(const char *digest, const char *code);
 /* Lua task only. The caller owns the returned JSON. */
 char *app_catalog_op(const char *op, int slot, int value, const char *name, bool marked);

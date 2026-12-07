@@ -97,7 +97,29 @@ static bool write_all(int fd, const void *data, size_t len)
     return true;
 }
 
-static bool load_path(const char *path, char **data, size_t *len);
+/* Compare both the encoded header (including its CRC) and every payload
+   byte before replacing the old file, with constant verification memory. */
+static bool matches_record(const char *path, const uint8_t header[ADS_HEADER],
+                           const uint8_t *bytes, size_t len)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    uint8_t block[512];
+    struct stat st;
+    bool ok = fstat(fd, &st) == 0 && st.st_size == (off_t)(ADS_HEADER + len) &&
+              read(fd, block, ADS_HEADER) == ADS_HEADER && !memcmp(block, header, ADS_HEADER);
+    while (ok && len) {
+        size_t want = len < sizeof block ? len : sizeof block;
+        ssize_t got = read(fd, block, want);
+        ok = got > 0 && !memcmp(block, bytes, (size_t)got);
+        if (ok) {
+            bytes += got;
+            len -= (size_t)got;
+        }
+    }
+    close(fd);
+    return ok;
+}
 
 bool app_data_store_save(const char *name, const void *data, size_t len)
 {
@@ -134,10 +156,7 @@ bool app_data_store_save(const char *name, const void *data, size_t len)
         /* Verify before discarding the prior file. A valid staging file is
            the committed record once the old path disappears, even if FAT
            cannot rename it until the next write. */
-        char *check=NULL;
-        size_t actual=0;
-        ok=ok && load_path(tmp,&check,&actual) && actual==len && !memcmp(check,data,len);
-        free(check);
+        ok = ok && matches_record(tmp, head, data, len);
         if (ok) ok=unlink(path)==0 || errno==ENOENT;
         if (!ok) unlink(tmp);
         else if (rename(tmp,path)!=0)
@@ -150,11 +169,13 @@ bool app_data_store_save(const char *name, const void *data, size_t len)
     return ok;
 }
 
-static bool load_path(const char *path, char **data, size_t *len)
+enum load_result { UNREADABLE, LOADED, NO_MEMORY };
+
+static enum load_result load_path(const char *path, char **data, size_t *len)
 {
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
-        return false;
+        return UNREADABLE;
     }
     uint8_t head[ADS_HEADER];
     struct stat st;
@@ -164,7 +185,9 @@ static bool load_path(const char *path, char **data, size_t *len)
     size_t n = ok ? get32(head + 4) : 0;
     char *b = ok ? heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
     if (ok && !b) {
-        b = malloc(n + 1);
+        close(fd);
+        ESP_LOGW(TAG, "insufficient PSRAM to read %u bytes", (unsigned)n);
+        return NO_MEMORY;
     }
     size_t got = 0;
     while (b && got < n) {
@@ -179,12 +202,12 @@ static bool load_path(const char *path, char **data, size_t *len)
     if (!ok) {
         free(b);
         ESP_LOGW(TAG, "'%s' is damaged (header or CRC): ignored", path);
-        return false;
+        return UNREADABLE;
     }
     b[n] = 0;
     *data = b;
     *len = n;
-    return true;
+    return LOADED;
 }
 
 bool app_data_store_load(const char *name, char **data, size_t *len)
@@ -196,7 +219,8 @@ bool app_data_store_load(const char *name, char **data, size_t *len)
         return false;
     }
     /* "<name>.new" too: a restart between unlink and rename in save() leaves only that one. */
-    return load_path(path, data, len) || load_path(tmp, data, len);
+    enum load_result result = load_path(path, data, len);
+    return result == LOADED || (result == UNREADABLE && load_path(tmp, data, len) == LOADED);
 }
 
 bool app_data_store_missing(const char *name)
