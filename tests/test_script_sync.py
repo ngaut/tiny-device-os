@@ -239,7 +239,8 @@ class Prompt(unittest.TestCase):
         self.assertIsNone(scripts.lint("gfx.circle(120,120,30,'red',true) gfx.present()", [], []))
         self.assertIn("gfx.star does not exist", scripts.lint("gfx.star(120,120,30)", [], []))
         self.assertIsNone(scripts.lint("draw({{'circle',120,120,30,'red',true}})", [], []))
-        self.assertIn("d.control", scripts.DISPLAY_GUIDE)
+        for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout"):
+            self.assertIn(api, scripts.DISPLAY_GUIDE)
         self.assertIn("d.hit", scripts.DISPLAY_GUIDE)
         self.assertNotIn("covers the app while Jarvis talks", scripts.GEN_SYSTEM)
 

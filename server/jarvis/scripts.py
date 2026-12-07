@@ -605,14 +605,16 @@ DISPLAY_GUIDE = """For controls and changing readouts use local d=use 'display'.
 Use d.control(id,x,y,w,h,label,color,bg,pad) to draw a button and register its entire touch area.
 Optional pad expands only the touch area (pixels, or {left=...,right=...,top=...,bottom=...}).
 Use d.hit(x,y) in on('touch',fn); do not duplicate coordinate tests or poll taps in a frame loop.
-Use d.row(id,y,label,last) for a 49px menu row, and
-d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
+Use d.row(id,y,label,last) for navigation or d.toggle(id,y,label,on) for a boolean.
+Both use the full width and 49px of height. Update your state on hit and redraw.
+Use d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
 Every app control must fit x>=0, y>=0, x+w<=240, y+h<=240, including disabled controls.
 For bottom actions and Back, use these same controls inside that area. The shell's
 d.footer and d.back layouts extend into its gesture strips; do not use them for app navigation.
 For text-only actions use d.text_action(id,x,y,w,h,label,color,pad,size), with the same bounds.
 Do not replace controls with labels and separate hit tests to evade a layout error.
 Text uses d.label(x,y,text,color,size,maxWidth,align), centered by default.
+For wrap use d.lines(text,size,width,maxLines). For digits, local s,px=d.readout(value,size,width) fits the text and font size.
 Rectangles use d.box(x,y,w,h,color,radius) with a numeric radius (0 for square corners).
 Filled dots use d.circle(x,y,r,color,true). Outlines use d.circle(x,y,r,color,false,width).
 There is no d.text or d.rect. d.line and d.arc take the same arguments as gfx.

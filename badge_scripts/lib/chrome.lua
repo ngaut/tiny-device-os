@@ -17,8 +17,12 @@ local colors={
   reconnecting={0xf2bc75,0xe9a65f,0xf6d5a0},
   error={0xee8f92,0xe77d88,0xf5b0a1},
 }
-local halo=C.halo()
+local halo
+function C.prepare_voice()
+  if not halo then halo=C.halo() end
+end
 function C.voice_ring(state,t)
+  if not halo then C.prepare_voice() end
   halo(t,colors[state])
   gfx.present()
 end
@@ -71,10 +75,8 @@ end
 
 -- The arrows stay in place on every page, including the first and last.
 local function arrow(x,direction,enabled)
-  if enabled then C.target(x-18,206,36,38,direction<0 and 'prev' or 'next') end
-  for i=-6,6 do
-    gfx.rect(x+direction*(3-math.abs(i))-1,224+i,3,2,enabled and C.accent or C.edge)
-  end
+  C.target(x-18,206,36,38,enabled and (direction<0 and 'prev' or 'next') or nil)
+  C.chevron(x+direction*3,225,direction,enabled and C.accent or C.edge)
 end
 function C.pager(page,pages,trash,resume)
   if pages>1 then

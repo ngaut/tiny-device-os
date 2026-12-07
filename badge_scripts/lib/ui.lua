@@ -9,67 +9,99 @@ function ui.clock(ms)
   return string.format('%d:%02d', s // 60, s % 60)
 end
 
-local function frame(color)
-  return {{'fill', C.bg}, {'circle', 120, 120, 117, color or C.accent, false}}
+local function frame()
+  return {{'fill',C.bg}}
 end
 
-local function title(s, text, color, y)
-  if text and text ~= '' then s[#s + 1] = {'text', 120, y or 40, text, color or C.accent, 16, 'center'} end
+local function label(s,y,text,color,size,width)
+  s[#s+1]={'text',120,y,C.fit(text,size,width),color,size,'center'}
 end
 
--- {title, text, color}
+-- A strong single readout, with room for extra digits before truncation.
+local function value(s,cy,text,color,width,size)
+  local fitted,px=C.readout(text,size,width)
+  s[#s+1]={'text',120,cy-px//2,fitted,color,px,'center'}
+end
+
+-- Center short messages. Longer cards use the whole square, with an
+-- ellipsis on the last visible line if there is more text.
 function ui.card(t)
-  local s = frame(t.color)
-  title(s, t.title, t.color)
-  local y = t.title and t.title ~= '' and 76 or 60
-  for _, line in ipairs(ui.wrap(t.text, 24)) do          -- (24: 12 Chinese characters or 24 letters a line)
-    if y > 186 then break end
-    s[#s + 1] = {'text', 120, y, line, C.ink, 16, 'center'}
-    y = y + 22
+  local s=frame()
+  local titled=t.title and t.title~=''
+  local lines=C.lines(t.text,18,220,titled and 7 or 8)
+  local y=(240-#lines*24-(titled and 34 or 0))//2
+  if titled then
+    label(s,y,t.title,t.color or C.accent,22,222)
+    y=y+34
+  end
+  for _,line in ipairs(lines) do
+    s[#s+1]={'text',120,y,line,C.ink,18,'center'}
+    y=y+24
   end
   return s
 end
 
--- {title, left (ms), total (ms), color}: the time left in large digits inside a ring
+-- Keep the time and title within the inner edge of the timer ring.
 function ui.countdown(t)
-  local color = t.color or C.warn
-  local s = {{'fill', C.bg}, {'arc', 120, 120, 112, 0, 360, C.edge, 6}}
-  local frac = t.total and t.total > 0 and math.max(0, math.min(1, t.left / t.total)) or 0
-  if frac > 0 then s[#s + 1] = {'arc', 120, 120, 112, 270, 270 + math.floor(360 * frac + 0.5), color, 10} end
-  s[#s + 1] = {'text', 120, 98, t.left > 0 and ui.clock(t.left) or (t.done or '0:00'), color, 32, 'center'}
-  title(s, t.title, C.ink, 150)
-  return s
-end
-
--- {title, value, color}
-function ui.counter(t)
-  local s = frame(t.color)
-  title(s, t.title, t.color, 60)
-  s[#s + 1] = {'text', 120, 100, tostring(t.value or 0), C.ink, 32, 'center'}
-  return s
-end
-
--- {title, items, color}: at most 6 lines
-function ui.list(t)
-  local s = frame(t.color)
-  title(s, t.title, t.color)
-  for i, item in ipairs(t.items or {}) do
-    if i > 6 then break end
-    s[#s + 1] = {'circle', 46, 78 + (i - 1) * 24, 3, t.color or C.accent, true}
-    s[#s + 1] = {'text', 56, 69 + (i - 1) * 24, ui.wrap(item, 20)[1] or '', C.ink, 16}
+  local color=t.color or C.accent
+  local left=t.left or 0
+  local s={{'fill',C.bg},{'arc',120,120,112,0,360,C.surface,8}}
+  local frac=t.total and t.total>0 and math.max(0,math.min(1,left/t.total)) or 0
+  if frac>0 then
+    s[#s+1]={'arc',120,120,112,270,270+math.max(1,math.floor(360*frac+.5)),color,8}
   end
+  local titled=t.title and t.title~=''
+  if titled then label(s,76,t.title,C.dim,18,178) end
+  value(s,titled and 136 or 120,left>0 and ui.clock(left) or (t.done or '0:00'),
+        left>0 and C.ink or color,184,40)
   return s
 end
 
--- {title, value, max, color}: a bar and "value / max"
+function ui.counter(t)
+  local s=frame()
+  local titled=t.title and t.title~=''
+  if titled then label(s,66,t.title,t.color or C.accent,20,220) end
+  value(s,titled and 135 or 120,t.value or 0,titled and C.ink or t.color or C.ink,220,54)
+  return s
+end
+
+-- Keep a common left edge and enough room to indicate omitted items.
+function ui.list(t)
+  local s,items=frame(),t.items or {}
+  local color=t.color or C.accent
+  local n=math.min(#items,6)
+  local titled=t.title and t.title~=''
+  local y=(240-(titled and 33 or 0)-n*26-(#items>n and 23 or 0))//2
+  if titled then
+    s[#s+1]={'text',10,y,C.fit(t.title,20,220),color,20}
+    y=y+33
+  end
+  for i=1,n do
+    s[#s+1]={'circle',16,y+9,3,color,true}
+    s[#s+1]={'text',30,y,C.fit(items[i],18,200),C.ink,18}
+    y=y+26
+  end
+  if #items>n then s[#s+1]={'text',30,y,'+'..(#items-n)..' more',C.dim,16} end
+  return s
+end
+
+local function bar(s,y,width,color)
+  s[#s+1]={'circle',24,y,4,color,true}
+  if width>0 then
+    s[#s+1]={'rect',24,y-4,width,9,color,true}
+    s[#s+1]={'circle',24+width,y,4,color,true}
+  end
+end
 function ui.progress(t)
-  local s = frame(t.color)
-  local max = t.max and t.max > 0 and t.max or 100
-  local v = math.max(0, math.min(max, t.value or 0))
-  title(s, t.title, t.color, 70)
-  s[#s + 1] = {'rect', 40, 112, 160, 16, C.edge, false}
-  if v > 0 then s[#s + 1] = {'rect', 42, 114, math.max(1, math.floor(156 * v / max)), 12, t.color or C.accent, true} end
-  s[#s + 1] = {'text', 120, 140, string.format('%s / %s', v, max), C.ink, 16, 'center'}
+  local s=frame()
+  local max=t.max and t.max>0 and t.max or 100
+  local v=math.max(0,math.min(max,t.value or 0))
+  local titled=t.title and t.title~=''
+  if titled then label(s,55,t.title,C.dim,20,220) end
+  value(s,titled and 115 or 99,string.format('%s / %s',v,max),C.ink,220,32)
+  local y=titled and 169 or 153
+  bar(s,y,192,C.surface)
+  if v>0 then bar(s,y,math.floor(192*(v/max)),t.color or C.accent) end
   return s
 end
 

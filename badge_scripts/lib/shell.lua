@@ -4,6 +4,7 @@ local ui, G = use 'ui', use 'gestures'
 local apps,settings,widgets,wifi=use 'apps',use 'settings',use 'widgets',use 'wifi'
 
 local C = use 'chrome'
+C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
 local DIM, RED, AMBER, CYAN, WHITE, KEY = C.dim, C.danger, C.warn, C.accent, C.ink, 0xff00ff
 local TALK_MS, DOUBLE_MS, SWIPE_PX = 250, 400, 50
 local BOTTOM = 240                               -- (on the square: the screen's bottom 60 px)

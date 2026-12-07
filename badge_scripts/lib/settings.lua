@@ -131,17 +131,18 @@ local function quick()
   if C.changed('battery',level) then
     C.ring(full and 'Quick controls',level and level>=0 and 'Battery '..level..'%' or 'Battery --')
   end
-  if C.changed('status',online,status) then
+  if C.changed('status',link,status,route) then
     gfx.rect(0,0,240,45,C.bg)
-    C.box(12,17,10,10,online and CYAN or AMBER,5)
-    C.label(31,12,status,WHITE,20,182,'left')
-    C.label(225,14,'>',DIM)
+    local via=route=='Cloud via USB' and 'USB' or route=='Cloud' and 'Wi-Fi' or route
+    C.circle(12,22,5,online and CYAN or link=='offline' and RED or AMBER,true)
+    C.label(26,12,status,WHITE,20,online and 138 or 190,'left')
+    if online then C.label(211,14,via,DIM,16,48,'right') end
+    C.chevron(229,22,1)
   end
   if C.changed('ssid',ssid) then
     C.box(0,52,147,55,C.surface)
     C.label(13,57,'Wi-Fi',CYAN,18,114,'left')
     C.label(13,81,ssid,WHITE,16,121,'left')
-    C.label(132,59,'>',DIM)
   end
   if C.changed('speaker',vol) then
     C.box(154,52,86,55,C.surface)
@@ -193,12 +194,12 @@ local function back()
   C.footer('back',60,199,120,41,'Back')
 end
 local function speaker()
-  C.ring('Sound & voice','Output only')
+  C.ring('Sound & voice')
   local v=volume()
   if not v then text_line('Update badge firmware',90,AMBER) back() return end
   local replies=sys('voice_replies')
   if type(replies)=='boolean' then
-    C.row('replies',-2,'Voice replies  '..(replies and 'On' or 'Off'),true)
+    C.toggle('replies',-2,'Voice replies',replies)
   else text_line('Speaker',8,DIM) end
   C.label(120,53,v==0 and 'Muted' or v..'%',WHITE,26)
   C.box(10,86,220,6,C.edge,3)
@@ -239,9 +240,11 @@ local function menu()
     C.symbol(23,'!')
     C.label(120,58,'Reset pairing?',WHITE,25)
     text_line('Erases the saved key.',96,WHITE)
-    text_line('Register with cloud again.',118,AMBER)
-    C.control('back',0,150,116,42,'Cancel',CYAN)
-    C.control('forget',124,150,116,42,'Erase key',RED)
+    text_line('Pair with Jarvis again.',120,AMBER)
+    -- Reset ends at y=179. Even a repeated tap at its lower edge must
+    -- land above the destructive confirmation, including its padding.
+    C.footer('back',0,198,116,42,'Cancel',CYAN,8,2)
+    C.footer('forget',124,198,116,42,'Erase key',RED,2,8,nil,{bg=C.rose})
   end
 end
 function S.draw(force)

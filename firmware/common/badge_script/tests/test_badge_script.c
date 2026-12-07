@@ -290,6 +290,10 @@ int main(void)
     reset();
     e=badge_script_load(s,"app control bounds",
         "local d=use 'display' d.begin('bounds') "
+        "d.row('page',0,'Page') d.toggle('replies',49,'Voice replies',true) "
+        "assert(d.hit(0,0)=='page' and d.hit(239,48)=='page' and not d.hit(240,20)) "
+        "assert(d.hit(0,49)=='replies' and d.hit(239,97)=='replies') "
+        "local id,g=d.hit(140,97) d.target(0,98,240,30,nil) assert(not d.retains(id,g,140,98)) "
         "d.control('edge',0,200,240,40,'At edge') assert(d.hit(239,239)=='edge') "
         "local function rejects(fn) local ok,err=pcall(fn) assert(not ok and err:find('240x240 touch area',1,true)) end "
         "rejects(function() d.text_action('pause',0,240,110,36,'Pause') end) "
@@ -301,6 +305,21 @@ int main(void)
         "assert(d.hit(239,239)=='edge' and not d.hit(20,250)) "
         "d.text_action('pause',0,160,110,36,'Pause') assert(d.hit(2,162)=='pause')");
     CHECK(!e && !n_errors,"app controls reject unreachable rectangles with repairable layout errors: %s",e?e:errors);
+    reset();
+    e=badge_script_load(s,"shared typography",
+        "local d,ui=use 'display',use 'ui' "
+        "local lines=d.lines('alpha beta gamma',16,80,3) assert(lines[1]=='alpha beta' and lines[2]=='gamma') "
+        "lines=d.lines('a'..string.char(13,10)..'b',16,60,2) assert(lines[1]=='a' and lines[2]=='b') "
+        "assert(d.fit('abc',16,3)=='') "
+        "lines=d.lines(string.rep('中国',120),16,96,3) assert(#lines==3 and lines[3]:sub(-3)=='...') "
+        "for _,v in ipairs(lines) do assert(utf8.len(v) and gfx.text(0,-400,v,0,16)<=96) end "
+        "local n,px=d.readout(123456789,54,180) assert(n=='123456789' and px<54 and px>=16) "
+        "local t={title=string.rep('W',50),left=120000000,total=120000000,value=123456789,text=string.rep('long ',150),items={'a','b','c','d','e','f','g'}} "
+        "for _,make in ipairs({ui.card,ui.list,ui.countdown,ui.counter,ui.progress}) do "
+        "for _,sh in ipairs(make(t)) do if sh[1]=='text' then "
+        "local w=gfx.text(0,-400,sh[4],0,sh[6]) local x=sh[2]-(sh[7]=='center' and w//2 or 0) "
+        "assert(x>=0 and x+w<=240 and sh[3]>=0 and sh[3]+sh[6]<=240) end end end");
+    CHECK(!e && !n_errors,"shared widgets fit long numbers, words and Unicode safely: %s",e?e:errors);
     reset();
     e=badge_script_load(s,"unreachable footer",
         "local d=use 'display' d.render('app',function() d.footer('reset',120,240,100,36,'Reset') end)");
@@ -491,6 +510,18 @@ int main(void)
         CHECK(!e && !n_errors && strstr(panel_text,"Join failed") && !strstr(panel_text,"aaaaaaaa"),
               "edits verify even when already connected, forget rechecks identity: %s",errors);
         panel_text[0]=0;
+        reset();
+        e=badge_script_load(sh_,"question delivery",
+            "local w=use 'widgets' local attempts=0 "
+            "send=function(name,d) assert(name=='ask_answer' and d.picked[1]=='Red') "
+            "attempts=attempts+1 return attempts>1 end "
+            "w.open({kind='ask',question='Pick colors',options={'Red','Gold'},multi=true}) "
+            "w.tap(1) w.tap('submit') w.draw(true) "
+            "assert(not w.asking().answered and w.asking().checked[1]) "
+            "w.tap('submit') w.draw(true) w.tap('submit') "
+            "assert(w.asking().answered and attempts==2)");
+        CHECK(!e && !n_errors && strstr(panel_text,"Send failed") && strstr(panel_text,"Answer sent"),
+              "a refused popup answer remains selected until a deliberate retry: %s",e?e:errors);
         wifi_test = false;
         badge_script_free(sh_);
     }
@@ -1209,12 +1240,14 @@ int main(void)
         press_at(sh_,40,218,40);   /* Settings */
         press_at(sh_,120,20,40);   /* Wi-Fi & Jarvis */
         press_at(sh_,120,166,40);  /* Advanced */
-        press_at(sh_,120,154,40);  /* Reset pairing */
-        finger_event(sh_,"down",175,170,40);
-        finger_event(sh_,"move",105,170,40);
-        finger_event(sh_,"up",175,170,40);
+        press_at(sh_,175,177,40);  /* Reset pairing */
+        press_at(sh_,175,177,40);  /* Repeat the same press on the new screen. */
+        CHECK(!strstr(sysbuf,"forget"),"repeating Reset pairing cannot erase the key");
+        finger_event(sh_,"down",175,220,40);
+        finger_event(sh_,"move",105,220,40);
+        finger_event(sh_,"up",175,220,40);
         CHECK(!strstr(sysbuf,"forget"),"holding status or dragging out of Erase key preserves pairing");
-        press_at(sh_,175,170,40);
+        press_at(sh_,175,220,40);
         CHECK(strstr(sysbuf,"forget[]"),"only an explicit confirmation resets pairing");
         wifi_test=true;
         open_connection(sh_); press_at(sh_,30,220,40);

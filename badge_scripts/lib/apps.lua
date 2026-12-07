@@ -141,8 +141,11 @@ local function grid_page()
   local total=#picks()
   local position=pages>1 and ('  '..(page+1)..'/'..pages) or ''
   if total==0 then
-    local action=notice or (#tiles==0 and 'Apps' or folder==1 and 'Hold, release to manage' or 'Tap to select')
-    C.ring(action..position,nil,true)
+    local action=notice or (#tiles==0 and 'Apps' or 'Tap to select')
+    -- Give the tap and hold separate cues without covering a preview.
+    if folder==1 and #tiles>0 and not notice then
+      C.ring('Tap to run'..position,'Hold, release to manage',true)
+    else C.ring(action..position,nil,true) end
   else C.ring(nil,nil,true) end
   C.tiles(tabs,folder)
   for slot=0,5 do

@@ -29,28 +29,37 @@ C.arc=drawing(gfx.arc)
 -- Fonts are fixed for a VM's lifetime. Bound entries, source and result lengths;
 -- animated values must not turn this into an ever-growing text cache.
 local fitted,fit_order,fit_next={},{},1
+-- gfx.text reads at most 255 bytes. Never bisect a UTF-8 character,
+-- even when the requested suffix is wider than the available space.
+local function clipped(text,tail,size,width)
+  local lo,hi=0,math.min(#text,255-#tail)
+  local function prefix(n)
+    while n>0 and (text:byte(n+1) or 0)&0xc0==0x80 do n=n-1 end
+    return text:sub(1,n)..tail
+  end
+  while lo<hi do
+    local n=(lo+hi+1)//2
+    if gfx.text(0,-400,prefix(n),0,size)<=width then lo=n else hi=n-1 end
+  end
+  return prefix(lo)
+end
+
 function C.fit(s,size,width,suffix)
   s=tostring(s or '')
   size=size or 16
   if not width then return s..(suffix or '') end
   local cached=fitted[s]
   if cached and cached[1]==size and cached[2]==width and cached[3]==suffix then return cached[4] end
-  local function measure(t) return gfx.text(0,-400,t,0,size) end
   local tail=suffix or ''
-  local result=s..tail
-  if width and measure(s..tail)>width then
-    local lo,hi=0,#s
-    local function prefix(n)
-      while n>0 and (s:byte(n+1) or 0)&0xc0==0x80 do n=n-1 end
-      return s:sub(1,n)..(suffix or '...')
-    end
-    while lo<hi do
-      local n=(lo+hi+1)//2
-      if measure(prefix(n))<=width then lo=n else hi=n-1 end
-    end
-    result=prefix(lo)
+  local result
+  if width<=0 then return '' end
+  if #s+#tail<=255 and gfx.text(0,-400,s..tail,0,size)<=width then result=s..tail
+  else
+    tail=suffix or '...'
+    if #tail>255 or (tail~='' and gfx.text(0,-400,tail,0,size)>width) then result=clipped(tail,'',size,width)
+    else result=clipped(s,tail,size,width) end
   end
-  if #s<=256 and #result<=256 then
+  if #s<=255 and #(suffix or "")<=255 and #result<=255 then
     if not cached then
       local old=fit_order[fit_next]
       if old then fitted[old]=nil end
@@ -60,6 +69,54 @@ function C.fit(s,size,width,suffix)
     fitted[s]={size,width,suffix,result}
   end
   return result
+end
+
+-- Keep values legible without dropping their trailing digits. Estimate the
+-- smaller size, then measure again because glyph advances round to pixels.
+function C.readout(text,size,width,minsize)
+  text=tostring(text)
+  local smallest=math.min(minsize or 16,size)
+  local px=#text>255 and smallest or size
+  while px>smallest do
+    local w=gfx.text(0,-400,text,0,px)
+    if #text<=255 and w<=width then return text,px end
+    px=math.max(smallest,math.min(px-1,math.floor(px*width/math.max(w,1))))
+  end
+  return C.fit(text,px,width),px
+end
+
+-- Wrap short UI copy by measured width, retaining explicit line breaks.
+-- Work is bounded by visible lines, even on a long message.
+function C.lines(text,size,width,limit)
+  local out={}
+  text=tostring(text or '')
+  local i=1
+  while i<=#text and #out<limit do
+    local stop=math.min(i+254,#text)
+    while stop>=i and (text:byte(stop+1) or 0)&0xc0==0x80 do stop=stop-1 end
+    local chunk=text:sub(i,stop)
+    local newline=chunk:find('[\r\n]')
+    if newline then chunk=chunk:sub(1,newline-1) end
+    local part=C.fit(chunk,size,width,'')
+    if part=='' and chunk~='' then
+      out[#out+1]=C.fit('...',size,width,'')
+      break
+    end
+    if #part<#chunk and not chunk:sub(#part+1,#part+1):match('%s') then
+      local at=part:match('^.*()%s')
+      if at and at>1 then part=part:sub(1,at-1) end
+    end
+    local next_i=i+#part
+    while next_i<=stop and (text:byte(next_i)==32 or text:byte(next_i)==9) do next_i=next_i+1 end
+    if text:byte(next_i)==13 then next_i=next_i+1 end
+    if text:byte(next_i)==10 then next_i=next_i+1 end
+    part=part:gsub('%s+$','')
+    if #out+1==limit and next_i<=#text then part=C.fit(part,size,width,'...') end
+    out[#out+1]=part
+    if next_i<=i then break end
+    i=next_i
+  end
+  return out
 end
 
 function C.label(x,y,s,color,size,width,align)
@@ -88,7 +145,8 @@ function C.target(x,y,w,h,id,pad)
       'app control must fit the 240x240 touch area: x>=0, y>=0, x+w<=240, y+h<=240')
   end
   controls[#controls+1]={x,y,w,h,id}
-  if not pad then return end
+  if not pad and id~=nil then return end
+  pad=pad or 0
   local l,t,r,b
   if type(pad)=='table' then
     l,t,r,b=pad.left or 0,pad.top or 0,pad.right or 0,pad.bottom or 0
@@ -152,7 +210,6 @@ end
 -- One primary action. Secondary choices use text and separators.
 function C.pill(id,x,y,w,h,text,color,bg,pad,size)
   C.target(x,y,w,h,id,pad)
-  if not id and not partial then margins[#margins+1]={x,y,x+w,y+h} end
   size=size or 20
   if color==C.accent and not bg then color,bg=C.bg,C.accent end
   gfx.canvas(360)
@@ -165,7 +222,6 @@ end
 -- outside the central square. Keep plain labels noninteractive.
 function C.text_action(id,x,y,w,h,text,color,pad,size)
   C.target(x,y,w,h,id,pad)
-  if not id and not partial then margins[#margins+1]={x,y,x+w,y+h} end
   size=size or 18
   gfx.canvas(360)
   C.label(x+60+w//2,y+60+(h-size)//2,text,color or C.accent,size,w-6)
@@ -184,23 +240,36 @@ function C.segments(x,y,w,h,items,selected,pad)
   end
 end
 
-local function chevron(x,y,dir,color)
-  for i=-6,6 do gfx.rect(x-dir*math.abs(i),y+i,3,2,color) end
+function C.chevron(x,y,dir,color)
+  C.line(x-6*dir,y-6,x,y,color or C.dim,2)
+  C.line(x,y,x-6*dir,y+6,color or C.dim,2)
 end
 
 function C.back(id,text)
   local title=C.fit(text,20,176)
   local w=gfx.text(0,-400,title,0,20)
   C.target(0,-33,240,58,id)
-  chevron(110-w//2,9,-1,C.accent)
+  C.chevron(110-w//2,9,-1,C.accent)
   C.label(130,0,title,C.accent,20)
 end
 
 function C.row(id,y,text,last)
-  C.target(-8,y,256,49,id)
-  C.label(20,y+13,text,C.ink,22,182,'left')
-  chevron(218,y+24,1,C.dim)
+  C.target(0,y,240,49,id,system and {left=8,right=8})
+  C.label(16,y+13,text,id and C.ink or C.dim,22,191,'left')
+  if id then C.chevron(222,y+24,1,C.dim) end
   if not last then gfx.rect(20,y+48,200,1,C.edge) end
+end
+
+-- The label and the switch share a single target. Position and words both
+-- convey the state, including on low brightness or without color.
+function C.toggle(id,y,text,on)
+  C.target(0,y,240,49,id,system and {left=8,right=8})
+  C.label(7,y+13,text,id and C.ink or C.dim,22,143,'left')
+  local track=on and C.accent or C.surface
+  local ink=on and C.bg or C.ink
+  C.box(156,y+7,78,35,track,17)
+  C.circle(on and 216 or 174,y+24,11,ink,true)
+  C.label(on and 182 or 208,y+16,on and 'On' or 'Off',ink,16)
 end
 
 -- Bottom navigation has free space toward the rim. Keep a small top
