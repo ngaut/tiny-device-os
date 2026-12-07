@@ -1,0 +1,413 @@
+"""Deterministic app assertions shared by USB and disposable host journeys."""
+
+import json
+import time
+from .driver import case, require, digest
+from .guards import Change
+from .pixels import crop
+from .simulator import Disposable
+from .apps import tilt
+from .navigation import edit_name, character, tab, selected, HEADER, FIELD
+
+
+def tick(r):
+    frame = r.capture()
+    for value in range(100):
+        if r.labels.find(frame, f"Tick {value}!", 16, band=(130, 162)):
+            return value
+    raise RuntimeError("Missing timer")
+
+
+def score(r, n):
+    r.expect(f"Score {n}!", 22, band=(88, 130))
+
+
+def add(r, n, dx=0):
+    score(r, n)
+    x, y = r.expect("Add", 16, "bg", "accent", band=(200, 282))
+    rect = (100, 224, 160, 36)
+    taps = r.status()["app_taps_queued"]
+    start = time.monotonic()
+    r.app_gesture((x + dx, y, x + dx + 2, y, 82), rect, crop(r.frame, *rect))
+    score(r, n + 1)
+    require(r.status()["app_taps_queued"] == taps + 1, "Expected exactly one app tap")
+    r.metrics.setdefault("tap_to_verified_ms", []).append(round((time.monotonic() - start) * 1000))
+
+
+@case("fixture", "fixture")
+def fixture(r):
+    """Verify exact score, advancing timer, panel continuity and tilt with the test app running."""
+    require(r.status()["app_running"], "Launch the journey fixture first")
+    r.wake()
+    r.expect("Journey test", 18, "dim")
+    score(r, 0)
+    for i, dx in enumerate((-77, 0, 77)):
+        add(r, i, dx)
+    for open_panel, grid in ((r.grid, True), (r.quick, False)):
+        start = tick(r)
+        open_panel()
+        before = r.status()
+        time.sleep(1.2)
+        during = r.status()
+        require(
+            before["panel"]
+            and during["panel"]
+            and during["motion"]["reads"] > before["motion"]["reads"],
+            "App stopped sampling while the panel was fully open",
+        )
+        r.close(grid=grid)
+        score(r, 3)
+        require(0 < (tick(r) - start) % 100 < 15, "Timer stalled underneath panel")
+    for roll, word in ((-22, "Left"), (22, "Right")):
+        r.c.request("motion.tilt", pitch=90, roll=roll, ms=1900)
+        r.expect(word, timeout=1.8)
+        r.until(lambda s: not s["motion"]["override_active"], "Tilt did not expire")
+    tilt(r)
+    add(r, 3)
+    score(r, 4)
+
+
+def details(r, col):
+    r.gesture(100 + 80 * col, 130, ms=750)
+    r.expect("Remove", 22, "danger")
+
+
+def remove(r, col, active):
+    details(r, col)
+    r.tap("Remove", 22, "danger")
+    r.expect("Stop this app?" if active else "Move to Trash?", 26)
+    r.commit(Change("To Trash", ((65, 2),), active=0), 20, "danger", "rose")
+    r.expect("Moved to Trash", 25)
+    r.tap("View Trash", 18, "ink", "surface")
+    r.expect("Trash", 20, "accent")
+
+
+@case("lifecycle", "isolated")
+def lifecycle(r):
+    """Batch Keep, rename, switch, interact, reload asleep, Remove, Restore and permanently delete in isolation."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    with r.boot():
+        r.expect("Journey test", 18, "dim")
+        r.commit(Change("home", active=0))
+        r.details()
+        r.tap("More", 22)
+        r.commit(Change("Move to Inbox", ((65, 0),)), 22)
+        r.tap("Inbox", 20, band=(55, 95))
+        for n, x in enumerate((100, 180), 1):
+            r.gesture(x, 128)
+            r.expect(f"{n} selected", 16)
+        r.commit(Change("Keep", ((1, 1), (65, 1))), 20, "bg", "accent")
+        r.tap("Kept", 20, band=(55, 95))
+        details(r, 1)
+        r.tap("More", 22)
+        r.tap("Rename", 22)
+        r.tap("Clear", 16, "accent", "surface")
+        r.tap("abc", 16, "ink", "surface", band=(122, 180))
+        r.tap("b", 16, "ink", "surface", band=(128, 194))
+        r.commit(Change("Save"), 16, "accent", "surface")
+        r.expect("Name saved", 18, "warn")
+        r.expect("b", 28)
+        r.back_to_grid()
+        for col, slot in ((0, 1), (1, 65)):
+            r.grid()
+            details(r, col)
+            r.commit(Change("Run", active=slot), 24, "bg", "accent")
+            r.leave()
+            if slot == 1:
+                r.expect("Peer app", 22)
+        fixture(r)
+        r.c.command("sleep")
+        r.until(lambda s: not s["backlight"], "Screen did not sleep")
+        r.reload()
+        require(not r.status()["backlight"], "UI installation woke the screen")
+        r.wake()
+        add(r, 4)
+        r.grid()
+        remove(r, 1, True)
+        r.gesture(100, 128)
+        r.commit(Change("Restore", ((65, 1),)), 20, "bg", "accent")
+        r.tap("Kept", 20, band=(55, 95))
+        details(r, 1)
+        r.expect("b", 28)
+        r.commit(Change("Run", active=65), 24, "bg", "accent")
+        r.leave()
+        add(r, 0)
+        r.grid()
+        remove(r, 1, True)
+        r.tap("Empty Trash", 18, "danger", band=(258, 315))
+        r.expect("Cannot restore on badge", 16, "warn")
+        r.commit(Change("Empty", delete=65), 20, "danger", "rose")
+        r.expect("Trash is empty", 25)
+    with r.boot():
+        require(
+            r.status()["ui_hashes"]["shell"] == digest(r.revision), "UI revision lost on reboot"
+        )
+        require(
+            [a["slot"] for a in r.status()["apps"]] == [1] and not r.saved.exists(),
+            "Deleted app returned on reboot",
+        )
+        r.steps.append("source absent after reboot")
+
+
+def question(n, title="Pick a color", multi=False):
+    return json.dumps(
+        {
+            "widget": dict(
+                kind="ask", id=str(n), question=title, options=["Blue", "Gold"], multi=multi
+            )
+        }
+    )
+
+
+def answer(r, word, *style, title="Pick a color", ms=85):
+    require(
+        isinstance(r, Disposable) and word in ("Blue", "Gold", "OK", "Cancel"), "Unknown answer"
+    )
+    r.expect(title)
+    r.permit = word
+    try:
+        r._send((ms,), r.status()["panel"], label=(word, *style))
+    finally:
+        r.permit = None
+
+
+@case("popup-replaced", "isolated")
+def popup_replaced(r):
+    """Replace a question mid-press. The release must leave the new choices and the app untouched."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    with r.boot():
+        score(r, 0)
+        r.c.command("message " + question(1))
+        r.expect("Pick a color")
+        next_title = "Choose again"
+        r.c.command("on_press " + question(2, next_title))
+        answer(r, "Blue", 16, "ink", "surface", ms=150)
+        r.expect(next_title)
+        r.expect("Blue", 16, "ink", "surface")
+        answer(r, "Gold", 16, "ink", "surface", title=next_title)
+        r.expect("Answer sent", 22, "accent")
+        r.c.command('message {"widget":{"kind":"clear"}}')
+        score(r, 0)
+        r.status()
+
+
+@case("popup", "isolated")
+def popup(r):
+    """Answer a question over a live app. Cancel a second, lose the link and answer a fresh question."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    with r.boot():
+
+        def ask(n, multi=False):
+            r.c.command("message " + question(n, multi=multi))
+            r.expect("Pick a color")
+
+        def clear():
+            r.c.command('message {"widget":{"kind":"clear"}}')
+            score(r, 0)
+            r.status()
+
+        ask(1)
+        answer(r, "Blue", 16, "ink", "surface")
+        r.expect("Answer sent", 22, "accent")
+        clear()
+        ask(2)
+        answer(r, "Cancel", 18, "ink", "surface")
+        score(r, 0)
+        ask(3)
+        r.c.command("disconnect")
+        score(r, 0)
+        r.c.command("online")
+        ask(4, True)
+        for word in ("Blue", "Gold"):
+            answer(r, word, 16, "ink", "surface")
+            r.expect(word, 16, "bg", "accent")
+        answer(r, "OK", 18, "accent", "surface")
+        r.expect("Answer sent", 22, "accent")
+        clear()
+
+
+@case("update-recovery", "isolated")
+def update_recovery(r):
+    """Reject a busy or broken UI and prove the original app and buttons still work."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    current = r.tmp / ".system-ui"
+    update = r.tmp / ".update"
+    original = current.read_bytes()
+    revision = update.read_bytes()
+    with r.boot():
+        r.expect("Journey test", 18, "dim")
+        add(r, 0)
+        r.grid()
+        r.c.install(252)
+        require(current.read_bytes() == original, "Busy panel allowed install")
+        r.close(grid=True)
+        broken = revision.replace(b"\0shell\0", b"\0shell\0error('test failed startup')\n", 1)
+        for data, code in ((revision[:-1], 255), (broken, 253)):
+            update.write_bytes(data)
+            r.c.install(code)
+            r.status()
+            require(current.read_bytes() == original, "Failed install replaced UI")
+            score(r, 1)
+        add(r, 1)
+        update.write_bytes(revision)
+        # Force the native file writer to fail after the in-memory swap.
+        backup = current.rename(r.tmp / ".original")
+        current.mkdir()
+        try:
+            r.c.install(254)
+            r.status()
+            score(r, 2)
+        finally:
+            current.rmdir()
+            backup.rename(current)
+        r.steps.append("verified rollback after storage failure")
+        r.reload()
+        r.quick()
+        r.close()
+        add(r, 2)
+        require(current.read_bytes() == revision, "Update lost")
+
+
+@case("batch-pages", "isolated")
+def batch_pages(r):
+    """Select across two Inbox pages, cancel, remove and send only those two apps back to Inbox."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed(peers=7)
+    with r.boot():
+        r.grid(0)
+        r.expect("Tap to select  1/2", 16, "dim", band=HEADER)
+        r.gesture(100, 128)
+        selected(r, 1)
+
+        def page(forward, total):
+            a, b = (240, 120) if forward else (120, 240)
+            r.gesture(a, 184, b, 184, 360)
+            r.expect(f"{total} selected  {2 if forward else 1}/2", 16, band=HEADER)
+
+        page(True, 1)
+        r.gesture(100, 128)
+        selected(r, 2)
+        page(False, 2)
+        page(True, 2)
+        r.tap("Remove", 20, "danger", "surface")
+        r.expect("Remove 2 apps?", 25)
+        r.tap("Cancel", 20, "ink", "surface")
+        r.expect("2 selected  2/2", 16, band=HEADER)
+        r.tap("Remove", 20, "danger", "surface")
+        r.expect("Remove 2 apps?", 25)
+        r.commit(Change("To Trash", ((1, 2), (7, 2))), 20, "danger", "rose")
+        r.expect("Moved to Trash", 25)
+        r.tap("View Trash", 18, "ink", "surface")
+        for i, x in enumerate((100, 180), 1):
+            r.gesture(x, 128)
+            selected(r, i)
+        r.commit(Change("To Inbox", ((1, 0), (7, 0))), 20, "ink", "surface")
+        r.expect("Trash is empty", 25)
+        tab(r, 0)
+        r.expect("Tap to select  1/2", 16, "dim", band=HEADER)
+        r.close()
+        score(r, 0)
+
+
+@case("tile-offline", "isolated")
+def tile_offline(r):
+    """Offline, resume a tile after cancelling Remove, switch by tap and check a fresh session."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    with r.boot():
+        r.c.command("disconnect")
+        add(r, 0)
+        r.grid(0)
+        r.gesture(100, 128)
+        r.commit(Change("Keep", ((1, 1),)), 20, "bg", "accent")
+        tab(r, 1)
+        details(r, 1)
+        r.expect("Running", 18, "warn")
+        r.tap("Remove", 22, "danger")
+        r.expect("Stop this app?", 26)
+        r.tap("Cancel", 20, "ink", "surface")
+        r.expect("Running", 18, "warn")
+        r.tap("Kept", 20, "accent", band=(45, 90))
+        r.expect("Inbox", 20, band=(55, 95))
+
+        def launch(slot):
+            r.commit(Change("Run", active=slot), tile=True)
+            r.leave()
+
+        launch(65)
+        add(r, 1)
+        r.grid()
+        launch(1)
+        r.expect("Peer app", 22)
+        r.grid()
+        launch(65)
+        add(r, 0)
+        r.c.command("online")
+        score(r, 1)
+        r.status()
+
+
+@case("invalid-name", "isolated")
+def invalid_name(r):
+    """Reject an empty name, correct it without reopening, and verify the running app retains state."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    with r.boot():
+        add(r, 0)
+        edit_name(r)
+        r.tap("Clear", 16, "accent", "surface")
+        r.commit(Change("Save"), 16, "accent", "surface")
+        r.expect("Enter a name", 16, "danger")
+        character(r, "abc", "b")
+        r.commit(Change("Save"), 16, "accent", "surface")
+        r.expect("Name saved", 18, "warn")
+        r.expect("b", 28)
+        r.back_to_grid()
+        edit_name(r)
+        r.expect("b_", 16, "ink", "surface", band=FIELD)
+        r.tap("< Cancel", 16, "accent")
+        r.back_to_grid()
+        add(r, 1)
+
+
+@case("widget-readability", "isolated")
+def widget_readability(r):
+    """Check rendered digits, Chinese text, line breaks, timer and list overflow with native fonts."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    with r.boot():
+        r.commit(Change("home", active=0))
+
+        def show(kind, **fields):
+            r.c.command(
+                "message "
+                + json.dumps({"widget": dict(kind=kind, id=kind, **fields)}, ensure_ascii=False)
+            )
+
+        show("card", title="Today", text="Listen first\n再试一次")
+        r.expect("Today", 22, "accent")
+        r.expect("Listen first", 18)
+        r.expect("再试一次", 18)
+        show("counter", title="Total", value="1234567890")
+        r.expect("Total", 20, "accent")
+        r.expect("1234567890", tuple(range(54, 15, -1)))
+        show("progress", title="Reading", value=19, max=30)
+        r.expect("19 / 30", 32)
+        show("countdown", title="Break", seconds=3665, total=4200)
+        r.expect("Break", 18, "dim")
+        require(
+            any(
+                r.labels.find(r.frame, word, size)
+                for word in ("1:01:05", "1:01:04", "1:01:03")
+                for size in range(40, 25, -1)
+            ),
+            "Missing full timer value",
+        )
+        show("list", title="Plan", items=[f"Item {i}" for i in range(1, 8)])
+        r.expect("Item 6", 18)
+        r.expect("+1 more", 16, "dim")
+        r.status()

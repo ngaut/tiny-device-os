@@ -105,6 +105,8 @@ void jv_client_forget(jv_client_t *c);
 /* SHA-256 (hex) of the script this badge runs, "" for none: sent in hello so Jarvis knows whether
    to send its own. Any thread. */
 void jv_client_script_hash(jv_client_t *c, const char *hex);
+/* Drop the outgoing VM's calls and hold new ones until its hash is published. */
+void jv_client_script_loading(jv_client_t *c);
 
 /* A motion gesture ("shake", "tilt_left", "face_down" ...: motion.h) for Jarvis (gesture {name}:
    standing instructions on them). The latest one is sent with the next outbox; offline it is

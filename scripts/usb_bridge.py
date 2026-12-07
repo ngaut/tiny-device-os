@@ -23,6 +23,7 @@ Close it before flashing the badge (8-badge-flash): both need the USB port.
 """
 import argparse
 import binascii
+from contextlib import ExitStack
 import glob
 import os
 import socket
@@ -34,9 +35,9 @@ import time
 import serial
 from serial.tools.list_ports import comports
 if __package__:
-    from .usb_debug_transport import DebugRelay
+    from .usb_debug_transport import DebugRelay, ReaderBusy, claim_reader
 else:
-    from usb_debug_transport import DebugRelay
+    from usb_debug_transport import DebugRelay, ReaderBusy, claim_reader
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_MAX = 1024
@@ -302,6 +303,11 @@ class RollingLog:
 
 
 def main():
+    if __package__:
+        from .usb_secure import open_secure
+    else:
+        from usb_secure import open_secure
+    os.umask(0o077)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     device = ap.add_mutually_exclusive_group()
     device.add_argument("--port", help="the badge's USB serial port (default: the first /dev/cu.usbmodem*)")
@@ -321,9 +327,28 @@ def main():
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
     log = RollingLog(os.path.join(ROOT, "logs", "badge_usb.log"), 4 * 1024 * 1024)   # (and one older copy)
     print(f"USB bridge to Jarvis at {jarvis[0]}:{jarvis[1]}; the badge's log: logs/badge_usb.log. Ctrl-C stops it.")
+    with ExitStack() as reader:
+        serve(a, jarvis, log, reader, open_secure)
+
+
+def serve(a, jarvis, log, reader, open_secure):
     waiting = False
+    reserved = None
     while True:
         port = find_port(a.port,a.badge)
+        if port != reserved:
+            reader.close()
+            reserved = None
+            if port:
+                try:
+                    reader.enter_context(claim_reader(port))
+                except ReaderBusy:
+                    if not waiting:
+                        print('Waiting for the other USB reader to finish.', flush=True)
+                    waiting = True
+                    time.sleep(1)
+                    continue
+            reserved = port
         if not port:
             if not waiting:
                 print("Waiting for the badge on USB (plug it in with a data cable)...", flush=True)
@@ -337,8 +362,15 @@ def main():
             print(f"cannot open {port}: {e} (is 8-badge-flash or another bridge using it?)", flush=True)
             time.sleep(2)
             continue
-        b = Bridge(ser, jarvis, log, a.cloud)
-        b.say(f"badge on {port}")
+        try:
+            secure = open_secure(ser)
+        except (OSError,ValueError) as err:
+            ser.close()
+            print(f"USB locked: {err}",flush=True)
+            time.sleep(3)
+            continue
+        b = Bridge(secure, jarvis, log, a.cloud)
+        b.say(f"authenticated badge on {port}")
         try:
             b.debug = DebugRelay(port, b.write, Deframer, frame, crc16)
             b.run()
@@ -347,6 +379,7 @@ def main():
             if b.debug:
                 b.debug.close()
             b.close_tcp(tell=True)
+            secure.finish()
             try:
                 ser.close()
             except OSError:

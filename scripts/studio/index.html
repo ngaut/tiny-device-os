@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Badge Studio</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/identity.js"></script>
+  <script defer src="/studio.js"></script>
+</head>
+<body>
+<main>
+  <header class="masthead">
+    <h1>Badge Studio</h1>
+    <details id="access" hidden>
+      <summary aria-label="Browser access settings"><span id="timer">Access</span></summary>
+      <div class="access-menu"><p id="permission"></p><button id="lock">Lock tab</button></div>
+    </details>
+  </header>
+  <section id="gate">
+    <h2 id="reason" role="status">Checking browser…</h2>
+    <div id="instructions" hidden>
+      <p>Open <strong>Approve Studio.command</strong> on your Mac and enter this tab’s ID.</p>
+      <output id="code" aria-label="Approval ID"></output>
+      <p class="secondary">This ID is valid for 3 minutes.</p>
+      <p id="policy"></p>
+      <label><input type="checkbox" id="offline"> Start in the offline simulator</label>
+    </div>
+    <button id="renew" hidden>Reconnect</button>
+  </section>
+  <section id="workspace" aria-label="Studio workspace" hidden>
+    <div id="layout">
+      <article class="stage" aria-label="Display">
+        <div class="stage-header">
+          <nav aria-label="Display source"><button id="usb">USB mirror</button><button id="sim">Simulator</button></nav>
+          <span id="status" role="status"></span>
+        </div>
+        <div class="display">
+          <canvas id="badge" width="360" height="360" aria-label="Round badge screen"></canvas>
+          <span id="placeholder" aria-hidden="true"></span>
+        </div>
+        <footer>
+          <button id="allow" aria-pressed="false" disabled>Enable badge control</button>
+          <button id="home" hidden>Home</button>
+          <p id="hint"></p>
+        </footer>
+      </article>
+      <aside id="details" aria-label="Badge details">
+        <h2>Badge <span id="device"></span></h2>
+        <p id="connection" role="status"></p>
+        <dl class="connections">
+          <dt>Jarvis</dt><dd id="cloud" data-reading>—</dd>
+          <dt>Wi-Fi</dt><dd id="wifi" data-reading>—</dd>
+          <dt>Voice</dt><dd id="voice" data-reading>—</dd>
+        </dl>
+        <details id="diagnostics">
+          <summary>Diagnostics</summary>
+          <section><h3>Motion <span id="motion" data-reading>—</span></h3>
+            <div class="angles">
+              <div>Pitch<strong id="pitch" data-reading>—</strong></div>
+              <div>Roll<strong id="roll" data-reading>—</strong></div>
+              <div>Yaw<strong id="yaw" data-reading>—</strong></div>
+            </div>
+            <table><thead><tr><th>IMU</th><th>X</th><th>Y</th><th>Z</th></tr></thead>
+              <tbody><tr><th>Accel · g</th><td id="a0" data-reading>—</td><td id="a1" data-reading>—</td><td id="a2" data-reading>—</td></tr>
+              <tr><th>Gyro · °/s</th><td id="b0" data-reading>—</td><td id="b1" data-reading>—</td><td id="b2" data-reading>—</td></tr></tbody></table>
+            <p id="quality" data-note></p><p id="sensorHint" data-note></p>
+          </section>
+          <section><h3>System</h3><dl>
+            <dt>Battery estimate</dt><dd id="battery" data-reading>—</dd>
+            <dt>Free internal RAM</dt><dd id="heap" data-reading>—</dd>
+            <dt>Free PSRAM</dt><dd id="psram" data-reading>—</dd>
+            <dt>Uptime</dt><dd id="up" data-reading>—</dd>
+            <dt>BLE</dt><dd>Disabled in firmware</dd>
+          </dl></section>
+        </details>
+      </aside>
+    </div>
+  </section>
+</main>
+</body>
+</html>

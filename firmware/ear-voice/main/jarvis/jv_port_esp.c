@@ -1,5 +1,6 @@
 /* jv_port.h on the badge: FreeRTOS, NVS, esp_random, PSRAM. SPDX-License-Identifier: Apache-2.0 */
 #include <dirent.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,6 +90,7 @@ static void *tcp_tls_open(const char *host, uint16_t port, uint32_t timeout_ms)
             ESP_LOGW("jarvis", "TLS certificate: %s",reason);
         }
         esp_tls_conn_destroy(t);
+        errno=error==ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT ? ETIMEDOUT : EIO;
         return NULL;
     }
     int fd = -1;
@@ -142,7 +144,7 @@ void *jv_tls_open(const char *host, uint16_t port, uint32_t timeout_ms, bool via
     if (!t) return NULL;
     t->usb=via_usb;
     t->tls=via_usb ? jv_tls_usb_open(host,timeout_ms) : tcp_tls_open(host,port,timeout_ms);
-    if (!t->tls) { free(t); return NULL; }
+    if (!t->tls) { int why=errno; free(t); errno=why; return NULL; }
     return t;
 }
 

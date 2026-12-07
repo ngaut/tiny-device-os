@@ -261,10 +261,25 @@ async def main():
             sticky_ok = r.status == 200
         await asyncio.sleep(0.4)
         link_now = next((e["data"] for e in ctx["script_events"] if e["name"] == "link_now"), None)
+        good_hash = sess.script_hash
+        cnonce, snonce = sess.nonces
+        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "badge", "")
+        sess.script_waiter = asyncio.get_running_loop().create_future()
+        await sess.send("script", name="badge", code="", sig=sig)
+        refused = await asyncio.wait_for(sess.script_waiter, 2)
+        assert not refused["ok"] and "explicit" in refused["error"] and sess.script_hash == good_hash
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "every(50, function() oops() end)"}) as r:
+                             json={"code": "on('frame',function() error('bad drawing') end)"}) as r:
+            assert r.status == 422 and "bad drawing" in (await r.json())["error"]
+            assert sess.script_hash == good_hash
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"code": "remember('failed_trial',1) every(50, function() oops() end)"}) as r:
             bad = await r.json()
+            assert r.status == 422 and sess.script_hash == good_hash
+            assert hashlib.sha256((sdir / "badge.lua").read_bytes()).hexdigest() == good_hash
         await asyncio.sleep(0.5)
+        assert not any(e["name"] == "call:remember" and "failed_trial" in str(e["data"])
+                       for e in ctx["script_events"])
         err = next((e["data"] for e in ctx["script_events"] if e["name"] == "script_error"), None)
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
                              json={"code": ""}) as r:
@@ -273,7 +288,7 @@ async def main():
         return {"bad": bad, "err": err, "gone": gone, "hash": sess.script_hash, "first_ok": first_ok,
                 "syntax": syntax, "kept_file": kept_file, "kept_hash": kept_hash, "sticky_ok": sticky_ok,
                 "link_now": link_now}
-    s3, sout3, serr3 = await script_run(5, remove)
+    s3, sout3, serr3 = await script_run(8, remove)
     check("a script the badge refuses (syntax error): 422 with its error, the file and the badge keep the previous one",
           s3.get("first_ok") and s3["syntax"][0] == 422 and "syntax error" in s3["syntax"][1].get("error", "")
           and s3["kept_file"] == "face('sad')" and s3["kept_hash"] == hashlib.sha256(b"face('sad')").hexdigest()
@@ -596,9 +611,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         for label, allow in (("talk", ["converse"]), ("talkcmd", ["converse", "commands"])):
             code = ("command('ping', 'answers pong', function() return 'pong' end) "
                     "on('start', function() after(300, function() tell('make the badge show a happy face') end) end)\n")
-            async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": code, "allow": allow}) as r:
-                pass
             seq, n = ctx["turn_seq"], len(fake["llm_requests"])
+            async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": code, "allow": allow}) as r:
+                assert r.status == 200
             for _ in range(100):
                 if ctx["turn_seq"] > seq:
                     break

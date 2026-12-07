@@ -119,6 +119,7 @@ end
 function A.is_grid() return screen=='grid' end
 function A.active() return screen~=nil end
 function A.open(kept)
+  if screen=='working' then return end
   local current=cat('revision')
   if not labels or revision~=current then build_labels() end
   selected,page,folder,revision={},0,kept and 1 or 0,current
@@ -164,7 +165,8 @@ local function grid_page()
 end
 local function draw_grid(drag)
   if not icon then
-    C.render('grid'..folder..':'..page..':'..tostring(revision),grid_page,true)
+    local key='grid'..folder..':'..page..':'..tostring(revision)
+    if not C.render(key,grid_page,true) then return end
     cached={}
     for slot=0,5 do
       local id=tiles[page*6+slot+1]
@@ -182,31 +184,67 @@ local function draw_grid(drag)
   end
 end
 local function begin(ids,op,value,confirm)
-  job={ids=ids,op=op,value=value,n=1}
+  job={ids=ids,op=op,value=value,done=0}
   show(confirm and 'confirm' or 'working')
 end
-local function work()
-  local id=job.ids[job.n]
-  if job.wait then
-    local p=cat('pending')
-    if p and p>0 then return end
-    job.wait=false
-    if p~=0 then show('failed') return end
-    if job.op=='run' then screen=nil return end
-    if job.op=='rename' then build_labels() show('details','Name saved') return end
-    selected[id]=nil
-    job.n=job.n+1
-    id=job.ids[job.n]
-  end
-  if not id then
-    if job.value==2 then show('removed')
-    else
-      local verb=job.value==3 and 'Deleted' or job.value==0 and 'In Inbox' or folder==2 and 'Restored' or 'Kept'
-      grid(nil,verb..' '..#job.ids)
-    end
-  elseif cat(job.op,id,job.value) then job.wait=true
-  else show('failed') end
+
+local function verb()
+  if job.op=='run' then return 'Opened' end
+  if job.op=='rename' then return 'Renamed' end
+  if job.value==3 then return 'Deleted' end
+  if job.value==2 then return 'Trashed' end
+  if job.value==0 then return 'Moved to Inbox' end
+  return folder==2 and 'Restored' or 'Kept'
 end
+
+local function result_text()
+  return verb()..' '..job.done..' of '..#job.ids
+end
+
+local function reload_catalog(current,report)
+  revision,selected,idx=current,{},nil
+  build_labels()
+  grid(nil,'Apps updated')
+  if report then show('outcome') else job=nil end
+end
+
+-- Consume the native acknowledgement before reconciling a new catalog.
+-- Slot numbers from the old revision must never start another write.
+local function advance_job(current)
+  local id=job.ids[job.done+1]
+  if job.wait then
+    local pending=cat('pending')
+    if pending and pending>0 then return end
+    job.wait=false
+    if pending==0 then
+      job.done=job.done+1
+      selected[id]=nil
+    elseif current==revision then
+      show('failed')
+      return
+    end
+  end
+  if current~=revision then
+    reload_catalog(current,true)
+  elseif job.done<#job.ids then
+    if cat(job.op,job.ids[job.done+1],job.value) then job.wait=true
+    else show('failed') end
+  elseif job.op=='run' then screen=nil
+  elseif job.op=='rename' then build_labels() show('details','Name saved')
+  elseif job.value==2 then show('removed')
+  else grid(nil,verb()..' '..job.done) end
+end
+
+function A.update()
+  if not screen then return end
+  local current=cat('revision')
+  if screen=='working' then
+    advance_job(current)
+  elseif current~=revision then
+    reload_catalog(current,screen=='failed' or screen=='confirm' or screen=='outcome')
+  end
+end
+
 local function details()
   local running=active==idx
   local paused=cat('paused',idx)==true
@@ -256,8 +294,15 @@ local function dialog_button(id,x,y,height,label,color)
 end
 local function dialog()
   local empty=job.value==3 and job.op=='mark'
-  local left=#job.ids-job.n+1
+  local left=#job.ids-job.done
   local failed=screen=='failed'
+  if screen=='outcome' then
+    C.label(120,45,'Apps updated',C.ink,24)
+    C.label(120,90,result_text(),C.accent,20,234)
+    C.label(120,124,left>0 and 'Review remaining apps' or 'Complete',C.dim,16,232)
+    C.control('grid',50,184,140,44,left>0 and 'Review apps' or 'Done',C.accent)
+    return
+  end
   if screen=='removed' then
     C.symbol(36,'ok')
     C.label(120,69,'Moved to Trash',C.ink,25)
@@ -267,19 +312,22 @@ local function dialog()
     return
   end
   local noun=left..(left==1 and ' app' or ' apps')
-  if empty then
-    C.label(120,18,failed and 'Save failed' or 'Empty Trash?',C.ink,25)
+  if failed then
+    local title=job.single and 14 or 45
+    C.label(120,title,'Action failed',C.ink,25)
+    C.label(120,title+34,result_text(),C.dim,16,232)
+  elseif empty then
+    C.label(120,18,'Empty Trash?',C.ink,25)
     C.label(120,54,noun..' to delete')
     C.label(120,78,'Cannot restore on badge',C.warn)
     C.label(120,99,'Badge copies only',C.dim)
-  elseif job.single and not failed then
+  elseif job.single then
     C.label(120,12,labels[job.ids[1]].name,C.dim,20,232)
     C.label(120,44,job.op=='stop_trash' and 'Stop this app?' or 'Move to Trash?',C.ink,26,238)
     C.label(120,177,'Restore later from Trash',C.dim,18,236)
   else
-    local title=job.single and 14 or 54
-    C.label(120,title,failed and 'Action failed' or 'Remove '..noun..'?',C.ink,25,238)
-    C.label(120,title+34,failed and noun..' remaining' or 'Restore later from Trash',C.dim)
+    C.label(120,54,'Remove '..noun..'?',C.ink,25,238)
+    C.label(120,88,'Restore later from Trash',C.dim)
   end
   -- Stop the touch areas above the previous Remove row (details 161,
   -- grid 206) so a repeated tap cannot confirm.
@@ -301,7 +349,7 @@ function A.trace_dialog(p,x,y)
 end
 local function loading(_,done) C.progress('Loading apps',done,#labels) end
 local function app_page()
-  if screen=='working' then C.progress(job.op=='run' and 'Opening app' or 'Saving',job.n-1,#job.ids)
+  if screen=='working' then C.progress(job.op=='run' and 'Opening app' or 'Saving',job.done,#job.ids)
   elseif screen=='details' then details()
   elseif screen=='more' then more()
   elseif screen=='info' then info()
@@ -309,11 +357,6 @@ local function app_page()
   else dialog() end
 end
 function A.draw(force,drag)
-  if cat('revision')~=revision then
-    A.open(folder==1)
-    notice='Apps updated'
-  end
-  if screen=='working' then work() end
   if not screen then return end
   if prepare_labels then
     local done=prepare_labels()

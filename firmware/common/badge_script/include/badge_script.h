@@ -209,6 +209,8 @@ uint32_t badge_script_idle_ms(badge_script_t *s);
 void badge_script_touch(badge_script_t *s, bool down, int x, int y, uint32_t at_ms);
 void badge_script_frame(badge_script_t *s);
 bool badge_script_wants_frames(badge_script_t *s);   /* it has an on("frame") handler */
+/* Last Lua failure since load, or NULL. Borrowed under the VM lock. */
+const char *badge_script_error(badge_script_t *s);
 /* Calling touch() or registering a touch handler claims presses on the app canvas. */
 bool badge_script_reads_touch(badge_script_t *s);
 /* How long the last presented frame took from there to the screen (the host measures it). */

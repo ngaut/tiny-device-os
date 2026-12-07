@@ -143,6 +143,22 @@ static void read_directory(void)
         jv_log("catalog: writable %d %.12s %s", i, identity(i), folders[marks[i]]);
     }
     jv_log("catalog: %d writable, %d unreadable", count, damaged);
+#elif defined(JV_TEST_TRANSPORT)
+    /* Interactive host tests have no NVS or USB importer. Load sequential
+       local fixtures from the test's private directory. */
+    if (getenv("JV_JOURNEY_IO")) {
+        static char ids[APP_LOCAL_LIMIT][65];
+        for (int slot=1; slot<=APP_LOCAL_LIMIT; slot++) {
+            char path[16], *code=NULL;
+            size_t n=0;
+            snprintf(path,sizeof path,".peer%d",slot);
+            if (!jv_file_load(path,&code,&n)) break;
+            jv_sha256_text(code,n,ids[slot-1]);
+            catalog[slot]=(app_source_t){ids[slot-1],"[\"Peer\"]",code};
+            marks[slot]=INBOX;
+            app_count=slot;
+        }
+    }
 #endif
 }
 

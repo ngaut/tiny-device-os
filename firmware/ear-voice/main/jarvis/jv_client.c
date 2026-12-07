@@ -49,6 +49,7 @@ struct jv_client {
     /* script_event (call 0) or script_call (call = its id, name = the op); heap data; name "" = free */
     struct { char name[48]; char *data; int call; } events[EVENTS];
     char script_hash[65];            /* of the running script, "" = none (hello) */
+    bool script_loading;
     char *files;                     /* {name: hash} of the files kept (hello), heap; NULL = none yet */
     bool files_dirty;
     char script_note[96];            /* why none runs, for Jarvis (hello "script_note"), "" = nothing */
@@ -156,10 +157,25 @@ void jv_client_state(jv_client_t *c, const char *key, const char *value)
     jv_unlock(c->mu);
 }
 
+static bool app_call(int id) { return id > 0 && id < KABI_LIMIT_SHELL_CALL_BASE; }
+
+void jv_client_script_loading(jv_client_t *c)
+{
+    jv_lock(c->mu);
+    c->script_loading = true;
+    for (int i = 0; i < EVENTS; i++) {
+        if (!app_call(c->events[i].call)) continue;
+        free(c->events[i].data);
+        memset(&c->events[i], 0, sizeof c->events[i]);
+    }
+    jv_unlock(c->mu);
+}
+
 void jv_client_script_hash(jv_client_t *c, const char *hex)
 {
     jv_lock(c->mu);
     snprintf(c->script_hash, sizeof c->script_hash, "%s", hex ? hex : "");
+    c->script_loading = false;
     jv_unlock(c->mu);
 }
 
@@ -263,12 +279,15 @@ static int flush_outbox(jv_client_t *c, bool all)
     cJSON *events[EVENTS] = {0};
     for (int i = 0; i < EVENTS; i++) {
         if (!c->events[i].name[0]) continue;
+        bool app = app_call(c->events[i].call);
+        if (app && c->script_loading) continue;
         cJSON *e = cJSON_CreateObject();
         cJSON_AddNumberToObject(e, "v", 1);
         cJSON *d = cJSON_Parse(c->events[i].data);
         if (c->events[i].call) {
             cJSON_AddStringToObject(e, "type", KABI_MSG_SCRIPT_CALL);
             cJSON_AddNumberToObject(e, "id", c->events[i].call);
+            if (app) cJSON_AddStringToObject(e, "hash", c->script_hash);
             cJSON_AddStringToObject(e, "op", c->events[i].name);
             cJSON_AddItemToObject(e, "args", d ? d : cJSON_CreateObject());
         } else {
@@ -530,6 +549,7 @@ static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
     cJSON_AddBoolToObject(a,"ok",!error);
     if (error) cJSON_AddStringToObject(a,"error",error);
     if (script) {
+        if (!error) cJSON_AddBoolToObject(a,"startup_checked",true);
         jv_lock(c->mu);
         cJSON_AddStringToObject(a,"hash",c->script_hash);
         jv_unlock(c->mu);
@@ -759,7 +779,8 @@ static bool connect_jarvis(jv_client_t *c)
     report(c, JV_CONNECTING, route);
     int rc = jv_ws_connect(&c->ws, c->host, c->port, KABI_WS_PATH, RX_CAP, 4000);
     if (rc >= 0) return true;
-    report(c, JV_OFFLINE, rc == JV_WS_TLS_FAILED ? "TLS connection failed" :
+    report(c, JV_OFFLINE, rc == JV_WS_TIMEOUT ? "Cloud timed out" :
+                          rc == JV_WS_TLS_FAILED ? "TLS connection failed" :
                           rc == JV_WS_UPGRADE_FAILED ? "WebSocket refused" : "cannot reach Jarvis");
     return false;
 }
@@ -1061,13 +1082,20 @@ static session_end_t session(jv_client_t *c)
     return S_DONE;
 }
 
-/* A manual retry interrupts backoff without touching the saved identity. */
-static void nap(jv_client_t *c, uint32_t ms, bool waiting_ip)
+/* A newly available authenticated route need not inherit Wi-Fi backoff.
+   Pass NULL during identity/duplicate-session cooldowns or for a route
+   already tried, so an unreachable relay cannot cause a tight loop. */
+static void nap(jv_client_t *c, uint32_t ms, bool waiting_ip, const char *new_route)
 {
     for (uint32_t until = jv_now_ms() + ms; (int32_t)(until - jv_now_ms()) > 0;) {
         jv_lock(c->mu);
         bool wake = c->forget || c->retry;
         jv_unlock(c->mu);
+        if (new_route && (*new_route ? jv_usb_cloud_up(new_route) : jv_usb_up())) {
+            c->backoff_ms = 0;
+            jv_log("USB route available; retrying now");
+            return;
+        }
         if (waiting_ip && jv_net_up()) return;
         if (wake || (c->run_until && (int32_t)(jv_now_ms() - c->run_until) >= 0)) return;
         jv_sleep_ms(100);
@@ -1096,7 +1124,7 @@ static void step(jv_client_t *c)
     if (!usb && !cloud_usb && !jv_net_up()) {        /* the USB tunnel needs no badge Wi-Fi */
         if (!c->waiting_ip) report(c, JV_OFFLINE, "no Wi-Fi");
         c->waiting_ip = true;
-        nap(c, 2000, true);
+        nap(c, 2000, true, cloud);
         return;
     }
     c->waiting_ip = false;
@@ -1133,7 +1161,8 @@ static void step(jv_client_t *c)
                                                                    not fight it for the connection */
     }
     c->backoff_ms = c->backoff_ms ? (c->backoff_ms * 2 > 15000 ? 15000 : c->backoff_ms * 2) : 1000;
-    nap(c, wait > c->backoff_ms ? wait : c->backoff_ms, !wait && !usb && !jv_net_up());
+    nap(c, wait > c->backoff_ms ? wait : c->backoff_ms, !wait && !usb && !jv_net_up(),
+        !wait && !usb && !cloud_usb ? cloud : NULL);
 }
 
 void jv_client_run(jv_client_t *c)

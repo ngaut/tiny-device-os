@@ -3,22 +3,13 @@
  * serial port (USB-Serial-JTAG) when the badge is plugged into the Mac running the USB bridge
  * (scripts/usb_bridge.py, 27-usb-badge.command), for places without a 2.4 GHz Wi-Fi network.
  *
- * Frames both ways are SLIP (0xC0 ... 0xC0; 0xDB 0xDC for 0xC0 and 0xDB 0xDD for 0xDB inside); this
- * file's own task reads the port (rx_task), and bytes between frames are ignored. A frame, unescaped:
- *     'J', type, connection id, number, data..., CRC-16/CCITT-FALSE (big-endian) of all before it
- *   Mac -> badge: 'H' hello (twice a second), 'A' connected to Jarvis, 'D' data, 'C' closed
- *   badge -> Mac: 'O' open a connection to Jarvis, 'D' data, 'C' close
- * A connection id is new for every connection, so bytes of an old one are never taken for the new.
- * Data frames are numbered (0, 1, ... 255, 0 ...) in each direction from each connection's start:
- * a frame that went missing ends the connection, instead of a gap in Jarvis's byte stream.
- *
- * Log lines keep going out between frames (the bridge writes them to logs/badge_usb.log). Frames
- * and ESP-IDF log lines go out under one lock (a log hook), so a log line never lands inside a
- * frame; a frame that is damaged anyway fails its CRC and ends the connection (the client then
- * reconnects), rather than handing Jarvis wrong bytes.
+ * SLIP/CRC K (start) and E (continuation) packets carry mutual TLS.
+ * All application frames, including the Cloud tunnel and logs, are encrypted.
+ * See usb_owner.c and scripts/usb_secure.py.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "usb_link.h"
+#include "usb_owner.h"
 #include "usb_debug.h"
 #include "app_catalog.h"
 #include "lua_runtime.h"
@@ -41,7 +32,9 @@
 
 #include "jv_port.h"
 #include "driver/usb_serial_jtag.h"
-#include "driver/usb_serial_jtag_vfs.h"
+#if CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG || !CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT
+#error "USB owner authentication requires USB console and crash output disabled"
+#endif
 
 static const char *TAG = "usb_link";
 
@@ -73,6 +66,7 @@ static bool s_in_esc, s_in_over;
 
 /* the frame being sent (under s_tx) */
 static uint8_t s_out[2 * FRAME_MAX + 2];
+static uint8_t wire_id[2]; /* stale byte filter only. TLS authenticates the stream. */
 
 static uint16_t crc16_more(uint16_t c, const uint8_t *p, size_t n)
 {
@@ -118,17 +112,14 @@ static bool fifo_write(const uint8_t *p, size_t n)
     return true;
 }
 
-static bool send_frame(char type, uint8_t cid, uint8_t seq, const uint8_t *data, size_t len)
+static bool wire_packet(const uint8_t *data, size_t len)
 {
     if (!s_tx || len > DATA_MAX) {
         return false;
     }
-    uint8_t head[HEAD] = {'J', (uint8_t)type, cid, seq};
+    uint8_t head[HEAD] = {'J','E',wire_id[0],wire_id[1]};
     uint16_t crc = crc16_more(crc16(head, HEAD), data, len);
     uint8_t tail[2] = {(uint8_t)(crc >> 8), (uint8_t)crc};
-    if (xSemaphoreTake(s_tx, pdMS_TO_TICKS(1000)) != pdTRUE) {
-        return false;
-    }
     size_t o = 0;
     s_out[o++] = 0xC0;
     const uint8_t *parts[3] = {head, data, tail};
@@ -148,25 +139,48 @@ static bool send_frame(char type, uint8_t cid, uint8_t seq, const uint8_t *data,
         }
     }
     s_out[o++] = 0xC0;
-    bool ok = fifo_write(s_out, o);
-    xSemaphoreGive(s_tx);
-    if (!ok) {
-        s_hello_us = -HELLO_FRESH_US;            /* nobody reads: no bridge until it says hello */
+    return fifo_write(s_out,o);
+}
+
+static bool wire_send(const uint8_t *data,size_t len)
+{
+    while (len) {
+        size_t n=len>DATA_MAX ? DATA_MAX : len;
+        if (!wire_packet(data,n)) return false;
+        len-=n;
+        data+=n;
     }
+    return true;
+}
+
+static bool send_for(uint32_t gen,char type,uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
+{
+    static uint8_t inner[FRAME_MAX]; /* held under the TLS lock */
+    if (!gen || len>DATA_MAX || xSemaphoreTake(s_tx,pdMS_TO_TICKS(1000))!=pdTRUE) return false;
+    inner[0]='J'; inner[1]=type; inner[2]=cid; inner[3]=seq;
+    if (len) memcpy(inner+HEAD,data,len);
+    uint16_t crc=crc16(inner,HEAD+len);
+    inner[HEAD+len]=crc>>8; inner[HEAD+len+1]=crc;
+    bool ok=gen==usb_owner_generation() && usb_owner_write(inner,HEAD+len+2);
+    xSemaphoreGive(s_tx);
     return ok;
 }
 
-/* ESP-IDF's log lines, kept out of the middle of a frame. */
-static int log_vprintf(const char *fmt, va_list ap)
+static bool send_frame(char type,uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
 {
-    if (!s_tx || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING || xPortInIsrContext()
-        || xSemaphoreTake(s_tx, pdMS_TO_TICKS(500)) != pdTRUE) {
-        return vprintf(fmt, ap);
-    }
-    int r = vprintf(fmt, ap);
-    fflush(stdout);
-    xSemaphoreGive(s_tx);
-    return r;
+    return send_for(usb_owner_generation(),type,cid,seq,data,len);
+}
+
+/* No plaintext fallback, including during a handshake or USB stall. */
+static int log_vprintf(const char *fmt,va_list ap)
+{
+    if (!usb_owner_generation() || xPortInIsrContext() ||
+        xTaskGetSchedulerState()!=taskSCHEDULER_RUNNING ||
+        xSemaphoreGetMutexHolder(s_tx)==xTaskGetCurrentTaskHandle()) return 0;
+    char line[384];
+    int n=vsnprintf(line,sizeof line,fmt,ap);
+    if (n>=(int)sizeof line) { n=sizeof line-1; line[n-1]='\n'; }
+    return n>0 && send_frame('G',0,0,(const uint8_t *)line,n) ? n : 0;
 }
 
 /* ------------------------------------------------------------------ receiving (console task) */
@@ -227,6 +241,7 @@ static void frame_in(const uint8_t *f, size_t n)
         if (f[1]=='D') gone("a damaged frame from the bridge");  /* do not hand Jarvis's stream on */
         return;
     }
+    if (f[1]=='P') { send_frame('p',0,0,NULL,0); return; }
     if (f[1]=='Q') {
         usb_debug_request(f[2],f[3],f+HEAD,n-HEAD-2);
         return;
@@ -277,13 +292,45 @@ static void frame_in(const uint8_t *f, size_t n)
     }
 }
 
+/* Only this function may pass records to the application dispatcher. */
+static void owner_changed(void)
+{
+    static uint32_t current;
+    uint32_t gen=usb_owner_generation();
+    if (gen==current) return;
+    current=gen;
+    s_hello_us=-HELLO_FRESH_US;
+    gone("USB session ended");
+    free(upload);
+    upload=NULL;
+    taskENTER_CRITICAL(&s_route_lock);
+    s_cloud_host[0]=0;
+    taskEXIT_CRITICAL(&s_route_lock);
+}
+
+static void encrypted_in(const uint8_t *f,size_t n)
+{
+    static uint8_t plain[FRAME_MAX];
+    if (n<=HEAD+2 || f[0]!='J' || (f[1]!='K' && f[1]!='E') ||
+        crc16(f,n-2)!=((f[n-2]<<8)|f[n-1])) return;
+    xSemaphoreTake(s_tx,portMAX_DELAY);
+    usb_owner_expire(true);
+    if (f[1]=='K') memcpy(wire_id,f+2,2);
+    else if (memcmp(wire_id,f+2,2)) { xSemaphoreGive(s_tx); return; }
+    int count=usb_owner_receive(f[1]=='K',f+HEAD,n-HEAD-2,plain,sizeof plain);
+    if (count==6 && plain[1]=='X') usb_owner_expire(false);
+    owner_changed();
+    xSemaphoreGive(s_tx);
+    if (count>0 && usb_owner_generation()) frame_in(plain,count);
+}
+
 static void slip_byte(uint8_t b, bool end)
 {
     if (!s_rx) {
         return;
     }
     if (end) {
-        if (!s_in_over && s_in_len) frame_in(s_in, s_in_len);
+        if (!s_in_over && s_in_len) encrypted_in(s_in, s_in_len);
         s_in_len = 0;
         s_in_esc = s_in_over = false;
         return;
@@ -315,6 +362,11 @@ static void rx_task(void *arg)
         int64_t now = esp_timer_get_time();
         if (upload && now-upload_at>10000000) { free(upload); upload=NULL; }
         if (!n) {
+            if (now-last_rx>100000 && xSemaphoreTake(s_tx,0)==pdTRUE) {
+                usb_owner_expire(usb_serial_jtag_is_connected());
+                owner_changed();
+                xSemaphoreGive(s_tx);
+            }
             if (inside && now - last_byte > (jv_usb_up() ? 1000000 : 200000)) {
                 inside = false;
                 slip_byte(0, true);                     /* (a half frame: dropped by its CRC) */
@@ -352,7 +404,7 @@ static void rx_task(void *arg)
 /* ------------------------------------------------------------------ jv_port.h */
 bool jv_usb_up(void)
 {
-    return s_rx && esp_timer_get_time() - s_hello_us < HELLO_FRESH_US;
+    return usb_owner_generation() && s_rx && esp_timer_get_time() - s_hello_us < HELLO_FRESH_US;
 }
 
 bool jv_usb_cloud_up(const char *host)
@@ -464,9 +516,10 @@ void usb_link_start(void)
         s_rx = NULL;
         return;
     }
-    usb_debug_start(send_frame);
+    if (!usb_owner_init(wire_send)) return;
+    usb_debug_start(send_for);
     esp_log_set_vprintf(log_vprintf);
-    usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_LF);   /* no CR added inside frames */
-    if (xTaskCreate(rx_task, "usb_rx", 6144, NULL, 4, NULL) != pdPASS) ESP_LOGE(TAG, "no rx task");
+
+    if (xTaskCreate(rx_task, "usb_rx", 10240, NULL, 4, NULL) != pdPASS) ESP_LOGE(TAG, "no rx task");
     ESP_LOGI(TAG, "ready: run the USB bridge on the Mac (27-usb-badge.command) to talk without Wi-Fi");
 }

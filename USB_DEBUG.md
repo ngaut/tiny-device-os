@@ -1,6 +1,9 @@
 # USB screen and input debugging
 
-Connect the badge and use `scripts/badge_debug.py`. It works offline and does not install test Lua, restart the shell, or change the app catalog. Native USB debug support requires the updated firmware once. Later UI updates still use `scripts/update_badge_ui.py`.
+For automated workflows, see [Badge journey tests](JOURNEYS.md). Run
+`.venv-flash/bin/python -m scripts.badge_journeys --list` to see the cases.
+
+Connect the badge to the enrolled Mac account and use `scripts/badge_debug.py`. It works offline and does not install test Lua, restart the shell, or change the app catalog. Enroll the Mac during the firmware flash. See [USB trust and recovery](#usb-security-design). Later UI updates still use `scripts/update_badge_ui.py`.
 
 From the repository root, with Python and `pyserial` installed:
 
@@ -65,7 +68,7 @@ sensor telemetry remain physical. Replay cannot verify physical axis alignment.
 
 ### Transport
 
-`Q` requests use the existing SLIP/CRC16 frame: `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `motion.tilt`, `wifi.scan`, `wifi.join`, `network.probe`. Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
+`Q` requests use this inner frame inside the authenticated channel, `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `motion.tilt`, `wifi.scan`, `wifi.join`, `network.probe`. Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
 
 A successful `q` header contains `ok`, `protocol:1`, `format`, `bytes` and the body's SHA-256. Numbered `B` frames carry at most 1,024 bytes each, starting at sequence 0; an empty final frame completes the response. The body is bounded to 259,200 bytes. Errors are a single `q` frame with `ok:false,error`. CRC, sequence, total length and SHA-256 must all match. No mutation is retried automatically. A timeout may mean an action happened but its reply was lost: inspect state before trying again.
 
@@ -86,3 +89,126 @@ bash firmware/ear-voice/tests/host/build.sh
 ```
 
 The isolated compositor test covers shell, app, transparency, sliding panels, partial damage and LCD buffer ownership. The host protocol tests cover fragmented transfers, stale replies, CRC failures, missing chunks, invalid sizes, hashes, pixel bounds and lossless image conversion. Hardware checks still need the matching firmware installed.
+
+## Badge Studio on the Mac
+
+Run `.venv-flash/bin/python -m scripts.badge_studio --badge A1:B2` from the
+project root with your badge suffix. Open <http://127.0.0.1:8766/>. Open
+**Approve Studio.command** from this checkout and enter the ID visible in
+your own tab. Choose how long to allow access, then choose the permissions.
+
+- **Trust** remembers this browser profile for the connected badge until revoked.
+  Type `trust` to replace any previous trusted profile. The badge must be on
+  a trusted USB connection for enrollment.
+- **Temporary** grants this tab 30 minutes. Press Return at the duration prompt.
+  A detected badge disconnect, change or restart ends temporary access.
+- **View only** is the default at the permission prompt. To send gestures,
+  type `control` and click **Enable badge control** below the mirror. Gestures have
+  the same consequences as touching the badge.
+
+Open the access menu in the header. Choose **Forget browser** to revoke trust or **Lock tab** to end temporary access.
+To revoke both, enter `lock` in **Approve Studio.command** or run
+`.venv-flash/bin/python -m scripts.badge_studio --lock`. This also works when
+Studio is stopped. The CLI equivalents for enrollment are `--approve TAB_ID`
+with optional `--trust` and `--control`. The optional offline simulator uses
+the local BrowserSimulator build in `output/simulator`.
+
+The service listens on loopback and checks Host and Origin. Each tab has a
+random in-memory session secret. The public approval ID is single-use and
+lasts three minutes. Only the Mac account running Studio can approve it via
+the local Unix socket. One tab is active at a time. A new approval or signed
+reconnection replaces the active tab.
+
+For remembered access, the browser stores a non-extractable P-256 signing key
+in IndexedDB. The Mac stores the public key, permissions and full badge ID in
+`~/.badge-studio/browser.json` with owner-only permissions. After five idle
+minutes, a reload or a service restart, the profile can sign a new single-use
+challenge automatically. Clearing site data or losing a private browsing
+session requires approval again. Anyone using the unlocked profile can regain
+access. Trust assumes the Mac account and software serving this local origin
+are secure. Lock the Mac before leaving it unattended.
+
+Studio pauses polling and clears the display and gesture switch while hidden.
+After a detected interruption, trusted tabs retry viewing the same badge with
+gestures off. A gesture requires a fresh frame. The browser never resends a
+failed gesture. A disconnect between polls can go undetected. Revocation
+cannot recall delivered pixels or cancel gestures already sent.
+
+Telemetry uses the physical motion sample, even during a simulated tilt.
+Hz describes the sensor. The dashboard polls several times per second at most
+and slows down when both screen and IMU are off. Stale or sleeping sensors
+show no angles. Wi-Fi and Jarvis transport are independent. Only the selected
+status fields reach the page. The screen itself can contain private information.
+
+## USB security design
+
+### What is protected
+
+The running firmware trusts one Mac identity per badge. USB screen capture,
+status, network operations, touch and tilt injection, Lua imports, system UI
+updates, application logs and the Cloud relay all require mutual TLS.
+Unenrolled computers can still supply power. Normal Wi-Fi and Cloud
+authentication remain independent. An enrolled Mac can relay Cloud through
+its own internet connection. The badge checks the configured host and verifies
+Cloud's certificate and identity inside the tunnel.
+
+Trust applies to the **Mac account and its credential**, including programs
+that can read that Keychain item or use the account's bridge socket. The
+enrolled identity has full USB maintenance access. Studio separately scopes
+browser sessions to viewing or gestures. Keep the login and Keychain secure.
+
+### Enroll, replace or recover a Mac
+
+1. Use a trusted cable and computer. Close the bridge and verify the target
+   device before running `8-badge-flash.command`. The flash tool checks the
+   image and partition layout. It adds a per-badge item to the login Keychain
+   under `tiny-device-os.usb.v1`. Subsequent flashes reuse it. Private
+   credentials, backups and personalized images must never be published.
+2. The tool personalizes a temporary app image with the Mac certificate and
+   the badge's separate certificate and private key. The owner's private key
+   stays on the Mac. The generic build has an empty identity and leaves USB
+   locked. Neither a serial number nor a USB command can enroll another key.
+3. Reconnect using `27-usb-badge.command --cloud --badge A1:B2`. No recurring
+   badge approval is needed. For a Keychain error, check the account and
+   unlock the login Keychain. For a Cloud timeout, check Wi-Fi association
+   separately from reachability of the Cloud endpoint.
+4. To replace a lost Mac, flash from a new trusted Mac with a fresh Keychain
+   identity. For rotation on the same Mac, remove only this badge's matching
+   Keychain item, then reflash. Deleting the item alone does not revoke copies.
+   A new personalization supersedes the old identity. Restoring an older
+   personalized image restores its previous trust.
+
+### Recovery exception
+
+**Physical access can bypass this protection.** ROM download and hardware
+debugging remain available for recovery. Someone with the badge and a data
+cable may be able to read raw flash, recover credentials or replace firmware.
+USB enumeration and early ROM/boot messages may also reveal device metadata.
+Use a charge-only cable or data blocker on untrusted ports.
+
+This build does not enable Secure Boot, flash encryption or NVS encryption.
+Changing these protections or disabling hardware recovery needs a separate
+provisioning and signed-update plan. Test recovery on a spare device before
+any irreversible eFuse change. See Espressif's
+[security overview](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/security/security.html).
+
+### Wire format and verification
+
+The only outer SLIP/CRC frames accepted are K (initial TLS fragment) and E
+(continuation), with a two-byte transport ID to discard stale FIFO contents.
+This ID alone authorizes nothing. TLS 1.2 uses ECDHE-ECDSA and AES-128-GCM,
+with independent, pinned certificates and fresh handshakes. No plaintext
+fallback or session resumption is offered. An authenticated application record
+contains one J frame with its CRC. G carries encrypted logs, P/p checks
+liveness and X ends the session. Disconnect detection, a new handshake, TLS
+failure or 30 seconds without input invalidates the session. Partial uploads
+are dropped and debug replies are bound to their originating session. A
+command already accepted may finish. The USB console and panic dump are
+disabled. Host-readable logs may contain private content.
+
+With the bridge stopped, run
+`.venv-flash/bin/python -m tests.check_usb_owner --badge A1:B2`.
+This tests plaintext requests, missing and unrelated client certificates,
+replay, reconnection and a trusted capture on the real hardware. It does
+not exercise bootloader attacks or emulate a physical unplug. Restart the
+bridge and verify authenticated Cloud access, gestures and catalog integrity.

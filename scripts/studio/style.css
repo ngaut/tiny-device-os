@@ -1,0 +1,72 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fafbf7, #172321);
+  --stage: light-dark(#e9efe8, #22312d);
+  --ink: light-dark(#172a26, #edf4ef);
+  --secondary: light-dark(#465e55, #baccc1);
+  --line: light-dark(#c2d0c5, #41564d);
+  --action: light-dark(#204b3b, #b5debf);
+  --on-action: light-dark(#fff, #142e22);
+  font: 15px/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0 }
+main { max-width: 1100px; margin: auto; padding: clamp(14px, 4vw, 44px) }
+h1,h2,h3,p,dl,dd { margin: 0 }
+h1 { font-size: 1.24rem; letter-spacing: -.035em }
+h2 { font-size: 1.6rem; line-height: 1.2; letter-spacing: -.035em }
+h3 { font-size: 1rem }
+p,dt,th,.secondary { color: var(--secondary) }
+button,summary,label { cursor: pointer }
+button { font: inherit; font-weight: 550; border: 1px solid var(--line); color: inherit; background: var(--paper); border-radius: 10px; padding: 8px 14px; min-height: 44px }
+button:disabled { opacity: .65; cursor: default }
+:focus-visible { outline: 3px solid var(--action); outline-offset: 2px }
+.masthead,.stage-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.masthead { min-height: 56px; border-bottom: 1px solid var(--line); margin-bottom: 18px }
+summary { padding: 12px 0; font-weight: 550; min-height: 44px }
+#access { position: relative; font-size: .9rem }
+.access-menu { position: absolute; z-index: 2; right: 0; width: min(245px, 80vw); padding: 15px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #00160c22 }
+.access-menu button { margin-top: 10px }
+#gate { max-width: 400px; margin: clamp(34px, 9vh, 95px) auto }
+#gate p,#renew { margin-top: 14px }
+#gate output { display: block; text-align: center; background: var(--stage); border-radius: 12px; padding: 18px 8px; margin-top: 20px; font: 600 1.65rem ui-monospace, monospace; letter-spacing: .09em; user-select: all }
+#gate label { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 12px }
+input { width: 18px; height: 18px; accent-color: var(--action) }
+#layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr); align-items: start; gap: clamp(16px, 3vw, 36px) }
+#layout.single { grid-template-columns: 1fr }
+.stage { background: var(--stage); border-radius: 18px; padding: clamp(12px, 2.6vw, 26px); min-width: 0 }
+nav { display: inline-flex; gap: 2px }
+nav button { border: 0; background: transparent; padding-inline: 11px }
+nav button[aria-pressed=true] { background: var(--paper) }
+#status { color: var(--secondary); font-size: .9rem }
+.display { width: min(84%, 48svh, 370px); margin: clamp(22px, 5vh, 46px) auto; position: relative; aspect-ratio: 1 }
+canvas { width: 100%; display: block; border-radius: 50%; background: #111c19; box-shadow: 0 0 0 5px #34443d,0 12px 26px #04100b33; touch-action: none }
+#placeholder { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: #dbe8df; font-size: .9rem; pointer-events: none }
+footer { text-align: center }
+#hint { margin-top: 6px; font-size: .9rem }
+#allow[aria-pressed=true] { color: var(--on-action); background: var(--action) }
+aside { padding: 14px 0 }
+#device { font-weight: 450 }
+#connection { margin-top: 7px }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 8px; font-variant-numeric: tabular-nums }
+dd { text-align: right; overflow-wrap: anywhere }
+.connections { margin: 20px 0 }
+#diagnostics { border-top: 1px solid var(--line) }
+#diagnostics section { margin: 8px 0 18px; font-size: .9rem }
+#diagnostics h3 { margin-bottom: 8px }
+#motion { font-size: .85rem; color: var(--secondary); font-weight: 450 }
+.angles { display: flex; justify-content: space-between; margin: 12px 0 }
+.angles strong { display: block; font-size: 1.15rem; font-variant-numeric: tabular-nums }
+table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums }
+th,td { text-align: right; border-bottom: 1px solid var(--line); padding: 4px 0 }
+th { font-weight: 500 }
+th:first-child { width: 30%; text-align: left }
+[data-note]:not(:empty) { margin-top: 6px }
+@media(max-width: 690px) {
+  #layout { grid-template-columns: minmax(0,1fr); gap: 4px }
+  aside { padding-inline: 6px }
+  .display { width: min(78%, 42svh, 330px) }
+}

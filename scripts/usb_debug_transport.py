@@ -1,5 +1,7 @@
 """Local debug channel owned by the USB bridge, never a second serial reader."""
 import hashlib
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import queue
@@ -12,6 +14,34 @@ import threading
 def endpoint(port):
     digest = hashlib.sha256(os.path.realpath(port).encode()).hexdigest()[:16]
     return f'/tmp/jarvis-debug-{os.getuid()}/{digest}.sock'
+
+
+def private_directory(path):
+    directory = os.path.dirname(path)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    info = os.lstat(directory)
+    if info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
+        raise RuntimeError('USB debug directory must be private to this user')
+
+
+class ReaderBusy(RuntimeError):
+    pass
+
+
+@contextmanager
+def claim_reader(port):
+    """Reserve the reader across TLS reconnects, even while no socket exists."""
+    path = endpoint(port) + '.lock'
+    private_directory(path)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReaderBusy('USB reader busy or bridge reconnecting. Try again shortly.') from None
+        yield
+    finally:
+        os.close(fd)  # Keep the inode stable for other processes.
 
 
 class DebugPeer:
@@ -57,11 +87,7 @@ class DebugRelay:
         self.lock, self.peer = threading.Lock(), None
         self.cid = 0
         self.closed = threading.Event()
-        directory = os.path.dirname(self.path)
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        info = os.lstat(directory)
-        if info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
-            raise RuntimeError('USB debug directory must be private to this user')
+        private_directory(self.path)
         if os.path.lexists(self.path):
             info = os.lstat(self.path)
             if info.st_uid != os.getuid() or not stat.S_ISSOCK(info.st_mode):

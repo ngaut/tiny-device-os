@@ -877,6 +877,7 @@ static void replay(int vm)              /* where things stand, to one that just 
 static const char *load_here(int vm, const char *name, const char *code)   /* s_mu held */
 {
     if (vm == APP) {
+        if (s_client) jv_client_script_loading(s_client);
         s_app_budget = 0;
         release_motion();
     }
@@ -890,6 +891,14 @@ static const char *load_here(int vm, const char *name, const char *code)   /* s_
     }
     if (!err && badge_script_running(bs)) {
         replay(vm);
+        if (vm == APP) {
+            /* start and replay are queued. Validate them and the initial
+               drawing even when a panel hides the app's regular frames. */
+            badge_script_tick(bs);
+            if (!badge_script_error(bs) && badge_script_wants_frames(bs))
+                badge_script_frame(bs);
+            err = badge_script_error(bs);
+        }
         if (vm == SHELL) s_told_once = false;      /* and what the app holds */
     }
     if (vm == SHELL && !badge_script_running(bs)) script_layers(s_app_screen ? SCRIPT_LAYERS_APP : SCRIPT_LAYERS_SHELL);
@@ -1253,6 +1262,7 @@ void script_init(jv_client_t *client)
         const char *err=load(APP,"kept",kept);
         if (err) {
             jv_log("script: startup failed: %s",err);
+            load(APP,"home","");
             pause_saved("Cannot start app. Retry in Kept.",true);
         } else {
             remote_active=true;
@@ -1269,16 +1279,37 @@ static void activity(const char *code, const char *note)
     char hash[65], value[128];
     hash_of(code,hash);
     jv_client_script_note(s_client,note);
-    jv_client_script_hash(s_client,hash);
     snprintf(value,sizeof value,"{\"hash\":\"%s\",\"note\":\"%s\"}",hash,note ? note : "");
     jv_client_state(s_client,"activity",value);
+    jv_client_script_hash(s_client,hash);  /* release calls after the identity update */
 }
 
 static const char *install_remote(const char *name, const char *code)
 {
     if (!s_vm[APP].bs) return "no script runtime";
+    if (!code[strspn(code, " \r\n\t\v\f")] && (*code || strcmp(name, "reset")))
+        return "Empty update refused. Use an explicit app reset.";
     static char err[256];
     const char *e = load(APP, name, code);
+    if (!e && *code) {
+        /* Watch early timers/frames before replacing the durable source.
+           Only the storage worker waits. Input, audio and Lua keep running. */
+        const uint32_t startup_ms = 1200;
+        badge_script_t *bs = s_vm[APP].bs;
+        jv_lock(s_mu);
+        bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
+        if (watch && !badge_script_error(bs)) {
+            jv_unlock(s_mu);
+            jv_sleep_ms(startup_ms);
+            jv_lock(s_mu);
+        }
+        const char *failure = badge_script_error(bs);
+        if (failure) {
+            snprintf(err, sizeof err, "%s", failure);
+            e = err;
+        }
+        jv_unlock(s_mu);
+    }
     if (!e && !keep(code)) e="Could not save app. Check badge storage.";
     if (!e) {
         if (*code && !app_catalog_keep_saved()) {
@@ -1296,12 +1327,13 @@ static const char *install_remote(const char *name, const char *code)
         activity(code,NULL);
         return NULL;
     }
-    snprintf(err,sizeof err,"%s",e);
+    if (e != err) snprintf(err,sizeof err,"%s",e);
     const char *remote_code = app_catalog_source(APP_SAVED_SLOT);
     if (remote_active && remote_code) {
-        if (load(APP,"kept",remote_code))
+        if (load(APP,"kept",remote_code)) {
+            load(APP,"home","");
             pause_saved("Cannot restart app. Retry in Kept.",true);
-        else set_hash(remote_code);
+        } else set_hash(remote_code);
     } else {
         load(APP,"home","");
         set_hash("");
@@ -1335,7 +1367,13 @@ static bool launch_slot(int index)
         return true;
     }
     local_app = previous == APP_SAVED_SLOT ? 0 : previous;
-    load(APP, "previous", previous ? app_catalog_source(previous) : "");
+    const char *old = previous ? app_catalog_source(previous) : "";
+    if (load(APP, "previous", old)) {
+        load(APP, "home", "");
+        local_app = 0;
+        remote_active = false;
+        activity("", "parked");
+    } else set_hash(old);
     return false;
 }
 

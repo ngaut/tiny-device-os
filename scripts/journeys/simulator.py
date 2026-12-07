@@ -1,0 +1,198 @@
+"""Private, process-local adapter to the native host build. No USB fallback."""
+
+import json
+import os
+import socket
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from ..update_badge_ui import package, LIB
+from .driver import Runner, digest, require, unchanged
+from .pixels import ROOT
+
+SIM = Path("/tmp/badge_sim")
+FIXTURE = ROOT / "tests/fixtures/journey.lua"
+PEER = (
+    b"local d=use 'display' d.render('peer',function() d.label(120,80,'Peer app',d.ink,22) end)\n"
+)
+
+
+class Simulator:
+    def __init__(self, stream, firmware):
+        self.stream = stream
+        self.firmware = firmware
+
+    def send(self, cmd):
+        self.stream.write(cmd.encode() + b"\n")
+        self.stream.flush()
+
+    def command(self, cmd):
+        self.send(cmd)
+        require(self.stream.readline() == b"ok\n", "Simulator command failed")
+
+    def install(self, expected):
+        self.send("reload")
+        result = int(self.stream.readline())
+        require(result == expected, f"UI installer returned {result}, expected {expected}")
+
+    def status(self):
+        self.send("status")
+        s = json.loads(self.stream.readline())
+        s.update(
+            badge="simulator",
+            firmware_elf_sha256=self.firmware,
+            usb_security="host-only",
+            voice_phase=0,
+            wifi={"networks": []},
+        )
+        return s
+
+    def request(self, op, **kwargs):
+        if op == "screen":
+            self.send("screen")
+            return "rgb565be", self.stream.read(360 * 360 * 2)
+        require(op == "motion.tilt", "Unsupported simulator operation")
+        self.command("tilt {pitch} {roll} {ms}".format(**kwargs))
+
+    def gesture(self, *g):
+        self.command("gesture " + " ".join(map(str, g)))
+        time.sleep(0.20)
+
+
+class Disposable(Runner):
+    permit = None
+
+    def connect(self):
+        raise RuntimeError("A disposable journey cannot open USB")
+
+    def seed(self, peers=1):
+        self.saved = self.tmp / "key.lua"
+        self.saved.write_bytes(FIXTURE.read_bytes())
+        require(1 <= peers <= 64, "Invalid fixture count")
+        self.peers = {}
+        for n in range(1, peers + 1):
+            path = self.tmp / f".peer{n}"
+            code = PEER + f"-- peer {n}\n".encode()
+            path.write_bytes(code)
+            self.peers[path] = code
+        (self.tmp / ".system-ui").write_bytes(package())
+        shell = (LIB / "shell.lua").read_bytes()
+        self.revision = shell + b"\n-- journey revision\n"
+        (self.tmp / ".update").write_bytes(package().replace(shell, self.revision, 1))
+
+    def reload(self):
+        start = self.status()
+        target = dict(start, ui_hashes=dict(start["ui_hashes"], shell=digest(self.revision)))
+        require(target["ui_hashes"] != start["ui_hashes"], "Expected a new UI revision")
+        self.c.install(1)
+        observed = self.c.status()
+        unchanged(target, observed)
+        self.before = observed
+        self.steps.append("verified new shell revision")
+
+    @contextmanager
+    def boot(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("JV_")}
+        env.update(
+            JV_FILES_DIR=str(self.tmp),
+            JV_KEY_FILE=str(self.tmp / "key"),
+            JV_JOURNEY_IO="1",
+            ASAN_OPTIONS="detect_leaks=0",
+            UBSAN_OPTIONS="halt_on_error=1",
+        )
+        a, b = socket.socketpair()
+        a.settimeout(10)
+        log = self.out / "simulator.log"
+        with a, b, log.open("ab") as f, a.makefile("rwb") as stream:
+            proc = subprocess.Popen(
+                [str(SIM), "127.0.0.1", "1", "-", "0"],
+                env=env,
+                stdin=b,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+            )
+            b.close()
+            try:
+                self.c = Simulator(stream, digest(SIM.read_bytes()))
+                self.queued = None
+                time.sleep(0.45)
+                self.before = self.c.status()
+                self.metrics["simulator_sha256"] = self.c.firmware
+                self.metrics.setdefault("boot_ui_sha256", []).append(
+                    digest((self.tmp / ".system-ui").read_bytes())
+                )
+                yield
+            finally:
+                try:
+                    a.shutdown(socket.SHUT_WR)
+                    proc.wait(timeout=5)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+            require(proc.returncode == 0, "Native simulator failed. See simulator.log.")
+
+    def allowed(self, action):
+        return super().allowed(action) or (
+            isinstance(self.c, Simulator) and (action == self.permit or action == "View Trash")
+        )
+
+    def commit(self, change, *style, tile=False):
+        require(isinstance(self.c, Simulator) and self.permit is None, "Isolated fixture required")
+        start = self.status()
+        target = change.expected(start)
+        self.permit = change.action
+        try:
+            if tile:
+                kept = [a["slot"] for a in start["apps"] if a["state"] == 1]
+                require(change.action == "Run" and len(kept) == 2, "Expected two kept fixtures")
+                col = kept.index(change.active)
+                self.gesture(100 + 80 * col, 130)
+            elif change.action == "home":
+                self.c.command("home")
+            else:
+                self.tap(change.action, *style)
+        finally:
+            self.permit = None
+        # The worker may publish a batch one entry at a time. Only each
+        # declared old/new value is legal while waiting for completion.
+        end = time.monotonic() + 5
+        while True:
+            s = self.c.status()
+            require(
+                all(entry in start["apps"] or entry in target["apps"] for entry in s["apps"])
+                and {a["slot"] for a in target["apps"]} <= {a["slot"] for a in s["apps"]}
+                and s["active_slot"] in (start["active_slot"], target["active_slot"]),
+                "Undeclared catalog transition",
+            )
+            unchanged(
+                dict(
+                    start,
+                    apps=s["apps"],
+                    active_slot=s["active_slot"],
+                    app_running=s["app_running"],
+                ),
+                s,
+            )
+            if (
+                all(s[k] == target[k] for k in ("apps", "active_slot", "app_running"))
+                and "storage" not in s["ui_update_busy"]
+            ):
+                unchanged(target, s)
+                self.before = s
+                self.steps.append("verified " + change.action)
+                break
+            require(time.monotonic() < end, "Incomplete " + change.action)
+            time.sleep(0.08)
+        require(
+            all(path.read_bytes() == source for path, source in self.peers.items()),
+            "Peer source changed",
+        )
+        require(
+            not self.saved.exists()
+            if change.delete
+            else self.saved.read_bytes() == FIXTURE.read_bytes(),
+            "Unexpected saved source",
+        )

@@ -73,7 +73,9 @@ static bool sim_sound(const char *notes)
     return true;
 }
 static int sim_battery(void) { return 64; }
-static void sim_brightness(int p) { printf("BRIGHTNESS %d\n", p); fflush(stdout); }
+static atomic_int sim_light=60;
+static atomic_bool journey_held;
+static void sim_brightness(int p) { sim_light=p; printf("BRIGHTNESS %d\n", p); fflush(stdout); }
 static int sim_mic(void) { return 42; }
 
 /* The IMU at 100 Hz (device frame): held upright and still; JV_SHAKE_AT=<ms>: shaken then (the
@@ -269,7 +271,7 @@ static void *screen(void *arg)
             fingers = strchr(fingers, ',');
             if (fingers) ++fingers;
         }
-        script_input_now(held || up_at != 0, key_up_at != 0);
+        script_input_now(journey_held || held || up_at != 0, key_up_at != 0);
         const char *a;
         while ((a = script_take_action())) {
             printf("ACTION %s\n", a);
@@ -339,6 +341,8 @@ static void *mic(void *arg)
     return NULL;
 }
 
+#include "journey_io.h"
+
 int main(int argc, char **argv)
 {
     if (argc < 5) return 2;
@@ -383,6 +387,7 @@ int main(int argc, char **argv)
     pthread_create(&t, NULL, mic, NULL);
     pthread_create(&t, NULL, screen, NULL);
     pthread_create(&t, NULL, imu, NULL);
+    if (getenv("JV_JOURNEY_IO")) return journey_loop();
     jv_client_run_for(client, (uint32_t)atoi(argv[4]) * 1000);
     printf("AUDIO %ld\n", audio_samples);
     printf("END\n");

@@ -236,6 +236,19 @@ static void open_connection(badge_script_t *s)
     press_at(s,90,20,40);
 }
 
+static bool read_fixture(const char *path, char *source, size_t capacity)
+{
+    FILE *file = fopen(path, "rb");
+    CHECK(file != NULL, "Open fixture %s", path);
+    if (!file) return false;
+    size_t n = fread(source, 1, capacity - 1, file);
+    bool complete = fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    CHECK(complete, "Read complete fixture %s", path);
+    source[n] = 0;
+    return complete;
+}
+
 /* Multi-second input simulations yield between samples, just as the device's
    event loop does. Each sample still runs under production limits. */
 static const char *fixture_load(badge_script_t *s, const char *name, const char *code)
@@ -389,6 +402,28 @@ int main(void)
             "d.fit('small',16,90,big) n=measured d.fit('small',16,90,big) assert(measured>n) "
             "print('text_fit: cold measurements',cold,'repeat measurements',0) gfx.text=original");
         CHECK(!e && !n_errors,"bounded text cache preserves UTF-8, dimensions, suffix and eviction: %s",e?e:errors);
+        reset(); presents=0;
+        e=fixture_load(sh_,"idle press workload",
+            "local d=use 'display' local value=0 "
+            "local function paint(full) "
+            "  if full then d.target(0,0,90,40,'row') end "
+            "  if d.region('value',0,60,90,40,value) then d.label(45,60,value) end "
+            "end "
+            "local function press(interval) coroutine.yield() "
+            "  assert(d.capture(45,20)=='row') "
+            "  assert(not d.render('page',paint,false,interval)) "
+            "  d.release() d.render('page',paint,false,interval) end "
+            "d.render('page',paint) "
+            "for i=1,20 do press(nil) press(0) end "
+            "local held,g=d.capture(45,20) value=1 "
+            "assert(not d.render('page',paint,false,0) and d.retains(held,g,45,20)) "
+            "d.release() assert(d.render('page',paint,false,0)) "
+            "d.capture(45,20) d.refresh() assert(not d.render('page',paint)) "
+            "d.release() assert(d.render('page',paint))");
+        CHECK(!e && !n_errors && presents==3,
+              "40 unchanged press/release cycles, one value change and one refresh: %d presents (%s)",
+              presents,e?e:errors);
+        reset();
         e=badge_script_load(sh_,"captured layout",
             "local d=use 'display' local id='first' local paints=0 "
             "local function paint() paints=paints+1 d.target(0,0,90,40,id) end "
@@ -444,6 +479,23 @@ int main(void)
             "k.tap(s,'del',false) assert(s.text=='A') k.tap(s,'del',false) assert(s.text=='') "
             "k.tap(s,'del',false) assert(s.text=='')");
         CHECK(!e && !n_errors,"Delete removes one complete UTF-8 character, including at empty input: %s",e?e:errors);
+        reset();
+        e=fixture_load(sh_,"keyboard viewport",
+            "local d,k=use 'display',use 'keyboard' local text=gfx.text local field "
+            "gfx.text=function(x,y,s,color,size,align) "
+            "  if x==13 and y==27 then field=s assert(utf8.len(s) and text(0,-400,s,0,size)<=154) end "
+            "  return text(x,y,s,color,size,align) end "
+            "local st={mode=1,ssid='test',text=string.rep('Wi',16)..'中文',reveal=true} "
+            "local function check(secret) coroutine.yield() d.begin('keys') k.draw(st,secret) end "
+            "check(false) assert(field:sub(1,3)=='...' and field:sub(-7)=='中文_') "
+            "check(true) assert(field:sub(1,3)=='...' and field:sub(-7)=='中文_') "
+            "st.reveal=false check(true) assert(field==string.rep('*',14)..'_') "
+            "st.text='中文' check(true) assert(field=='**_') "
+            "st.reveal=true check(true) assert(field=='中文_') "
+            "k.tap(st,'del',true) check(true) assert(field=='中_') "
+            "st.text='' check(true) assert(field=='Password') check(false) assert(field=='App name')");
+        CHECK(!e && !n_errors,"keyboard keeps the typed suffix, cursor and password masking: %s",e?e:errors);
+        reset();
         e = badge_script_load(sh_, "voice reply preference",
             "local s=use 'settings' local c=use 'chrome' local v=sys('volume') "
             "s.quick() s.tap('settings') s.tap('sound') s.draw(true) "
@@ -481,6 +533,7 @@ int main(void)
             "after(1800,function() assert(w.draw(false) and not c.hit(90,60)) w.close() end)");
         run(sh_,1900);
         CHECK(!e && !n_errors,"Wi-Fi redraws only visible signal changes and removals; identities stay stable: %s",e?e:errors);
+        panel_text[0]=0;
         e = badge_script_load(sh_, "network stages",
             "local s=use 'settings' local net={status='joining'} "
             "sys=function() return net end "
@@ -496,19 +549,36 @@ int main(void)
         e=badge_script_load(sh_,"saved network",
             "local w=use 'wifi' local c=use 'chrome' local op "
             "local net={status='connected',ssid='home',networks={'home','away'}} "
-            "sys=function(k,n,p) if k=='wifi' then return net end op=k "
+            "sys=function(k,n,p) if k=='wifi' then return net elseif k=='wifi_scan' then return true end op=k "
             "assert(n=='home') if k=='wifi_edit' then assert(p=='aaaaaaaa') net.edit='pending' end return true end "
-            "w.open('saved') w.tap(90,15) w.tap(190,217) w.tap(48,216) assert(not op) "
+            "w.open('saved') w.tap(90,15) w.tap(190,217) w.tap(190,217) w.tap(48,165) assert(not op) "
             "w.tap(90,155) for i=1,8 do w.activate('chara') end w.activate('submit') "
             "assert(op=='wifi_edit') after(800,function() assert(w.active()) net.edit='failed' end) "
             "after(1400,function() w.draw(true) assert(c.hit(200,219)=='submit') "
-            "w.activate('back') w.tap(190,217) net.networks={'away'} w.tap(188,214) "
+            "w.activate('back') w.tap(190,217) net.networks={'away'} w.tap(188,165) "
             "assert(op=='wifi_edit') net.networks={'home','away'} w.activate('net:home') "
-            "w.tap(190,217) w.tap(188,214) assert(op=='wifi_forget') net.networks={'away'} end) "
+            "w.tap(190,217) w.tap(188,165) assert(op=='wifi_forget') net.networks={'away'} end) "
             "after(2150,function() w.draw(true) assert(c.hit(40,18)=='net:away') w.close() end)");
         run(sh_,2300);
         CHECK(!e && !n_errors && strstr(panel_text,"Join failed") && !strstr(panel_text,"aaaaaaaa"),
               "edits verify even when already connected, forget rechecks identity: %s",errors);
+        panel_text[0]=0;
+        char manager_source[8192];
+        if (read_fixture(LIB_DIR "/../../tests/fixtures/app_manager.lua", manager_source, sizeof manager_source)) {
+            reset();
+            e=fixture_load(sh_,"App manager",manager_source);
+            CHECK(!e && !n_errors,"held grid, batch results and repeated confirmation taps: %s",e?e:errors);
+        }
+        panel_text[0]=0;
+        if (read_fixture(LIB_DIR "/../../tests/fixtures/wifi_manager.lua", manager_source, sizeof manager_source)) {
+            reset();
+            e=badge_script_load(sh_,"Wi-Fi manager",manager_source);
+            run(sh_,7100);
+            CHECK(!e && !n_errors && strstr(logbuf,"wifi_manager_done"),
+                  "Wi-Fi batch review, current network protection, reorder and write failure: %s",e?e:errors);
+            CHECK(strstr(panel_text,"Connected") && strstr(panel_text,"Nearby") &&
+                  strstr(panel_text,"Not seen"),"Saved Wi-Fi distinguishes link and visibility");
+        }
         panel_text[0]=0;
         reset();
         e=badge_script_load(sh_,"question delivery",
@@ -860,6 +930,34 @@ int main(void)
         CHECK(presents >= 3 && strstr(sysbuf, "layers[\"shell\"]") && strstr(sysbuf, "mood[\"neutral\"]") && strstr(sent, "shell_started"),
               "the face draws and connection recovery does not animate a wake: %d presents, %s | %s", presents, sysbuf, sent);
         panel_test=true;
+        badge_script_event(sh_, "phase", "[\"listening\"]");
+        badge_script_event(sh_, "text", "[\"transcript\",\"Old request\"]");
+        badge_script_event(sh_, "phase", "[\"thinking\"]");
+        badge_script_event(sh_, "link", "[\"offline\",\"connection lost\"]");
+        badge_script_event(sh_, "phase", "[\"idle\"]");
+        panel_text[0]=0; run(sh_,40); badge_script_frame(sh_);
+        CHECK(strstr(panel_text,"Link lost"),"interrupted turn is visible: %s",panel_text);
+        clock_ms+=9000; badge_script_frame(sh_);
+        badge_script_event(sh_, "link", "[\"online\",\"usb:cloud\"]");
+        badge_script_event(sh_, "phase", "[\"idle\"]");
+        panel_text[0]=0; run(sh_,40); badge_script_frame(sh_);
+        CHECK(strstr(panel_text,"Ask again"),"reconnect offers retry without replay: %s",panel_text);
+        badge_script_event(sh_, "phase", "[\"listening\"]");
+        badge_script_event(sh_, "phase", "[\"thinking\"]");
+        panel_text[0]=0; run(sh_,200); badge_script_frame(sh_);
+        CHECK(!strstr(panel_text,"Old request") && !strstr(panel_text,"Ask again"),
+              "new turn clears prior transcript and retry");
+        badge_script_event(sh_, "phase", "[\"idle\"]");
+        badge_script_event(sh_, "message", "[{\"widget\":{\"kind\":\"ask\",\"id\":8,\"question\":\"Ready?\",\"options\":[\"Yes\",\"No\"]}}]");
+        run(sh_,40);
+        badge_script_event(sh_, "link", "[\"offline\",\"connection lost\"]");
+        panel_text[0]=0; run(sh_,40); badge_script_frame(sh_);
+        CHECK(strstr(panel_text,"Link lost") && !strstr(panel_text,"Ready?"),"offline cancels a pending question");
+        badge_script_event(sh_, "voice_wake", "[false]");
+        panel_text[0]=0; run(sh_,40); badge_script_frame(sh_);
+        CHECK(strstr(panel_text,"Offline") && !strstr(panel_text,"Connect Wi-Fi"),"offline voice avoids blaming Wi-Fi");
+        clock_ms+=7100; badge_script_frame(sh_);
+        panel_text[0]=0;
         badge_script_event(sh_, "link", "[\"offline\",\"no Wi-Fi\"]"); run(sh_,40);
         sysbuf[0]=0;
         press_at(sh_,120,270,40);

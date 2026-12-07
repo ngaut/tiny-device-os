@@ -7,6 +7,29 @@ local MODES = {
   {name = '#+=', next = 'abc', keys = {',;', '<>', '{}', '|\\', '^', ' '}},
 }
 
+-- Keep the insertion point and the newest complete characters in view.
+-- Field values can be passwords. Measure here without retaining them in
+-- the shared fitted-label cache.
+local function field_text(text,secret,reveal)
+  if text=='' then return secret and 'Password' or 'App name' end
+  if secret and not reveal then
+    text=string.rep('*',math.min(utf8.len(text) or #text,14))
+  end
+  local width,size=154,16
+  if #text<255 and gfx.text(0,-400,text..'_',0,size)<=width then return text..'_' end
+  local function tail(bytes)
+    local first=#text-bytes+1
+    while first<=#text and text:byte(first)&0xc0==0x80 do first=first+1 end
+    return '...'..text:sub(first)..'_'
+  end
+  local lo,hi=0,math.min(#text,251) -- reserve four bytes for the ellipsis and cursor
+  while lo<hi do
+    local mid=(lo+hi+1)//2
+    if gfx.text(0,-400,tail(mid),0,size)<=width then lo=mid else hi=mid-1 end
+  end
+  return tail(lo)
+end
+
 -- The same keypad edits an app label or a network password.
 function K.draw(st,secret)
   local mode=MODES[st.mode]
@@ -14,9 +37,7 @@ function K.draw(st,secret)
   C.text_action('back',24,-42,192,40,secret and (st.edit and '< Saved network' or '< Networks') or '< Cancel',nil,nil,16)
   C.label(120,0,secret and st.ssid or 'App name',C.ink,16,224)
   C.box(6,20,228,30,C.surface,8)
-  local shown=st.text
-  if secret then shown=st.reveal and shown:sub(-14) or string.rep('*',math.min(#shown,14)) end
-  C.label(13,27,shown=='' and (secret and 'Password' or 'App name') or shown..'_',C.ink,16,154,'left')
+  C.label(13,27,field_text(st.text,secret,st.reveal),C.ink,16,nil,'left')
   C.text_action('field',171,20,63,30,secret and (st.reveal and 'Hide' or 'Show') or 'Clear',nil,nil,16)
   if st.error then C.label(120,52,st.error,C.danger,16,234) end
   if st.group then

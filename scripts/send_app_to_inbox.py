@@ -13,8 +13,10 @@ import serial
 from serial.tools.list_ports import comports
 if __package__:
     from .usb_bridge import Deframer, crc16, frame, is_bridge_command
+    from .usb_secure import open_secure
 else:
     from usb_bridge import Deframer, crc16, frame, is_bridge_command
+    from usb_secure import open_secure
 
 
 def target(suffix):
@@ -45,7 +47,11 @@ def connection(suffix, *, pause_bridge=True):
         if target(suffix) != port:
             raise RuntimeError("Badge changed")
         with serial.Serial(port,115200,timeout=0.1,write_timeout=3) as device:
-            yield device
+            secure=open_secure(device)
+            try:
+                yield secure
+            finally:
+                secure.finish()
     finally:
         for pid in paused:
             try:

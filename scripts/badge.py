@@ -201,6 +201,7 @@ def verify_dist(dist):
 
 
 def flash(port, skip_backup, firmware=FIRMWARE):
+    os.umask(0o077)
     dist = os.path.join(ROOT, "firmware", firmware, "dist")
     args = os.path.join(dist, "flash_args")
     if not os.path.exists(args):
@@ -230,12 +231,26 @@ def flash(port, skip_backup, firmware=FIRMWARE):
               "\nthe apps it installed will no longer start until the launcher is reinstalled.")
         if input('Type "replace launcher" to accept that: ').strip().lower() != "replace launcher":
             sys.exit("Nothing written.")
-    if input("Type \"yes\" to back up and write: ").strip().lower() != "yes":
+    print("This flash trusts the current Mac account for USB debugging and updates.")
+    if input("Type \"yes\" to enroll this Mac and write: ").strip().lower() != "yes":
         sys.exit("Nothing written.")
     if not skip_backup:
         backup(port, dev)
-    flat = [x for off, f in writes for x in (hex(off), f)]
-    esptool(port, "write_flash", *opts, *flat)        # esptool verifies each region's hash
+    if __package__:
+        from .usb_identity import keychain, personalize
+    else:
+        from usb_identity import keychain, personalize
+    with tempfile.TemporaryDirectory() as private:
+        flat=[]
+        for off,f in writes:
+            if off==app_off:
+                source=open(f,"rb").read()
+                image=personalize(source,keychain(dev["mac"],create=True))
+                f=os.path.join(private,"app.bin")
+                with open(f,"wb") as out:
+                    out.write(image)
+            flat.extend((hex(off),f))
+        esptool(port, "write_flash", *opts, *flat)
     print("\nWritten and verified; the badge restarted.")
 
 

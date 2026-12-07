@@ -15,6 +15,7 @@ local app = {running = false, screen = false, touch = false, frames = false}
 local app_line                                   -- the app's show(): {text, rgb, until}
 local caption                                    -- {text, rgb, until | nil}
 local talking, layers = false, nil
+local retry_until, interrupted
 local owner, indicator, press, redraw
 local overlay_drawn                              -- what the overlay shows now (redrawn when it changes)
 
@@ -69,6 +70,13 @@ end
 
 local function talk(on)
   if on == talking then return end
+  if on then
+    heard,retry_until='',nil
+    if link~='online' then
+      interrupted,retry_until=false,now()+7000
+      return
+    end
+  end
   talking = on
   if on then frame_rate(FPS_LIVE) end
   sys('talk', on)
@@ -195,6 +203,15 @@ end)
 on('link', function(state, why)
   -- Repeated status is not interaction.
   if state=='offline' and link==state and detail==(why or '') then return end
+  if state~='online' and (talking or phase~='idle' or widgets.asking()) then
+    interrupted,retry_until=true,now()+7000
+    print('voice: connection interrupted')
+  elseif state=='online' and retry_until and interrupted~=nil then
+    -- Hide the error after 7s, but remember the interrupted request for
+    -- up to a minute. A background reconnect never wakes the display.
+    retry_until=now()<retry_until+53000 and now()+5000 or nil
+    interrupted=nil
+  end
   link, detail = state, why or ''
   stage,route=settings.link(link,detail)
   if state~='online' and widgets.asking() then widgets.cancel('offline') end
@@ -215,9 +232,14 @@ end)
 on('voice_wake',function(online)
   local received=now()
   used(true)
-  if online then phase='listening' frame_rate(FPS_VOICE) end
-  say_caption(online and 'Listening' or 'Connect Wi-Fi to talk',DIM,3000)
-  if caption then caption.voice=online end
+  heard,retry_until='',nil
+  if online then
+    phase='listening' frame_rate(FPS_VOICE)
+    say_caption('Listening',DIM,3000)
+    caption.voice=true
+  else
+    interrupted,retry_until=false,now()+7000
+  end
   redraw()
   if online then print('voice: local Listening frame submitted; render_ms='..(now()-received)) end
 end)
@@ -228,7 +250,7 @@ on('phase', function(p)
   if p ~= 'idle' then frame_rate(FPS_LIVE) end
   phase = p
   if link ~= 'online' then return end
-  if p == 'listening' then say_caption('Listening', DIM)
+  if p == 'listening' then heard,retry_until='',nil say_caption('Listening', DIM)
   elseif p == 'thinking' then say_caption(heard ~= '' and heard or 'Thinking', DIM, 6000)
   elseif p == 'idle' then
     if caption then caption['until'] = now() + 1500 end
@@ -470,8 +492,10 @@ local function draw_frame(dt)
   if app_line and app_line['until'] and now()>app_line['until'] then app_line=nil end
   local v=surface()
   local voice_state=talking and 'listening' or phase~='idle' and phase or nil
-  local ring_state=voice_state or settings.signal()
-  local flag=ring_state or widgets.alert() and 'Timer done' or nil
+  local retry=retry_until and now()<retry_until and not voice_state and
+    (link=='online' and 'Ask again' or interrupted and 'Link lost' or 'Offline')
+  local ring_state=voice_state or retry and 'error' or settings.signal()
+  local flag=retry or ring_state or widgets.alert() and 'Timer done' or nil
   local changed=v~=owner
   local force=changed or flag~=indicator
   if changed then
@@ -498,6 +522,7 @@ local function draw_frame(dt)
   local m=mood()
   if m~=mood_told then mood_told=m sys('mood',m) end
   if v=='apps' then
+    apps.update()
     apps.draw(force,settle or press and press.sliding)
     if not apps.active() then
       wifi.close()
@@ -509,7 +534,10 @@ local function draw_frame(dt)
   elseif v=='question' or v=='widget' then widgets.draw(force)
   elseif v=='app' then overlay()
   else face_frame(dt,m) end
-  if ring_state and system_view(v) then
+  if retry then
+    if not system_view(v) then C.voice_ring('error',now()) end
+    C.indicator(retry,C.danger)
+  elseif ring_state and system_view(v) then
     -- Panels use the reserved status area. A wide rim would cover their
     -- headings, tabs and bottom navigation; apps retain the breathing ring.
     local text=ring_state=='listening' and 'Mic on' or ring_state=='thinking' and 'Thinking'

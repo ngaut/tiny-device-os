@@ -18,21 +18,22 @@ from contextlib import contextmanager
 if __package__:
     from .send_app_to_inbox import connection as exclusive_connection, target
     from .usb_bridge import Deframer, crc16, frame
-    from .usb_debug_transport import DebugConnection
+    from .usb_debug_transport import DebugConnection, claim_reader
 else:
     from send_app_to_inbox import connection as exclusive_connection, target
     from usb_bridge import Deframer, crc16, frame
-    from usb_debug_transport import DebugConnection
+    from usb_debug_transport import DebugConnection, claim_reader
 
 SCREEN_BYTES = 360 * 360 * 2
 
 
 @contextmanager
 def connection(badge):
+    port = target(badge)
     try:
-        device = DebugConnection(target(badge))
+        device = DebugConnection(port)
     except (FileNotFoundError, ConnectionRefusedError):
-        with exclusive_connection(badge, pause_bridge=False) as device:
+        with claim_reader(port), exclusive_connection(badge, pause_bridge=False) as device:
             yield device
     else:
         try:
@@ -41,9 +42,14 @@ def connection(badge):
             device.close()
 
 
+class DebugBusy(RuntimeError):
+    """Badge rejected this request before queueing it."""
+
+
 class Client:
     def __init__(self, device):
         self.device = device
+        self._completed_at = 0.0
         self.logs = bytearray()
         self.cid = secrets.randbelow(255) + 1
         self.decoder = Deframer(self._frame, self._log)
@@ -63,6 +69,8 @@ class Client:
             if self.header is not None or seq:
                 raise RuntimeError('Unexpected response header')
             header = json.loads(data)
+            if header.get('ok') is False and header.get('error') == 'debug busy':
+                raise DebugBusy('debug busy')
             if header.get('ok') is not True:
                 raise RuntimeError(header.get('error', 'Badge rejected request'))
             n = header.get('bytes')
@@ -84,6 +92,21 @@ class Client:
                 self.done = True
 
     def request(self, op, **fields):
+        # The worker can finish sending the last chunk before releasing its
+        # busy flag. Only retry explicitly refused, read-only snapshots.
+        if op not in ('status', 'screen'):
+            pause = self._completed_at + .05 - time.monotonic()
+            if pause > 0:
+                time.sleep(pause)
+        try:
+            return self._request(op, **fields)
+        except DebugBusy:
+            if op not in ('status', 'screen'):
+                raise
+            time.sleep(.075)
+            return self._request(op, **fields)
+
+    def _request(self, op, **fields):
         payload = json.dumps(dict(op=op, **fields), separators=(',', ':'), ensure_ascii=False).encode()
         if len(payload) > 1024:
             raise ValueError('USB request exceeds 1024 bytes')
@@ -97,6 +120,7 @@ class Client:
                 if time.monotonic() >= until:
                     raise TimeoutError('No complete debug response. Firmware may need the USB debug update. Command was not retried.')
                 self.decoder.feed(self.device.read(self.device.in_waiting or 1))
+            self._completed_at = time.monotonic()
             return self.header['format'], bytes(self.body)
         except Exception:
             # A callback can reject a frame before Deframer clears it. A later

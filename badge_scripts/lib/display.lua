@@ -128,11 +128,11 @@ end
 -- the view generation and control ID, never a row number resolved on release.
 local controls, margins, view, epoch = {}, {}, nil, 0
 local fields, sampled, partial, unfinished
-local captured, deferred
+local captured
 local system=type(sys)=='function'
 function C.begin(key)
   fields,sampled,partial=nil,nil,false
-  if key~=view then epoch=epoch+1 view=key captured,deferred=nil,nil end
+  if key~=view then epoch=epoch+1 view=key captured=nil end
   controls,margins={},{}
 end
 -- Padding expands only the touch area. Use pixels or a table of side names.
@@ -180,7 +180,6 @@ function C.capture(x,y)
 end
 function C.release()
   captured=nil
-  if deferred then unfinished=true deferred=nil end
 end
 function C.control(id,x,y,w,h,label,color,bg,pad)
   C.pill(id,x,y,w,h,label,color,bg,pad,16)
@@ -348,10 +347,17 @@ function C.region(id,x,y,w,h,...)
 end
 
 function C.render(key,paint,force,interval,...)
-  if captured and captured==key and view==key then deferred=true return false end
   local full=force or unfinished or view~=key or not fields
+  if not full and sampled and not interval then return false end
   local t=now()
-  if not full and sampled and (not interval or t-sampled<interval) then return false end
+  if not full and sampled and t-sampled<interval then return false end
+  if captured and captured==key then
+    -- A forced rebuild survives the press. A due sample can compare its
+    -- fields on release, and an idle static view needs no follow-up paint.
+    if full then unfinished=true end
+    sampled=nil
+    return false
+  end
   unfinished=true -- Recover from an interrupted paint on the next call.
   dirty=false
   if full or not interval then rebuild(key) else partial=true end

@@ -401,10 +401,22 @@ Tap Speaker to adjust output in 10% steps. Mute and Unmute remember the previous
 level across restarts. Hold-to-talk still works while the speaker is muted.
 Settings → Controls & Help lists the button and swipe gestures.
 
-Wi-Fi → Saved lists all saved networks, even those out of range. Tap a name
-to connect, change its password or forget it. A password change requires
-a successful connection and an IP address before it replaces the saved password.
-Forgetting the active network disconnects Wi-Fi and requires confirmation.
+Open **Wi-Fi → Saved** in Quick Controls or **Settings → Wi-Fi & Jarvis →
+Saved networks**. With one record, tap its card to manage it. With several,
+tap a name for details. Connected and Joining describe the badge's Wi-Fi link.
+Nearby and Not seen describe the latest scan. Hidden or distant networks can
+still be tried manually. A scan or Cloud failure never deletes a password.
+
+To forget several records, tap **Edit**, select names, then tap **Review**.
+Read the full names and tap **Forget**. Cancel returns to your selections.
+The badge checks each removal before starting the next. Closing the panel
+during removal stops any remaining requests. If storage fails, check the
+remaining list before retrying.
+
+Batch selection excludes the connected or joining network. To forget that
+network, open its details and confirm the disconnect warning. Change password
+requires a successful connection and an IP address before replacing the
+saved password.
 
 Swipe down from the top edge for Quick Controls, then tap the connection row.
 Tapping the screen edges or connection message does not navigate.

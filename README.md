@@ -60,6 +60,11 @@ to direct Wi-Fi. Ordinary USB/local bridges do not override Cloud. Clear the Clo
 address in setup only when switching to a local Jarvis. The badge registers and then uses the
 protocol in `protocol/PROTOCOL.md`: say “Jarvis” or hold the physical key to talk. Details:
 `firmware/ear-voice/README.md`.
+
+The flash tool enrolls one Mac account for encrypted USB access. The running
+badge rejects other USB clients. Hardware recovery can bypass this protection.
+See [USB trust, diagnostics and recovery](USB_DEBUG.md#usb-security-design).
+
 `python tests/test_badge_client.py` builds the badge's firmware for the PC and runs it against this
 server.
 

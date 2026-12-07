@@ -48,6 +48,80 @@ local function network_key(s,n)
   return (n.open and 'open:' or kept(s,n.ssid) and 'saved:' or 'locked:')..n.ssid
 end
 
+-- Scan results are partial. Absence never invalidates a password.
+local function in_use(s,name)
+  return s.ssid==name and (s.status=='connected' or s.status=='joining')
+end
+local function availability(s,name)
+  if in_use(s,name) then
+    return s.status=='connected' and 'Connected' or 'Joining',CYAN
+  end
+  if s.scanning then return 'Scanning',DIM end
+  if not s.nearby then return 'Saved',DIM end
+  for _,n in ipairs(s.nearby) do
+    if n.ssid==name then return 'Nearby',WHITE end
+  end
+  return 'Not seen',DIM
+end
+local function saved_list(note)
+  st.screen,st.error,st.note='saved',nil,note
+  st.selected,st.review=nil,nil
+  touch()
+end
+local function choices()
+  local ids={}
+  for _,name in ipairs(st.seen.networks or {}) do
+    if st.selected[name] then ids[#ids+1]=name end
+  end
+  return ids
+end
+
+-- Freeze the exact identities at review. Never look up a selected row number
+-- after a refresh. Only the single-network flow may disconnect current Wi-Fi.
+local function review(names,single)
+  local pages={{}}
+  for _,name in ipairs(names) do
+    local parts={}
+    local rest=name
+    while rest~='' do
+      local part=C.fit(rest,16,218,'')
+      if part=='' then saved_list('Check network name') return end
+      parts[#parts+1]=part
+      rest=rest:sub(#part+1)
+    end
+    local page=pages[#pages]
+    if #page+#parts>5 then page={} pages[#pages+1]=page end
+    for j,part in ipairs(parts) do page[#page+1]={part,j==1} end
+  end
+  st.review={names=names,single=single,current=single and in_use(st.seen,names[1]),
+             pages=pages,page=1,index=1}
+  st.screen='confirm'
+end
+
+local function stop_forgetting(why)
+  local done=st.review.index-1
+  saved_list(done>0 and ('Forgot '..done..'. '..why) or why)
+end
+local function forget_next(s)
+  local r=st.review
+  if r.index>#r.names then
+    saved_list(#r.names==1 and 'Network forgotten' or 'Forgot '..#r.names..' networks')
+    return
+  end
+  -- Recheck the entire remaining batch, including before the first write.
+  for i=r.index,#r.names do
+    local name=r.names[i]
+    if not kept(s,name) or (in_use(s,name) and not r.current) then
+      stop_forgetting('List changed')
+      return
+    end
+  end
+  st.ssid=r.names[r.index]
+  if not sys('wifi_forget',st.ssid) then stop_forgetting('Busy') return end
+  st.screen,st.since='removing',now()
+  touch()
+end
+
 local function poll()
   if not st then return end
   local s = info()
@@ -59,13 +133,32 @@ local function poll()
       if not old or network_key(s,n)~=network_key(before,old) or strength(n.rssi)~=strength(old.rssi) then touch() break end
     end
   end
-  if st.screen=='saved' then
-    for i=1,math.max(#(before.networks or {}),#(s.networks or {})) do
-      if (before.networks or {})[i]~=(s.networks or {})[i] then touch() break end
+  if st.screen=='saved' or st.screen=='manage' or st.screen=='detail' then
+    local names=s.networks or {}
+    if st.selected then
+      for name in pairs(st.selected) do
+        if in_use(s,name) or not kept(s,name) then
+          saved_list('List changed')
+          return
+        end
+      end
+    end
+    if st.screen=='detail' and not kept(s,st.ssid) then
+      saved_list('List changed')
+      return
+    end
+    if #(before.networks or {})~=#names then touch() end
+    for i,name in ipairs(names) do
+      if (before.networks or {})[i]~=name or availability(before,name)~=availability(s,name) then
+        touch() break
+      end
     end
   elseif st.screen=='removing' then
-    if s.networks and not kept(s,st.ssid) then st.screen='saved' touch()
-    elseif now()-st.since>5000 then st.screen,st.error='detail','Could not forget' touch() end
+    -- The firmware publishes the new list only after a successful write.
+    if s.networks and not kept(s,st.ssid) then
+      st.review.index=st.review.index+1
+      forget_next(s)
+    elseif now()-st.since>5000 then stop_forgetting('Timed out') end
   elseif st.screen=='editing' then
     if s.edit=='saved' then W.close('Password updated') return end
     if s.edit=='failed' or s.edit=='storage' or now()-st.since>JOIN_MS then
@@ -93,7 +186,7 @@ function W.open(view)
   local s = info()
   if s.status == nil then if caption then caption('No Wi-Fi on this badge', DIM, 3000) end return end
   st = {screen = view=='saved' and 'saved' or 'list', parent=view, page = 1, seen = s, was = s.status == 'connected' and s.ssid or nil}
-  if view~='saved' then sys('wifi_scan') end
+  if not s.scanning then sys('wifi_scan') end
   st.timer = every(500, poll)
   touch()
 end
@@ -149,60 +242,114 @@ local function draw_list()
 end
 
 local function draw_saved()
-  C.ring('Saved networks', st.error or 'Tap to manage')
   local s=st.seen
   local names=s.networks or {}
+  local edit=st.screen=='manage'
+  local total=edit and #choices() or 0
+  local hint=edit and (total>0 and total..' selected' or 'Tap to select') or 'Tap for details'
+  C.ring(edit and 'Select networks' or 'Saved networks',st.note or ((edit or #names>1) and hint or nil))
   if #names==0 then
     C.label(120,65,'No saved networks',WHITE,20,226)
     C.control('nearby',20,110,200,43,'Nearby Wi-Fi',CYAN)
+    C.footer('savedBack',60,201,120,39,'Back')
+    return
   end
-  -- Firmware keeps at most five networks. IDs use the full SSID, never an index.
+  if #names==1 and not edit then
+    local name=names[1]
+    local status,color=availability(s,name)
+    C.target(-6,0,252,186,'net:'..name)
+    C.box(0,12,240,160,C.surface,22)
+    C.label(120,35,status,color,16)
+    C.label(120,67,name,WHITE,22,218)
+    C.label(120,124,'Manage',CYAN,18)
+    C.footer('savedBack',0,201,116,39,'Back',nil,8,2)
+    C.footer('nearby',124,201,116,39,'Nearby',CYAN,2,8)
+    return
+  end
+  local compact=#names>3
+  local h=compact and 39 or 62
   for i,name in ipairs(names) do
-    local y=(i-1)*39
-    C.box(0,y,240,36,C.surface,10)
-    C.target(0,y,240,36,'net:'..name)
-    C.label(12,y+10,name,WHITE,16,190,'left')
-    if s.status=='connected' and name==s.ssid then C.tick(218,y+18,CYAN)
-    else C.label(220,y+10,'>',DIM) end
+    local y=(i-1)*h
+    local active=in_use(s,name)
+    local status,color=availability(s,name)
+    local selected=edit and st.selected[name]
+    local left=edit and 30 or 10
+    C.target(-6,y,252,h,(edit and 'pick:' or 'net:')..name)
+    if edit and not active then
+      C.box(4,y+h//2-10,20,20,selected and CYAN or C.edge,10)
+      if selected then C.tick(14,y+h//2,C.bg)
+      else C.box(6,y+h//2-8,16,16,C.bg,8) end
+    end
+    C.label(left,y+(compact and 10 or 8),name,selected and CYAN or WHITE,
+            compact and 16 or 20,(compact and 151 or 232)-left,'left')
+    if compact then C.label(235,y+11,status,color,14,78,'right')
+    else C.label(left,y+34,status,color,16,204,'left') end
+    if i<#names then gfx.rect(left,y+h-1,234-left,1,C.edge) end
   end
-  C.footer('savedBack',60,201,120,39,'Back')
+  if edit then
+    C.footer('exitEdit',0,201,116,39,'Cancel',nil,8,2)
+    C.footer(total>0 and 'review' or nil,124,201,116,39,
+             total>0 and 'Review '..total or 'Review',total>0 and CYAN or DIM,2,8)
+  else
+    C.footer('savedBack',0,201,116,39,'Back',nil,8,2)
+    C.footer('edit',124,201,116,39,'Edit',CYAN,2,8)
+  end
+end
+
+local function draw_confirm()
+  local r=st.review
+  local count=#r.names
+  local page=r.pages[r.page]
+  C.ring(count==1 and 'Forget network?' or 'Forget '..count..' networks?',
+         #r.pages>1 and ('Page '..r.page..' of '..#r.pages) or nil)
+  local y=(5-#page)*10
+  for _,row in ipairs(page) do
+    if count>1 and row[2] then C.box(5,y+8,4,4,DIM,2) end
+    C.label(count>1 and 17 or 120,y,row[1],WHITE,16,nil,count>1 and 'left' or 'center')
+    y=y+20
+  end
+  C.label(120,r.current and 91 or 109,count==1 and 'Password will be erased' or 'Passwords will be erased',DIM)
+  if r.current then C.label(120,115,'Wi-Fi will disconnect',AMBER) end
+  -- No overlap with either entry button, including its touch margins.
+  if r.page<#r.pages then
+    C.footer('cancel',0,201,116,39,'Cancel',nil,8,2)
+    C.footer('nextReview',124,201,116,39,'Next',CYAN,2,8)
+  else
+    C.pill('cancel',0,144,116,42,'Cancel',CYAN,C.surface,4,18)
+    C.pill('forget',124,144,116,42,'Forget',RED,nil,4,18)
+  end
 end
 
 local function draw_detail()
-  local confirm=st.screen=='confirm'
-  C.ring(confirm and 'Forget network?' or 'Saved network')
+  C.ring('Saved network')
   local name=st.ssid
-  -- Show the full identity before a destructive action, even for wide glyphs.
   for y=0,38,19 do
     local part=C.fit(name,16,232,'')
     C.label(120,y,part,WHITE)
     name=name:sub(#part+1)
     if name=='' then break end
   end
-  if confirm then
-    C.label(120,79,'Removes this network',DIM)
-    C.label(120,101,'and its password.',DIM)
-    local current=st.seen.ssid==st.ssid
-    if current then C.label(120,137,'Wi-Fi will disconnect',AMBER) end
-    C.footer('cancel',0,192,116,46,'Cancel',CYAN,8,2)
-    C.footer('forget',124,192,116,46,'Forget',RED,2,8)
+  local status,color=availability(st.seen,st.ssid)
+  if in_use(st.seen,st.ssid) then
+    C.label(120,77,status,CYAN,22)
   else
-    local active=st.seen.status=='connected' and st.seen.ssid==st.ssid
-    C.label(120,59,st.error or (active and 'Connected' or 'Saved'),st.error and RED or DIM,16,236)
-    C.control('join',0,87,240,42,active and 'Reconnect' or 'Connect',CYAN)
-    C.control('password',0,136,240,42,'Change password')
-    C.footer('netBack',0,198,116,42,'Back',nil,8,2)
-    C.footer('confirm',124,198,116,42,'Forget',RED,2,8)
+    C.label(120,59,st.error or (status=='Not seen' and 'Not seen in last scan' or status),
+            st.error and RED or color,16,236)
+    C.control('join',0,87,240,42,status=='Not seen' and 'Try anyway' or 'Connect',CYAN)
   end
+  C.control('password',0,136,240,42,'Change password')
+  C.footer('netBack',0,198,116,42,'Back',nil,8,2)
+  C.footer('confirm',124,198,116,42,'Forget',RED,2,8)
 end
 
 local function draw_joining(full)
   if full then
     C.ring('Wi-Fi',nil)
     C.label(120,31,st.ssid,DIM,16,226)
-    C.footer('Close',62,202,116,38,'Close')
+    if st.screen~='removing' then C.footer('Close',62,202,116,38,'Close') end
   end
-  C.progress(st.screen=='editing' and 'Verifying' or st.screen=='removing' and 'Removing' or 'Connecting')
+  if st.screen=='removing' then C.progress('Forgetting',st.review.index-1,#st.review.names)
+  else C.progress(st.screen=='editing' and 'Verifying' or 'Connecting') end
 end
 
 local function draw_phone()
@@ -224,8 +371,9 @@ end
 
 local function draw_page()
   if st.screen=='list' then draw_list()
-  elseif st.screen=='saved' then draw_saved()
-  elseif st.screen=='detail' or st.screen=='confirm' then draw_detail()
+  elseif st.screen=='saved' or st.screen=='manage' then draw_saved()
+  elseif st.screen=='confirm' then draw_confirm()
+  elseif st.screen=='detail' then draw_detail()
   elseif st.screen=='keys' then keyboard.draw(st,true)
   else draw_phone() end
 end
@@ -252,27 +400,45 @@ function W.activate(id)
   if not st or not id then return end
   touch()
   if id=='Close' then W.close() return end
-  if st.screen=='saved' then
-    st.error=nil
+  if st.screen=='saved' or st.screen=='manage' then
+    st.error,st.note=nil,nil
+    local s=info()
+    st.seen=s
     if id=='savedBack' and not st.from_list then W.close()
     elseif id=='savedBack' or id=='nearby' then
       st.screen='list'
       if id=='nearby' then sys('wifi_scan') end
+    elseif id=='edit' then st.screen,st.selected='manage',{}
+    elseif id=='exitEdit' then saved_list()
+    elseif id=='review' and st.selected then
+      for name in pairs(st.selected) do
+        if not kept(s,name) or in_use(s,name) then saved_list('List changed') return end
+      end
+      local ids=choices()
+      if #ids>0 then review(ids,false) end
+    elseif id:sub(1,5)=='pick:' and st.selected then
+      local name=id:sub(6)
+      if not kept(s,name) then saved_list('List changed')
+      elseif in_use(s,name) then st.note='In use. Open details.'
+      else st.selected[name]=not st.selected[name] or nil end
     elseif id:sub(1,4)=='net:' then
-      st.seen=info()
       local name=id:sub(5)
-      if name~='' and kept(st.seen,name) then st.ssid,st.screen=name,'detail'
-      else st.error='List changed' end
+      if name~='' and kept(s,name) then st.ssid,st.screen=name,'detail'
+      else saved_list('List changed') end
     end
-  elseif st.screen=='detail' or st.screen=='confirm' then
+  elseif st.screen=='confirm' then
+    local r=st.review
+    if id=='cancel' then st.screen=r.single and 'detail' or 'manage' st.review=nil
+    elseif id=='nextReview' and r.page<#r.pages then r.page=r.page+1
+    elseif id=='forget' and r.page==#r.pages then
+      st.seen=info()
+      forget_next(st.seen)
+    end
+  elseif st.screen=='detail' then
     st.seen,st.error=info(),nil
-    if not kept(st.seen,st.ssid) then st.screen,st.error='saved','List changed' return end
-    if id=='netBack' then st.screen='saved'
-    elseif id=='cancel' then st.screen='detail'
-    elseif id=='confirm' then st.screen='confirm'
-    elseif id=='forget' and st.screen=='confirm' then
-      if sys('wifi_forget',st.ssid) then st.screen,st.since='removing',now()
-      else st.screen,st.error='detail','Busy. Try again.' end
+    if not kept(st.seen,st.ssid) then saved_list('List changed') return end
+    if id=='netBack' then saved_list()
+    elseif id=='confirm' then review({st.ssid},true)
     elseif id=='join' or id=='password' then
       st.text,st.mode,st.group,st.reveal,st.edit='',1,nil,false,true
       if id=='join' then join(st.ssid,'',false) else st.screen='keys' end

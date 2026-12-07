@@ -1,11 +1,13 @@
 /* Bounded diagnostic worker. No rendering, storage or USB writes on input/RX tasks. */
 #include "usb_debug.h"
+#include "usb_owner.h"
 #include "debug_image.h"
 #include "kernel.h"
 #include "lua_runtime.h"
 #include "wifi.h"
 #include "voice.h"
 #include "sugarat_imu.h"
+#include "sugarat_battery.h"
 #include "badge_hal.h"
 #include "jv_crypto.h"
 #include "cJSON.h"
@@ -25,9 +27,15 @@
 #include <stdio.h>
 
 #define SCREEN_BYTES (360u*360*2)
-typedef struct { uint8_t cid; char json[1025]; } request_t;
+typedef struct { uint32_t generation; uint8_t cid; char json[1025]; } request_t;
 static QueueHandle_t queue;
-static usb_debug_send_fn send_frame;
+static usb_debug_send_fn transmit;
+static _Thread_local uint32_t request_generation;
+
+static bool send_frame(char kind,uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
+{
+    return transmit(request_generation,kind,cid,seq,data,len);
+}
 static atomic_bool busy;
 
 static void error(uint8_t cid, const char *message)
@@ -62,6 +70,12 @@ static char *status(void)
     cJSON *o=runtime ? cJSON_Parse(runtime) : NULL;
     free(runtime);
     if (!o) return NULL;
+    cJSON_AddStringToObject(o,"usb_security","mutual TLS");
+    sugarat_battery_state_t battery;
+    if (sugarat_battery_get_state(&battery) && battery.available) {
+        cJSON_AddNumberToObject(o,"battery_mv",battery.average_mv);
+        cJSON_AddNumberToObject(o,"battery_percent",battery.percent);
+    }
     cJSON *motion=cJSON_GetObjectItemCaseSensitive(o,"motion");
     sugarat_imu_state_t imu;
     if (motion && sugarat_imu_get_state(&imu)) {
@@ -221,7 +235,8 @@ static void worker(void *unused)
     for (;;) {
         if (xQueueReceive(queue,&request,portMAX_DELAY)!=pdTRUE) continue;
         cJSON *o=cJSON_ParseWithOpts(request.json,NULL,true);
-        if (cJSON_IsObject(o)) execute(request.cid,o); else error(request.cid,"invalid JSON");
+        request_generation=request.generation;
+        if (request_generation==usb_owner_generation() && cJSON_IsObject(o)) execute(request.cid,o); else error(request.cid,"invalid JSON");
         cJSON_Delete(o);
         memset(&request,0,sizeof request); /* do not retain network passwords */
         busy=false;
@@ -230,7 +245,7 @@ static void worker(void *unused)
 
 void usb_debug_start(usb_debug_send_fn send)
 {
-    send_frame=send;
+    transmit=send;
     queue=xQueueCreate(1,sizeof(request_t));
     if (queue && xTaskCreate(worker,"usb_debug",12288,NULL,1,NULL)!=pdPASS) {
         vQueueDelete(queue); queue=NULL;
@@ -239,10 +254,12 @@ void usb_debug_start(usb_debug_send_fn send)
 
 void usb_debug_request(uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
 {
+    request_generation=usb_owner_generation();
+    if (!request_generation) return;
     if (!queue || !cid || seq || !len || len>1024 || memchr(data,0,len)) { error(cid,"invalid request or debug unavailable"); return; }
     bool expected=false;
     if (!atomic_compare_exchange_strong(&busy,&expected,true)) { error(cid,"debug busy"); return; }
-    request_t request={.cid=cid};
+    request_t request={.cid=cid,.generation=request_generation};
     memcpy(request.json,data,len);
     if (xQueueSend(queue,&request,0)!=pdTRUE) { busy=false; error(cid,"debug busy"); }
     memset(&request,0,sizeof request);

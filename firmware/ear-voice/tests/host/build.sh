@@ -17,7 +17,7 @@ if [ "${1:-}" = "--screen-test" ]; then
 elif [ "${1:-}" = "--motion-test" ]; then
   MAIN="$HERE/test_motion_api.c"; RUNTIME=""; OUT=/tmp/badge_motion_test
 fi
-cc -O1 -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread -DLUAI_MAXCCALLS=40 -DLUA_BADGE -DJV_TEST_TRANSPORT \
+cc -O1 -ffp-contract=off -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread -DLUAI_MAXCCALLS=40 -DLUA_BADGE -DJV_TEST_TRANSPORT \
   -I/tmp -I"$FW/main/jarvis" -I"$FW/main" -I"$CJSON" -I"$COMMON/badge_script/include" -I"$COMMON/kernel_abi/include" -I"$COMMON/lua" -I"$COMMON/motion" -I"$FW/main/fonts" \
   "$FW/main/jarvis/jv_ws.c" "$FW/main/jarvis/jv_client.c" "$FW/main/jarvis/jv_crypto.c" \
   "$FW/main/app_catalog.c" "$FW/main/app_preview.c" \

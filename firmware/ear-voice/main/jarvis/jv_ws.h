@@ -28,7 +28,7 @@ typedef struct {
     size_t consumed;      /* bytes of the frame handed out by the last poll, dropped on the next */
 } jv_ws_t;
 
-enum { JV_WS_TLS_FAILED = -2, JV_WS_UPGRADE_FAILED = -3 };
+enum { JV_WS_TLS_FAILED = -2, JV_WS_UPGRADE_FAILED = -3, JV_WS_TIMEOUT = -4 };
 
 /* Returns 0 or a negative error. rx_cap bounds one frame. Port 443 is wss://. */
 int jv_ws_connect(jv_ws_t *ws, const char *host, uint16_t port, const char *path, size_t rx_cap,

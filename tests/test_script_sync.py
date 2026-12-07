@@ -160,6 +160,36 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.install.await_count, 2)
         self.assertIn("Ready", self.file.read_text())
 
+    async def test_failed_generation_never_resends_an_unverified_server_copy(self):
+        self.sess.script_hash = scripts.sha("show('On badge')")
+        self.install.return_value = "first frame failed"
+        for old in (None, b"\xff", b"show('Stale')"):
+            with self.subTest(old=old):
+                self.file.unlink(missing_ok=True)
+                if old is not None:
+                    self.file.write_bytes(old)
+                self.install.reset_mock()
+                result = await scripts.program(self.badge, "make a game")
+                self.assertFalse(result["ok"])
+                self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
+                for call in self.install.await_args_list:
+                    self.assertIn("Ready", call.args[2])
+                self.assertEqual(self.file.read_bytes() if self.file.exists() else None, old)
+
+    async def test_all_lint_failures_leave_device_untouched(self):
+        with patch.object(scripts, "lint", return_value="unknown API"):
+            result = await scripts.program(self.badge, "make a game")
+        self.assertFalse(result["ok"])
+        self.install.assert_not_awaited()
+
+    async def test_stale_app_call_cannot_borrow_active_permissions(self):
+        self.sess.script_hash = "new"
+        self.sess.send = AsyncMock()
+        with patch.object(scripts, "_do", new=AsyncMock()) as service:
+            await scripts.answer_call(self.sess, self.ctx, {"id": 1, "hash": "old", "op": "say"})
+            service.assert_not_awaited()
+        self.assertFalse(self.sess.send.await_args.kwargs["ok"])
+
     async def test_local_launch_during_failed_install_blocks_rollback(self):
         async def rejected(*args, **kwargs):
             self.sess.script_note = "local app"

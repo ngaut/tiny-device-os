@@ -200,10 +200,12 @@ int jv_ws_connect(jv_ws_t *ws, const char *host, uint16_t port, const char *path
         ws->usb = 1;
     } else if (port == 443) {
         bool tunnel=jv_usb_cloud_up(host);
+        errno = 0;
         ws->tls = jv_tls_open(host, port, timeout_ms, tunnel);
         if (!ws->tls) {
+            bool timed_out = !tunnel && errno == ETIMEDOUT;
             jv_ws_close(ws);
-            return JV_WS_TLS_FAILED;
+            return timed_out ? JV_WS_TIMEOUT : JV_WS_TLS_FAILED;
         }
         ws->usb = tunnel;
     } else {

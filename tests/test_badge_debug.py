@@ -32,7 +32,7 @@ class Device:
         h=dict(ok=True,protocol=1,format=self.fmt,bytes=len(self.data),sha256=hashlib.sha256(self.data).hexdigest())
         if self.fault=='size': h['bytes']=SCREEN_BYTES+1
         if self.fault=='hash': h['sha256']='0'*64
-        if self.fault=='busy': h=dict(ok=False,error='debug busy')
+        if self.fault=='busy' or self.fault=='busy_once' and self.writes==1: h=dict(ok=False,error='debug busy')
         self.buffer.extend(frame(b'q',(cid%255)+1,json.dumps(h).encode())) # unrelated old reply
         self.buffer.extend(b'boot log\n'+frame(b'q',cid,json.dumps(h).encode()))
         for seq,start in enumerate(range(0,len(self.data),1024)):
@@ -63,6 +63,17 @@ class DebugTests(unittest.TestCase):
                 device=Device(fault=fault)
                 with self.assertRaises(RuntimeError): Client(device).request('gesture')
                 self.assertEqual(device.writes,1)
+
+    def test_only_refused_reads_can_retry_once(self):
+        dev=Device(fault='busy_once')
+        self.assertEqual(Client(dev).status(),{'panel':False})
+        self.assertEqual(dev.writes,2)
+        for op,fault,n in [('status','busy',2),('status','hash',1),
+                           ('wifi.join','busy_once',1),('gesture','busy_once',1)]:
+            dev=Device(fault=fault)
+            with self.assertRaises(RuntimeError):
+                Client(dev).request(op)
+            self.assertEqual(dev.writes,n)
 
     def test_gesture_bounds_before_send(self):
         device=Device();client=Client(device)

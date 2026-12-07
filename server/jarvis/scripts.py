@@ -230,7 +230,7 @@ async def try_on(sess, ctx, code, settle=0.0):
         return "the badge did not answer"
     if not answer.get("ok"):
         return answer.get("error") or "refused"
-    if settle and code:
+    if settle and code and not answer.get("startup_checked"):
         await asyncio.sleep(settle)                     # (an error may already be in: since, not None)
         if sess.script_failed and sess.script_failed[0] >= since:
             return sess.script_failed[1]
@@ -273,7 +273,9 @@ async def push(sess, ctx, code):
     _known(sess, code, raw)
     key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
     cnonce, snonce = sess.nonces
-    name = sess.node[:31]
+    # The name is covered by the signature. An ordinary empty update
+    # must never be mistaken for a deliberate removal by the badge.
+    name = sess.node[:31] if code else "reset"
     await sess.send(P.SCRIPT, name=name, code=code, sig=auth.script_sig(key, snonce, cnonce, name, code))
     log.info("badge: sent script (%d bytes, %s)", len(code), sha(code)[:12] or "remove")
     return True
@@ -378,10 +380,11 @@ def handle(sess, ctx, m):
         else:
             log.info("badge: script running (%s)", sess.script_hash[:12] or "none")
         ev = {"name": "script_status", "data": {"ok": bool(m.get("ok")), "error": sess.script_error}}
-        sess.script_note = None
+        if m.get("ok"):
+            sess.script_note = None
         w = getattr(sess, "script_waiter", None)
         if w is not None and not w.done():
-            w.set_result(ev["data"])
+            w.set_result({**ev["data"], "startup_checked": m.get("startup_checked") is True})
     else:
         ev = {"name": str(m.get("name") or "?")[:47], "data": m.get("data")}
         if ev["name"] == "script_error":
@@ -927,12 +930,11 @@ async def program(hv, request, reset=False, allow=()):
                                                  "Fix the cause and return the whole script. For an instruction or graphics work limit, "
                                                  "use native shapes, cache static drawing, and split expensive computation "
                                                  "across callbacks; do not repeat the same rendering loops."}]
-    # Nothing worked: the badge goes back to what it ran before (it may run the last attempt).
+    # Failed launches roll back on the badge. The server copy can be
+    # missing, unreadable or older than the app in writable storage.
     blocked = program_blocked(sess)
     if blocked:
         return {"ok": False, "error": blocked, "retryable": False}
-    if wanted(ctx) == current:
-        await try_on(sess, ctx, current)
     return {"ok": False, "error": f"the app did not work: {last_err}"}
 
 
@@ -1143,6 +1145,9 @@ async def answer_call(sess, ctx, m):
     if isinstance(cid, int) and cid >= SHELL_CALL_BASE:                     # the system shell: trusted
         grants.origin.set(("shell", frozenset(grants.PERMS)))
     else:
+        if "hash" in m and (not m["hash"] or m["hash"] != sess.script_hash):
+            await sess.send(P.SCRIPT_REPLY, id=cid, ok=False, error="App changed")
+            return
         grants.origin.set(("program", frozenset(grants.running(ctx, sess))))   # (this task's own context)
     try:
         result = await _do(sess, ctx, op, args)

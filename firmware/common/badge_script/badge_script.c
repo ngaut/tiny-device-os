@@ -1479,6 +1479,11 @@ static event_t *queued(badge_script_t *s, int index)
     return &s->queue[(s->q_head + index) % QUEUE_SLOTS];
 }
 
+const char *badge_script_error(badge_script_t *s)
+{
+    return s->err[0] ? s->err : NULL;
+}
+
 const char *badge_script_load(badge_script_t *s, const char *name, const char *code)
 {
     unload(s);

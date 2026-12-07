@@ -1,8 +1,26 @@
 # Review checklist
 
+Use the [journey inventory](JOURNEYS.md) to choose repeatable USB tests.
+Report skipped and untested workflows. A gesture acknowledgement alone
+does not establish that a button, saved setting or app state changed.
+
+Test USB enrollment on the hardware with no certificate, an unrelated key,
+plaintext commands and an encrypted replay. Verify rapid reconnection, a
+trusted capture and input, interrupted maintenance and Cloud relay recovery.
+Check Wi-Fi association and direct Cloud reachability separately. Keep the
+generic image free of credentials. Report open hardware recovery paths.
+
 Run the selected motion prompt example with the native display library. Check
 label, rectangle and circle arguments together with a tap and a moving object.
 Repeat the spoken request after deployment and check startup and frame errors.
+Fail generation before sending and during startup, the first frame and an
+early timer. Check the badge's saved app with a missing or stale server copy.
+Test a signed empty update separately from an explicit reset. Interrupt a
+voice turn and a question, reconnect, and check the next turn for stale text.
+Keep the debugger polling through a bridge reconnect. Check that it never
+opens a second serial reader and that a returning trusted route interrupts
+Wi-Fi backoff. Reject a failed app's startup calls and check permissions
+when switching between apps with different grants.
 
 These checks come from mistakes in this project: treating missed taps as a button-size problem, leaving alternate UI paths in place, blocking the network with storage work, and describing local changes as though the badge or Cloud already had them.
 
@@ -56,3 +74,27 @@ Run app control checks through the shell as well as the Lua VM: controls drawn i
 Prompt guidance and shared controls must agree on app bounds. Reject unreachable app controls during generation with actionable errors; preserve the shell's own edge controls. Test the unchanged spoken request again through deployed Jarvis, not a hand-edited replacement app.
 Online USB tests must share the bridge's reader. A second reader can consume encrypted Cloud frames and lose a pending question even during a short capture. Verify complete debug responses and Cloud traffic together, including a slow or disconnected debugger; do not pause the bridge to test popup answers.
 For clarification before app generation, verify the popup waits, a single answer reaches the next model round, and the generated app uses that choice. Test cancellation and stale popup answers. Inspect the result's visible values as well as its buttons; a running timer with truncated digits is not a readable app. Restarting the USB bridge must close orphaned streams so the badge reconnects.
+
+Run new journeys through the shared input guards. Declare the exact catalog
+transition before any confirmation and keep permanent actions in disposable
+storage. Stop after uncertain delivery. Separate unattempted cases from misses.
+Verify panel continuity with a changing value and one score increment per tap.
+Track Wi-Fi association, HTTPS, Jarvis authentication and completed requests
+separately. Check USB recovery even when a direct connection fails.
+
+Saved Wi-Fi records must survive a missing scan result or a failed Cloud
+connection. Verify the exact names before and after a batch, protect a network
+that becomes active during review and wait for each storage result. A second
+tap at Review or the first Forget location must never confirm deletion.
+
+Run public row and switch controls in an app VM as well as in the shell.
+Check the label, switch and both ends of each row. A repeated tap at any
+point on a destructive entry control must miss the confirmation. Compare
+actual widget pixels for ten-digit numbers, hours, Chinese text and long
+choices. An answer rejected by the send queue must stay editable.
+
+Force a grid repaint while a tile is held. Check that cached thumbnails wait
+for the grid to paint and that release restores the running or selected marker.
+Change the catalog revision in the middle of a batch, including while a write
+is pending. Count acknowledged writes, check the result shown in the original
+folder, and verify that the UI never submits another old slot after the change.

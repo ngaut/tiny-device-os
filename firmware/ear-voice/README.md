@@ -31,9 +31,9 @@ so it changes without reflashing. What crosses between the C, the Lua and Jarvis
    it on a phone, its page opens by itself (or `http://192.168.4.1`), and pick a network there; it also
    forgets networks. Or the admin page ("The badge's Wi-Fi") while the badge is connected.
 
-   **Which Jarvis** — A configured cloud address uses Wi-Fi exclusively, even with USB
-   connected. The default is `tiny-device-os.vercel.app` over certificate-verified WSS.
-   Clear the address in setup to use the USB bridge or LAN discovery.
+   **Which Jarvis** — A matching Cloud relay on the enrolled Mac takes priority.
+   Otherwise the badge uses Wi-Fi. Both routes verify the Cloud certificate.
+   Clear the address to use a local Jarvis service.
 2. **Registration** uses enrolled cloud fingerprints or automatic pairing, without an approval step. Each connection is a
    challenge-response in which Jarvis proves the key first (`protocol/PROTOCOL.md`).
 3. **Talking**: say “Jarvis” for hands-free listening, or hold the physical key, speak, and let go. Holding also interrupts Jarvis.

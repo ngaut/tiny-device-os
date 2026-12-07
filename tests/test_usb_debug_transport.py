@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from scripts.badge_debug import Client, connection
 from scripts.usb_bridge import Bridge, Deframer, crc16, frame
-from scripts.usb_debug_transport import DebugConnection, DebugPeer, DebugRelay, endpoint
+from scripts.usb_debug_transport import DebugConnection, DebugPeer, DebugRelay, ReaderBusy, claim_reader, endpoint
 
 
 def raw(wire):
@@ -27,6 +27,16 @@ class Cloud:
 
 
 class DebugTransport(unittest.TestCase):
+    def test_debugger_never_takes_port_between_bridge_sessions(self):
+        port=self.port+'-reconnecting'
+        with claim_reader(port), patch('scripts.badge_debug.target', return_value=port), \
+             patch('scripts.badge_debug.exclusive_connection') as direct:
+            with self.assertRaises(ReaderBusy), connection('test'):
+                self.fail("opened a second serial reader")
+            direct.assert_not_called()
+        with claim_reader(port):
+            pass
+
     def setUp(self):
         self.directory=tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -92,7 +102,9 @@ class DebugTransport(unittest.TestCase):
                 self.response(cid,b'{"panel":false}')
         self.reply=reply
         client=Client(self.client())
-        with self.assertRaisesRegex(RuntimeError,'debug busy'): client.status()
+        # Snapshots retry an explicit busy response. A gesture must never replay.
+        with self.assertRaisesRegex(RuntimeError,'debug busy'): client.gesture(1,1,1,1)
+        self.assertEqual(len(cids),1)
         self.assertEqual(client.status(),{'panel':False})
         self.assertNotEqual(cids[0],cids[1])
         self.assertFalse(self.cloud.closed)
