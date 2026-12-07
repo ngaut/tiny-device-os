@@ -65,6 +65,7 @@ Each ID works with `--only`. Select the associated option for nonstandard cases.
 | `folders` | standard | Reach Apps through Settings and check all three tabs and any empty states. |
 | `password-cancel` | standard | Type one dummy character, verify masking, reveal only that character and discard. |
 | `previews` | standard | Check that Kept tile pixels survive a redraw and reopening the grid. |
+| `kept-edit-cancel` | standard | Select a Kept tile with Edit, open the removal confirmation, cancel and return to the same app. |
 | `remove-cancel` | standard | Hold a kept tile, open Remove and cancel with the app untouched. |
 | `app-info` | standard | Open a kept app's information and full preview, then return without running it. |
 | `rename-cancel` | standard | Edit an app name with the shared keyboard, delete and cancel without saving. |
@@ -85,6 +86,7 @@ Each ID works with `--only`. Select the associated option for nonstandard cases.
 | `tilt` | `--motion` | Inject a brief tilt into a running motion app and verify real input resumes. |
 | `app-recipe` | `--recipe` | Run a reviewed JSON sequence on one active Lua app and check each region's pixels. |
 | `owner` | `--owner` | With the bridge stopped, check unauthorized commands, certificates, replay and reconnect. |
+| `fixture-preview` | `--fixture` | Launch the [two-color fixture](tests/fixtures/preview_swatch.lua) from Kept, then match both colors in its live screen and its tile on two openings. |
 | `fixture` | `--fixture` | Verify exact scores and one tap per release, timer continuity under both panels, both tilt directions and override expiry. |
 | `lifecycle` | `--isolated` | Batch Keep, rename, switch, run the fixture, update asleep, stop and remove, restore, relaunch, empty Trash and check deletion after reboot. |
 | `popup` | `--isolated` | Answer single and multiple choices, cancel and disconnect over an active app. Verify the app keeps its state. Server delivery and acknowledgement ordering are checked separately in `test_clarification.py`. |
@@ -165,3 +167,8 @@ The Lua shell tests are in `firmware/common/badge_script/tests/test_badge_script
 ## Adding a journey
 
 Register a small case in `scripts/journeys/`. Start and finish with panels closed, match rendered controls, send one action, then verify its effect. Use SKIP for missing fixtures. Put changes with side effects behind a separate option. Add the case to the inventory and run `tests.test_badge_journeys` plus the hardware case. Keep dangerous actions in disposable host tests.
+
+
+### Edit a Kept app while another app runs
+
+Run `.venv/bin/python -m unittest tests.test_staged_edits` after the native host build. The test uses temporary badge storage, authenticated loopback workers and a deterministic app generator. It checks source recovery on a fresh worker, switching apps during generation, a pending update across restart, rendered Apply and Discard controls, the resulting screen pixels, named edits and refusal of ambiguous or stale targets.

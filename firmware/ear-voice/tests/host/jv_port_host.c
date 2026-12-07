@@ -214,6 +214,14 @@ bool jv_file_load(const char *name, char **data, size_t *len)
     return true;
 }
 
+bool jv_file_missing(const char *name)
+{
+    char path[400];
+    snprintf(path,sizeof path,"%s/%s",files_dir(),name);
+    struct stat st;
+    return stat(path,&st)<0 && errno==ENOENT;
+}
+
 bool jv_file_save(const char *name, const void *data, size_t len)
 {
     if (!strcmp(name,"slow_probe")) {
@@ -225,13 +233,21 @@ bool jv_file_save(const char *name, const void *data, size_t len)
     mkdir(files_dir(), 0755);
     snprintf(p, sizeof p, "%s/%s", files_dir(), name);
     if (!len) {
-        remove(p);
-        return true;
+        return remove(p)==0 || errno==ENOENT;
     }
-    FILE *f = fopen(p, "wb");
-    if (!f) return false;
-    bool ok = fwrite(data, 1, len, f) == len;
-    return fclose(f) == 0 && ok;
+    char tmp[416];
+    snprintf(tmp,sizeof tmp,"%s.XXXXXX",p);
+    int fd=mkstemp(tmp);
+    if (fd<0) return false;
+    FILE *f=fdopen(fd,"wb");
+    bool ok=false;
+    if (f) {
+        ok=fwrite(data,1,len,f)==len;
+        ok=fclose(f)==0 && ok;
+    } else close(fd);
+    if (ok && rename(tmp,p)==0) return true;
+    unlink(tmp);
+    return false;
 }
 
 int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)

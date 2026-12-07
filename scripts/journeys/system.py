@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from .driver import QUICK, TABS, Skip, case, require
+from .driver import cloud_route, QUICK, TABS, Skip, case, require
 from .pixels import crop
 
 
@@ -39,7 +39,7 @@ def connectivity(r):
         via_usb=s["link_detail"].startswith("usb"),
     )
     if r.args.require_cloud:
-        r.until(lambda v: v["cloud_link"] == 3, "Jarvis offline", 20)
+        r.until(cloud_route, "No authenticated session with the configured Cloud host", 20)
 
 
 @case("internet", "network")
@@ -294,6 +294,25 @@ def previews(r):
     r.grid()
     time.sleep(0.7)
     require(crop(r.capture(), 76, 104, 48, 48) == first, "Thumbnail changed or vanished")
+    r.close(grid=True)
+
+
+@case("kept-edit-cancel")
+def kept_edit_cancel(r):
+    """Select a Kept tile using Edit, cancel its removal and resume the original app."""
+    r.count(1)
+    first = next(app for app in r.before["apps"] if app["state"] == 1)
+    if first["slot"] != r.before["active_slot"]:
+        raise Skip("The first tile must be running for a cancel-only removal check")
+    r.grid()
+    r.tap("Edit", 16, "accent", band=(20, 55))
+    r.expect("0 selected", 16, "dim")
+    r.gesture(100, 128)
+    r.expect("1 selected", 16, "dim")
+    r.tap("Move to Trash", 18, "danger", "surface", band=(255, 315))
+    r.expect("Remove 1 app?", 25)
+    r.tap("Cancel", 20, "ink", "surface")
+    r.tap("Done", 16, "accent", band=(20, 55))
     r.close(grid=True)
 
 

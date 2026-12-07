@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from .update_badge_ui import package
-from .journeys.driver import CASES, Runner, Skip, case, digest, unchanged, validate
+from .journeys.driver import cloud_route, CASES, Runner, Skip, case, digest, unchanged, validate
 from .journeys.pixels import ROOT
 from .journeys import system, voice, apps, fixture, navigation  # noqa: F401 (register in execution order)
 from .journeys.simulator import Disposable
@@ -197,7 +197,7 @@ def main():
                     s = r.status()
                     validate(s)
                     if args.require_cloud:
-                        r.until(lambda v: v["cloud_link"] == 3, "Jarvis offline", 20)
+                        r.until(cloud_route, "No authenticated session with the configured Cloud host", 20)
                     report["preserved"] = True
     except (Exception, KeyboardInterrupt) as e:
         failures = True

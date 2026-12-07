@@ -5,7 +5,7 @@ import hashlib
 from pathlib import Path
 import time
 
-from ..badge_debug import Client, connection, decode_screen, png
+from ..badge_screen import decode_screen, png
 from ..update_badge_ui import NAMES, LIB
 from .pixels import Labels
 from .guards import FOOTER_DIALOGS, QUICK, TABS, READ_ACTIONS, PREFERENCES, require, checked_input
@@ -27,6 +27,16 @@ def case(name, group="usb"):
 
 def digest(source):
     return hashlib.sha256(source).hexdigest()
+
+
+def cloud_route(s):
+    host = s["wifi"].get("jarvis")
+    if s["cloud_link"] == 3 and host:
+        if s["link_detail"] == host:
+            return "wifi"
+        if s["link_detail"] == "usb:" + host:
+            return "usb"
+    return None
 
 
 def validate(s):
@@ -84,6 +94,7 @@ class Runner:
 
     @contextmanager
     def connect(self):
+        from ..badge_debug import Client, connection
         with connection(self.args.badge) as dev:
             self.c = Client(dev)
             yield self.c

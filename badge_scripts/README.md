@@ -5,12 +5,12 @@ kernel (`firmware/ear-voice/README.md`); two Lua states run on it:
 
 - **the system shell**, `lib/shell.lua`: trusted (it alone has `sys()`), it draws the face, decides
   what a press of the screen means, shows Jarvis's widgets and sees gestures;
-- **the app**, `badge.lua`: the program Jarvis writes, sandboxed; it gets only what the shell passes on.
+- **the active app**, a sandboxed Lua program launched from the catalog. It receives input from the shell.
 
 What crosses between them, the kernel and Jarvis is listed in `abi/kernel.toml`.
 
 ```
-badge_scripts/badge.lua                server copy of the active app
+badge_scripts/badge.lua                latest accepted server installation
 badge_scripts/badge.memory.json        what it remember()ed (kept on the Mac)
 badge_scripts/.history/badge-*.lua     the scripts before it (the last 20)
 badge_scripts/lib/<name>.lua           libraries the badge keeps: a script loads one with use("<name>")
@@ -18,8 +18,7 @@ badge_scripts/lib/<name>.lua           libraries the badge keeps: a script loads
 Only lib/ is tracked here. The other files are local user data, like devices.json.
 ```
 
-When the badge connects, its hello names the SHA-256 of the script it
-keeps. If a readable, nonblank server copy differs, Jarvis sends the file, signed with the badge's own key over
+On reconnect the badge reports the active revision. Jarvis preserves catalog selections. For the separate admin slot, if a readable, nonblank server copy differs, Jarvis sends the file, signed with the badge's own key over
 this connection's nonces (so nobody else can send one, and an old one cannot be replayed). The
 badge keeps it in flash (a file in its appdata directory, up to 32 KB, replaced atomically and
 CRC-checked; NVS, up to 8 KB, only on a firmware without the appdata partition) and runs it at
@@ -28,7 +27,7 @@ Use Home or send an explicit stop while the badge is online. Removing the server
 does not queue a stop.
 
 When the badge refuses a script (a syntax error, an error at its top level), it goes on running
-the one it had, and `/api/script` answers 422 with the error and puts the previous file back.
+the one it had, and `/api/script` answers 422 with the error and keeps the previous file.
 After a crash or startup error the badge keeps the saved Jarvis app and pauses
 automatic launch of that version. In Kept, hold the tile and tap Retry.
 Successful launch enables startup again. Reconnecting can restore a missing library.
@@ -37,12 +36,11 @@ Successful launch enables startup again. Reconnecting can restore a missing libr
 
 Ask Jarvis for a badge behaviour ("a ball I roll by tilting the badge", "让徽章在你说话
 的时候显示爱心"). It calls its `badge_program` tool: Jarvis's LLM (`[llm]` in `config.toml`)
-gets the API below, the program the badge runs now and the request, and writes the Lua;
+gets the API below, recent conversation, badge answers and the request. The interaction design selects the example, and the badge’s installed library hashes determine which library APIs Jarvis describes. For an edit the model also receives the verified source of the open app. It writes Lua, then
 the badge checks it by loading it and running it for a moment (a syntax error or an error in its
 first events comes back), and an error goes back to the LLM to fix, three tries at most. Only a
 program the badge took is saved here; the one before goes to `.history/` (the last 20).
-When none works, the badge keeps what it had. "Back to normal" removes the program. Going
-Home preserves it. The prompt is
+When none works, the badge keeps what it had. An explicit reset stops a generated app and keeps it in Kept. Resetting the separate admin script clears that slot. Going Home preserves the installed sources. The prompt is
 `GEN_SYSTEM` in `server/jarvis/scripts.py`.
 
 ## On the badge: the power key and home
@@ -325,7 +323,7 @@ Swipe sideways in details to browse apps. Inbox shows six previews per page. Tap
 swipe sideways to change pages, then tap Keep or Remove. Clear, beside the selection count at the top, deselects the folder across pages.
 Tap To Trash to move the selection. After the badge verifies the save, tap
 View Trash or Done. If saving fails, retry the remaining selection.
-Each preview has a short label. Similar generated titles use a distinguishing
+In Kept, tap a tile to launch. Tap Edit to select apps, then Move to Trash. The confirmation identifies when the running app will stop. Done exits selection. Each preview has a short label. Similar generated titles use a distinguishing
 word or number. Hold a tile to manage it. Swipe sideways to browse apps
 in the folder. Tap the folder name at the top to return to the grid.
 More offers Preview, Rename and App info. App info shows the name,
@@ -382,7 +380,7 @@ touch events run independently of transfers. Use
 `dt_ms` or `now()` for motion and elapsed time because the actual frame rate
 depends on how much drawing the app does. Launching
 a different app ends the previous session. Double-click the button to stop the app. Local apps cannot call
-Jarvis or replace the saved server app. Kept includes the latest saved Jarvis app. A new installation replaces this one slot. Reboot ends a local app session and restarts the saved Jarvis app if it is in Kept. Scripts
+Jarvis or replace the saved server app. Jarvis creates each new app in its own writable Kept slot. Editing updates the open app in place. Reboot can reopen the selected generated app. The separately installed admin script has its own slot. Scripts
 that wait for input or a timer may have no first-frame preview.
 
 An app that calls `touch()` or registers `on("touch", fn)` owns presses on its

@@ -34,6 +34,7 @@ void script_init(jv_client_t *client);
 uint8_t script_install_ui(const char *digest, const char *data, size_t len);
 
 /* jv_config_t callbacks (the network task). */
+char *script_kept_read(const char *operation, void *user);
 const char *script_on_script(const char *name, const char *code, void *user);   /* the app */
 void script_on_message(const char *data_json, void *user);                     /* script_msg: the app */
 void script_on_shell_message(const char *data_json, void *user);               /* shell_msg: the shell */

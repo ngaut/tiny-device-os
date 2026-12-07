@@ -12,6 +12,7 @@ typedef struct {
     int (*active)(void);
     bool (*paused)(void);
     bool (*run)(int slot);
+    bool (*apply)(int slot, const char *candidate);
     bool (*stop)(void);    /* switch_lock held. Leave the manager open. */
     void (*saved_deleted)(void);
     void (*wake)(void);
@@ -19,6 +20,15 @@ typedef struct {
 
 void app_catalog_init(app_catalog_host_t host);
 bool app_catalog_busy(void);
+void app_catalog_ui_loading(void);
+bool app_catalog_generated(int slot);
+int app_catalog_startup_generated(void);
+void app_catalog_remember_launch(int slot);
+int app_catalog_save_generated(int target, const char *code);
+/* switch_lock held. Only signed Kept apps participate in Cloud edits. */
+char *app_catalog_kept_json(void);
+char *app_catalog_revision_copy(const char *digest);
+const char *app_catalog_stage(const char *digest, const char *code);
 /* Lua task only. The caller owns the returned JSON. */
 char *app_catalog_op(const char *op, int slot, int value, const char *name, bool marked);
 

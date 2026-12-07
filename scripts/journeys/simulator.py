@@ -93,12 +93,12 @@ class Disposable(Runner):
         self.steps.append("verified new shell revision")
 
     @contextmanager
-    def boot(self):
+    def boot(self, discovery_port=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("JV_")}
         env.update(
             JV_FILES_DIR=str(self.tmp),
             JV_KEY_FILE=str(self.tmp / "key"),
-            JV_JOURNEY_IO="1",
+            JV_JOURNEY_IO="network" if discovery_port else "1",
             ASAN_OPTIONS="detect_leaks=0",
             UBSAN_OPTIONS="halt_on_error=1",
         )
@@ -107,7 +107,7 @@ class Disposable(Runner):
         log = self.out / "simulator.log"
         with a, b, log.open("ab") as f, a.makefile("rwb") as stream:
             proc = subprocess.Popen(
-                [str(SIM), "127.0.0.1", "1", "-", "0"],
+                [str(SIM), "127.0.0.1", str(discovery_port or 1), "-", "0"],
                 env=env,
                 stdin=b,
                 stdout=f,

@@ -81,7 +81,8 @@ def _save(ctx):
     progs = g["programs"]
     from . import scripts
     current = {_sha(scripts.wanted(ctx))}            # never the record of the program the badge has now
-    for k in [k for k in sorted(progs, key=lambda k: progs[k].get("t", 0)) if k not in current][:-KEEP_PROGRAMS]:
+    for k in [k for k in sorted(progs, key=lambda k: progs[k].get("t", 0)) if k not in current
+              and not (scripts.path_for(ctx).parent / ".revisions" / k).is_file()][:-KEEP_PROGRAMS]:
         progs.pop(k)
     p = _path(ctx)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +117,9 @@ def of_code(ctx, code, owner_file=None):
     got = recorded(ctx, code)
     if got is not None:
         return got
+    from .scripts import APP_HEADER
+    if APP_HEADER.match(code):
+        return set()  # Generated revisions require an explicit grant record.
     owners = owner_file is not None and code == owner_file and not _load(ctx).get("broken")
     return set(PERMS) if owners else set()
 

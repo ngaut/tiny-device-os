@@ -46,6 +46,7 @@ typedef struct {
        connection, so nobody else can send one and an old one cannot be replayed). code "" = remove
        the script. Return NULL when it runs (and is kept), else the error; the client tells Jarvis.
        Then set the new hash with jv_client_script_hash(). */
+    char *(*kept_read)(const char *operation, void *user); /* owned catalog JSON or generated source */
     const char *(*on_script)(const char *name, const char *code, void *user);
     void (*on_script_msg)(const char *data_json, void *user);        /* script_msg: data for the app */
     void (*on_shell_msg)(const char *data_json, void *user);         /* shell_msg: data for the system shell */

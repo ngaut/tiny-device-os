@@ -41,16 +41,17 @@ function C.symbol(y,kind)
   else C.label(120,y-12,kind,color,24) end
 end
 
-function C.tiles(tabs,filter)
+function C.tiles(tabs,filter,inbox_count)
   for n,label in ipairs(tabs) do
     local x=n*80-40
     C.text_action('tab'..n,x-40,-8,80,43,label,n==filter+1 and C.accent or C.ink,nil,20)
   end
+  if inbox_count and inbox_count>0 then C.label(72,3,tostring(inbox_count),C.dim,12,20) end
   C.box(filter*80+23,28,34,3,C.accent,1)
 end
 
 -- Match the native thumbnail layout in thumbnail.h.
-function C.tile(slot,id,picked,running,name)
+function C.tile(slot,id,picked,running,name,update)
   local col,row=slot%3*80,slot//3*83
   local x,y,size=col+11,row+40,58
   local marked=picked or running
@@ -70,7 +71,8 @@ function C.tile(slot,id,picked,running,name)
       for i=0,9 do gfx.rect(cx-3+i,cy-5+i//2,1,11-i//2*2,C.bg) end
     end
   end
-  C.label(col+40,row+101,name,color or C.ink,16)
+  if update then C.box(col+2,row+103,5,5,C.accent,2) end
+  C.label(col+40,row+101,update and C.fit(name,16,66) or name,update and C.accent or color or C.ink,16)
 end
 
 -- The arrows stay in place on every page, including the first and last.

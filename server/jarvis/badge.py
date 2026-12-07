@@ -1,12 +1,13 @@
 """The badge as Jarvis's tools see it: its connection (sess), Jarvis's context (ctx), what it can do
 (caps: what its hello reported, and "script" when it runs Lua scripts) and its state (battery...).
-There is one badge: a newer connection replaces an older one (gateway.py)."""
+The context and connection belong to the badge receiving the tool call."""
 
 
 class Badge:
     def __init__(self, ctx, sess):
         self.ctx = ctx
         self.sess = sess
+        self.turn_messages = []
 
     @property
     def caps(self):

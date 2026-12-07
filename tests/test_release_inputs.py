@@ -10,6 +10,13 @@ from scripts.bundle_system_libraries import LIB, REQUIRED, bundle
 
 
 class ReleaseInputs(unittest.TestCase):
+    def test_installer_matches_firmware_parser(self):
+        import re
+        from scripts.update_badge_ui import NAMES
+        source = (ROOT / "firmware/ear-voice/main/system_ui.c").read_text()
+        names = source.split("ui_names[] = {", 1)[1].split("};", 1)[0]
+        self.assertEqual(NAMES, re.findall(r'"([a-z]+)"', names))
+
     def test_cloud(self):
         inputs = set(files())
         self.assertIn("server/jarvis/data/badge_builtin16.txt", inputs)

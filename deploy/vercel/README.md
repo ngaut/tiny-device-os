@@ -13,8 +13,9 @@ Set the badge's Cloud host when using a different deployment.
 | Files Jarvis writes | the repo | `/tmp/jarvis` in the container: gone on a restart or deploy |
 | Logs | `logs/`, the newest 40 MB | Vercel's runtime logs (and `/tmp/jarvis/logs`) |
 
-A restart clears standing instructions, permissions and program history. The badge keeps its own
-program and libraries. Anyone can register automatically and incur API charges.
+Each authenticated badge has its own workspace for apps, grants, face styles and standing instructions. The admin API accepts `?device=<registered-id>` for badge-specific actions. With several badges online, choose one before sending a command.
+
+A fresh container loses its server-side files. The badge retains installed apps and libraries. Firmware supporting conversation resumption also keeps an encrypted excerpt of the last four spoken exchanges in RAM. The excerpt includes on-badge answers. Workers on the same Cloud host accept a newer checkpoint after authentication, including when the badge returns to a worker with older history. Power cycling the badge clears its excerpt. Rotating the admin secret invalidates issued excerpts. Anyone can register automatically and incur API charges.
 
 ## Durable badge registration
 

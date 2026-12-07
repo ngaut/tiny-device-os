@@ -47,7 +47,7 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
    - `caps` lists what the badge has right now: `face`, `battery` (and `script`, below). Jarvis only
      sees the matching tools.
    - `node` names the client: `badge` (`abi/kernel.toml`; a script's signature covers it).
-   - Jarvis keeps one badge: a newer connection replaces any older one, which gets
+   - On Cloud, a new connection replaces the previous link for the same authenticated badge, which gets
      `error {message: "replaced: …"}` and is closed. The badge then waits a minute before
      connecting again, so two devices with one key do not take turns kicking each other out.
      After a reconnect Jarvis still remembers the conversation.
@@ -187,3 +187,12 @@ hash differs from the hello. Missing or empty server files preserve existing bad
   and the effective source hash. Install the entire UI through `scripts/update_badge_ui.py`.
 - Jarvis sends the files before the script that uses them, and sends the script again when a
   library changed (a running script keeps the library it loaded).
+
+
+### Conversation and app continuity
+
+A TLS badge can advertise `conversation_resume: true` in hello. An authenticated Cloud server may include a device-bound encrypted `resume_token` in turn metrics. The badge retains one token in volatile memory and returns it in `auth` after verifying the same host and device identity. A worker restores an authenticated checkpoint when its dialogue sequence is newer than the local sequence. The bounded excerpt covers up to four turns, including answers submitted on the badge. Tool calls and grants never come from this token. Metrics include `history_turns`, the count of prior user messages presented to the conversational model.
+
+A badge advertising `kept_apps: true` accepts signed script names `new@<hash>`, `edit@<hash>`, `save@<hash>` and `reset@<hash>`. The suffix is the expected active source hash or empty for Home. The badge checks it while holding the app-switch lock. New and edited Kept sources carry a stable app ID and title in the first Lua comment. A generated app reports script note `generated`. USB imports retain their local-only permissions.
+
+With `staged_edits: true`, three additional signed script operations use the same session nonces and storage worker. `catalog` with an empty body returns `apps` containing titles and revision hashes for generated apps in Kept. `source@<revision>` with an empty body returns that exact Kept source. `stage@<revision>` with a generated source checks the original revision, folder and embedded app identity, then atomically stores a pending update on the badge. Its acknowledgement includes the candidate SHA-256 in `staged`. These replies use `script_status` and the original operation name. They leave the active app, commands and grants in place. Acknowledgement means the update survived storage. Startup validation runs when the wearer selects **Apply & open**. Duplicate delivery of the same waiting update succeeds. A different candidate for that base requires applying or discarding the waiting one first.

@@ -62,7 +62,7 @@ struct jv_client {
     bool storage_started, storage_busy, storage_pending;
     unsigned generation, storage_generation, reply_generation;
     bool storage_script;
-    char storage_name[32], storage_hash[65];
+    char storage_name[72], storage_hash[65];
     char *storage_data;
     size_t storage_len;
     cJSON *storage_reply;
@@ -71,6 +71,8 @@ struct jv_client {
     char device[DEVICE_LEN + 1];     /* from pairing; "" = not paired */
     char key[SECRET_LEN + 1];
     char session_key[SECRET_LEN + 1];
+    char *resume_token; /* Encrypted by the Cloud, held only in RAM. */
+    char resume_host[64], resume_device[32];
     char hosts[MAX_HOSTS][64];       /* the cloud Jarvis, or every Jarvis that answered discovery */
     uint16_t ports[MAX_HOSTS];
     int nhosts;
@@ -548,10 +550,13 @@ static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
     cJSON_AddStringToObject(a,"name",name);
     cJSON_AddBoolToObject(a,"ok",!error);
     if (error) cJSON_AddStringToObject(a,"error",error);
-    if (script) {
+    if (script && (!strcmp(name,"catalog") || !strncmp(name,"source@",7) || !strncmp(name,"stage@",6))) {
+        if (!error && !strncmp(name,"stage@",6)) cJSON_AddStringToObject(a,"staged",hash);
+    } else if (script) {
         if (!error) cJSON_AddBoolToObject(a,"startup_checked",true);
         jv_lock(c->mu);
         cJSON_AddStringToObject(a,"hash",c->script_hash);
+        cJSON_AddStringToObject(a,"note",c->script_note);
         jv_unlock(c->mu);
     } else if (!error) cJSON_AddStringToObject(a,"hash",hash);
     return a;
@@ -590,14 +595,26 @@ static void storage_task(void *arg)
         if (!pending) continue;
         const char *error=NULL;
         uint32_t started=jv_now_ms();
-        if (current) {
+        char *source=NULL;
+        bool catalog=c->storage_script && !strcmp(c->storage_name,"catalog");
+        bool reading=catalog || (c->storage_script && !strncmp(c->storage_name,"source@",7));
+        if (current && reading) {
+            if (!c->storage_len && c->c.kept_read)
+                source=c->c.kept_read(c->storage_name,c->c.user);
+            if (!source) error="Revision unavailable in Kept.";
+        } else if (current) {
             error=c->storage_script ? c->c.on_script(c->storage_name,c->storage_data,c->c.user) :
                 c->c.on_file(c->storage_name,c->storage_data,c->storage_len,c->c.user);
-            if (!error && c->storage_script) jv_client_script_note(c,NULL);
+
         }
         cJSON *reply=current ? storage_result(c,c->storage_script,c->storage_name,c->storage_hash,error) : NULL;
+        if (source && reply) {
+            if (catalog) cJSON_AddRawToObject(reply,"apps",source);
+            else cJSON_AddStringToObject(reply,"source",source);
+        }
+        free(source);
         if (current) jv_log("jarvis: %s %s (%u bytes) %s",c->storage_script ? "script" : "file",
-            c->storage_name,(unsigned)c->storage_len,error ? error : c->storage_script ? "running" : "kept");
+            c->storage_name,(unsigned)c->storage_len,error ? error : "accepted");
         jv_log("storage: %s %s %s (%u ms)",c->storage_script ? "script" : "file",
                c->storage_name,current ? (error ? error : "committed") : "cancelled stale request",
                (unsigned)(jv_now_ms()-started));
@@ -633,7 +650,7 @@ static int on_script(jv_client_t *c, const cJSON *j)
     char hash[65];
     jv_sha256_text(code, strlen(code), hash);
     const char *err = NULL;
-    if (!*name || strlen(name) > 31 || strchr(name, ':')) err = "bad script name";
+    if (!*name || strlen(name) >= sizeof c->storage_name || strchr(name, ':')) err = "bad script name";
     else if (!signed_by_jarvis(c, name, hash, sig)) err = "bad signature";
     else if (!c->c.on_script) err = "this badge runs no scripts";
     else err = queue_storage(c,true,name,code,strlen(code),hash);
@@ -697,6 +714,19 @@ static int handle_text(jv_client_t *c, const char *text)
                 if (cJSON_IsNumber(v) && v->valuedouble>=0 && v->valuedouble<=3600000)
                     jv_log("voice timing: %s=%d",fields[i],v->valueint);
             }
+            const cJSON *token=cJSON_GetObjectItem(j,"resume_token");
+            if (c->ws.tls && cJSON_IsString(token) && strlen(token->valuestring)<=8192) {
+                char *next=strdup(token->valuestring);
+                if (next) {
+                    free(c->resume_token);
+                    c->resume_token=next;
+                    snprintf(c->resume_host,sizeof c->resume_host,"%s",c->host);
+                    snprintf(c->resume_device,sizeof c->resume_device,"%s",c->device);
+                }
+            }
+            const cJSON *history=cJSON_GetObjectItem(j,"history_turns");
+            if (cJSON_IsNumber(history) && history->valueint>=0)
+                jv_log("conversation: previous turns=%d",history->valueint);
         } else if (strcmp(type, KABI_MSG_AUDIO_FLUSH) == 0) {
             if (c->c.on_flush) c->c.on_flush(c->c.user);
         } else if (strcmp(type, KABI_MSG_CMD) == 0) {
@@ -908,10 +938,13 @@ static session_end_t handshake(jv_client_t *c)
     cJSON_AddStringToObject(h, "codec", "pcm16");
     if (c->c.on_script) {                          /* a node that runs scripts names the one it keeps */
         jv_lock(c->mu);
+        cJSON_AddBoolToObject(h, "kept_apps", true);
+        if (c->c.kept_read) cJSON_AddBoolToObject(h,"staged_edits",true);
         cJSON_AddStringToObject(h, "script", c->script_hash);
         if (c->script_note[0]) cJSON_AddStringToObject(h, "script_note", c->script_note);
         jv_unlock(c->mu);
     }
+    if (c->ws.tls) cJSON_AddBoolToObject(h,"conversation_resume",true);
     add_files(c,h);
 #ifdef ESP_PLATFORM
     bool offered = cloud_hello(c,h);
@@ -953,6 +986,9 @@ static session_end_t handshake(jv_client_t *c)
     jv_hmac_hex(c->session_key, msg, mac);
     cJSON *a = msg_new(KABI_MSG_AUTH);
     cJSON_AddStringToObject(a, "mac", mac);
+    if (c->ws.tls && c->resume_token && !strcmp(c->resume_host,c->host) &&
+        !strcmp(c->resume_device,c->device))
+        cJSON_AddStringToObject(a,"resume_token",c->resume_token);
     if (send_json(c, a) < 0) return S_UNREACHABLE;
 
     cJSON *w = next_json(c, 5000);
@@ -1018,6 +1054,7 @@ static session_end_t session(jv_client_t *c)
             break;
         }
         if (forget) {
+            free(c->resume_token); c->resume_token=NULL;
             jv_key_erase();
             c->device[0] = c->key[0] = 0;
             break;
@@ -1111,6 +1148,7 @@ static void step(jv_client_t *c)
     c->forget = c->retry = false;
     jv_unlock(c->mu);
     if (forget) {                                   /* the wearer asked to pair again */
+        free(c->resume_token); c->resume_token=NULL;
         jv_key_erase();
         c->device[0] = c->key[0] = 0;
     }

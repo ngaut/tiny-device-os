@@ -34,13 +34,19 @@ SPECS = {
         "description": "Create or update a badge app for drawings, animations, games, clocks or reactions "
                        "to touch, tilt or shaking. Takes a few seconds. Use reset to return to the normal face.",
         "parameters": {"type": "object", "properties": {
-            "request": {"type": "string", "description": "Describe what the app should do in detail. Call "
+            "request": {"type": "string", "description": "Include the app and requirements the user referred to in this conversation. Call "
                                                          "yourself 'Jarvis' and the user 'the user'"},
-            "reset": {"type": "boolean"},
+            "action": {"type": "string", "enum": ["create", "edit"],
+                       "description": "Create a separate app or edit the app open when the wearer started speaking."},
+            "app_title": {"type": "string", "description": "For an edit to a named app, use its Kept title. Omit for this app."},
+            "reset": {"type": "boolean", "description": "True only to stop the app and return Home."},
+            "interaction": {"type": "string", "enum": ["static", "animated", "motion", "background"],
+                            "description": "Choose the primary design: static includes taps, animated uses frames, "
+                                           "motion uses the badge sensor, background needs no screen."},
             "allow": {"type": "array", "items": {"type": "string", "enum": PERMS},
                       "description": "only if needed: internet, speak (Jarvis says its words), converse (it "
                                      "starts a conversation), commands (new voice commands)"}},
-            "required": ["request"]},
+            "required": ["request", "action"]},
     },
     "badge_permissions": {
         "cap": "script",
@@ -168,7 +174,9 @@ async def _jarvis_side(session, name, args):
         from . import faces
         return await faces.tool(session, args)
     if name == "badge_program":
-        return await scripts.program(session, str(args["request"]), bool(args.get("reset")), args.get("allow") or ())
+        return await scripts.program(session, str(args["request"]), reset=bool(args.get("reset")),
+                                    allow=args.get("allow") or (), action=args["action"],
+                                    interaction=args.get("interaction", "static"), app_title=args.get("app_title"))
     return None
 
 

@@ -461,16 +461,17 @@ static void h_show(const char *text, int ms, uint32_t rgb, void *u)
     free(s);
 }
 
-static atomic_int local_app;
+static atomic_int local_app, generated_app;
 static atomic_bool remote_active, remote_paused;
 static atomic_uint taps_queued, taps_rejected;
 static jv_mutex_t *app_switch;
 static bool launch_slot(int index);
+static bool apply_update(int slot, const char *code);
 static bool stop_app(void);
 static int active_slot(void)
 {
     int local = local_app;
-    return local ? local : remote_active ? APP_SAVED_SLOT : 0;
+    return local ? local : generated_app ? generated_app : remote_active ? APP_SAVED_SLOT : 0;
 }
 static bool saved_paused(void) { return remote_paused; }
 static void activity(const char *code, const char *note);
@@ -910,6 +911,7 @@ static bool shell_from_file(void)       /* s_mu held, script task */
 {
     size_t n = 0;
     s_shell_fps = 30;
+    app_catalog_ui_loading();
     app_preview_reset();
     char *code = h_lib("shell", &n, NULL);
     const char *err = load_here(SHELL, "shell", code ? code : "");
@@ -1212,7 +1214,7 @@ void script_init(jv_client_t *client)
     s_wake = jv_event_new();
     app_catalog_init((app_catalog_host_t){
         .vm_lock = s_mu, .switch_lock = app_switch, .active = active_slot,
-        .paused = saved_paused, .run = launch_slot, .stop = stop_app,
+        .paused = saved_paused, .run = launch_slot, .apply = apply_update, .stop = stop_app,
         .saved_deleted = saved_deleted, .wake = wake,
     });
 
@@ -1237,7 +1239,22 @@ void script_init(jv_client_t *client)
 
     ui_ready = true;
     char *kept = NULL;
-    if (!jv_script_store_load(&kept)) {
+    bool have_kept=jv_script_store_load(&kept);
+    if (have_kept) {
+        hash_of(kept,s_kept_hash);
+        app_catalog_set_saved(kept,s_kept_hash);
+    }
+    int startup=app_catalog_startup_generated();
+    if (startup) {
+        const char *code=startup>0 ? app_catalog_source(startup) : NULL;
+        char hash[65], paused[65]={0};
+        hash_of(code,hash);
+        if (code && jv_script_crashed()) jv_script_pause(hash,true);
+        if (!code || !jv_script_pause(paused,false) || !strcmp(hash,paused) || !launch_slot(startup))
+            jv_client_script_note(client,"parked");
+        return;
+    }
+    if (!have_kept) {
 #ifdef ESP_PLATFORM
         if (app_data_store_unavailable() ||
             (app_data_store_open() && !app_data_store_missing("script.lua")))
@@ -1247,8 +1264,6 @@ void script_init(jv_client_t *client)
 #endif
         return;
     }
-    hash_of(kept,s_kept_hash);
-    app_catalog_set_saved(kept, s_kept_hash);
     bool crashed=jv_script_crashed();
     char paused[65];
     if (!app_catalog_saved_kept()) {
@@ -1284,12 +1299,34 @@ static void activity(const char *code, const char *note)
     jv_client_script_hash(s_client,hash);  /* release calls after the identity update */
 }
 
-static const char *install_remote(const char *name, const char *code)
+static const char *install_remote(const char *name, const char *code, int apply_slot)
 {
     if (!s_vm[APP].bs) return "no script runtime";
-    if (!code[strspn(code, " \r\n\t\v\f")] && (*code || strcmp(name, "reset")))
+    bool guarded_reset = !strncmp(name,"reset@",6);
+    bool reset = guarded_reset || !strcmp(name,"reset");
+    if (guarded_reset && *code) return "A reset must have an empty body.";
+    if (!code[strspn(code, " \r\n\t\v\f")] && (*code || !reset))
         return "Empty update refused. Use an explicit app reset.";
+    bool create=!strncmp(name,"new@",4), edit=!strncmp(name,"edit@",5);
+    int previous=active_slot();
+    if (create || edit || guarded_reset || !strncmp(name,"save@",5)) {
+        char current[65];
+        hash_of(app_catalog_source(previous),current);
+        if (strcmp(strchr(name,'@')+1,current) || (edit && !generated_app))
+            return "App changed. Open the intended app and try again.";
+    }
+    if (generated_app && !*code && reset) {
+        if (!stop_app()) return "Could not stop app";
+        if (!jv_file_save(".launch","home",4)) return "Could not save startup selection";
+        return NULL;
+    }
     static char err[256];
+    int previous_local=local_app;
+    if (apply_slot && previous_local) {
+        const char *error=load(APP,"home","");
+        if (error) return error;
+        local_app=0;
+    }
     const char *e = load(APP, name, code);
     if (!e && *code) {
         /* Watch early timers/frames before replacing the durable source.
@@ -1310,8 +1347,20 @@ static const char *install_remote(const char *name, const char *code)
         }
         jv_unlock(s_mu);
     }
+    if (!e && (create || edit || apply_slot)) {
+        int slot=app_catalog_save_generated(edit ? previous : apply_slot,code);
+        if (slot) {
+            generated_app=slot;
+            remote_active=false;
+            app_catalog_remember_launch(slot);
+            activity(code,"generated");
+            return NULL;
+        }
+        e="Could not save kept app. Check badge storage.";
+    }
     if (!e && !keep(code)) e="Could not save app. Check badge storage.";
     if (!e) {
+        generated_app=0;
         if (*code && !app_catalog_keep_saved()) {
             load(APP, "home", "");
             remote_active = false;
@@ -1323,16 +1372,20 @@ static const char *install_remote(const char *name, const char *code)
             pause_saved("App saved. Could not enable startup.",true);
             return "App saved but paused";
         }
+        app_catalog_remember_launch(0);
         remote_active=*code!=0;
         activity(code,NULL);
         return NULL;
     }
+    local_app=previous_local;
     if (e != err) snprintf(err,sizeof err,"%s",e);
-    const char *remote_code = app_catalog_source(APP_SAVED_SLOT);
-    if (remote_active && remote_code) {
+    const char *remote_code = app_catalog_source(previous);
+    if (previous && remote_code) {
         if (load(APP,"kept",remote_code)) {
             load(APP,"home","");
-            pause_saved("Cannot restart app. Retry in Kept.",true);
+            generated_app=0;
+            if (previous==APP_SAVED_SLOT) pause_saved("Cannot restart app. Retry in Kept.",true);
+            else activity("","parked");
         } else set_hash(remote_code);
     } else {
         load(APP,"home","");
@@ -1341,11 +1394,28 @@ static const char *install_remote(const char *name, const char *code)
     return err;
 }
 
+static bool apply_update(int slot, const char *code)
+{
+    const char *error=install_remote("update",code,slot);
+    if (error) jv_log("catalog: update refused: %s",error);
+    return !error;
+}
+
+char *script_kept_read(const char *operation, void *user)
+{
+    jv_lock(app_switch);
+    char *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :
+               !strncmp(operation,"source@",7) ? app_catalog_revision_copy(operation+7) : NULL;
+    jv_unlock(app_switch);
+    return code;
+}
+
 const char *script_on_script(const char *name, const char *code, void *user)
 {
     jv_lock(app_switch);
-    const char *err = local_app ? "Local app active. Go Home on the badge first."
-                                : install_remote(name, code);
+    const char *err = !strncmp(name,"stage@",6) ? app_catalog_stage(name+6,code) :
+                      local_app ? "Local app active. Go Home on the badge first."
+                                : install_remote(name, code,0);
     jv_unlock(app_switch);
     return err;
 }
@@ -1359,18 +1429,22 @@ static bool launch_slot(int index)
     const char *code = app_catalog_source(index);
     if (!code) return false;
 
-    local_app = saved ? 0 : index;
-    if (!saved) jv_script_running(false);
-    if (!load(APP, saved ? "kept" : "local", code) && (!saved || resume_saved())) {
+    bool generated=app_catalog_generated(index);
+    local_app = saved || generated ? 0 : index;
+    generated_app = generated ? index : 0;
+    if (local_app) jv_script_running(false);
+    if (!load(APP, local_app ? "local" : "kept", code) && (local_app || resume_saved())) {
         remote_active = saved;
-        activity(code, saved ? NULL : "local app");
+        if (saved || generated) app_catalog_remember_launch(index);
+        activity(code, generated ? "generated" : saved ? NULL : "local app");
         return true;
     }
-    local_app = previous == APP_SAVED_SLOT ? 0 : previous;
+    generated_app=app_catalog_generated(previous) ? previous : 0;
+    local_app = previous == APP_SAVED_SLOT || generated_app ? 0 : previous;
     const char *old = previous ? app_catalog_source(previous) : "";
     if (load(APP, "previous", old)) {
         load(APP, "home", "");
-        local_app = 0;
+        local_app = generated_app = 0;
         remote_active = false;
         activity("", "parked");
     } else set_hash(old);
@@ -1385,7 +1459,7 @@ static bool stop_app(void)
         jv_log("script: stop: %s", err);
         return false;
     }
-    local_app = 0;
+    local_app = generated_app = 0;
     remote_active = false;
     activity("", "parked");
     return true;

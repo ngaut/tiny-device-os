@@ -2,13 +2,13 @@
    Use the same Lua input, screen snapshot and status functions as USB. */
 #include "cJSON.h"
 #include "jv_crypto.h"
-static int journey_loop(void)
+static int journey_loop(bool connected)
 {
     FILE *out = fdopen(dup(STDIN_FILENO), "wb");
     if (!out) return 2;
     char line[1024], on_press[1024]="";
     static uint16_t pixels[360*360];
-    script_event("link","[\"online\",\"fixture\"]");
+    if (!connected) script_event("link","[\"online\",\"fixture\"]");
     while (fgets(line,sizeof line,stdin)) {
         int x,y,u,v,ms;
         if (!strcmp(line,"status\n")) {
@@ -22,6 +22,17 @@ static int journey_loop(void)
             fprintf(out,"%s\n",json);
             free(json);
             cJSON_Delete(s);
+        } else if (!strncmp(line,"candidate ",10)) {
+            char *name=line+10, *code=NULL;
+            size_t n;
+            name[strcspn(name,"\n")]=0;
+            if (!strncmp(name,"reset@",6) || ((!strncmp(name,"new@",4) || !strncmp(name,"edit@",5)) &&
+                jv_file_load(".candidate",&code,&n))) {
+                const char *err=script_on_script(name,code ? code : "",NULL);
+                if (err) fprintf(out,"%.*s\n",(int)strcspn(err,"\r\n"),err);
+                else fputs("ok\n",out);
+                free(code);
+            } else return 11;
         } else if (!strcmp(line,"screen\n")) {
             if (!script_screen_snapshot(pixels)) return 4;
             fwrite(pixels,sizeof pixels,1,out);

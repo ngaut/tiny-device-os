@@ -390,7 +390,8 @@ async def _event_run(ctx, it, name):
 async def loop(ctx):
     while True:
         try:
-            await tick(ctx)
+            for space in list(ctx["workspaces"].values()) if "workspaces" in ctx else [ctx]:
+                await tick(space)
         except Exception:                                   # noqa: BLE001  (never let the loop die)
             log.exception("standing instructions: tick failed")
         await asyncio.sleep(TICK)
@@ -399,7 +400,8 @@ async def loop(ctx):
 def setup(app, ctx_key):
     async def start(app):
         ctx = app[ctx_key]
-        store(ctx)
+        if "workspaces" not in ctx:
+            store(ctx)
         ctx["standing_loop"] = asyncio.create_task(loop(ctx))
 
     async def stop(app):
@@ -408,7 +410,7 @@ def setup(app, ctx_key):
             t.cancel()
 
     async def api_standing(request):
-        ctx = request.app[ctx_key]
+        ctx = request["badge_ctx"]
         return web.json_response({"instructions": [dict(_view(it), runs=it.get("runs", 0))
                                                    for it in store(ctx).items],
                                   "recent": list(ctx.get("standing_events") or [])})

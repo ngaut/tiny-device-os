@@ -159,6 +159,45 @@ frame()
 repeat_entry(183,225,'trash','confirm',160,apps.tap,frame)
 apps.close()
 
+-- Kept edit is discoverable. A tap selects without launching, and Cancel
+-- leaves the running app and both folder records alone.
+marks,active,writes={1,1},1,{}
+apps.open(true)
+frame()
+assert(tap(182,-21,apps.tap)=='edit')
+frame()
+assert(tap(40,65,apps.tap)==1)
+frame()
+assert(tap(120,225,apps.tap)=='trash')
+seen={}
+frame()
+assert(seen['Running app will stop'] and #writes==0)
+assert(tap(56,160,apps.tap)=='cancel')
+frame()
+assert(tap(182,-21,apps.tap)=='done_edit')
+frame()
+assert(ui.hit(182,-21)=='edit' and active==1 and #writes==0)
+apps.close()
+
+-- Inactive selection moves directly and the same grid offers Undo.
+apps.open(true)
+frame()
+apps.tap('edit',0)
+apps.tap(2,0)
+apps.tap('trash',0)
+frame()
+assert(#writes==1 and writes[1]==2)
+pending,marks[2]=0,2
+frame()
+frame()
+assert(ui.hit(120,225)=='undo' and active==1)
+apps.tap('undo',0)
+frame()
+assert(#writes==2 and writes[2]==2)
+pending,marks[2]=0,1
+frame()
+apps.close()
+
 local function wifi_frame() coroutine.yield() wifi.draw(true) end
 wifi.open('saved')
 wifi.activate('net:guest')

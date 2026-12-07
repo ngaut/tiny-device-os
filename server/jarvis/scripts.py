@@ -30,12 +30,14 @@ import collections
 import hashlib
 import json
 import logging
+import secrets
 import re
 import time
 from pathlib import Path
 
 from aiohttp import web
 
+from . import conversation
 from . import auth
 from . import grants
 from . import protocol as P
@@ -53,7 +55,7 @@ def _dir(ctx):
 
 
 def path_for(ctx):
-    return _dir(ctx) / "badge.lua"
+    return (ctx.get("app_dir") or _dir(ctx)) / "badge.lua"
 
 
 # ---------------------------------------------------------------- files kept on the badge
@@ -188,7 +190,7 @@ def check(code):
     """Why the badge could not take `code` at all, or None."""
     if len(code.encode()) > MAX_CODE:
         return f"the script is {len(code.encode())} bytes, the badge takes at most {MAX_CODE}"
-    frame = json.dumps({"v": P.VERSION, "type": P.SCRIPT, "name": "x" * 31, "code": code, "sig": "0" * 64},
+    frame = json.dumps({"v": P.VERSION, "type": P.SCRIPT, "name": "x" * 71, "code": code, "sig": "0" * 64},
                        ensure_ascii=False)
     if len(frame.encode()) > MAX_FRAME:
         return f"the script is {len(frame.encode())} bytes once escaped for sending, at most {MAX_FRAME}"
@@ -201,7 +203,7 @@ def sha(code):
 
 def _write(ctx, code, history=False):
     p = path_for(ctx)
-    old = p.read_text(encoding="utf-8") if p.is_file() else None
+    old = wanted(ctx) if history else None
     if history and old and old != code:
         h = p.parent / ".history"
         h.mkdir(parents=True, exist_ok=True)
@@ -210,24 +212,30 @@ def _write(ctx, code, history=False):
             stale.unlink(missing_ok=True)
     if code:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(code, encoding="utf-8")
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(code, encoding="utf-8")
+        tmp.replace(p)
     else:
         p.unlink(missing_ok=True)
     return old
 
 
-async def try_on(sess, ctx, code, settle=0.0):
+async def try_on(sess, ctx, code, settle=0.0, *, target=None, command=None):
     """Send `code` to this badge and wait for its answer: None when it runs it, else the error.
     settle: then watch that long for a script_error (an error in its first events or timers)."""
-    loop = asyncio.get_running_loop()
-    sess.script_waiter = loop.create_future()
-    since = time.monotonic()
-    if not await push(sess, ctx, code):
-        return sess.script_error or "this badge does not run scripts"
-    try:
-        answer = await asyncio.wait_for(sess.script_waiter, STATUS_WAIT)
-    except asyncio.TimeoutError:
-        return "the badge did not answer"
+    async with sess.install_lock:
+        fut = sess.script_waiter = asyncio.get_running_loop().create_future()
+        since = time.monotonic()
+        try:
+            if not await push(sess, ctx, code, target=target, command=command):
+                return sess.script_error or "this badge does not run scripts"
+            answer = await asyncio.wait_for(fut, STATUS_WAIT)
+        except asyncio.TimeoutError:
+            return "the badge did not answer"
+        finally:
+            sess.script_waiter = None
+        if answer.get("ok") and sess.script_hash != sha(compose(ctx, sess, code)):
+            return APP_CHANGED
     if not answer.get("ok"):
         return answer.get("error") or "refused"
     if settle and code and not answer.get("startup_checked"):
@@ -250,7 +258,7 @@ def _known(sess, runs, code):
         sess.programs.pop(next(iter(sess.programs)))
 
 
-async def push(sess, ctx, code):
+async def push(sess, ctx, code, *, target=None, command=None):
     """Send the program `code` to this badge, and it answers script_status. False if it cannot take
     scripts."""
     if getattr(sess, "script_hash", None) is None:
@@ -266,6 +274,9 @@ async def push(sess, ctx, code):
         sess.script_error = why
         log.warning("badge: script not sent: %s", why)
         return False
+    if target is not None and target != (sess.script_hash, sess.script_note):
+        sess.script_error = APP_CHANGED
+        return False
     # What the old program told Jarvis goes with it: its status line, and its commands (the program
     # the badge then runs, new or kept, sends its own when it starts: lua_runtime.c replays "online").
     sess.script_status = None
@@ -275,14 +286,60 @@ async def push(sess, ctx, code):
     cnonce, snonce = sess.nonces
     # The name is covered by the signature. An ordinary empty update
     # must never be mistaken for a deliberate removal by the badge.
-    name = sess.node[:31] if code else "reset"
+    name = command or (sess.node[:31] if code else "reset")
     await sess.send(P.SCRIPT, name=name, code=code, sig=auth.script_sig(key, snonce, cnonce, name, code))
     log.info("badge: sent script (%d bytes, %s)", len(code), sha(code)[:12] or "remove")
     return True
 
 
 # "home" is sent by older badges. None of these is an instruction to delete.
-LOCAL_NOTES = ("home", "parked", "local app")
+LOCAL_NOTES = ("home", "parked", "local app", "generated")
+APP_CHANGED = "App changed. Open the intended app and try again."
+APP_HEADER = re.compile(r"^-- jarvis-app ([0-9a-f]{32}) ([^\r\n]+)\n")
+
+
+def revision_source(ctx, sess, digest=None):
+    """Only use bytes that match the revision the authenticated badge reports."""
+    digest = sess.script_hash if digest is None else digest
+    if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return None
+    source = (getattr(sess, "programs", {}) or {}).get(digest) or wanted(ctx)
+    if sha(source) == digest:
+        return source
+    try:
+        source = (path_for(ctx).parent / ".revisions" / digest).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    return source if sha(source) == digest else None
+
+
+async def revision_request(sess, ctx, operation, digest="", code=""):
+    """Authenticate a Kept revision read or stage. Neither changes the running session."""
+    if operation != "catalog" and not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+        return {"error": APP_CHANGED}
+    name = operation if operation == "catalog" else f"{operation}@{digest}"
+    key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
+    cn, sn = sess.nonces
+    async with sess.install_lock:
+        reply = asyncio.get_running_loop().create_future()
+        sess.revision_waiter = (name, reply)
+        try:
+            await sess.send(P.SCRIPT, name=name, code=code, sig=auth.script_sig(key, sn, cn, name, code))
+            return await asyncio.wait_for(reply, STATUS_WAIT)
+        except asyncio.TimeoutError:
+            return {"error": "The badge did not acknowledge the revision. Check Kept before retrying."}
+        finally:
+            sess.revision_waiter = None
+
+
+def remember_revision(ctx, code):
+    folder = path_for(ctx).parent / ".revisions"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / sha(code)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(code, encoding="utf-8")
+    tmp.replace(dest)
+
 
 
 def activity(sess, ctx, state):
@@ -291,7 +348,7 @@ def activity(sess, ctx, state):
         return
     h, note = state.get("hash"), state.get("note")
     if (not isinstance(h, str) or (h and not re.fullmatch(r"[0-9a-f]{64}", h))
-            or note not in ("", "parked", "local app") or (note == "parked" and h)):
+            or note not in ("", "parked", "local app", "generated") or (note == "parked" and h)):
         return
     if (h, note) == (sess.script_hash, getattr(sess, "script_note", None) or ""):
         return
@@ -300,8 +357,8 @@ def activity(sess, ctx, state):
     sess.script_status = sess.script_error = None
     if note == "parked":
         _events(ctx).appendleft({"name": "home", "data": None, "t": time.strftime("%H:%M:%S")})
-    elif h and not note:
-        code = wanted(ctx)
+    elif h and note in ("", "generated"):
+        code = revision_source(ctx, sess) or ""
         runs = compose(ctx, sess, code)
         if sha(runs) == h:
             _known(sess, runs, code)
@@ -316,6 +373,13 @@ async def sync(sess, ctx):
     """On connect, only replace the app if the server has a nonblank copy."""
     have = getattr(sess, "script_hash", None)
     if have is None:
+        return
+    if getattr(sess, "script_note", None) == "generated":
+        source = revision_source(ctx, sess)
+        if source:
+            _known(sess, source, source)
+        if sess.files is not None:
+            await sync_files(sess, ctx)
         return
     if getattr(sess, "script_note", None) in LOCAL_NOTES:
         log.info("badge: preserving local navigation on reconnect")
@@ -338,6 +402,8 @@ async def sync(sess, ctx):
     code = wanted(ctx)
     # Re-read after library sync. Missing, unreadable or truncated server state
     # must never produce a signed removal. Explicit stops use push directly.
+    if APP_HEADER.match(code):
+        return  # Kept catalog entries launch only by explicit selection.
     if not code.strip():
         if have:
             log.info("badge: keeping installed app (no readable, nonblank server copy)")
@@ -372,6 +438,12 @@ def handle(sess, ctx, m):
         task.add_done_callback(ctx["script_tasks"].discard)
         return
     if t == P.SCRIPT_STATUS:
+        name = m.get("name")
+        if isinstance(name, str) and (name == "catalog" or name.startswith(("stage@", "source@"))):
+            waiter = getattr(sess, "revision_waiter", None)
+            if waiter and waiter[0] == name and not waiter[1].done():
+                waiter[1].set_result(m)
+            return
         h = m.get("hash")
         sess.script_hash = h if isinstance(h, str) else ""
         sess.script_error = None if m.get("ok") else str(m.get("error") or "failed")
@@ -381,7 +453,7 @@ def handle(sess, ctx, m):
             log.info("badge: script running (%s)", sess.script_hash[:12] or "none")
         ev = {"name": "script_status", "data": {"ok": bool(m.get("ok")), "error": sess.script_error}}
         if m.get("ok"):
-            sess.script_note = None
+            sess.script_note = m.get("note") or None
         w = getattr(sess, "script_waiter", None)
         if w is not None and not w.done():
             w.set_result({**ev["data"], "startup_checked": m.get("startup_checked") is True})
@@ -438,7 +510,7 @@ def setup(app, ctx_key):
                                      content_type="application/json")
 
     async def api_script(request):
-        ctx = request.app[ctx_key]
+        ctx = request["badge_ctx"]
         b = await body_of(request)
         code = b.get("code")
         if not isinstance(code, str) or len(code.encode()) > MAX_CODE:
@@ -451,40 +523,17 @@ def setup(app, ctx_key):
             return web.json_response({"ok": False, "error": f"allow: a list of {', '.join(grants.PERMS)}"}, status=400)
         if code:
             grants.set_program(ctx, code, allow, "badge")
-        p = path_for(ctx)
-        old = p.read_text(encoding="utf-8") if p.is_file() else None
-        if code:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(code, encoding="utf-8")
-        else:
-            p.unlink(missing_ok=True)
-        # Send it to the badge if it is online and wait for its answer: when it refuses the script
-        # (a syntax error, an error at its top level) the badge keeps running the old one, and so
-        # does the file, so the next connection does not send the broken one again.
-        loop = asyncio.get_running_loop()
-        waits = {}
-        for s in _sessions(ctx):
-            s.script_waiter = loop.create_future()
-            if await push(s, ctx, code):
-                waits[s.id] = s.script_waiter
-        answers = {}
-        for sid, fut in waits.items():
-            try:
-                answers[sid] = await asyncio.wait_for(fut, STATUS_WAIT)
-            except asyncio.TimeoutError:
-                answers[sid] = {"ok": False, "error": "the badge did not answer"}
-        refused = [a["error"] for a in answers.values() if not a.get("ok")]
-        if refused:
-            if old is None:
-                p.unlink(missing_ok=True)
-            else:
-                p.write_text(old, encoding="utf-8")
-            return web.json_response({"ok": False, "error": refused[0], "kept": "the previous script",
-                                      "sent": list(answers)}, status=422)
-        return web.json_response({"ok": True, "hash": sha(code), "sent": list(answers)})
+        sessions = list(_sessions(ctx))
+        errors = await asyncio.gather(*(try_on(s, ctx, code) for s in sessions))
+        sent = [s.id for s in sessions]
+        if any(errors):
+            return web.json_response({"ok": False, "error": next(e for e in errors if e),
+                                      "sent": sent}, status=422)
+        _write(ctx, code)
+        return web.json_response({"ok": True, "hash": sha(code), "sent": sent})
 
     async def api_script_msg(request):
-        ctx = request.app[ctx_key]
+        ctx = request["badge_ctx"]
         b = await body_of(request)
         data = b.get("data")
         if len(json.dumps(data)) > MAX_MSG or _depth(data) > JSON_DEPTH:
@@ -500,7 +549,7 @@ def setup(app, ctx_key):
         return web.json_response({"ok": True, "sent": sent})
 
     async def api_scripts(request):
-        ctx = request.app[ctx_key]
+        ctx = request["badge_ctx"]
         root = _dir(ctx)
         code = wanted(ctx)
         files = [{"file": path_for(ctx).name, "bytes": len(code.encode()), "hash": sha(code)}] if code else []
@@ -540,7 +589,7 @@ Keep it short. Show the result at startup unless only sound, light or a face was
 Implement the requested interactions and state changes, not just their appearance.
 
 Choose the simplest screen.
-- For a message use show(text,ms,color). For a card use draw(ui.card{title=...,text=...}).
+- For a message use show(text,ms,color).
 - For animation or continuous touch use on("frame",function(dt_ms,n) ... end). Read touch()
   as down,x,y. Update only when visible pixels change. Erase old marks and call gfx.present()
   once per changed frame. Keep gameplay independent of refresh rate. Never busy-wait.
@@ -586,16 +635,6 @@ battery(), mic_level(), voice_level() give percent or nil. brightness(5..100) or
 tone(hz,ms,volume), melody({{hz,ms,volume},...}) with 0 Hz for rests.
 print(...) logs locally. send(name,data) logs to Jarvis. perf() reports timing, memory, instructions (in 1000-instruction blocks) and draw_pixels for this call.
 Safe Lua base, math, string, table, utf8 and coroutine only. No os, io, require, load or debug.
-
-Libraries
-local ui=use 'ui' supplies shapes for draw() via ui.card{title=t,text=s},
-ui.counter{title=t,value=n}, ui.list{title=t,items=list}, ui.countdown{title=t,left=ms,total=ms},
-ui.progress{title=t,value=n,max=m}. ui.clock(ms) formats time.
-local sfx=use 'sfx' supports sfx.play('beep'), tick, ok, error, chime, alarm, win, lose.
-local motion=use 'motion'. Center with motion.center() when play starts. Each frame read
-motion.steer('tilt') for right or -motion.steer('tip') for down (-1..1). motion.pose()
-can be nil while starting. motion.on('shake',fn) and tilt/tip events are discrete.
-Avoid system libraries.
 
 Jarvis calls
 Handle offline sends (false) and callbacks fn(result) or fn(nil,error).
@@ -683,25 +722,32 @@ PERMISSION_API = {
     "internet": "fetch(url,fn) reads a public URL as r.status, r.json or r.body. picture(url,fn) shows an image.",
 }
 
-# A request about moving the badge (steer by tilting, react to a shake...): choose the motion example.
-_MOTION_WORDS = re.compile(r"\b(tilt\w*|tip\w*|shak\w*|steer\w*|lean\w*|roll\w*|flip\w*|face down|motion|"
-                           r"move the badge)\b|倾斜|歪|摇|晃|翻|甩", re.I)
+LIBRARY_GUIDES = {
+    "ui": "local ui=use 'ui' supplies shapes for draw() via ui.card{title=t,text=s}, "
+          "ui.counter{title=t,value=n}, ui.list{title=t,items=list}, ui.countdown{title=t,left=ms,total=ms}, "
+          "ui.progress{title=t,value=n,max=m}. ui.clock(ms) formats time.",
+    "sfx": "local sfx=use 'sfx' supports sfx.play('beep'), tick, ok, error, chime, alarm, win, lose.",
+    "motion": "local motion=use 'motion'. Center with motion.center() when play starts. Each frame read "
+              "motion.steer('tilt') for right or -motion.steer('tip') for down (-1..1). motion.pose() "
+              "can be nil while starting. motion.on('shake',fn) and tilt/tip events are discrete.",
+    "display": DISPLAY_GUIDE,
+}
 
 
-_FRAME_WORDS = re.compile(r"\b(game|animat\w*|drag\w*|follow\w*|paint\w*|paddle)\b|游戏|动画|拖动", re.I)
-
-
-def gen_system(allowed, request="", *, display=False):
-    """One worked example. Only advertise the display API on a synced badge."""
-    if _MOTION_WORDS.search(request):
+def gen_system(allowed, *, libraries=(), interaction="static"):
+    """Use the caller's interaction design and the badge's effective display API."""
+    display = "display" in libraries
+    if interaction == "motion" and "motion" in libraries:
         example = MOTION_DISPLAY_EXAMPLE if display else MOTION_EXAMPLE
-    elif _FRAME_WORDS.search(request):
+    elif interaction in ("animated", "motion"):
         example = FRAME_EXAMPLE
+    elif interaction == "background":
+        example = "Leave the screen available. Use the requested event or timer."
     else:
         example = DISPLAY_EXAMPLE if display else CARD_EXAMPLE
     permitted = [api for perm, api in PERMISSION_API.items() if perm in allowed]
-    return "\n".join([GEN_SYSTEM, *permitted, _perm_note(allowed),
-                      DISPLAY_GUIDE if display else "", example])
+    guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
+    return "\n".join([GEN_SYSTEM, *permitted, _perm_note(allowed), *guides, example])
 
 
 MOTION_DISPLAY_EXAMPLE = """Example for continuous steering with a control
@@ -768,10 +814,9 @@ _USE = re.compile(r"\buse\s*\(?\s*['\"]([^'\"]*)['\"]")
 
 # Calls that put something on the screen; and requests that need none (lights, sounds, the face).
 _SCREEN_CALL = re.compile(r"\b(draw|show|picture|face)\s*\(|\bgfx\.(present|text|rect|clear|face)\b|\bui\.\w+")
-_NO_SCREEN = re.compile(r"\b(brightness|backlight|sound|sounds|beep|tone|melody|music|song|face|mood|expression)\b|声音|音乐|旋律|表情|脸", re.I)
 
 
-def lint(code, allowed, libraries, request=""):
+def lint(code, allowed, libraries, *, needs_screen=True):
     """Why a program the LLM wrote should not go to the badge, or None: a library the badge does not
     have,
     a call this program has no permission for (it would run and do nothing), or nothing on the screen
@@ -796,14 +841,12 @@ def lint(code, allowed, libraries, request=""):
                     "converse": " To get words across, put them on the screen: show(text) (no permission needed)."}.get(perm, "")
             return f"this script has no permission for {what}: remove those calls.{hint}"
     display = "display" in _USE.findall(src) and re.search(r"\.render\s*\(", src)
-    if not display and not _SCREEN_CALL.search(src) and not _NO_SCREEN.search(request or ""):
+    if not display and not _SCREEN_CALL.search(src) and needs_screen:
         return "Show the result on startup with draw() or show(). Use a frame loop only for motion."
     return None
 
 
 _LUA = re.compile(r"```(?:lua)?\s*\n(.*?)```", re.S)
-# A request that is only "reset" (the LLM normally passes reset=true instead).
-RESET = re.compile(r"\s*(reset|back to normal|normal|default|恢复(默认|正常|原样)?|还原|默认)[\s.!。！]*", re.I)
 GEN_TRIES = 3
 GEN_TEMPERATURES = (0.2, 0.6, 0.9)   # one per try
 
@@ -815,6 +858,9 @@ def _code_of(text):
 
 
 def _what(code):
+    header = APP_HEADER.match(code)
+    if header:
+        return header[2]
     first = (code.lstrip().splitlines() or [""])[0]
     return first[2:].strip(" -") if first.startswith("--") else ""
 
@@ -838,21 +884,24 @@ def _perm_note(allowed):
 
 
 def program_libraries(sess, ctx):
-    libraries = libs(ctx)
-    # A failed sync or an old badge must not produce an unusable app.
-    display = libraries.get("display")
-    if display is not None:
-        hashes = {hashlib.sha256(display).hexdigest()}
-        # USB UI packages keep source with comments. Recognize only that exact
-        # release too, never advertise an unknown managed library's API.
-        if "display" in getattr(sess, "managed_files", set()):
+    available = {}
+    installed = getattr(sess, "files", None) or {}
+    managed = getattr(sess, "managed_files", set())
+    for name, source in libs(ctx).items():
+        if name in SYSTEM_LIBS or name not in installed:
+            continue
+        if hashlib.sha256(source).hexdigest() != installed[name]:
+            if name not in managed:
+                continue
+            # USB packages preserve comments and indentation.
             try:
-                hashes.add(hashlib.sha256((_dir(ctx) / "lib/display.lua").read_bytes()).hexdigest())
+                original = (_dir(ctx) / "lib" / (name + ".lua")).read_bytes()
             except OSError:
-                pass
-        if (getattr(sess, "files", None) or {}).get("display") not in hashes:
-            libraries.pop("display")
-    return libraries
+                continue
+            if hashlib.sha256(original).hexdigest() != installed[name]:
+                continue
+        available[name] = source
+    return available
 
 
 LOCAL_APP_ACTIVE = "Local app active. Go Home on the badge first."
@@ -864,7 +913,13 @@ def program_blocked(sess):
     return None
 
 
-async def program(hv, request, reset=False, allow=()):
+def program_dialogue(hv):
+    """Pass recent spoken context and answered badge questions at conversation privilege."""
+    messages = [*getattr(hv.sess, "history", []), *getattr(hv, "turn_messages", [])]
+    return [dict(msg, content=msg["content"][:500]) for msg in conversation.dialogue(messages)][-10:]
+
+
+async def program(hv, request, reset=False, allow=(), action="create", interaction="static", app_title=None):
     """badge_program: have the LLM write the badge's script for `request` and put it on the badge.
     allow: permissions the wearer asked for (grants.py; taken only in a turn the wearer started),
     on top of those the current program has. Returns the tool result for the LLM."""
@@ -872,19 +927,63 @@ async def program(hv, request, reset=False, allow=()):
     sess = _target(hv)
     if sess is None:
         return {"ok": False, "error": "no badge that runs programs is online"}
+    before_sync = (sess.script_hash, getattr(sess, "script_note", None))
     await settled(sess)
-    blocked = program_blocked(sess)
+    snapshot = getattr(hv, "app_at_request", before_sync)
+    if app_title and action == "edit" and not reset:
+        if not getattr(sess, "staged_edits", False):
+            return {"ok": False, "error": "Open the intended app in Kept, then ask to edit this app."}
+        directory = await revision_request(sess, ctx, "catalog")
+        if not directory.get("ok") or not isinstance(directory.get("apps"), list):
+            return {"ok": False, "error": "Could not read Kept on this badge."}
+        matches = [a for a in directory["apps"] if isinstance(a, dict) and isinstance(a.get("title"), str)
+                   and a["title"].casefold() == app_title.strip().casefold()]
+        if len(matches) != 1:
+            why = "Several apps have that title." if matches else "No editable app has that title."
+            return {"ok": False, "error": why + " Open the intended preview in Kept and say “edit this app”."}
+        snapshot = (matches[0].get("revision"), "generated")
+    stage = action == "edit" and not reset and getattr(sess, "staged_edits", False) and snapshot[1] == "generated"
+    blocked = None if stage else program_blocked(sess)
     if blocked:
         return {"ok": False, "error": blocked, "retryable": False}
-    current = wanted(ctx)
-    if reset or RESET.fullmatch(request or ""):
-        err = await try_on(sess, ctx, "")
+    target = (sess.script_hash, getattr(sess, "script_note", None))
+    if stage:
+        target = snapshot
+    elif (action == "edit" or reset) and target != snapshot:
+        return {"ok": False, "error": APP_CHANGED, "retryable": False}
+    if reset:
+        command = "reset@" + target[0] if getattr(sess, "kept_apps", False) else "reset"
+        err = await try_on(sess, ctx, "", target=target, command=command)
         if err:
             return {"ok": False, "error": err}
         _write(ctx, "", history=True)
         return {"ok": True, "done": "the badge is back to its normal behaviour"}
     if not graphics_ready(sess):
         return {"ok": False, "error": GRAPHICS_UPDATE}
+    if action not in ("create", "edit"):
+        return {"ok": False, "error": "Choose create or edit."}
+    current = revision_source(ctx, sess, target[0]) if action == "edit" else ""
+    if stage and not current:
+        reply = await revision_request(sess, ctx, "source", target[0])
+        source = reply.get("source")
+        if reply.get("ok") and isinstance(source, str) and sha(source) == target[0] and APP_HEADER.match(source):
+            current = source
+    if action == "edit" and not current:
+        return {"ok": False, "error": "The source for the requested revision is unavailable. The badge has kept its copy.",
+                "retryable": False}
+    capable = getattr(sess, "kept_apps", False)
+    if action == "edit" and not capable:
+        return {"ok": False, "error": "Update the badge firmware to edit the open app safely.", "retryable": False}
+    if action == "create" and not capable and (target[0] or target[1] or wanted(ctx)):
+        return {"ok": False, "error": "Update the badge firmware to keep another generated app.", "retryable": False}
+    header = APP_HEADER.match(current or "")
+    managed = capable and (action == "create" or (target[1]=="generated" and header))
+    if stage and not header:
+        return {"ok": False, "error": "Missing identity for the requested revision."}
+    app_id = header[1] if header else secrets.token_hex(16)
+    command = None
+    if capable:
+        command = ("new@" if action == "create" else "edit@" if managed else "save@") + target[0]
     asked = set(grants.clean(allow))
     if asked and not grants.wearer_turn():
         log.warning("badge: badge_program asked for %s outside a user's turn: not granted", ", ".join(sorted(asked)))
@@ -892,13 +991,17 @@ async def program(hv, request, reset=False, allow=()):
     allowed = asked | (grants.recorded(ctx, current) or set())
     llm = ctx["llm"]
     libraries = program_libraries(sess, ctx)
-    messages = [{"role": "system", "content": gen_system(allowed, request, display="display" in libraries)
-                 + "\nThe badge runs this script now:\n```lua\n" + (current.strip() or "-- (none)") + "\n```"},
-                {"role": "user", "content": str(request)[:8000]}]
+    system = gen_system(allowed, interaction=interaction, libraries=libraries)
+    instruction = "Edit the supplied revision." if current else "Create a separate app."
+    messages = [{"role": "system", "content": system + "\n" + instruction}, *program_dialogue(hv)]
+    if current:
+        source = current[header.end():] if header else current
+        messages.append({"role": "user", "content": "Source of the requested app revision:\n" + source})
+    messages.append({"role": "user", "content": str(request)[:8000]})
     t0 = time.monotonic()
     last_err = None
     for attempt in range(GEN_TRIES):
-        blocked = program_blocked(sess)
+        blocked = None if stage else program_blocked(sess)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
         try:
@@ -907,23 +1010,40 @@ async def program(hv, request, reset=False, allow=()):
                                        overrides={"temperature": GEN_TEMPERATURES[attempt]})
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
-        blocked = program_blocked(sess)
+        blocked = None if stage else program_blocked(sess)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
+        if not stage and target != (sess.script_hash, sess.script_note):
+            return {"ok": False, "error": APP_CHANGED, "retryable": False}
         code = _code_of(text)
-        last_err = (check(code) or lint(code, allowed, libraries, request)) if code else "the answer had no script in it"
+        description = _what(code) if code else ""
+        if code and managed:
+            title = header[2] if header else (description or request or "Jarvis app").splitlines()[0]
+            title = " ".join(title.split()).encode("utf-8")[:96].decode("utf-8","ignore") or "Jarvis app"
+            code = f"-- jarvis-app {app_id} {title}\n" + code
+        last_err = (check(code) or lint(code, allowed, libraries, needs_screen=interaction != "background")) if code else "the answer had no script in it"
         if not last_err:
-            grants.set_program(ctx, code, allowed, "badge")     # (before it runs: its first calls)
-            last_err = await try_on(sess, ctx, code, settle=1.2)
+            if stage:
+                if code == current:
+                    return {"ok": True, "done": "The generated revision is identical to the installed app."}
+                reply = await revision_request(sess, ctx, "stage", target[0], code)
+                if not reply.get("ok") or reply.get("staged") != sha(code):
+                    return {"ok": False, "error": reply.get("error") or "The badge did not confirm this update.", "retryable": False}
+            if managed:
+                remember_revision(ctx, code)
+            grants.set_program(ctx, code, allowed, "badge")
+            if stage:
+                return {"ok": True, "done": f"Update ready for {app_title or header[2]}. Tap its tile in Kept, then Apply & open."}
+            last_err = await try_on(sess, ctx, code, settle=1.2, target=target, command=command)
         log.info("badge: program attempt %d for %r: %s", attempt + 1, request[:80], last_err or "running")
         _events(ctx).appendleft({"name": "program", "data": {"request": request[:200], "attempt": attempt + 1,
                                  "error": last_err, "bytes": len(code)},
                                  "t": time.strftime("%H:%M:%S")})
         if not last_err:
             _write(ctx, code, history=True)
-            return {"ok": True, "done": _what(code) or "the app is running on the badge",
+            return {"ok": True, "done": description or "the app is running on the badge",
                     "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
-        if last_err == LOCAL_APP_ACTIVE:
+        if last_err in (LOCAL_APP_ACTIVE, APP_CHANGED):
             return {"ok": False, "error": last_err, "retryable": False}
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"The badge could not run it: {last_err}\n"

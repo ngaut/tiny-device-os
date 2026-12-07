@@ -50,9 +50,10 @@ async def chat(request):
               for tc in m.get("tool_calls") or []]
     if str(msgs[0].get("content", "")).startswith(GEN_MARK):
         # Jarvis's badge programmer (scripts.program): a ```lua block for the request
-        ask = next(m["content"] for m in msgs if m["role"] == "user")
-        tries = sum(m["role"] == "assistant" for m in msgs)
-        request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"],
+        retries = [i for i, m in enumerate(msgs) if m["role"] == "assistant" and "```lua" in m["content"]]
+        ask = msgs[retries[0] - 1 if retries else -1]["content"]
+        tries = len(retries)
+        request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"], "input": msgs[1:],
                                                 "last": msgs[-1]["content"]})
         if "broken" in ask and tries == 0:
             code = "-- a first try with a mistake\nshow('hi') this is not lua\n"   # (on the screen, not Lua: refused)
@@ -140,7 +141,7 @@ async def chat(request):
         res = json.loads(last["content"])
         await say(f"Done: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
     elif "badge_program" in tools and "badge" in last["content"].lower() and last["role"] == "user":
-        args = json.dumps({"request": last["content"], "reset": "normal" in last["content"].lower()})
+        args = json.dumps({"request": last["content"], "action": "edit" if "broken" in last["content"] else "create", "reset": "normal" in last["content"].lower()})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [
             {"index": 0, "id": "call_p", "type": "function", "function": {"name": "badge_program", "arguments": args}}]}}]}))
     elif last["role"] == "tool":

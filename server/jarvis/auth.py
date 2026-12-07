@@ -166,6 +166,7 @@ async def handshake(ws, hello, store, timeout=10.0):
     if not isinstance(mac, str) or not mac.isascii() or not hmac.compare_digest(mac, client_mac(key, snonce, cnonce)):
         log.warning("bad key from device %s", device)
         return await refuse("bad key")
+    hello["resume_token"] = m.get("resume_token")
     return device, cnonce, snonce, key
 
 

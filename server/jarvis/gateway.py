@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import auth, logs, pairing, scripts, standing
+from . import auth, conversation, logs, pairing, scripts, standing
 from . import protocol as P
 from . import tools
 from .badge import Badge
@@ -60,10 +60,46 @@ async def admin_guard(request, handler):
     return await handler(request)
 
 
+def badge_workspace(root, device):
+    """Private state belongs to the authenticated ID. Backends and public Lua are shared."""
+    directory = root["cfg"]["server"].get("workspace_dir")
+    if not directory:
+        return root
+    spaces = root["workspaces"]
+    if device not in spaces:
+        path = Path(directory) / device
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cfg = dict(root["cfg"])
+        server = cfg["server"] = dict(cfg["server"])
+        server.update(standing_file=str(path / "standing.json"), grants_file=str(path / "grants.json"),
+                      face_dir=str(path / "faces"))
+        space = {k: root[k] for k in ("http", "llm", "asr", "tts", "devices", "log_turn") if k in root}
+        spaces[device] = dict(space, cfg=cfg, app_dir=path, sessions={})
+    return spaces[device]
+
+
+@web.middleware
+async def target_badge(request, handler):
+    root = request.app[CTX]
+    ctx = root
+    if request.path in {"/api/say", "/api/wifi", "/api/script", "/api/script-msg", "/api/scripts", "/api/standing"}:
+        if "workspaces" in root:
+            device = request.query.get("device")
+            if device is None and len(root["sessions"]) == 1:
+                device = next(iter(root["sessions"].values())).device
+            ctx = root["workspaces"].get(device)
+            if ctx is None:
+                return web.json_response({"ok": False, "error": "Select a connected badge"}, status=409)
+    request["badge_ctx"] = ctx
+    return await handler(request)
+
+
 def make_app(ctx):
-    app = web.Application(middlewares=[admin_guard])
+    app = web.Application(middlewares=[admin_guard, target_badge])
     app[CTX] = ctx
     ctx["sessions"] = {}
+    if ctx["cfg"]["server"].get("workspace_dir"):
+        ctx["workspaces"] = {}
     if "devices" not in ctx:
         s = ctx["cfg"]["server"]
         ctx["devices"] = auth.DeviceStore(s["devices_file"], s["device_key"], s.get("devices_env"),
@@ -112,14 +148,14 @@ async def api_status(request):
 
 async def api_say(request):
     """The admin page's input box: say something as the user would (full pipeline, audio goes to the badge)."""
-    ctx = request.app[CTX]
+    ctx = request["badge_ctx"]
     try:
         body = await request.json()
         sid = int(body.get("session") or 0)
         text = str(body.get("text") or "")
     except (ValueError, TypeError, AttributeError):
         return web.json_response({"ok": False, "error": "bad request"}, status=400)
-    sess = ctx["sessions"].get(sid) or next(iter(ctx["sessions"].values()), None)
+    sess = ctx["sessions"].get(sid) if sid else next(iter(ctx["sessions"].values()), None)
     if not sess:
         return web.json_response({"ok": False, "error": "the badge is not online"}, status=409)
     await start_turn(sess, ctx, text=text)
@@ -130,7 +166,7 @@ async def api_wifi(request):
     """The badge's Wi-Fi: {"ssid": "...", "password": "..."} keeps a network (up to 5) and joins it
     (ssid "" forgets them all); {"forget": "..."} forgets one. Sent over the badge's authenticated link
     (USB or Wi-Fi). Its networks and status come back in its state ("wifi")."""
-    ctx = request.app[CTX]
+    ctx = request["badge_ctx"]
     try:
         body = await request.json()
         ssid, password = str(body.get("ssid") or ""), str(body.get("password") or "")
@@ -181,9 +217,10 @@ def _asking(sess, ctx):
     return getattr(sess, "asking", None)
 
 
-async def start_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None):
+async def start_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
+    snapshot = app_at_request or (getattr(sess, "script_hash", None), getattr(sess, "script_note", None))
     await sess.cancel_turn()
-    sess.turn_task = asyncio.create_task(run_turn(sess, ctx, text=text, pcm=pcm, origin=origin, allowed=allowed))
+    sess.turn_task = asyncio.create_task(run_turn(sess, ctx, text=text, pcm=pcm, origin=origin, allowed=allowed, app_at_request=snapshot))
 
 
 async def ws_badge(request):
@@ -210,6 +247,8 @@ async def ws_badge(request):
         return ws
     device, cnonce, snonce, signing_key = shaken
 
+    root = ctx
+    ctx = badge_workspace(root, device)
     sess = Session(ws, hello)
     sess.signing_key = signing_key
     sess.device = device
@@ -222,14 +261,19 @@ async def ws_badge(request):
                     sess.id, sess.abi if sess.abi is not None else "(none)", P.ABI_VERSION)
     if isinstance(hello.get("files"), dict):        # the files it keeps: {name: hash}
         sess.files = {k: v for k, v in hello["files"].items() if isinstance(k, str) and isinstance(v, str)}
-    for old in list(ctx["sessions"].values()):     # one badge: a newer connection replaces the older
+    previous = list(ctx["sessions"].values())
+    ctx["sessions"][sess.id] = root["sessions"][sess.id] = sess
+    for old in previous:
+        ctx["sessions"].pop(old.id, None)
+        root["sessions"].pop(old.id, None)
         log.info("badge #%d replaced by a newer connection", old.id)
         await old.send(P.ERROR, message=REPLACED)
         await old.cancel_turn()
         await old.ws.close(message=b"replaced")
-        ctx["sessions"].pop(old.id, None)
+    if sess.id not in ctx["sessions"]:
+        return ws
+    conversation.restore(ctx, device, hello.get("resume_token"))
     sess.history = list(ctx.get("history") or [])          # the conversation survives reconnects
-    ctx["sessions"][sess.id] = sess
     standing.event(ctx, "online")
     log.info("badge online #%d fw=%s caps=%s from %s", sess.id, sess.fw, sorted(sess.caps), request.remote)
     await sess.send(P.WELCOME, session=sess.id,
@@ -254,6 +298,7 @@ async def ws_badge(request):
         sess.sync_task.cancel()
         await sess.cancel_turn()
         ctx["sessions"].pop(sess.id, None)
+        root["sessions"].pop(sess.id, None)
         log.info("badge offline #%d", sess.id)
     return ws
 
@@ -281,6 +326,7 @@ async def handle(sess, ctx, m):
             sess.listening = True
             await sess.set_phase("listening")
         elif action == "start":                   # the user starts talking: interrupts any reply
+            sess.recording_app = (sess.script_hash, sess.script_note)
             await sess.cancel_turn()
             sess.rec = bytearray()
             sess.listening = True
@@ -298,7 +344,7 @@ async def handle(sess, ctx, m):
                 if _asking(sess, ctx):
                     _asking(sess, ctx).said(text)
                 return
-            await start_turn(sess, ctx, pcm=pcm)
+            await start_turn(sess, ctx, pcm=pcm, app_at_request=getattr(sess, "recording_app", None))
         elif action == "cancel":
             sess.listening = False
             sess.rec = bytearray()

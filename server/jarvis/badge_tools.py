@@ -3,7 +3,7 @@ scripts.py (the program the badge runs) and grants.py (what a program may do).""
 import logging
 
 from . import grants
-from .scripts import _target, _what, wanted
+from .scripts import _target, _what, revision_source
 
 log = logging.getLogger("jarvis.badge_tools")
 
@@ -14,7 +14,7 @@ async def permissions_tool(hv, args):
     ctx = hv.ctx
     sess = _target(hv)
     action, perms = args.get("action"), set(grants.clean(args.get("permissions")))
-    code = wanted(ctx) if sess else ""
+    code = (revision_source(ctx, sess) or "") if sess and getattr(sess, "script_note", None) != "local app" else ""
     if action == "list":
         return {"ok": True, "permissions": list(grants.PERMS), "program": _what(code) or ("a program" if code else "none"),
                 "granted": grants.clean(grants.of_code(ctx, code, code))}

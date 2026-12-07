@@ -79,6 +79,7 @@ bool jv_script_pause(char digest[65], bool write);
    names[max][25]; returns how many. Like the script store: not from a PSRAM-stack task. */
 #define JV_FILE_NAME_MAX KABI_LIMIT_FILE_NAME
 bool jv_file_load(const char *name, char **data, size_t *len);
+bool jv_file_missing(const char *name);
 bool jv_file_save(const char *name, const void *data, size_t len);
 int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max);
 

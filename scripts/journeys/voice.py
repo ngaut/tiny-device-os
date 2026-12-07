@@ -4,7 +4,7 @@ import re
 import subprocess
 import time
 from ..badge_debug import Client
-from .driver import case, require, unchanged
+from .driver import cloud_route, case, require, unchanged
 
 
 def start_question(r, asleep):
@@ -128,8 +128,7 @@ def wifi_handoff(r):
         require(
             host
             and s["wifi"]["status"] == "connected"
-            and s["cloud_link"] == 3
-            and s["link_detail"] == "usb:" + host,
+            and cloud_route(s) == "usb",
             "Start on USB Cloud with associated Wi-Fi",
         )
     r.metrics.update(wifi_authenticated=False, request_completed=False, usb_restored=False)
@@ -137,7 +136,7 @@ def wifi_handoff(r):
         with maintenance(r.args.badge) as dev:
             r.c = Client(dev)
             r.until(
-                lambda v: v["cloud_link"] == 3 and v["link_detail"] == host,
+                lambda v: cloud_route(v) == "wifi" and v["link_detail"] == host,
                 "No authenticated direct Cloud session within 30 seconds",
                 30,
             )

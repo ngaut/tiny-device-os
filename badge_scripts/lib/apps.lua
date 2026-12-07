@@ -4,68 +4,29 @@ local A={}
 local tabs={'Inbox','Kept','Trash'}
 local screen,folder,idx,page,pages,revision,notice,editor
 local tiles,selected,labels,job,icon,cached,active
+local editing=false
+local undo,inbox_count
 local prepare_labels
 local function cat(...) return sys('catalog',...) end
--- Keep user names verbatim. Generated descriptions often share a subject
--- (many variations on a logo, for example). Use distinctive words from
--- those descriptions before falling back to a number.
-local ignore={}
-for word in ('a an the and on in of to with from for at among show shows draw draws '..
-             'make display animate restore boop badge screen background largest fitting size '..
-             'cheerful playful bright large centered simple animated clear clean dark score'):gmatch('%a+') do
-  ignore[word]=true
-end
-local brief={glowing='Glow',geometric='Geo',oversized='Jumbo',colorful='Color',
-             multicolor='Rainbow',polished='Classic',energetic='Energy',
-             ['custom-lettered']='Custom',['motion-reactive']='Motion',['tap-the-target']='Target'}
-local function describe(i)
-  local custom=cat('name',i)
-  if type(custom)=='string' and custom~='' then return {name=custom} end
-  local title=cat('title',i) or {}
-  if title[1]=='Saved Jarvis app' then return {name='Jarvis'} end
-  local subject,words=nil,{}
-  for word in table.concat(title,' '):gmatch('[^%s,.:;!?%[%]]+') do
-    local k=word:lower()
-    if not ignore[k] and #word>1 then
-      if not subject and word:match('%u.*%u') then subject=word
-      else words[#words+1]=brief[k] or word:gsub('^%l',string.upper) end
-      -- A full directory can be refreshed inside a single frame callback.
-      if #words==6 then break end
-    end
-  end
-  return {name=subject or words[1] or ('App '..i),words=words}
-end
-
+-- Fit the actual title in the tile. Keep the full title in details and
+-- give user-assigned names first choice when several labels fit alike.
 local function build_labels()
   labels={}
-  local groups,order={},{}
+  local order,others={},{}
   for i=1,cat('count') or 0 do
     if cat('state',i)==3 then labels[i]=false
     else
-      local e=describe(i)
-      labels[i]=e
-      if not e.words then order[#order+1]=i end
-      local key=e.name:lower()
-      local g=groups[key] or {n=0}
-      groups[key]=g
-      g.n=g.n+1
-      for _,word in ipairs(e.words or {}) do
-        g[word]=(g[word] or 0)+1
-      end
+      local custom=cat('name',i)
+      local named=type(custom)=='string' and custom~=''
+      local title=named and custom or table.concat(cat('title',i) or {},' ')
+      labels[i]={name=title~='' and title or ('App '..i)}
+      local group=named and order or others
+      group[#group+1]=i
     end
   end
+  for _,id in ipairs(others) do order[#order+1]=id end
   local used,next_number={},{}
   local function fit(i,e)
-    local base=e.name
-    local g=groups[base:lower()]
-    if e.words and g.n>1 then
-      local best=g.n
-      for _,word in ipairs(e.words) do
-        if g[word]<best and word:lower()~=base:lower() then
-          e.name,best=word,g[word]
-        end
-      end
-    end
     -- Resolve collisions after fitting to the actual font, across all
     -- pages and folders. A user's label gets first choice of the space.
     local label=C.fit(e.name,16,76)
@@ -79,7 +40,6 @@ local function build_labels()
     used[label:lower()]=true
     e.short=label
   end
-  for i,e in ipairs(labels) do if e and e.words then order[#order+1]=i end end
   -- Measuring long names needs several font calls each. Bound that work
   -- when a revision or rename rebuilds the directory on a frame callback.
   local n=0
@@ -89,7 +49,6 @@ local function build_labels()
       n=n+1
       local id=order[n]
       fit(id,labels[id])
-      labels[id].words=nil
     end
     if n==#order then prepare_labels=nil end
     return n
@@ -100,8 +59,10 @@ local function show(s,msg)
 end
 local function grid(focus,msg)
   tiles={}
+  inbox_count=0
   for i=1,cat('count') or 0 do
     local state=cat('state',i)
+    if state==0 then inbox_count=inbox_count+1 end
     if state==folder then
       tiles[#tiles+1]=i
       if i==focus then page=(#tiles-1)//6 end
@@ -122,6 +83,7 @@ function A.open(kept)
   if screen=='working' then return end
   local current=cat('revision')
   if not labels or revision~=current then build_labels() end
+  editing,undo=false,nil
   selected,page,folder,revision={},0,kept and 1 or 0,current
   grid(cat('active'))
 end
@@ -141,17 +103,20 @@ end
 local function grid_page()
   local total=#picks()
   local position=pages>1 and ('  '..(page+1)..'/'..pages) or ''
-  if total==0 then
+  if folder==1 and #tiles>0 then
+    C.ring(nil,nil,true)
+    gfx.canvas(360)
+    C.label(159,28,editing and (total..' selected') or ((notice or 'Tap to run')..position),C.dim,16,127)
+    gfx.canvas(240)
+    C.text_action(editing and 'done_edit' or 'edit',148,-40,71,36,editing and 'Done' or 'Edit',C.accent,nil,16)
+  elseif total==0 then
     local action=notice or (#tiles==0 and 'Apps' or 'Tap to select')
-    -- Give the tap and hold separate cues without covering a preview.
-    if folder==1 and #tiles>0 and not notice then
-      C.ring('Tap to run'..position,'Hold, release to manage',true)
-    else C.ring(action..position,nil,true) end
+    C.ring(action..position,nil,true)
   else C.ring(nil,nil,true) end
-  C.tiles(tabs,folder)
+  C.tiles(tabs,folder,inbox_count)
   for slot=0,5 do
     local id=tiles[page*6+slot+1]
-    if id then C.tile(slot,id,selected[id],id==active,labels[id].short) end
+    if id then C.tile(slot,id,selected[id],id==active,labels[id].short,folder==1 and cat('update',id)==true) end
   end
   if #tiles==0 then
     C.symbol(82,'apps')
@@ -159,13 +124,17 @@ local function grid_page()
     if folder==1 then C.control('tab1',45,156,150,37,'Open Inbox',C.accent)
     else C.label(120,153,'Choose another folder',C.dim) end
   end
-  if total>0 then
+  if undo then
+    C.footer('undo',44,207,152,36,'Undo move',C.accent,6,6)
+  elseif editing and total>0 then
+    C.footer('trash',44,207,152,36,selected[active] and 'Move to Trash' or 'Trash selection',C.danger,6,6)
+  elseif total>0 then
     C.selection(total,position,folder==2)
   else C.pager(page,pages,folder==2 and #tiles>0,folder==1 and (active or 0)>0) end
 end
 local function draw_grid(drag)
   if not icon then
-    local key='grid'..folder..':'..page..':'..tostring(revision)
+    local key='grid'..folder..':'..page..':'..tostring(revision)..':'..tostring(editing)
     if not C.render(key,grid_page,true) then return end
     cached={}
     for slot=0,5 do
@@ -190,6 +159,8 @@ end
 
 local function verb()
   if job.op=='run' then return 'Opened' end
+  if job.op=='apply' then return 'Applied' end
+  if job.op=='discard' then return 'Discarded' end
   if job.op=='rename' then return 'Renamed' end
   if job.value==3 then return 'Deleted' end
   if job.value==2 then return 'Trashed' end
@@ -202,6 +173,7 @@ local function result_text()
 end
 
 local function reload_catalog(current,report)
+  editing,undo=false,nil
   revision,selected,idx=current,{},nil
   build_labels()
   grid(nil,'Apps updated')
@@ -219,6 +191,14 @@ local function advance_job(current)
     if pending==0 then
       job.done=job.done+1
       selected[id]=nil
+      if job.op=='apply' then
+        labels,screen,job=nil,nil,nil
+        return
+      elseif job.op=='discard' then
+        reload_catalog(current,false)
+        grid(id,'Update discarded')
+        return
+      end
     elseif current==revision then
       show('failed')
       return
@@ -227,11 +207,17 @@ local function advance_job(current)
   if current~=revision then
     reload_catalog(current,true)
   elseif job.done<#job.ids then
-    if cat(job.op,job.ids[job.done+1],job.value) then job.wait=true
+    local target=job.ids[job.done+1]
+    local op=job.op
+    if op=='mark' and target==job.stops and cat('active')==target then op='stop_trash' end
+    if cat(op,target,job.value) then job.wait=true
     else show('failed') end
   elseif job.op=='run' then screen=nil
   elseif job.op=='rename' then build_labels() show('details','Name saved')
-  elseif job.value==2 then show('removed')
+  elseif job.quick then
+    undo,editing=job.ids,false
+    grid(nil,'Moved to Trash')
+  elseif job.value==2 then editing=false show('removed')
   else grid(nil,verb()..' '..job.done) end
 end
 
@@ -249,13 +235,18 @@ local function details()
   local running=active==idx
   local paused=cat('paused',idx)==true
   C.back('grid',tabs[folder+1])
-  local status=notice or (running and 'Running') or (paused and 'Startup paused')
+  local update=folder==1 and cat('update',idx)==true
+  local status=notice or (update and 'Update ready') or (running and 'Running') or (paused and 'Startup paused')
   local name=labels[idx].name
   C.label(120,status and 36 or 49,name,C.ink,28,238)
   if status then C.label(120,70,status,C.warn,18,234) end
   local main=folder==0 and 'Keep' or folder==2 and 'Restore' or
-             running and 'Resume' or paused and 'Retry' or 'Run'
+             update and 'Apply & open' or running and 'Resume' or paused and 'Retry' or 'Run'
   C.pill(folder==1 and 'run' or 'keep',20,104,200,48,main,C.accent,nil,6,24)
+  if update then
+    C.text_action('discard',24,162,192,62,'Discard update',C.ink,nil,22)
+    return
+  end
   C.text_action('more',0,162,116,62,'More',C.ink,{left=8,bottom=16},22)
   gfx.rect(120,181,1,22,C.edge)
   C.text_action(folder==2 and 'inbox' or 'trash',124,162,116,62,folder==2 and 'To Inbox' or 'Remove',
@@ -327,7 +318,7 @@ local function dialog()
     C.label(120,177,'Restore later from Trash',C.dim,18,236)
   else
     C.label(120,54,'Remove '..noun..'?',C.ink,25,238)
-    C.label(120,88,'Restore later from Trash',C.dim)
+    C.label(120,88,job.stops and 'Running app will stop' or 'Restore later from Trash',C.dim)
   end
   -- Stop the touch areas above the previous Remove row (details 161,
   -- grid 206) so a repeated tap cannot confirm.
@@ -371,7 +362,7 @@ function A.draw(force,drag)
   end
   if force then icon=nil end
   if screen=='grid' then draw_grid(drag) return end
-  local key='apps:'..screen..':'..tostring(idx)..':'..tostring(revision)
+  local key='apps:'..screen..':'..tostring(idx)..':'..tostring(revision)..':'..tostring(editing)
   if screen=='more' or screen=='details' then key=key..':'..tostring(active) end
   if screen=='preview' then
     C.begin(key)
@@ -394,6 +385,15 @@ end
 function A.tap(id,held)
   C.refresh()
   if revision~=cat('revision') then return end
+  if id=='undo' and undo then
+    for _,slot in ipairs(undo) do
+      if cat('state',slot)~=2 then undo=nil grid(nil,'Apps updated') return end
+    end
+    begin(undo,'mark',1)
+    undo=nil
+    return
+  end
+  undo=nil
   if screen=='rename' then
     local action=keyboard.tap(editor,id,false)
     if action=='back' then show('details')
@@ -404,10 +404,18 @@ function A.tap(id,held)
     end
   elseif type(id)=='number' then
     idx=id
-    if held>=500 then print('Apps: details',idx,cat('active')==idx and 'running' or 'stopped') show('details')
+    if editing then selected[id]=not selected[id] show('grid')
+    elseif held>=500 then print('Apps: details',idx,cat('active')==idx and 'running' or 'stopped') show('details')
+    elseif folder==1 and cat('update',idx)==true then show('details')
     elseif folder==1 then launch()
     else selected[id]=not selected[id] show('grid') end
+  elseif id=='edit' or id=='done_edit' then
+    editing=id=='edit'
+    for _,i in ipairs(tiles) do selected[i]=nil end
+    show('grid')
   elseif id:match('^tab') then
+    if editing then for _,i in ipairs(tiles) do selected[i]=nil end end
+    editing=false
     folder,page=tonumber(id:sub(4))-1,0
     grid(cat('active'))
   elseif id=='close' then A.close()
@@ -418,7 +426,9 @@ function A.tap(id,held)
     local value=cat('name',idx)
     editor={mode=1,text=type(value)=='string' and value or ''}
     show('rename')
-  elseif id=='run' then launch()
+  elseif id=='discard' then begin({idx},'discard')
+  elseif id=='run' then
+    if cat('update',idx)==true then begin({idx},'apply') else launch() end
   elseif id=='prev' or id=='next' then
     local step=id=='next' and 1 or -1
     if screen=='grid' then A.swipe(-step)
@@ -441,9 +451,13 @@ function A.tap(id,held)
   elseif id=='keep' or id=='inbox' or id=='trash' then
     local single=screen=='details' or screen=='more'
     local stop=single and id=='trash' and cat('active')==idx
-    begin(single and {idx} or picks(),stop and 'stop_trash' or 'mark',({keep=1,inbox=0,trash=2})[id],id=='trash')
-    job.single=single
+    local quick=editing and folder==1 and id=='trash' and not selected[cat('active')]
+    begin(single and {idx} or picks(),stop and 'stop_trash' or 'mark',({keep=1,inbox=0,trash=2})[id],id=='trash' and not quick)
+    job.single,job.quick=single,quick
+    local running=cat('active')
+    job.stops=not quick and editing and id=='trash' and selected[running] and running
     if id=='trash' then print('Apps: awaiting Trash confirmation') end
   end
 end
+cat('supports_updates')
 return A

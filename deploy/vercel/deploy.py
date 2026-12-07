@@ -36,7 +36,7 @@ API = "https://api.vercel.com"
 CLOUD = {
     "server": {
         "host": "0.0.0.0", "port": 8080, "discovery_port": 0, "device_key": "@DEVICE_KEY@",
-        "devices_file": "/tmp/jarvis/devices.json", "log_dir": "/tmp/jarvis/logs", "log_cap_mb": 40,
+        "workspace_dir": "/tmp/jarvis/badges", "devices_file": "/tmp/jarvis/devices.json", "log_dir": "/tmp/jarvis/logs", "log_cap_mb": 40,
         "standing_file": "/tmp/jarvis/standing.json", "grants_file": "/tmp/jarvis/grants.json",
         "scripts_dir": "/tmp/jarvis/badge_scripts", "face_dir": "/tmp/jarvis/face_styles",
     },

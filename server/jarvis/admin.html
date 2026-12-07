@@ -28,23 +28,27 @@ button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid
 <p>Badge registration is automatic. Anyone who can reach this server can register.</p>
 <div id="devices"></div>
 <h2>Badge</h2>
+<label>Device <select id="target"><option value="">Choose a badge</option></select></label>
 <div id="sessions"><div class="muted">The badge is offline</div></div>
 <h2>The badge's Wi-Fi</h2>
 <div id="wifinets" class="muted"></div>
 <form id="wifi"><input id="ssid" placeholder="network name (2.4 GHz)" autocomplete="off"> <input id="wpass" type="password" placeholder="password" autocomplete="off"><button>Set</button></form>
 <div id="wifierr" class="err"></div>
-<div class="muted">Or on the badge itself: tap the dot at the bottom of its screen, pick a network and type its password on the keypad.</div>
+<div class="muted">Or on the badge itself: swipe down for Quick Controls, open Settings, then choose Wi-Fi &amp; Jarvis.</div>
 <h2>Say something to Jarvis, as the user would</h2>
 <form id="say"><input id="text" placeholder="e.g. make a happy face" autocomplete="off"><button>Send</button></form>
 <div id="sayerr" class="err"></div>
 <h2>Recent turns (ms, counted from the end of speech)</h2>
 <table>
-<thead><tr><th>#</th><th>Heard → reply</th><th>Tools</th><th class="n">ASR</th><th class="n">1st text</th><th class="n">1st sentence</th><th class="n">1st audio</th><th class="n">Total</th></tr></thead>
+<thead><tr><th>#</th><th>Heard → reply</th><th>Tools</th><th class="n">Prior turns</th><th class="n">ASR</th><th class="n">1st text</th><th class="n">1st sentence</th><th class="n">1st audio</th><th class="n">Total</th></tr></thead>
 <tbody id="turns"></tbody>
 </table>
 <script>
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const n = v => v === undefined ? "–" : v;
+const target = document.getElementById("target");
+function badgeURL(path) { return path + "?device=" + encodeURIComponent(target.value); }
+target.onchange = () => { document.getElementById("wifinets").replaceChildren(); tick(); };
 async function tick() {
   try {
     const r = await fetch("/api/status"); const d = await r.json();
@@ -55,7 +59,11 @@ async function tick() {
        <span class="muted">fw ${esc(s.fw)} · online ${s.connected}s · caps ${esc(s.caps.join(", "))}</span>
        <div class="muted">${esc(JSON.stringify(s.state))}</div></div>`).join("")
       : '<div class="muted">The badge is offline</div>';
-    const wf = d.sessions.length && d.sessions[0].state && d.sessions[0].state.wifi;
+    const previous = target.value;
+    target.replaceChildren(new Option("Choose a badge", ""), ...d.sessions.map(s => new Option(s.device, s.device)));
+    target.value = previous || (d.sessions.length === 1 ? d.sessions[0].device : "");
+    const selected = d.sessions.find(s => s.device === target.value);
+    const wf = selected?.state?.wifi;
     document.getElementById("wifinets").innerHTML = wf && typeof wf === "object"
       ? `<div>${esc(wf.status === "connected" ? `Connected to ${wf.ssid} (${wf.ip})` : wf.status === "joining" ? `Joining ${wf.ssid}` : wf.status === "not here" ? "None of its networks is in range" : wf.status === "off" ? "No network kept" : "Looking for its networks")}${wf.setup ? ` · setup hotspot ${esc(wf.setup.name)} is on` : ""}</div>`
         + (wf.networks || []).map(s => `<div>${esc(s)} <button data-forget="${esc(s)}">Forget</button></div>`).join("")
@@ -67,7 +75,7 @@ async function tick() {
       <td>${t.turn_id}</td>
       <td>${esc(t.transcript)} → ${esc(t.reply)}${t.error ? `<div class="err">${esc(t.error)}</div>` : ""}${t.cancelled ? ' <span class="pill">interrupted</span>' : ""}</td>
       <td>${(t.tools || []).map(x => `${esc(x.name)}${x.ok ? "" : " ✗"}`).join("<br>")}</td>
-      <td class="n">${n(t.asr_ms)}</td><td class="n">${n(t.llm_first_ms)}</td><td class="n">${n(t.first_sentence_ms)}</td>
+      <td class="n">${n(t.history_turns)}</td><td class="n">${n(t.asr_ms)}</td><td class="n">${n(t.llm_first_ms)}</td><td class="n">${n(t.first_sentence_ms)}</td>
       <td class="n">${n(t.first_audio_ms)}</td><td class="n">${n(t.total_ms)}</td></tr>`).join("");
   } catch (e) {}
 }
@@ -80,7 +88,7 @@ document.getElementById("say").onsubmit = async e => {
   e.preventDefault();
   const el = document.getElementById("text"), err = document.getElementById("sayerr");
   if (!el.value.trim()) { err.textContent = "Type something first"; return; }
-  const r = await fetch("/api/say", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: el.value})});
+  const r = await fetch(badgeURL("/api/say"), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: el.value})});
   const d = await r.json(); err.textContent = d.ok ? "" : d.error; if (d.ok) el.value = "";
 };
 document.getElementById("wifi").onsubmit = async e => {
@@ -88,14 +96,14 @@ document.getElementById("wifi").onsubmit = async e => {
   const ssid = document.getElementById("ssid").value.trim(), password = document.getElementById("wpass").value;
   const err = document.getElementById("wifierr");
   if (!ssid && !confirm("Forget every Wi-Fi network on the badge?")) return;
-  const r = await fetch("/api/wifi", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ssid, password})});
+  const r = await fetch(badgeURL("/api/wifi"), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ssid, password})});
   const d = await r.json(); err.textContent = d.ok ? "Sent: the badge keeps it and joins it (its state above shows when)" : d.error;
   if (d.ok) document.getElementById("wpass").value = "";
 };
 document.getElementById("wifinets").onclick = async e => {
   const ssid = e.target.dataset && e.target.dataset.forget;
   if (ssid === undefined || !confirm(`Forget ${ssid} on the badge?`)) return;
-  const r = await fetch("/api/wifi", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({forget: ssid})});
+  const r = await fetch(badgeURL("/api/wifi"), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({forget: ssid})});
   const d = await r.json(); document.getElementById("wifierr").textContent = d.ok ? "" : d.error;
 };
 document.getElementById("text").oninput = () => document.getElementById("sayerr").textContent = "";

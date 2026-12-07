@@ -7,7 +7,7 @@ import time
 
 from . import protocol as P
 from .badge import Badge
-from . import grants, scripts, standing, tools
+from . import conversation, grants, scripts, standing, tools
 
 log = logging.getLogger("jarvis.turn")
 
@@ -56,8 +56,7 @@ def generates_app(call):
     except (TypeError, ValueError):
         return False
     request = args.get("request")
-    return isinstance(request, str) and bool(request.strip()) and not (
-        args.get("reset") or scripts.RESET.fullmatch(request))
+    return isinstance(request, str) and bool(request.strip()) and str(args.get("reset", False)).lower() != "true"
 
 
 END_CHARS = set("。！？!?；;\n")
@@ -124,7 +123,7 @@ def system_prompt(cfg, caps):
     return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"])
 
 
-async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None):
+async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
     """origin: who started the turn: "wearer" (the user, in the code's older word), "standing" (an
     instruction the user gave earlier) or "program" (a badge script's tell(): its tools are what
     `allowed` permits, grants.py)."""
@@ -142,6 +141,16 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
     speaker = None
     replies = []
     new = []
+    def partial_exchange():
+        # Keep completed answers when a later tool or speech delivery is interrupted.
+        messages = [msg for msg in conversation.dialogue(new) if msg["role"] == "user"]
+        if delivered:
+            messages.append({"role": "assistant", "content": " ".join(delivered)})
+        return messages
+
+    delivered = []
+    hv = Badge(ctx, sess)
+    hv.app_at_request = app_at_request or (getattr(sess, "script_hash", None), getattr(sess, "script_note", None))
     try:
         await sess.set_phase("thinking")
         if text is None:
@@ -153,7 +162,6 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         if not text:
             return
         m["transcript"] = text
-        hv = Badge(ctx, sess)
 
         async def speak():
             while True:
@@ -161,6 +169,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                 if s is None:
                     break
                 await sess.send(P.REPLY, text=s)
+                delivered.append(s)
                 async for chunk in tts.synth(s):
                     mark("first_audio_ms")
                     await sess.set_phase("speaking")
@@ -207,6 +216,8 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         if agreed:                                   # a permission Jarvis asked for: the wearer's answer
             status["content"] += " " + agreed
         new = [status, {"role": "user", "content": text}]
+        hv.turn_messages = new
+        m["history_turns"] = sum(msg["role"] == "user" for msg in sess.history)
         tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
             + scripts.command_schemas(hv)              # what the badge's script added (command())
         if origin == "program":                        # a program's turn: its own permissions, no more
@@ -297,10 +308,11 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         m["cancelled"] = True
         await sess.flush_audio()
         if new and "audio_sent_ms" not in m:                 # keep what was said so far in the history
-            _remember(sess, ctx, new[:2] + [{"role": "assistant", "content": "".join(replies) + "…"}]
-                      if replies else new[:2])
+            _remember(sess, ctx, [new[0], *partial_exchange()])
         raise
     except Exception as e:
+        if new and "audio_sent_ms" not in m:
+            _remember(sess, ctx, [new[0], *partial_exchange()])
         log.exception("turn failed")
         m["error"] = str(e) or repr(e)
         await sess.send(P.ERROR, message=m["error"])
@@ -319,7 +331,12 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         mark("total_ms")
         try:
             await sess.set_phase("idle")
-            await sess.send(P.METRICS, **m)
+            extra = {}
+            if origin == "wearer" and m.get("transcript") and getattr(sess, "resumes_dialogue", False):
+                token = conversation.checkpoint(ctx, sess, partial_exchange())
+                if token:
+                    extra["resume_token"] = token
+            await sess.send(P.METRICS, **m, **extra)
         except Exception:
             pass
         ctx["log_turn"](sess, m)
@@ -418,6 +435,15 @@ def _trim(history, n=0, tokens=0):
     h = history[-keep:]
     while h and h[0]["role"] not in ("user", "system"):     # never start in the middle of a tool round
         h = h[1:]
-    if h and h[0]["role"] == "user" and len(history) > len(h) and history[-len(h) - 1]["role"] == "system":
+    if not h:
+        # A single long tool response can fill the entire cut. Keep the
+        # wearer's request so the next follow-up still has a referent.
+        last = next((m for m in reversed(history) if m["role"] == "user"), None)
+        if last is None:
+            return []
+        if tokens:
+            last = dict(last, content=last["content"][:max(1, tokens // 2 - 4)])
+        return [last]
+    if h[0]["role"] == "user" and len(history) > len(h) and history[-len(h) - 1]["role"] == "system":
         h = [history[-len(h) - 1]] + h                      # keep a turn's status note with it
     return h

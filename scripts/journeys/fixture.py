@@ -411,3 +411,31 @@ def widget_readability(r):
         r.expect("Item 6", 18)
         r.expect("+1 more", 16, "dim")
         r.status()
+
+
+@case("fixture-preview", "fixture")
+def fixture_preview(r):
+    """Match both known swatch colors in the active app and in its reopened Kept tile."""
+    r.wake()
+    s = r.status()
+    kept = [app["slot"] for app in s["apps"] if app["state"] == 1]
+    require(s["active_slot"] in kept, "Launch the Kept preview swatch fixture first")
+    pos = kept.index(s["active_slot"]) % 6
+    colors = (bytes.fromhex("07e0"), bytes.fromhex("001f"))
+
+    def swatch(points):
+        frame = r.capture()
+        return tuple(crop(frame, x, y, 1, 1) for x, y in points) == colors
+
+    end = time.monotonic() + 2
+    while not swatch([(120, 180), (240, 180)]):
+        require(time.monotonic() < end, "Running screen does not match the preview fixture")
+        time.sleep(0.08)
+    x, y = 71 + pos % 3 * 80, 100 + pos // 3 * 83
+    for _ in range(2):
+        r.grid()
+        end = time.monotonic() + 3
+        while not swatch([(x + 13, y + 21), (x + 44, y + 21)]):
+            require(time.monotonic() < end, "Expected green and blue inside the active tile")
+            time.sleep(0.08)
+        r.close(grid=True)

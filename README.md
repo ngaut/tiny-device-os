@@ -68,8 +68,7 @@ See [USB trust, diagnostics and recovery](USB_DEBUG.md#usb-security-design).
 `python tests/test_badge_client.py` builds the badge's firmware for the PC and runs it against this
 server.
 
-Jarvis keeps one badge: a newer connection replaces an older one, and the conversation goes on
-across reconnects. What the badge can do comes from its hello (`face`, `battery`; `script` when it
+Jarvis Cloud gives each authenticated badge its own conversation and apps. A reconnect replaces the previous link for that badge. The default Mac configuration serves one badge. What the badge can do comes from its hello (`face`, `battery`; `script` when it
 runs Lua), and Jarvis only offers the tools for those.
 
 The badge has a motion sensor. The shell's detectors (`badge_scripts/lib/gestures.lua`) turn a shake,
@@ -81,11 +80,7 @@ standing instructions can run on them.
 
 The badge runs one sandboxed Lua 5.4 script that can draw on the screen, play sounds, react to taps,
 to the badge being tilted or shaken, to Jarvis's phases and replies, run timers and talk to Jarvis.
-It is `badge_scripts/badge.lua`: Jarvis sends it, signed with the badge's key, when the badge
-connects, and `POST /api/script` changes it live (a script the badge refuses is not kept, and the old
-one goes on). The badge keeps it across restarts. Or just ask Jarvis ("a ball I roll by tilting the
-badge", "show a clock"): its `badge_program` tool has the language model write the script, which the
-badge checks before it is kept. Libraries in `badge_scripts/lib/` are kept on the badge too (sent
+Ask Jarvis for a game or a clock to add an app to Kept. A follow-up edit modifies the verified revision of the open app. Each signed app lives in writable storage across restarts. Administrators can also install a script in a separate slot with `POST /api/script`. Libraries in `badge_scripts/lib/` are kept on the badge too (sent
 when they change; `motion` reads the badge's pose for games), the system shell among them, which runs
 beside the script: Jarvis's `badge_show` tool puts a card, a countdown, a counter, a list or a
 progress bar on the badge at once, with no script. What a script may do through Jarvis (speak, start a

@@ -1,4 +1,4 @@
-"""The badge's connection to Jarvis (one badge; a newer connection replaces an older one)."""
+"""One authenticated badge connection to Jarvis."""
 import asyncio
 import itertools
 import json
@@ -44,6 +44,11 @@ class Session:
         self.script_error = None
         self.script_note = None     # hello: why the badge runs none (e.g. stopped after a crash)
         self.abi = None             # hello: the kernel interface version (abi/kernel.toml)
+        self.resumes_dialogue = hello.get("conversation_resume") is True
+        self.kept_apps = hello.get("kept_apps") is True
+        self.staged_edits = hello.get("staged_edits") is True and self.kept_apps
+        self.revision_waiter = None
+        self.install_lock = asyncio.Lock()
         self.script_waiter = None   # a future for the next script_status (scripts.try_on, api_script)
         self.script_failed = None   # (monotonic time, text) of the last script_error
         self.script_commands = []   # [{name, description}]: tools the script gave Jarvis (scripts.command_schemas)
@@ -138,6 +143,6 @@ class Session:
         self.turn_task = None
 
     def summary(self):
-        return {"id": self.id, "node": self.node, "fw": self.fw, "caps": sorted(self.caps),
+        return {"id": self.id, "device": self.device, "node": self.node, "fw": self.fw, "caps": sorted(self.caps),
                 "state": self.state, "phase": self.phase, "history": len(self.history),
                 "connected": int(time.time() - self.connected_at), "script": self.script_hash, "script_error": self.script_error}

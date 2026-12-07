@@ -42,6 +42,14 @@ def state():
 
 
 class GuardTests(unittest.TestCase):
+    def test_cloud_route_requires_the_configured_host_and_online_state(self):
+        from scripts.journeys.driver import cloud_route
+        for detail, expected in [("cloud.test","wifi"), ("usb:cloud.test","usb"),
+                                 ("usb",None), ("lan.test",None), ("usb:other.test",None)]:
+            s = dict(wifi={"jarvis":"cloud.test"}, cloud_link=3, link_detail=detail)
+            self.assertEqual(cloud_route(s), expected)
+            self.assertIsNone(cloud_route(dict(s, cloud_link=2)))
+
     def test_registry_matches_documented_cases(self):
         doc = (ROOT / "JOURNEYS.md").read_text()
         for name, (_, fn) in CASES.items():

@@ -114,7 +114,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.file = scripts.path_for(self.ctx)
         self.file.parent.mkdir(parents=True, exist_ok=True)
         self.file.write_text("show('Keep me')")
-        self.sess = SimpleNamespace(abi=scripts.P.ABI_VERSION, script_hash="", script_note=None, files={})
+        self.sess = SimpleNamespace(abi=scripts.P.ABI_VERSION, kept_apps=True, script_hash="", script_note=None, files={})
         self.badge = Badge(self.ctx, self.sess)
         self.install = self.enterContext(patch.object(scripts, "try_on", new=AsyncMock(return_value=None)))
         self.enterContext(patch.object(scripts, "program_libraries", return_value={}))
@@ -175,6 +175,55 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
                 for call in self.install.await_args_list:
                     self.assertIn("Ready", call.args[2])
                 self.assertEqual(self.file.read_bytes() if self.file.exists() else None, old)
+
+    async def test_writer_receives_referenced_game_and_answers(self):
+        self.sess.history = [{"role": "user", "content": "Let's play Chinese chess."},
+                             {"role": "assistant", "content": "Which pieces?"}]
+        self.badge.turn_messages = [
+            {"role": "user", "content": "Make those pieces selectable"},
+            {"role": "assistant", "tool_calls": [{"id": "q", "function": {"name": "badge_ask"}}]},
+            {"role": "tool", "tool_call_id": "q", "content": '{"answers":["Both sides"]}'},
+            {"role": "tool", "tool_call_id": "other", "content": "private response"}]
+        result = await scripts.program(self.badge, "Make a selectable board")
+        self.assertTrue(result["ok"])
+        messages = self.llm.stream.await_args.args[0]
+        self.assertIn(self.sess.history[0], messages)
+        self.assertIn(self.badge.turn_messages[0], messages)
+        self.assertIn("Both sides", str(messages[1:]))
+        self.assertNotIn("private response", str(messages))
+        self.assertEqual(messages[-1]["content"], "Make a selectable board")
+
+    async def test_switch_during_conversational_model_keeps_new_app(self):
+        self.badge.app_at_request = (scripts.sha("original"), None)
+        self.sess.script_hash = scripts.sha(self.file.read_text())
+        result = await scripts.program(self.badge, "make these pieces larger", action="edit")
+        self.assertEqual(result["error"], scripts.APP_CHANGED)
+        self.llm.stream.assert_not_awaited()
+        self.install.assert_not_awaited()
+
+    async def test_only_explicit_reset_stops_an_app(self):
+        result = await scripts.program(self.badge, "Default")
+        self.assertTrue(result["ok"])
+        self.assertTrue(self.install.await_args.args[2])
+        self.sess.script_hash = scripts.sha(self.file.read_text())
+        self.badge.app_at_request = (self.sess.script_hash, self.sess.script_note)
+        result = await scripts.program(self.badge, "volver al inicio", reset=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.install.await_args.kwargs["command"], "reset@" + self.sess.script_hash)
+
+    async def test_edit_requires_exact_source_and_rechecks_after_model(self):
+        self.sess.script_hash = scripts.sha("other")
+        result = await scripts.program(self.badge, "change the color", action="edit")
+        self.assertFalse(result["ok"])
+        self.llm.stream.assert_not_awaited()
+        self.sess.script_hash = scripts.sha(self.file.read_text())
+        async def switch(*args, **kwargs):
+            self.sess.script_hash = scripts.sha("switched")
+            return "show('Ready')", []
+        self.llm.stream.side_effect = switch
+        result = await scripts.program(self.badge, "change the color", action="edit")
+        self.assertEqual(result["error"], scripts.APP_CHANGED)
+        self.install.assert_not_awaited()
 
     async def test_all_lint_failures_leave_device_untouched(self):
         with patch.object(scripts, "lint", return_value="unknown API"):
@@ -274,15 +323,33 @@ class Prompt(unittest.TestCase):
         self.assertIn("d.hit", scripts.DISPLAY_GUIDE)
         self.assertNotIn("covers the app while Jarvis talks", scripts.GEN_SYSTEM)
 
+    def test_library_guide_requires_its_own_installed_hash(self):
+        source = {"motion": b"one", "sfx": b"two", "ui": b"three"}
+        installed = {"motion": "old", "sfx": scripts.sha("two")}
+        sess = SimpleNamespace(files=installed)
+        with patch.object(scripts, "libs", return_value=source):
+            libraries = scripts.program_libraries(sess, {})
+        self.assertEqual(set(libraries), {"sfx"})
+        prompt = scripts.gen_system(set(), libraries=libraries, interaction="motion")
+        self.assertIn("use 'sfx'", prompt)
+        self.assertNotIn("use 'motion'", prompt)
+        self.assertNotIn("ui.card", prompt)
+
+    def test_background_design_accepts_a_nonvisual_program(self):
+        code = "on('start',function() tone(440,100) end)"
+        self.assertIsNone(scripts.lint(code, [], [], needs_screen=False))
+        self.assertIsNotNone(scripts.lint(code, [], [], needs_screen=True))
+        self.assertNotIn(scripts.DISPLAY_EXAMPLE, scripts.gen_system(set(), libraries={"display"}, interaction="background"))
+
     def test_one_example_and_permission_boundaries(self):
-        for request, display, example in [
-            ("tap counter", True, scripts.DISPLAY_EXAMPLE),
-            ("greeting", False, scripts.CARD_EXAMPLE),
-            ("game", True, scripts.FRAME_EXAMPLE),
-            ("tilt game", True, scripts.MOTION_DISPLAY_EXAMPLE),
-            ("tilt game", False, scripts.MOTION_EXAMPLE),
+        for interaction, display, example in [
+            ("static", True, scripts.DISPLAY_EXAMPLE),
+            ("static", False, scripts.CARD_EXAMPLE),
+            ("animated", True, scripts.FRAME_EXAMPLE),
+            ("motion", True, scripts.MOTION_DISPLAY_EXAMPLE),
+            ("motion", False, scripts.MOTION_EXAMPLE),
         ]:
-            prompt = scripts.gen_system(set(), request, display=display)
+            prompt = scripts.gen_system(set(), interaction=interaction, libraries={"display", "motion"} if display else {"motion"})
             self.assertEqual(prompt.count("```lua"), 1)
             self.assertIn(example, prompt)
             self.assertEqual(scripts.DISPLAY_GUIDE in prompt, display)

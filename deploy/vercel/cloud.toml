@@ -24,6 +24,7 @@ host = "0.0.0.0"
 port = 8080
 discovery_port = 0
 device_key = "@DEVICE_KEY@"
+workspace_dir = "/tmp/jarvis/badges"
 devices_file = "/tmp/jarvis/devices.json"
 log_dir = "/tmp/jarvis/logs"
 log_cap_mb = 40

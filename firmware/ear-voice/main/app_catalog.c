@@ -20,8 +20,22 @@ static TaskHandle_t catalog_task;
 static app_catalog_host_t host;
 static app_source_t catalog[APP_LOCAL_LIMIT + 1];
 static int app_count;
+/* Signed Jarvis records and USB imports share the directory, never their authority.
+   The ID, title and Lua body are committed together in one private record. */
+static bool generated[APP_LOCAL_LIMIT + 1];
+static char digests[APP_LOCAL_LIMIT + 1][65];
+static atomic_bool update_ui;
+static bool updates[APP_LOCAL_LIMIT + 1];
+static bool reserved[APP_LOCAL_LIMIT + 1];
+static void generated_key(int slot, char key[16]) { snprintf(key,16,".jarvis-%02u",(unsigned)slot); }
+
+bool app_catalog_generated(int slot)
+{
+    return slot > 0 && slot <= APP_LOCAL_LIMIT && generated[slot];
+}
+
 /* Values 0..3 are persistent. Run is only a queued action. */
-enum { INBOX, KEPT, TRASH, DELETED, RUN_APP, RENAME, STOP_TO_TRASH, JOB_STRIDE };
+enum { INBOX, KEPT, TRASH, DELETED, RUN_APP, RENAME, STOP_TO_TRASH, APPLY_UPDATE, DISCARD_UPDATE, JOB_STRIDE };
 #ifdef ESP_PLATFORM
 static const char *const folders[] = {"Inbox", "Kept", "Trash", "Deleted"};
 #endif
@@ -40,6 +54,8 @@ const char *app_catalog_source(int i)
     if (i == APP_SAVED_SLOT) return remote_code;
     return i > 0 && i <= app_count ? catalog[i].code : NULL;
 }
+
+void app_catalog_ui_loading(void) { update_ui=false; }
 
 bool app_catalog_busy(void) { return pending_mark > 0; }
 bool app_catalog_saved_kept(void) { return marks[APP_SAVED_SLOT] == KEPT; }
@@ -120,6 +136,218 @@ static bool folder_record(int i, const char *id, uint8_t *value, bool save)
 
 #endif
 
+/* The signed source starts with a stable app ID and a single-line UTF-8 title. */
+static bool generated_source(const char *code, app_source_t *src)
+{
+    const char *prefix = "-- jarvis-app ";
+    if (strncmp(code, prefix, strlen(prefix))) return false;
+    const char *id = code + strlen(prefix);
+    if (strspn(id, "0123456789abcdef") != 32 || id[32] != ' ') return false;
+    const char *title = id + 33, *end = strchr(title, '\n');
+    if (!end || end == title || end-title > 96) return false;
+    char name[97], key[48], digest[65];
+    memcpy(name,title,end-title); name[end-title]=0;
+    snprintf(key,sizeof key,"generated:%.32s",id);
+    jv_sha256_text(key,strlen(key),digest);
+    const char *names[] = {name};
+    cJSON *array = cJSON_CreateStringArray(names,1);
+    char *json = array ? cJSON_PrintUnformatted(array) : NULL;
+    cJSON_Delete(array);
+    if (!json) return false;
+    size_t title_len=strlen(json)+1, len=strlen(code)+1;
+    char *buf=jv_alloc_big(65+title_len+len);
+    if (buf) {
+        memcpy(buf,digest,65); memcpy(buf+65,json,title_len);
+        memcpy(buf+65+title_len,code,len);
+        *src=(app_source_t){buf,buf+65,buf+65+title_len};
+    }
+    free(json);
+    return buf != NULL;
+}
+
+static void update_key(int slot, char key[16])
+{
+    snprintf(key,16,".update-%02u",(unsigned)slot);
+}
+
+static int kept_revision(const char *digest)
+{
+    if (strlen(digest)!=64) return 0;
+    for (int i=1;i<=app_count;i++)
+        if (generated[i] && marks[i]==KEPT && !strcmp(digest,digests[i])) return i;
+    return 0;
+}
+
+char *app_catalog_revision_copy(const char *digest)
+{
+    int slot=kept_revision(digest);
+    return slot ? strdup(catalog[slot].code) : NULL;
+}
+
+char *app_catalog_kept_json(void)
+{
+    cJSON *apps=cJSON_CreateArray();
+    if (!apps) return NULL;
+    for (int i=1;i<=app_count;i++) {
+        if (!generated[i] || marks[i]!=KEPT) continue;
+        cJSON *item=cJSON_CreateObject();
+        cJSON *names_json=cJSON_Parse(catalog[i].title_json);
+        const char *title=cJSON_GetStringValue(cJSON_GetArrayItem(names_json,0));
+        bool ok=item && title && cJSON_AddStringToObject(item,"title",*names[i] ? names[i] : title) &&
+            cJSON_AddStringToObject(item,"revision",digests[i]) && cJSON_AddItemToArray(apps,item);
+        cJSON_Delete(names_json);
+        if (!ok) {
+            cJSON_Delete(item);
+            cJSON_Delete(apps);
+            return NULL;
+        }
+    }
+    char *out=cJSON_PrintUnformatted(apps);
+    cJSON_Delete(apps);
+    return out;
+}
+
+/* The immutable 32-byte ID immediately follows the header prefix. */
+static bool same_app(int slot, const char *code)
+{
+    size_t prefix=strlen("-- jarvis-app ")+32+1;
+    return !strncmp(code,catalog[slot].code,prefix);
+}
+
+static char *read_update(int slot)
+{
+    char key[16], *record=NULL;
+    size_t n;
+    update_key(slot,key);
+    if (!jv_file_load(key,&record,&n)) return NULL;
+    if (n>65 && !memchr(record,0,n) && record[64]=='\n' &&
+        !memcmp(record,digests[slot],64) && same_app(slot,record+65)) return record;
+    free(record);
+    return NULL;
+}
+
+const char *app_catalog_stage(const char *digest, const char *code)
+{
+    if (!update_ui) return "Install the updated Kept UI to review app updates.";
+    int slot=kept_revision(digest);
+    if (!slot || !same_app(slot,code)) return "App revision changed or is no longer in Kept.";
+    if (app_catalog_busy()) return "App directory is busy.";
+    if (!strcmp(catalog[slot].code,code)) return "This revision is already installed.";
+    if (updates[slot]) {
+        char *record=read_update(slot);
+        bool same=record && !strcmp(record+65,code);
+        free(record);
+        return same ? NULL : "Apply or discard the waiting update in Kept first.";
+    }
+    size_t n=strlen(code);
+    char key[16], *record=jv_alloc_big(66+n);
+    if (!record) return "No memory for update.";
+    memcpy(record,digest,64);
+    record[64]='\n';
+    memcpy(record+65,code,n+1);
+    update_key(slot,key);
+    bool saved=jv_file_save(key,record,65+n);
+    free(record);
+    if (!saved) return "Could not save update.";
+    jv_lock(host.vm_lock);
+    updates[slot]=true;
+    revision++;
+    jv_unlock(host.vm_lock);
+    return NULL;
+}
+
+static void read_generated(void)
+{
+    for (int i=1;i<=APP_LOCAL_LIMIT;i++) {
+        char key[16], *record=NULL;
+        size_t n=0;
+        generated_key(i,key);
+        if (!jv_file_load(key,&record,&n)) {
+            reserved[i]=!jv_file_missing(key);
+            continue;
+        }
+        reserved[i]=true;
+        if (!catalog[i].id && !memchr(record,0,n) && generated_source(record,&catalog[i])) {
+            generated[i]=true;
+            jv_sha256_text(record,n,digests[i]);
+            char *update=read_update(i);
+            updates[i]=update!=NULL;
+            free(update);
+            if (i>app_count) app_count=i;
+            marks[i]=read_metadata(identity(i),names[i],KEPT);
+#ifdef ESP_PLATFORM
+            uint8_t state;
+            if (folder_record(i,identity(i),&state,false)) marks[i]=state;
+#endif
+        }
+        free(record);
+    }
+}
+
+void app_catalog_remember_launch(int slot)
+{
+    const char *id = app_catalog_generated(slot) ? identity(slot) : "";
+    char *old=NULL;
+    size_t len=0;
+    bool same=jv_file_load(".launch",&old,&len) ? len==strlen(id) && !memcmp(old,id,len) : !*id && jv_file_missing(".launch");
+    free(old);
+    if (!same && !jv_file_save(".launch",id,strlen(id))) jv_log("catalog: could not save startup selection");
+}
+
+int app_catalog_startup_generated(void)
+{
+    char *id=NULL;
+    size_t len;
+    if (!jv_file_load(".launch",&id,&len)) return jv_file_missing(".launch") ? 0 : -1;
+    int slot=-1; /* Deleted, parked, damaged or moved to Trash: boot Home. */
+    for (int i=1;i<=app_count;i++) {
+        if (generated[i] && marks[i]==KEPT && !strcmp(id,identity(i))) { slot=i; break; }
+    }
+    free(id);
+    return slot;
+}
+
+/* Caller holds switch_lock. Publish only after the atomic store succeeds. */
+int app_catalog_save_generated(int target, const char *code)
+{
+    app_source_t src={0};
+    if ((app_catalog_busy() && (!target || pending_mark!=target*JOB_STRIDE+APPLY_UPDATE)) || !generated_source(code,&src)) return 0;
+    int slot=0;
+    for (int i=1;i<=APP_LOCAL_LIMIT;i++) {
+        if (catalog[i].id && !strcmp(catalog[i].id,src.id)) {
+            if (i!=target || !generated[i]) goto done;
+            slot=i;
+            break;
+        }
+        if (!target && !slot && !catalog[i].id && !reserved[i]
+#ifdef ESP_PLATFORM
+            && app_source_missing(i)
+#endif
+        ) slot=i;
+    }
+    if (!slot || (target && target!=slot)) goto done;
+    char key[16];
+    generated_key(slot,key);
+    if (!jv_file_save(key,code,strlen(code))) goto done;
+    jv_lock(host.vm_lock);
+    const char *old=catalog[slot].id;
+    catalog[slot]=src;
+    reserved[slot]=true;
+    generated[slot]=true;
+    jv_sha256_text(code,strlen(code),digests[slot]);
+    updates[slot]=false;
+    if (!target) { marks[slot]=KEPT; names[slot][0]=0; }
+    if (slot>app_count) app_count=slot;
+    app_preview_forget(slot);
+    revision++;
+    jv_unlock(host.vm_lock);
+    free((void *)old);
+    return slot;
+done:
+    free((void *)src.id);
+    return 0;
+}
+
 static void read_directory(void)
 {
 #ifdef ESP_PLATFORM
@@ -180,7 +408,7 @@ int app_catalog_import(const char *id, const char *title, const char *code)
                 result = i;
                 goto done;
             }
-        } else if (slot < 0 && app_source_missing(i))
+        } else if (slot < 0 && !reserved[i] && app_source_missing(i))
             slot = i;
     }
     if (slot < 0) goto done;
@@ -260,6 +488,15 @@ static bool delete_trashed(int i)
 #endif
         if (!jv_script_store_save("")) return false;
         host.saved_deleted();
+    } else if (app_catalog_generated(i)) {
+        char key[16];
+        update_key(i,key);
+        if (!jv_file_missing(key) && !jv_file_save(key,NULL,0)) return false;
+        generated_key(i,key);
+        if (!jv_file_save(key,NULL,0) || !jv_file_missing(key)) return false;
+#ifdef ESP_PLATFORM
+        folder_record(i,identity(i),NULL,true);
+#endif
     } else {
 #ifdef ESP_PLATFORM
         if (!app_source_delete(i)) return false;
@@ -284,6 +521,12 @@ static bool delete_trashed(int i)
         free(remote_code);
         remote_code = NULL;
     }
+    else if (app_catalog_generated(i)) {
+        generated[i]=false;
+        reserved[i]=false;
+        free((void *)catalog[i].id);
+        catalog[i]=(app_source_t){0};
+    }
 #ifdef ESP_PLATFORM
     else
         app_source_release(&catalog[i]);
@@ -297,6 +540,26 @@ static bool delete_trashed(int i)
 static bool commit_job(int i, int action)
 {
     if (revision != queued_revision || !app_catalog_source(i)) return false;
+    if (action==APPLY_UPDATE || action==DISCARD_UPDATE) {
+        if (marks[i]!=KEPT || !app_catalog_generated(i) || !updates[i]) return false;
+        char key[16];
+        update_key(i,key);
+        if (action==APPLY_UPDATE) {
+            char *record=read_update(i);
+            bool ok=record && host.apply(i,record+65);
+            free(record);
+            if (!ok) return false;
+            /* The new base digest also invalidates an interrupted cleanup. */
+            if (!jv_file_save(key,NULL,0)) jv_log("catalog: stale update %d",i);
+        } else {
+            if (!jv_file_save(key,NULL,0)) return false;
+            jv_lock(host.vm_lock);
+            updates[i]=false;
+            revision++;
+            jv_unlock(host.vm_lock);
+        }
+        return true;
+    }
     if (action == RUN_APP) return marks[i] == KEPT && host.run(i);
     if (action == STOP_TO_TRASH) {
         /* Recheck under switch_lock. Never stop a replacement app. */
@@ -348,6 +611,7 @@ void app_catalog_init(app_catalog_host_t hooks)
 {
     host = hooks;
     read_directory();
+    read_generated();
 #ifdef ESP_PLATFORM
     if (xTaskCreatePinnedToCore(catalog_worker, "catalog", 6144, NULL, 2, &catalog_task, 0) != pdPASS)
         jv_log("catalog: cannot start storage worker");
@@ -376,6 +640,8 @@ static char *queue_job(const char *op, int i, int value, const char *name)
     if (app_catalog_busy() || marks[i] == DELETED) return NULL;
     if (!strcmp(op, "run") && marks[i] == KEPT)
         value = RUN_APP;
+    else if ((!strcmp(op,"apply") || !strcmp(op,"discard")) && marks[i]==KEPT && app_catalog_generated(i) && updates[i])
+        value = !strcmp(op,"apply") ? APPLY_UPDATE : DISCARD_UPDATE;
     else if (!strcmp(op, "stop_trash") && marks[i] == KEPT && host.active() == i)
         value = STOP_TO_TRASH;
     else if (!strcmp(op, "rename") && name && *name && strlen(name) <= NAME_LIMIT) {
@@ -400,6 +666,7 @@ static char *queue_job(const char *op, int i, int value, const char *name)
 
 char *app_catalog_op(const char *op, int i, int value, const char *name, bool marked)
 {
+    if (!strcmp(op,"supports_updates")) { update_ui=true; return NULL; }
     if (!strcmp(op, "count")) return json_number(app_count + (remote_code != NULL));
     if (!strcmp(op, "revision")) return json_number(revision);
     if (!strcmp(op, "pending")) return json_number(pending_mark);
@@ -418,6 +685,7 @@ char *app_catalog_op(const char *op, int i, int value, const char *name, bool ma
         return strdup(i == APP_SAVED_SLOT ? "[\"Saved Jarvis app\"]" : catalog[i].title_json);
     if (!strcmp(op, "id")) return catalog_string(identity(i));
     if (!strcmp(op, "name")) return catalog_string(names[i]);
+    if (!strcmp(op,"update")) return json_bool(app_catalog_generated(i) && updates[i]);
     if (!strcmp(op, "paused")) return json_bool(i == APP_SAVED_SLOT && host.paused());
     if (!strcmp(op, "preview")) return json_bool(app_preview_show(code));
     if (!strcmp(op, "cached")) return app_preview_cached(i, value, marked) ? json_bool(true) : NULL;

@@ -204,7 +204,8 @@ def check_point(r, g, panel):
     elif x in (100, 180) and y == 130 and ms == 85:
         ok = r.name == "tile-offline" and r.allowed("Run") and grid("Kept")
     elif x in (100, 180) and y == 128 and ms <= 150:
-        ok = grid("Inbox") or grid("Trash")
+        ok = grid("Inbox") or grid("Trash") or (r.name == "kept-edit-cancel" and grid("Kept")
+            and has("Done", 16, "accent", band=(20, 55)))
     elif (x, y) == (180, 26):
         ok = r.name == "app-info" and r.last_action == "Preview" and not has("App info", 22)
     else:
@@ -218,7 +219,10 @@ def checked_input(r, g, panel, label, band, dx, drift, region):
         word = label[0]
         editor_key = r.name == "rename-dismiss" and word in {"ABC", "123", "B", "2"}
         manage_key = r.name == "wifi-manage" and word in {"Saved", "Edit", "Review 1"}
-        require(r.allowed(word) or editor_key or manage_key, "Action forbidden: " + word)
+        kept_key = r.name == "kept-edit-cancel" and word in {"Edit", "Done", "Move to Trash"}
+        if kept_key:
+            require(r.labels.find(r.capture(), "Kept", 20, "accent", band=(55, 95)), "Expected Kept grid")
+        require(r.allowed(word) or editor_key or manage_key or kept_key, "Action forbidden: " + word)
         require(
             (not dx and not drift)
             or (word in ("Close", "Resume") and abs(dx) <= 41 and abs(drift) <= 3),

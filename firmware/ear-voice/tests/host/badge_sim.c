@@ -343,6 +343,12 @@ static void *mic(void *arg)
 
 #include "journey_io.h"
 
+static void *journey_network(void *arg)
+{
+    jv_client_run(client);
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 5) return 2;
@@ -361,7 +367,7 @@ int main(int argc, char **argv)
         .discovery_addr = argv[1], .discovery_port = (uint16_t)atoi(argv[2]), .preroll_ms = 300,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text,
-        .on_script = script_on_script, .on_script_msg = script_on_message, .on_shell_msg = script_on_shell_message,
+        .kept_read = script_kept_read, .on_script = script_on_script, .on_script_msg = script_on_message, .on_shell_msg = script_on_shell_message,
         .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture,
         .on_file = script_on_file, .on_wifi = sim_on_wifi, .managed_file = script_managed_file,
     };
@@ -387,7 +393,11 @@ int main(int argc, char **argv)
     pthread_create(&t, NULL, mic, NULL);
     pthread_create(&t, NULL, screen, NULL);
     pthread_create(&t, NULL, imu, NULL);
-    if (getenv("JV_JOURNEY_IO")) return journey_loop();
+    if (getenv("JV_JOURNEY_IO")) {
+        bool connected=!strcmp(getenv("JV_JOURNEY_IO"),"network");
+        if (connected && pthread_create(&t,NULL,journey_network,NULL)) return 2;
+        return journey_loop(connected);
+    }
     jv_client_run_for(client, (uint32_t)atoi(argv[4]) * 1000);
     printf("AUDIO %ld\n", audio_samples);
     printf("END\n");

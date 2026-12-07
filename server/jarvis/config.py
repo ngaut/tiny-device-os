@@ -21,6 +21,7 @@ DEFAULTS = {
         "log_dir": "logs",
         "standing_file": "standing.json",  # standing instructions (standing.py; local data, relative to the repo)
         "grants_file": "grants.json",      # what the badge's scripts may do (grants.py; local data)
+        "workspace_dir": "",  # configure a private directory per authenticated badge on shared servers
         "scripts_dir": "badge_scripts",   # Lua for the badge: <dir>/badge.lua, libraries in <dir>/lib (scripts.py; relative to the repo)
         "face_dir": "face_styles",  # face styles Jarvis wrote for the badge, and the one in use (faces.py; local data)
         "admin_from_lan": False,    # admin page / API: localhost only by default

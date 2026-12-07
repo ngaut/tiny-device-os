@@ -327,6 +327,13 @@ bool jv_file_load(const char *name, char **data, size_t *len)
     return app_data_store_open() && app_data_store_load(p, data, len);
 }
 
+bool jv_file_missing(const char *name)
+{
+    char key[40];
+    file_path(name,key);
+    return app_data_store_missing(key);
+}
+
 bool jv_file_save(const char *name, const void *data, size_t len)
 {
     char p[40];

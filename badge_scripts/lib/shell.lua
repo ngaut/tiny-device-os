@@ -278,6 +278,11 @@ local function system_view(v)
   return v=='apps' or v=='settings' or v=='wifi' or v=='question' or v=='widget'
 end
 
+-- Home and an app give their top and bottom rims to the same system panels.
+local function shared_rim(a,b)
+  return (a=='face' or a=='app') and (b=='face' or b=='app')
+end
+
 local function activate(v,id,held)
   if v=='apps' then apps.tap(id,held)
   elseif v=='settings' then
@@ -309,7 +314,11 @@ local function capture(x,y,at)
   cancel_press()
   local v=surface()
   if not owner then redraw() end
-  if owner~=v then print("Touch: screen changed") redraw() return end
+  if owner~=v then
+    local rim=(y<0 or y>=BOTTOM) and shared_rim(owner,v)
+    redraw()
+    if not rim or owner~=v then print("Touch: screen changed") return end
+  end
   local p={owner=v,x0=x,y0=y,t0=at,bottom=y>=BOTTOM}
   press=p
   p.widget_edge=v=='widget' and (y<0 or p.bottom)
@@ -342,7 +351,8 @@ local function slide(p,dx,dy,release)
     -- A small vertical roll inside a button is still a press.
     if p.closing and p.id and distance<40 and C.retains(p.id,p.epoch,p.x0+dx,p.y0+dy) then return false end
     if distance<slop or distance<=math.abs(dx) then return false end
-    if p.owner~=surface() then cancel_press() return true end
+    local current=surface()
+    if p.owner~=current and not shared_rim(p.owner,current) then cancel_press() return true end
     p.sliding,p.peak=true,0
     C.release()
     frame_rate(FPS_LIVE)
@@ -499,7 +509,12 @@ local function draw_frame(dt)
   local changed=v~=owner
   local force=changed or flag~=indicator
   if changed then
-    if press and not press.talk and not (press.sliding and press.owner==v) then cancel_press() end
+    -- A rim drag opens the same panel over Home and over an app. It owns
+    -- no button or app contact when the first app frame arrives mid-drag.
+    if press and press.dir and not press.sliding and not press.closing
+       and shared_rim(press.owner,v) then
+      press.owner=v
+    elseif press and not press.talk and not (press.sliding and press.owner==v) then cancel_press() end
     C.begin(v)
     owner=v
     last_tap=nil

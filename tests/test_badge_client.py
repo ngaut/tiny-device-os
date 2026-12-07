@@ -626,11 +626,11 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         # or a program's
         fake["program_requests"].clear()
         out["by_wearer"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
-            hv, "badge_program", json.dumps({"request": "make the badge show a happy face", "allow": ["speak"]}))))
+            hv, "badge_program", json.dumps({"action": "create", "request": "make the badge show a happy face", "allow": ["speak"]}))))
         out["by_standing"] = await asyncio.create_task(in_origin("standing", jgrants.PERMS, lambda: execute(
-            hv, "badge_program", json.dumps({"request": "make the badge show a happy face", "allow": ["internet"]}))))
+            hv, "badge_program", json.dumps({"action": "edit", "request": "make the badge show a happy face", "allow": ["internet"]}))))
         out["by_program"] = await asyncio.create_task(in_origin("program", jgrants.PERMS, lambda: execute(
-            hv, "badge_program", json.dumps({"request": "make the badge show a happy face", "allow": ["internet"]}))))
+            hv, "badge_program", json.dumps({"action": "edit", "request": "make the badge show a happy face", "allow": ["internet"]}))))
         out["gen_note"] = "does NOT have permission" in (fake["program_requests"][0]["system"] if fake["program_requests"] else "")
         # the running program's permissions: the wearer's next words decide a grant (decided by
         # Jarvis's code, not its model)
@@ -839,7 +839,8 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("a program the badge refuses goes back to the LLM with the error, and the fixed one runs; the "
           "programmer sees the current program", br.get("attempts") == 2 and "love while speaking" in (br.get("file") or "")
           and "syntax error" in fake["program_requests"][2]["last"]
-          and "happy face and arcs" in fake["program_requests"][1]["system"], (br, [r["attempt"] for r in fake["program_requests"]]))
+          and "happy face and arcs" not in fake["program_requests"][1]["system"]
+          and any("happy face and arcs" in m["content"] for m in fake["program_requests"][1]["input"] if m["role"] == "user"), (br, [r["attempt"] for r in fake["program_requests"]]))
     check("a program that keeps failing: three tries, then the old one stays (file and badge) and Jarvis says so",
           fl.get("attempts") == 3 and fl.get("file") == br.get("file") and fl.get("hash") == br.get("hash")
           and fl["tools"][0]["ok"] is False and "did not work" in (fl.get("reply") or ""), fl)

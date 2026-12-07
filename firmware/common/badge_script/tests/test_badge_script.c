@@ -712,7 +712,7 @@ int main(void)
             "if verb=='title' then return {id==1 and 'Draw a DB cluster' or 'Draw a glowing DB'} end "
             "assert(verb~='rename' and verb~='mark') return real(op,verb,id,...) end "
             "a.open(false) a.draw(true) "
-            "assert(names[1]=='Cluster 1' and names[2]=='Glow') "
+            "assert(names[1]==c.fit('Draw a DB cluster',16,76) and names[1]~=names[2]) "
             "assert(names[3]~=names[4] and names[5]=='Cluster' and names[6]=='Cluster 6') "
             "assert(c.hit(40,110)==1 and c.hit(120,190)==5) "
             "a.tap(1,0) a.draw(true) "

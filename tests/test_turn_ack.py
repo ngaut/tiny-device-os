@@ -14,7 +14,7 @@ from jarvis import config, protocol as P, turn
 
 class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
     async def run_case(self, *, preamble='', request='a clock', reset=False,
-                       fail=False, repeat=False, tts_error=False, cancel=False,
+                       fail=False, repeat=False, tts_error=False, cancel=False, answers=None,
                        origin='wearer', text='Make a clock', tool_name='badge_program'):
         events, metrics, prompts = [], [], []
         sess = SimpleNamespace(history=[], caps={'script'}, state={}, script_hash='', _play_until=0)
@@ -58,6 +58,8 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
 
         async def execute(*args):
             events.append(('tool', None))
+            if answers and events.count(('tool', None)) == 1:
+                return {"ok": True, "answers": answers}
             if cancel:
                 raise asyncio.CancelledError
             await asyncio.sleep(0)
@@ -79,6 +81,12 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, 1)
         await asyncio.sleep(0)
         return events, metrics[-1], prompts, sess
+
+    def test_large_tool_result_preserves_the_user_topic(self):
+        history = [{"role": "user", "content": "Chinese chess"},
+                   {"role": "assistant", "content": "", "tool_calls": []},
+                   {"role": "tool", "content": "x" * 8000}, {"role": "assistant", "content": "Done"}]
+        self.assertEqual(turn._trim(history, tokens=128), history[:1])
 
     async def test_silent_tool_ack_audio_finishes_before_generation(self):
         events, metrics, prompts, sess = await self.run_case()
@@ -141,7 +149,7 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(metrics['tools']), 2)
 
     async def test_resets_and_other_tools_do_not_get_generation_ack(self):
-        for kwargs in ({'reset': True}, {'request': 'back to normal'},
+        for kwargs in ({'reset': True},
                        {'tool_name': 'badge_show'}, {'request': ''}, {'origin': 'standing'}):
             with self.subTest(kwargs=kwargs):
                 events, metrics, _, _ = await self.run_case(**kwargs)
@@ -158,6 +166,13 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
             events, metrics, _, _ = await self.run_case(tts_error=True)
         self.assertEqual(metrics['error'], 'TTS unavailable')
         self.assertNotIn(('tool', None), events)
+
+    async def test_interruption_after_a_popup_preserves_its_answer(self):
+        choice = {"question": "Which unit?", "picked": ["Kelvin"]}
+        _, metrics, _, sess = await self.run_case(tool_name="badge_ask", answers=[choice], repeat=True, cancel=True)
+        self.assertTrue(metrics["cancelled"])
+        self.assertIn("Kelvin", str(sess.history))
+        self.assertFalse(any("tool_calls" in m for m in sess.history))
 
     async def test_interruption_flushes_audio_without_success_reply(self):
         _, metrics, _, sess = await self.run_case(cancel=True)
