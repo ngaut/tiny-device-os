@@ -271,7 +271,7 @@ static void frame_in(const uint8_t *f, size_t n)
     if (type == 'A') {
         if (s_state == ST_OPENING) s_state = ST_OPEN;
     } else if (type == 'C') {
-        gone("the bridge closed it (Jarvis ended the connection, or a frame from the badge was damaged)");
+        gone("USB relay closed the stream (reason in the Mac bridge log)");
     } else if (type == 'D' && s_state == ST_OPEN) {
         if (seq != s_rx_seq) {
             gone("a frame from the bridge went missing");

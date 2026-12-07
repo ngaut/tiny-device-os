@@ -819,7 +819,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
                     break
                 await asyncio.sleep(0.05)
             f = sdir / "badge.lua"
+            pending = list((tmp / "libraries").glob(".update-*"))
             out[key] = {"tools": ctx["turns"][0].get("tools") if ctx["turn_seq"] > t0 else None,
+                        "staged": [p.read_text().partition("\n")[2] for p in pending],
                         "reply": ctx["turns"][0].get("reply") if ctx["turn_seq"] > t0 else None,
                         "attempts": len(fake["program_requests"]) - n0,
                         "file": f.read_text() if f.exists() else None, "hash": sess.script_hash}
@@ -836,8 +838,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and hp["attempts"] == 1 and "happy face and arcs" in (hp.get("file") or "")
           and 'SHELL app_face ["happy"]' in soutp and any(l.startswith('SHELL app_show ["arcs 99') for l in soutp)
           and hp["hash"] == hashlib.sha256(hp["file"].encode()).hexdigest(), (hp, soutp[-6:]))
-    check("a program the badge refuses goes back to the LLM with the error, and the fixed one runs; the "
-          "programmer sees the current program", br.get("attempts") == 2 and "love while speaking" in (br.get("file") or "")
+    check("a syntax error goes back to the writer; the repaired edit waits in Kept and the installed app stays active",
+          br.get("attempts") == 2 and any("love while speaking" in code for code in br["staged"])
+          and br["file"] == hp["file"] and br["hash"] == hp["hash"]
           and "syntax error" in fake["program_requests"][2]["last"]
           and "happy face and arcs" not in fake["program_requests"][1]["system"]
           and any("happy face and arcs" in m["content"] for m in fake["program_requests"][1]["input"] if m["role"] == "user"), (br, [r["attempt"] for r in fake["program_requests"]]))

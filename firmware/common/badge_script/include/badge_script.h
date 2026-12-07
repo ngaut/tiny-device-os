@@ -177,6 +177,8 @@ badge_script_t *badge_script_new(const badge_script_host_t *host);
    "start" event. Returns NULL, or the error (valid until the next call); on an error no script
    runs. Whatever the old script held (face, screen, text, brightness) is given back first. */
 const char *badge_script_load(badge_script_t *s, const char *name, const char *code);
+/* Compile source in a separate bounded state without executing it. Empty error means success. */
+void badge_script_check_syntax(const badge_script_t *s, const char *code, char *error, size_t error_size);
 
 /* Queue an event for the script: args_json is a JSON array of the handler's arguments (NULL = no
    arguments). Any thread. Returns false when full or allocation failed. */

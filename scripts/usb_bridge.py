@@ -147,12 +147,11 @@ class Bridge:
             return
         if len(f) < 6 or crc16(f[:-2]) != int.from_bytes(f[-2:], "big"):
             if self.sock:
-                self.say("a damaged frame from the badge: closing its connection")
-                self.close_tcp(tell=True)
+                self.close_tcp(tell=True, reason="damaged USB frame")
             return
         type_, cid, seq, data = f[1:2], f[2], f[3], f[4:-2]
         if type_ == b"O":
-            self.close_tcp(tell=False)
+            self.close_tcp(tell=False, reason="badge opened a new connection")
             self.open_tcp(cid)
         elif type_ == b"D":
             with self.slock:
@@ -163,13 +162,12 @@ class Bridge:
                 elif sock:
                     self.rx_seq = (self.rx_seq + 1) & 0xFF
             if missing:
-                self.say("a frame from the badge went missing: closing its connection")
-                self.close_tcp(tell=True)
+                self.close_tcp(tell=True, reason="missing USB frame")
             elif sock:
                 try:
                     sock.sendall(data)
-                except OSError:
-                    self.close_tcp(tell=True)
+                except OSError as exc:
+                    self.close_tcp(tell=True, reason=f"TCP write failed ({exc})", expected=sock)
             else:
                 # A restarted bridge has no TCP stream for the badge's old
                 # connection. Tell it to reopen instead of silently blackholing
@@ -177,7 +175,7 @@ class Bridge:
                 self.write(frame(b"C", cid))
         elif type_ == b"C":
             if cid == self.cid:
-                self.close_tcp(tell=False)
+                self.close_tcp(tell=False, reason="badge requested close")
 
     # ---- to Jarvis
     def open_tcp(self, cid):
@@ -202,25 +200,27 @@ class Bridge:
                 data = sock.recv(DATA_MAX)
             except socket.timeout:
                 continue
-            except OSError:
-                data = b""
+            except OSError as exc:
+                reason = f"TCP read failed ({exc})"
+                break
             if not data:
+                reason = "TCP peer sent EOF"
                 break
             with self.slock:
                 if self.sock is not sock:
-                    break
+                    return
                 seq, self.tx_seq = self.tx_seq, (self.tx_seq + 1) & 0xFF
             try:
                 self.write(frame(b"D", cid, data, seq))
-            except (OSError, serial.SerialException):
+            except (OSError, serial.SerialException) as exc:
+                reason = f"USB write failed ({exc})"
                 break
-        with self.slock:
-            mine = self.sock is sock
-        if mine:
-            self.close_tcp(tell=True)
+        self.close_tcp(tell=True, reason=reason, expected=sock)
 
-    def close_tcp(self, tell):
+    def close_tcp(self, tell, reason="bridge stopped", expected=None):
         with self.slock:
+            if expected is not None and self.sock is not expected:
+                return
             sock, cid = self.sock, self.cid
             self.sock = self.cid = None
         if sock:
@@ -228,7 +228,7 @@ class Bridge:
                 sock.close()
             except OSError:
                 pass
-            self.say(f"connection #{cid} closed")
+            self.say(f"connection #{cid} closed: {reason}")
             if tell:
                 try:
                     self.write(frame(b"C", cid))

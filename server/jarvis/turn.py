@@ -123,6 +123,46 @@ def system_prompt(cfg, caps):
     return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"])
 
 
+async def _speak(queue, tts, sess, delivered, mark):
+    # Buffer up to two seconds of PCM so synthesis can start the next sentence
+    # while the transport paces the previous one. Only the sender acknowledges a sentence.
+    ready = asyncio.Queue(maxsize=10)
+    block_bytes = P.FRAME_BYTES * 10
+    sentence_end = object()
+
+    async def synthesize():
+        try:
+            while (sentence := await queue.get()) is not None:
+                await ready.put(sentence)
+                async for chunk in tts.synth(sentence):
+                    for i in range(0, len(chunk), block_bytes):
+                        await ready.put(chunk[i:i + block_bytes])
+                await ready.put(sentence_end)
+            await ready.put(None)
+        except Exception as exc:
+            await ready.put(exc)
+
+    producer = asyncio.create_task(synthesize())
+    try:
+        while (item := await ready.get()) is not None:
+            if item is sentence_end:
+                queue.task_done()
+            elif isinstance(item, str):
+                await sess.send(P.REPLY, text=item)
+                delivered.append(item)
+            elif isinstance(item, Exception):
+                raise item
+            else:
+                mark("first_audio_ms")
+                await sess.set_phase("speaking")
+                await sess.send_audio(item)
+        await sess.send(P.AUDIO_END)
+        queue.task_done()                 # the end sentinel
+    finally:
+        producer.cancel()
+        await asyncio.gather(producer, return_exceptions=True)
+
+
 async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
     """origin: who started the turn: "wearer" (the user, in the code's older word), "standing" (an
     instruction the user gave earlier) or "program" (a badge script's tell(): its tools are what
@@ -163,21 +203,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             return
         m["transcript"] = text
 
-        async def speak():
-            while True:
-                s = await queue.get()
-                if s is None:
-                    break
-                await sess.send(P.REPLY, text=s)
-                delivered.append(s)
-                async for chunk in tts.synth(s):
-                    mark("first_audio_ms")
-                    await sess.set_phase("speaking")
-                    await sess.send_audio(chunk)
-                queue.task_done()
-            await sess.send(P.AUDIO_END)
-
-        speaker = asyncio.create_task(speak())
+        speaker = asyncio.create_task(_speak(queue, tts, sess, delivered, mark))
         splitter = Splitter()
 
         def say(s):
@@ -306,6 +332,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             await asyncio.sleep(left)
     except asyncio.CancelledError:
         m["cancelled"] = True
+        if speaker:
+            speaker.cancel()
+            await asyncio.gather(speaker, return_exceptions=True)
         await sess.flush_audio()
         if new and "audio_sent_ms" not in m:                 # keep what was said so far in the history
             _remember(sess, ctx, [new[0], *partial_exchange()])
@@ -318,6 +347,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         await sess.send(P.ERROR, message=m["error"])
         if speaker and not speaker.done():
             speaker.cancel()
+            await asyncio.gather(speaker, return_exceptions=True)
         try:                                       # let the wearer hear that something went wrong
             async for chunk in tts.synth(cfg["jarvis"]["error_phrase"]):
                 await sess.send_audio(chunk)
@@ -325,8 +355,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         except Exception:
             pass
     finally:
-        if speaker and not speaker.done():
+        if speaker:
             speaker.cancel()
+            await asyncio.gather(speaker, return_exceptions=True)
         m["reply"] = "".join(replies)
         mark("total_ms")
         try:

@@ -13,6 +13,72 @@ from jarvis import config, protocol as P, turn
 
 
 class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
+    async def test_synthesis_runs_ahead_of_paced_audio_but_delivery_stays_ordered(self):
+        queue = asyncio.Queue()
+        for sentence in ('First.', 'Second.'):
+            queue.put_nowait(sentence)
+        second_started = asyncio.Event()
+        release_audio = asyncio.Event()
+        played, delivered = [], []
+
+        async def synth(sentence):
+            if sentence == 'Second.':
+                second_started.set()
+            yield sentence.encode()
+
+        async def audio(chunk):
+            await release_audio.wait()
+            played.append(chunk)
+
+        sess = SimpleNamespace(send=AsyncMock(), set_phase=AsyncMock(), send_audio=audio)
+        speaker = asyncio.create_task(turn._speak(queue, SimpleNamespace(synth=synth), sess,
+                                                 delivered, lambda _: None))
+        try:
+            await asyncio.wait_for(second_started.wait(), 1)
+            self.assertEqual(delivered, ['First.'])
+            self.assertFalse(played)
+            release_audio.set()
+            await asyncio.wait_for(queue.join(), 1)
+            self.assertEqual(played, [b'First.', b'Second.'])
+            self.assertEqual(delivered, ['First.', 'Second.'])
+            queue.put_nowait(None)
+            await asyncio.wait_for(speaker, 1)
+            await asyncio.wait_for(queue.join(), 1)
+            self.assertEqual(sess.send.await_args.args, (P.AUDIO_END,))
+        finally:
+            speaker.cancel()
+            await asyncio.gather(speaker, return_exceptions=True)
+
+    async def test_cancellation_stops_in_flight_synthesis_and_paced_audio(self):
+        queue = asyncio.Queue()
+        queue.put_nowait('First.')
+        queue.put_nowait('Second.')
+        sending, synthesizing, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def synth(sentence):
+            if sentence == 'Second.':
+                synthesizing.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    stopped.set()
+            yield sentence.encode()
+
+        async def audio(chunk):
+            sending.set()
+            await asyncio.Future()
+
+        sess = SimpleNamespace(send=AsyncMock(), send_audio=audio, set_phase=AsyncMock())
+        speaker = asyncio.create_task(turn._speak(queue, SimpleNamespace(synth=synth), sess,
+                                                 [], lambda _: None))
+        try:
+            await asyncio.wait_for(asyncio.gather(sending.wait(), synthesizing.wait()), 1)
+        finally:
+            speaker.cancel()
+            await asyncio.gather(speaker, return_exceptions=True)
+        self.assertTrue(stopped.is_set())
+        sess.send.assert_awaited_once_with(P.REPLY, text='First.')
+
     async def run_case(self, *, preamble='', request='a clock', reset=False,
                        fail=False, repeat=False, tts_error=False, cancel=False, answers=None,
                        origin='wearer', text='Make a clock', tool_name='badge_program'):

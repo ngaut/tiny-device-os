@@ -1025,16 +1025,21 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
         if not last_err:
             if stage:
                 if code == current:
-                    return {"ok": True, "done": "The generated revision is identical to the installed app."}
+                    return {"ok": True, "done": "The generated revision is identical to the installed app.",
+                            "permissions": grants.clean(grants.recorded(ctx, current) or ())}
                 reply = await revision_request(sess, ctx, "stage", target[0], code)
-                if not reply.get("ok") or reply.get("staged") != sha(code):
+                if not reply.get("ok") and str(reply.get("error", "")).startswith("Lua syntax error:"):
+                    last_err = reply["error"]
+                elif not reply.get("ok") or reply.get("staged") != sha(code):
                     return {"ok": False, "error": reply.get("error") or "The badge did not confirm this update.", "retryable": False}
-            if managed:
-                remember_revision(ctx, code)
-            grants.set_program(ctx, code, allowed, "badge")
-            if stage:
-                return {"ok": True, "done": f"Update ready for {app_title or header[2]}. Tap its tile in Kept, then Apply & open."}
-            last_err = await try_on(sess, ctx, code, settle=1.2, target=target, command=command)
+            if not last_err:
+                if managed:
+                    remember_revision(ctx, code)
+                grants.set_program(ctx, code, allowed, "badge")
+                if stage:
+                    return {"ok": True, "done": f"Update ready for {app_title or header[2]}. Tap its tile in Kept, then Apply & open.",
+                            "permissions": grants.clean(allowed)}
+                last_err = await try_on(sess, ctx, code, settle=1.2, target=target, command=command)
         log.info("badge: program attempt %d for %r: %s", attempt + 1, request[:80], last_err or "running")
         _events(ctx).appendleft({"name": "program", "data": {"request": request[:200], "attempt": attempt + 1,
                                  "error": last_err, "bytes": len(code)},

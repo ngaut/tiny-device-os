@@ -76,12 +76,12 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         await self.runner.cleanup()
         self.assertFalse(any('ERROR: AddressSanitizer' in line or 'runtime error:' in line for line in self.lines), self.lines)
 
-    async def start(self, fail=False):
+    async def start(self, fail=False, seconds=10):
         env = dict(os.environ, JV_FILES_DIR=str(self.files), JV_KEY_FILE=str(self.root / 'key'),
                    JV_FILE_DELAY_MS='1400', ASAN_OPTIONS='detect_leaks=0')
         if fail:
             env['JV_FILE_FAIL'] = '1'
-        self.proc = await asyncio.create_subprocess_exec('/tmp/badge_sim', '127.0.0.1', str(self.port), '-', '10',
+        self.proc = await asyncio.create_subprocess_exec('/tmp/badge_sim', '127.0.0.1', str(self.port), '-', str(seconds),
                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
         async def read(stream):
             while raw := await stream.readline():
@@ -149,6 +149,19 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.proc.wait(), 12)
         await asyncio.gather(*self.readers)
         self.assertIn('AUDIO 320', self.lines)
+
+    async def test_stable_session_resets_flapping_reconnect_delay(self):
+        conn = await self.start(seconds=60)
+        for minimum, maximum, healthy in ((1, 3, False), (2, 4, False),
+                                          (0, 1.2, True), (1, 3, False)):
+            if healthy:
+                await asyncio.sleep(30.2)
+            # Let the client consume welcome before closing from the server side.
+            await asyncio.sleep(.1)
+            started = time.monotonic()
+            await conn[0].close()
+            conn = await asyncio.wait_for(self.connected.get(), maximum)
+            self.assertGreaterEqual(time.monotonic() - started, minimum)
 
     async def test_failed_write_preserves_old_file(self):
         (self.files / 'slow_probe').write_text('return {old=true}')

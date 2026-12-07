@@ -103,3 +103,6 @@ folder, and verify that the UI never submits another old slot after the change.
 For conversational follow-ups, inspect the actual message lists sent to both the chat model and the Lua writer. Carry a specific user request and a clarification through a direct reconnect and a fresh Cloud worker. Return to a worker with older history and verify every choice from a full popup. Check a second badge with different context and permissions. USB diagnostics can report prior turn counts without recording conversation text.
 
 For an app edit, switch to a second app during generation, replace the Cloud worker and check the pixels after applying from the original tile. Exercise a stale revision, duplicate names and a failed candidate. A storage acknowledgement must never change which app Cloud treats as running.
+Submit malformed Lua to Kept and verify that the badge rejects it before saving. A corrected edit should wait for Apply. An identical edit must report the permissions actually recorded for that revision.
+
+Check the CPU retention allocation at boot before assessing sleep power. For multi-sentence speech, delay audio delivery and verify that synthesis can advance while playback and popup acknowledgements stay ordered. When investigating a grid miss, compare both touch coordinates with the occupied cells in that folder at that moment.

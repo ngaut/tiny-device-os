@@ -73,7 +73,7 @@ def main():
             def one(c=c):
                 while True:
                     d = c.recv(4096)
-                    if not d:
+                    if not d or d == b"eof":
                         break
                     c.sendall(bytes(range(256)) * 40 if d == b"big" else d.upper())
                 c.close()
@@ -147,6 +147,15 @@ def main():
     badge.send(ub.frame(b"C", 9))
     time.sleep(0.2)
     check("the badge closes it: the bridge drops its Jarvis connection", bridge.sock is None)
+    badge.send(ub.frame(b"O", 10))
+    badge.wait(b"A", 10)
+    bridge.close_tcp(tell=True, reason="stale reader", expected=object())
+    badge.send(ub.frame(b"D", 10, b"eof", 0))
+    check("an upstream EOF closes only its own stream", badge.wait(b"C", 10) is not None)
+    history = "".join(logs)
+    check("each closure records its observed cause", all(cause in history for cause in (
+        "#7 closed: damaged USB frame", "#8 closed: missing USB frame",
+        "#9 closed: badge requested close", "#10 closed: TCP peer sent EOF")))
     srv.close()
     print("all passed" if not fails else f"{fails} failed")
     sys.exit(1 if fails else 0)

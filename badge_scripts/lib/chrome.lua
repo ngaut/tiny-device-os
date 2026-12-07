@@ -56,7 +56,10 @@ function C.tile(slot,id,picked,running,name,update)
   local x,y,size=col+11,row+40,58
   local marked=picked or running
   local color=picked and C.accent or running and C.warn
-  C.target(col+1,36+row,78,82,id)
+  -- Fill each occupied grid cell. The outer columns also get the adjoining rim.
+  local left=col==0 and 12 or 0
+  local right=col==160 and 12 or 0
+  C.target(col-left,35+row,80+left+right,83,id)
   if marked then C.box(x-3,y-3,size+6,size+6,color,15) end
   C.box(x,y,size,size,C.surface,12)
   -- A monogram remains visible when a script has no first-frame preview.

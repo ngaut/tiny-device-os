@@ -45,11 +45,15 @@ typedef struct {
     union { struct { int x, y; }; uint32_t held_ms; };
 } event_t;
 
+typedef struct {
+    size_t used, cap;
+    void *(*resize)(void *, size_t);
+} lua_heap_t;
+
 struct badge_script {
     badge_script_host_t h;
     lua_State *L;
-    size_t used;                /* bytes the allocator has handed out */
-    size_t cap;                 /* and may: h.mem_limit */
+    lua_heap_t heap;
     uint32_t draw_pixels;       /* bounded native graphics work in this call */
     uint32_t steps;             /* VM instructions in the current call */
     bool over_steps, over_draw;
@@ -123,20 +127,26 @@ static badge_script_t *self(lua_State *L)
 }
 
 /* ------------------------------------------------------------------ limits */
+static void *heap_resize(void *ud, void *ptr, size_t osize, size_t nsize)
+{
+    lua_heap_t *heap = ud;
+    size_t old = ptr ? osize : 0;
+    if (nsize == 0) {
+        if (heap->resize) heap->resize(ptr, 0);
+        else free(ptr);
+        heap->used -= old;
+        return NULL;
+    }
+    if (nsize > old && nsize - old > heap->cap - heap->used) return NULL;
+    void *p = heap->resize ? heap->resize(ptr, nsize) : realloc(ptr, nsize);
+    if (p) heap->used = heap->used - old + nsize;
+    return p;
+}
+
 static void *alloc(void *ud, void *ptr, size_t osize, size_t nsize)
 {
     badge_script_t *s = ud;
-    size_t old = ptr ? osize : 0;
-    if (nsize == 0) {
-        if (s->h.realloc) s->h.realloc(ptr, 0);
-        else free(ptr);
-        s->used -= old;
-        return NULL;
-    }
-    if (nsize > old && s->used - old + nsize > s->cap) return NULL;    /* Lua raises "not enough memory" */
-    void *p = s->h.realloc ? s->h.realloc(ptr, nsize) : realloc(ptr, nsize);
-    if (p) s->used = s->used - old + nsize;
-    return p;
+    return heap_resize(&s->heap, ptr, osize, nsize);
 }
 
 static void hook(lua_State *L, lua_Debug *ar)
@@ -1181,7 +1191,7 @@ static int l_perf(lua_State *L)
     lua_setfield(L, -2, "touch_ms");
     lua_pushnumber(L, s->perf.screen_us / 1000.0);
     lua_setfield(L, -2, "screen_ms");
-    lua_pushinteger(L, (lua_Integer)(s->used / 1024));
+    lua_pushinteger(L, (lua_Integer)(s->heap.used / 1024));
     lua_setfield(L, -2, "memory_kb");
     return 1;
 }
@@ -1431,8 +1441,11 @@ static int open_sandbox(lua_State *L)
 /* ------------------------------------------------------------------ lifecycle */
 badge_script_t *badge_script_new(const badge_script_host_t *host)
 {
-    badge_script_t *s = calloc(1, sizeof *s);
+    /* The event queues and timer tables have the same lifetime and memory
+       requirements as the Lua heap. Keep internal SRAM for DMA and task stacks. */
+    badge_script_t *s = host->realloc ? host->realloc(NULL, sizeof *s) : malloc(sizeof *s);
     if (!s) return NULL;
+    memset(s, 0, sizeof *s);
     s->h = *host;
     if (!s->h.mem_limit) s->h.mem_limit = 256 * 1024;
     if (!s->h.step_limit) s->h.step_limit = BADGE_SCRIPT_STEP_LIMIT;
@@ -1484,6 +1497,23 @@ const char *badge_script_error(badge_script_t *s)
     return s->err[0] ? s->err : NULL;
 }
 
+void badge_script_check_syntax(const badge_script_t *s, const char *code, char *error, size_t error_size)
+{
+    lua_heap_t heap = {.cap=s->h.mem_limit, .resize=s->h.realloc};
+    lua_State *L = lua_newstate(heap_resize, &heap);
+    if (!L) {
+        snprintf(error, error_size, "No memory to check this edit.");
+        return;
+    }
+    int rc = luaL_loadbufferx(L, code, strlen(code), "=edit", "t");
+    if (rc == LUA_ERRSYNTAX)
+        snprintf(error, error_size, "Lua syntax error: %s", lua_tostring(L, -1));
+    else if (rc != LUA_OK)
+        snprintf(error, error_size, "Could not check edit: %s", lua_tostring(L, -1));
+    else error[0] = 0;
+    lua_close(L);
+}
+
 const char *badge_script_load(badge_script_t *s, const char *name, const char *code)
 {
     unload(s);
@@ -1500,8 +1530,7 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
         snprintf(s->err, sizeof s->err, "script too large (%u bytes, at most %d)", (unsigned)len, BADGE_SCRIPT_MAX_CODE);
         return s->err;
     }
-    s->used = 0;
-    s->cap = s->h.mem_limit;
+    s->heap = (lua_heap_t){.cap=s->h.mem_limit, .resize=s->h.realloc};
     s->L = lua_newstate(alloc, s);
     if (!s->L) {
         snprintf(s->err, sizeof s->err, "no memory for the script");
@@ -1538,7 +1567,7 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
         snprintf(s->err, sizeof s->err, "%s", keep);
         return s->err;
     }
-    logf_(s, "script %s running (%u bytes of Lua, %u KB memory)", s->name, (unsigned)len, (unsigned)(s->used / 1024));
+    logf_(s, "script %s running (%u bytes of Lua, %u KB memory)", s->name, (unsigned)len, (unsigned)(s->heap.used / 1024));
     badge_script_event(s, KABI_EVENT_START, NULL);
     return NULL;
 }
@@ -1863,7 +1892,7 @@ void badge_script_shown(badge_script_t *s, uint32_t present_to_screen_us) { s->p
 
 bool badge_script_running(const badge_script_t *s) { return s->L != NULL; }
 const char *badge_script_name(const badge_script_t *s) { return s->name; }
-size_t badge_script_memory(const badge_script_t *s) { return s->L ? s->used : 0; }
+size_t badge_script_memory(const badge_script_t *s) { return s->L ? s->heap.used : 0; }
 
 void badge_script_free(badge_script_t *s)
 {
@@ -1875,7 +1904,8 @@ void badge_script_free(badge_script_t *s)
         if (s->h.realloc) s->h.realloc(s->fb, 0);
         else free(s->fb);
     }
-    free(s);
+    if (s->h.realloc) s->h.realloc(s, 0);
+    else free(s);
 }
 
 void badge_script_reply(badge_script_t *s, int id, bool ok, const char *data_json)

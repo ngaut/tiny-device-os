@@ -7,6 +7,7 @@
  * firmware/common/badge_hal. SPDX-License-Identifier: Apache-2.0
  */
 #include "esp_pm.h"
+#include "esp_sleep.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -28,6 +29,11 @@ static const char *TAG = "main";
 void app_main(void)
 {
     hal_power_latch();                 /* on battery: keep the power on (hal_power_off lets it go) */
+#if CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP
+    /* The S3 needs aligned internal RAM to retain CPU state. Reserve it before the
+       display, audio and radio split that heap. Enable automatic sleep after boot. */
+    esp_err_t retention = esp_sleep_cpu_retention_init();
+#endif
     esp_log_level_set("gpio", ESP_LOG_WARN);
     esp_log_level_set("i2c", ESP_LOG_ERROR);
     ESP_LOGI(TAG, "the badge kernel, interface %d (abi/kernel.toml)", KABI_VERSION);
@@ -56,5 +62,8 @@ void app_main(void)
     esp_pm_config_t pm = {.max_freq_mhz = 240, .min_freq_mhz = 80, .light_sleep_enable = true};
     err = esp_pm_configure(&pm);
     if (err != ESP_OK) ESP_LOGW(TAG, "no power management: %s", esp_err_to_name(err));
+#if CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP
+    ESP_LOGI(TAG, "CPU sleep retention reservation: %s", esp_err_to_name(retention));
+#endif
     kernel_run();
 }

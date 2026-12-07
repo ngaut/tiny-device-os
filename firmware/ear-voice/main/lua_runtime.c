@@ -45,7 +45,7 @@ typedef struct {
     struct {                            /* a load handed to the script task; code: heap, freed by it */
         char name[32];
         char *code;
-        bool pending, done;
+        bool pending, done, syntax_only;
         char err[256];
     } req;
 } vm_t;
@@ -795,6 +795,7 @@ bool script_managed_file(const char *name, char hash[65], void *user)
 {
     (void)user;
     if (ui_index(name)<0) return false;
+    if (!hash) return true; /* hello already includes the hashes published by tell_files() */
     size_t len=0; char *code=h_lib(name,&len,NULL);
     hash[0]=0;
     if (code) { jv_sha256_text(code,len,hash); free(code); }
@@ -996,13 +997,22 @@ static bool app_waiting_display(void)
     return s_app_pending && !s_panel && s_mode != SCRIPT_LAYERS_SHELL;
 }
 
+static void run_load_request(int vm, const char *name, const char *code, bool syntax_only, char error[256])
+{
+    if (syntax_only) {
+        badge_script_check_syntax(s_vm[vm].bs, code, error, 256);
+    } else {
+        const char *err = load_here(vm, name, code);
+        snprintf(error, 256, "%s", err ? err : "");
+    }
+}
+
 static void tick_here(void)
 {
     for (int i = 0; i < N_VM; i++) {
         vm_t *v = &s_vm[i];
         if (v->req.pending) {
-            const char *err = load_here(i, v->req.name, v->req.code);
-            snprintf(v->req.err, sizeof v->req.err, "%s", err ? err : "");
+            run_load_request(i, v->req.name, v->req.code, v->req.syntax_only, v->req.err);
             free(v->req.code);
             v->req.code = NULL;
             v->req.pending = false;
@@ -1083,14 +1093,13 @@ static void script_task(void *arg)
 
 /* Load `code` into one of them on the script task and wait. NULL, or the error (a static buffer,
    valid until the next load). */
-static const char *load(int vm, const char *name, const char *code)
+static const char *request_load(int vm, const char *name, const char *code, bool syntax_only)
 {
     static char err[256];
     vm_t *v = &s_vm[vm];
     if (!s_threaded) {
         jv_lock(s_mu);
-        const char *e = load_here(vm, name, code);
-        snprintf(err, sizeof err, "%s", e ? e : "");
+        run_load_request(vm, name, code, syntax_only, err);
         jv_unlock(s_mu);
         return err[0] ? err : NULL;
     }
@@ -1101,6 +1110,7 @@ static const char *load(int vm, const char *name, const char *code)
     if (v->req.code) memcpy(v->req.code, code ? code : "", n + 1);
     snprintf(v->req.name, sizeof v->req.name, "%s", name ? name : "main");
     v->req.done = false;
+    v->req.syntax_only = syntax_only;
     bool queued = v->req.code != NULL;
     v->req.pending = queued;
     jv_unlock(s_mu);
@@ -1115,6 +1125,11 @@ static const char *load(int vm, const char *name, const char *code)
         if (done) return err[0] ? err : NULL;
     }
     return "the script task does not answer";
+}
+
+static const char *load(int vm, const char *name, const char *code)
+{
+    return request_load(vm, name, code, false);
 }
 
 /* ------------------------------------------------------------------ the app and its store */
@@ -1413,9 +1428,13 @@ char *script_kept_read(const char *operation, void *user)
 const char *script_on_script(const char *name, const char *code, void *user)
 {
     jv_lock(app_switch);
-    const char *err = !strncmp(name,"stage@",6) ? app_catalog_stage(name+6,code) :
-                      local_app ? "Local app active. Go Home on the badge first."
-                                : install_remote(name, code,0);
+    const char *err;
+    if (!strncmp(name,"stage@",6)) {
+        err = request_load(APP, "edit", code, true);
+        if (!err) err = app_catalog_stage(name+6,code);
+    } else {
+        err = local_app ? "Local app active. Go Home on the badge first." : install_remote(name, code,0);
+    }
     jv_unlock(app_switch);
     return err;
 }

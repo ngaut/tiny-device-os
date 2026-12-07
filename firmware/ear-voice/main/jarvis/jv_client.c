@@ -30,7 +30,7 @@
 #define SECRET_LEN 64                /* hex key from pairing */
 #define STATE_KEYS 8
 
-typedef enum { S_DONE, S_UNREACHABLE, S_UNKNOWN, S_DENIED, S_IMPOSTOR, S_REPLACED } session_end_t;
+typedef enum { S_DONE, S_STABLE, S_UNREACHABLE, S_UNKNOWN, S_DENIED, S_IMPOSTOR, S_REPLACED } session_end_t;
 
 struct jv_client {
     jv_config_t c;
@@ -912,8 +912,7 @@ static void add_files(jv_client_t *c, cJSON *h)
         cJSON *managed=cJSON_CreateArray();
         if (f && c->c.managed_file) {
             for (cJSON *file=f->child; file; file=file->next) {
-                char hash[65];
-                if (file->string && c->c.managed_file(file->string,hash,c->c.user))
+                if (file->string && c->c.managed_file(file->string,NULL,c->c.user))
                     cJSON_AddItemToArray(managed,cJSON_CreateString(file->string));
             }
         }
@@ -1029,8 +1028,8 @@ static session_end_t session(jv_client_t *c)
     snprintf(route,sizeof route,"%s%s",c->ws.tls && c->ws.usb ? "usb:" : "",c->host);
     c->voice_active=false;
     report(c, JV_ONLINE, route);
-    c->backoff_ms = 0;
-    uint32_t idle_since = jv_now_ms();
+    const uint32_t online_since = jv_now_ms();
+    uint32_t idle_since = online_since;
     bool first = true;
 
     for (;;) {
@@ -1116,7 +1115,7 @@ static session_end_t session(jv_client_t *c)
         c->replaced = false;
         return S_REPLACED;
     }
-    return S_DONE;
+    return jv_now_ms() - online_since >= 30000u ? S_STABLE : S_DONE;
 }
 
 /* A newly available authenticated route need not inherit Wi-Fi backoff.
@@ -1195,6 +1194,10 @@ static void step(jv_client_t *c)
             if (end != S_IMPOSTOR) break;
         }
         if (end == S_UNKNOWN || end == S_DENIED) wait = 60000;                     /* revoked: no point retrying fast */
+        if (end == S_STABLE) {
+            c->backoff_ms = 0;
+            return;                         /* reconnect immediately after a healthy session */
+        }
         if (end == S_REPLACED) wait = 60000;                    /* the same node is live elsewhere: do
                                                                    not fight it for the connection */
     }

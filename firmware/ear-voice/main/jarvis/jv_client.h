@@ -64,7 +64,7 @@ typedef struct {
        name signed is "file:<name>"); len 0 = remove it. Return NULL when it is taken, else the
        error. Then set the new list with jv_client_files(). NULL: this badge takes no files. */
     const char *(*on_file)(const char *name, const char *data, size_t len, void *user);
-    /* A protected UI library's effective hash. Network task, no storage writes. */
+    /* Is this a protected UI library? Supply hash only when the caller needs its effective digest. */
     bool (*managed_file)(const char *name, char hash[65], void *user);
     void *user;
 } jv_config_t;
