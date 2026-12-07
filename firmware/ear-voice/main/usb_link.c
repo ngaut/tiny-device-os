@@ -25,6 +25,7 @@
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
@@ -50,6 +51,13 @@ static const char *TAG = "usb_link";
 enum { ST_CLOSED, ST_OPENING, ST_OPEN, ST_GONE };
 
 static SemaphoreHandle_t s_tx;       /* frames and log lines, one at a time */
+typedef struct {
+    uint32_t generation;
+    uint16_t length;
+    char text[384];
+} usb_log_line_t;
+static QueueHandle_t s_logs;
+static TaskHandle_t s_log_task;
 static StreamBufferHandle_t s_rx;
 static volatile int64_t s_hello_us = -HELLO_FRESH_US;
 static portMUX_TYPE s_route_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -171,16 +179,28 @@ static bool send_frame(char type,uint8_t cid,uint8_t seq,const uint8_t *data,siz
     return send_for(usb_owner_generation(),type,cid,seq,data,len);
 }
 
-/* No plaintext fallback, including during a handshake or USB stall. */
+/* An ESP-IDF driver can log while holding the hardware AES lock. Never
+   acquire a TLS lock or wait for the USB host on that driver's stack. */
 static int log_vprintf(const char *fmt,va_list ap)
 {
-    if (!usb_owner_generation() || xPortInIsrContext() ||
-        xTaskGetSchedulerState()!=taskSCHEDULER_RUNNING ||
-        xSemaphoreGetMutexHolder(s_tx)==xTaskGetCurrentTaskHandle()) return 0;
-    char line[384];
-    int n=vsnprintf(line,sizeof line,fmt,ap);
-    if (n>=(int)sizeof line) { n=sizeof line-1; line[n-1]='\n'; }
-    return n>0 && send_frame('G',0,0,(const uint8_t *)line,n) ? n : 0;
+    uint32_t generation = usb_owner_generation();
+    if (!generation || xPortInIsrContext() || xTaskGetSchedulerState()!=taskSCHEDULER_RUNNING ||
+        xTaskGetCurrentTaskHandle()==s_log_task) return 0;
+    usb_log_line_t line = {.generation=generation};
+    int n=vsnprintf(line.text,sizeof line.text,fmt,ap);
+    if (n<=0) return 0;
+    if (n>=(int)sizeof line.text) { n=sizeof line.text-1; line.text[n-1]='\n'; }
+    line.length=n;
+    return xQueueSend(s_logs,&line,0)==pdTRUE ? n : 0;
+}
+
+static void log_task(void *arg)
+{
+    usb_log_line_t line;
+    for (;;) {
+        if (xQueueReceive(s_logs,&line,portMAX_DELAY)==pdTRUE)
+            send_for(line.generation,'G',0,0,(const uint8_t *)line.text,line.length);
+    }
 }
 
 /* ------------------------------------------------------------------ receiving (console task) */
@@ -518,7 +538,10 @@ void usb_link_start(void)
     }
     if (!usb_owner_init(wire_send)) return;
     usb_debug_start(send_for);
-    esp_log_set_vprintf(log_vprintf);
+    s_logs=xQueueCreateWithCaps(24,sizeof(usb_log_line_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if (s_logs && xTaskCreateWithCaps(log_task,"usb_logs",8192,NULL,2,&s_log_task,
+                                      MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)==pdPASS)
+        esp_log_set_vprintf(log_vprintf);
 
     if (xTaskCreate(rx_task, "usb_rx", 10240, NULL, 4, NULL) != pdPASS) ESP_LOGE(TAG, "no rx task");
     ESP_LOGI(TAG, "ready: run the USB bridge on the Mac (27-usb-badge.command) to talk without Wi-Fi");

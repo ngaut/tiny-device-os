@@ -96,6 +96,7 @@ static char *status(void)
     cJSON_AddStringToObject(o,"badge",id);
     cJSON_AddNumberToObject(o,"uptime_ms",esp_timer_get_time()/1000);
     cJSON_AddNumberToObject(o,"internal_heap_free",heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(o,"internal_dma_largest",heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA));
     cJSON_AddNumberToObject(o,"psram_free",heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(o,"backlight",hal_lcd_get_backlight());
     char wifi[4096];

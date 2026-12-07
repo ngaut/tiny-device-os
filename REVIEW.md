@@ -106,3 +106,4 @@ For an app edit, switch to a second app during generation, replace the Cloud wor
 Submit malformed Lua to Kept and verify that the badge rejects it before saving. A corrected edit should wait for Apply. An identical edit must report the permissions actually recorded for that revision.
 
 Check the CPU retention allocation at boot before assessing sleep power. For multi-sentence speech, delay audio delivery and verify that synthesis can advance while playback and popup acknowledgements stay ordered. When investigating a grid miss, compare both touch coordinates with the occupied cells in that folder at that moment.
+Exercise a complete spoken turn after USB reauthentication. A driver may emit a log with the AES lock held. The log hook must never perform encryption or wait for USB, and queued logs belong to the authenticated session that produced them.

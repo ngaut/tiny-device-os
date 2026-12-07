@@ -96,8 +96,11 @@ static void report(jv_client_t *c, jv_link_t l, const char *detail)
 
 jv_client_t *jv_client_new(const jv_config_t *config)
 {
-    jv_client_t *c = calloc(1, sizeof *c);
+    /* The session catalog, JSON state and event slots do not need DMA memory.
+       TLS needs contiguous internal SRAM while uploading a voice turn. */
+    jv_client_t *c = jv_alloc_big(sizeof *c);
     if (!c) return NULL;
+    memset(c, 0, sizeof *c);
     c->c = *config;
     snprintf(c->caps, sizeof c->caps, "%s", config->caps_json ? config->caps_json : "[]");
     if (!c->c.preroll_ms) c->c.preroll_ms = 300;

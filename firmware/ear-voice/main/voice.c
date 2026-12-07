@@ -20,6 +20,7 @@
 #include "imu.h"
 #include "pose.h"
 #include "jv_port.h"
+#include "jv_ws.h"
 #include "kernel_abi.h"
 #include "lua_runtime.h"
 #include "cJSON.h"
@@ -71,6 +72,12 @@ static void script_strings(const char *event, const char *a, const char *b)
 static void radio_awake(bool on)
 {
     static int now = -1;
+    if (on) {
+        taskENTER_CRITICAL(&s_lock);
+        bool usb = !strncmp(s_snap.detail, "usb:", 4) || !strcmp(s_snap.detail, JV_WS_USB);
+        taskEXIT_CRITICAL(&s_lock);
+        if (usb) on = false;
+    }
     jv_lock(s_radio_mu);
     if (now != (int)on && esp_wifi_set_ps(on ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM)==ESP_OK)
         now = on;
