@@ -160,6 +160,13 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.install.await_count, 2)
         self.assertIn("Ready", self.file.read_text())
 
+    async def test_unclosed_code_block_is_retried_before_install(self):
+        self.llm.stream.side_effect = [("```lua\nshow('partial')", []), ("show('Complete')", [])]
+        result = await scripts.program(self.badge, "make a game")
+        self.assertTrue(result["ok"])
+        self.install.assert_awaited_once()
+        self.assertIn("Complete", self.file.read_text())
+
     async def test_failed_generation_never_resends_an_unverified_server_copy(self):
         self.sess.script_hash = scripts.sha("show('On badge')")
         self.install.return_value = "first frame failed"

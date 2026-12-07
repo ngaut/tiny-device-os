@@ -626,7 +626,8 @@ now() is uptime in ms. after(ms,fn) and every(ms,fn) return a timer ID. cancel(i
 replacing it. Limits: 16 timers, 20 ms minimum period, 256 KB. The badge-specific instruction budgets follow below. Native graphics work is capped at 2073600 pixel visits
 per call (16 full screens); clipping happens before painting. Keep static boards cached;
 redraw on changes. Split expensive searches into bounded batches using after(20,step).
-When asked for on-device inference, evaluate the neural network in Lua with local weights.
+When asked for on-device inference, evaluate local weights in Lua. For example, a ReLU
+hidden unit is math.max(0, bias + weighted_sum). Lua 5.4 on this badge has no math.tanh.
 on(event,fn) replaces one handler. Events include start(), phase(p), mood(m), link(state,detail),
 text(kind,text), message(data). Phase is listening, thinking, speaking or idle. Text is the user's
 transcript or Jarvis's reply. Link is finding, pairing, connecting, online or offline.
@@ -647,6 +648,7 @@ DISPLAY_GUIDE = """For controls and changing readouts use local d=use 'display'.
 Use d.control(id,x,y,w,h,label,color,bg,pad) to draw a button and register its entire touch area.
 Optional pad expands only the touch area (pixels, or {left=...,right=...,top=...,bottom=...}).
 Use d.hit(x,y) in on('touch',fn); do not duplicate coordinate tests or poll taps in a frame loop.
+For custom-painted areas register d.target(x,y,w,h,id,pad). It preserves the artwork under the target.
 Use d.row(id,y,label,last) for navigation or d.toggle(id,y,label,on) for a boolean.
 Both use the full width and 49px of height. Update your state on hit and redraw.
 Use d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
@@ -856,8 +858,11 @@ GEN_TEMPERATURES = (0.2, 0.6, 0.9)   # one per try
 
 
 def _code_of(text):
-    m = _LUA.search(text or "")
-    code = (m.group(1) if m else (text or "")).strip()
+    text = (text or "").strip()
+    m = _LUA.search(text)
+    if not m and text.startswith("```"):
+        return ""
+    code = m.group(1).strip() if m else text
     return code + "\n" if code else ""
 
 
@@ -1025,7 +1030,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
             title = header[2] if header else (description or request or "Jarvis app").splitlines()[0]
             title = " ".join(title.split()).encode("utf-8")[:96].decode("utf-8","ignore") or "Jarvis app"
             code = f"-- jarvis-app {app_id} {title}\n" + code
-        last_err = (check(code) or lint(code, allowed, libraries, needs_screen=interaction != "background")) if code else "the answer had no script in it"
+        last_err = (check(code) or lint(code, allowed, libraries, needs_screen=interaction != "background")) if code else "Return one complete Lua script and close its code block."
         if not last_err:
             if stage:
                 if code == current:
