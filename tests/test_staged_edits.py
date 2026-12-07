@@ -80,6 +80,16 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     other = (root / ".jarvis-02").read_text()
                     await select(1)
                     await wait_for(lambda: sess.script_hash == scripts.sha(original))
+                    # Returning the installed bytes cannot grant a newly requested permission.
+                    scripts.grants.set_program(space, original, ["speak"])
+                    ctx["llm"].stream.return_value = (swatch, [])
+                    unchanged = await scripts.program(Badge(space, sess), "Keep the current app",
+                                                      action="edit", allow=["internet"])
+                    self.assertTrue(unchanged["ok"], unchanged)
+                    self.assertEqual(unchanged["permissions"], ["speak"])
+                    self.assertEqual(scripts.grants.recorded(space, original), {"speak"})
+                    self.assertFalse((root / ".update-01").exists())
+                    self.assertEqual(sess.script_hash, scripts.sha(original))
 
             # This worker has the device registration and no app or grant files.
             with ExitStack() as badge_lifetime:
