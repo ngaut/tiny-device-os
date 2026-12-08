@@ -1,6 +1,7 @@
 """Run after tests/host/build.sh. No hardware or external services."""
 
 import json
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -177,3 +178,48 @@ end)
                 self.assertEqual(r.before["active_slot"], 0)
                 self.assertEqual((root / ".jarvis-01").read_text(), a)
                 self.assertEqual((root / ".jarvis-02").read_text(), edited)
+
+    def test_app_store_survives_reboot_and_edit_and_starts_clean_for_a_new_app(self):
+        from scripts.journeys.driver import digest
+        from scripts.update_badge_ui import package
+        # Each start counts itself in the app's own store and shows the count.
+        def app(key, word):
+            return (f"-- jarvis-app {key*32} Counter\nlocal d=use 'display'\n"
+                    "local n=tonumber(store.get('runs') or '0')+1\n"
+                    "assert(store.set('runs',tostring(n)))\n"
+                    f"local text='{word} '..n\n"
+                    "d.render(text,function() d.label(120,80,text,d.ink,22) end)\n")
+        a, b = app("a", "Run"), app("b", "Other")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".system-ui").write_bytes(package())
+            r = Disposable(SimpleNamespace(screens=False, settings=False), root, tmp)
+            def install(op, previous, code):
+                (root / ".candidate").write_text(code)
+                r.c.send("candidate " + op + "@" + (digest(previous.encode()) if previous else ""))
+                self.assertEqual(r.c.stream.readline(), b"ok\n", op)
+            def stored(name, runs):
+                # The storage worker writes after a switch at once, otherwise once a second.
+                record = b"\x04" + bytes([len(runs), 0]) + b"runs" + runs.encode()
+                path = root / name
+                for _ in range(60):
+                    if path.exists() and path.read_bytes() == record:
+                        return True
+                    time.sleep(.05)
+                return path.read_bytes() if path.exists() else None
+            with r.boot():
+                install("new", "", a)
+                r.expect("Run 1", 22)
+                self.assertIs(stored(".state-01", "1"), True)
+            with r.boot():
+                self.assertEqual(r.before["active_slot"], 1)
+                r.expect("Run 2", 22)
+                edited = a.replace("'Run '", "'Edit '")
+                install("edit", a, edited)
+                r.expect("Edit 3", 22)
+                install("new", edited, b)
+                r.expect("Other 1", 22)
+                self.assertEqual(r.c.status()["active_slot"], 2)
+                self.assertIs(stored(".state-01", "3"), True)
+                self.assertIs(stored(".state-02", "1"), True)
+

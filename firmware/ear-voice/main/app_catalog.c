@@ -2,6 +2,7 @@
 #include "app_catalog.h"
 #include "app_preview.h"
 #include "app_source_store.h"
+#include "app_state.h"
 #include "thumbnail.h"
 #include "jv_crypto.h"
 #include "cJSON.h"
@@ -347,6 +348,7 @@ int app_catalog_save_generated(int target, const char *code)
     revision++;
     jv_unlock(host.vm_lock);
     free((void *)old);
+    if (!target) app_state_adopt(slot);   /* the new app's store, never a stale one */
     return slot;
 done:
     free((void *)src.id);
@@ -423,7 +425,7 @@ int app_catalog_import(const char *id, const char *title, const char *code)
     if (!json) goto done;
     app_source_t src = {id, json, code}, file;
     uint8_t inbox = INBOX;
-    if (folder_record(slot, id, &inbox, true) && app_source_import(slot, &src, &file)) {
+    if (app_state_erase(slot) && folder_record(slot, id, &inbox, true) && app_source_import(slot, &src, &file)) {
         jv_lock(host.vm_lock);
         catalog[slot] = file;
         names[slot][0] = 0;
@@ -535,6 +537,8 @@ bool app_catalog_keep_saved(void)
 static bool delete_trashed(int i)
 {
     if (marks[i] != TRASH) return false;
+    /* The store goes first: a slot never hands an old app's data to a new one. */
+    if (i != APP_SAVED_SLOT && !app_state_erase(i)) return false;
     if (i == APP_SAVED_SLOT) {
 #ifdef ESP_PLATFORM
         /* Keep automatic sync parked even after deleting the saved source. */
@@ -678,6 +682,9 @@ static bool commit_job(int i, int action)
 
 void app_catalog_flush(void)
 {
+#ifndef ESP_PLATFORM
+    app_state_flush();
+#endif
     int job = pending_mark;
     if (job <= 0) return;
     jv_lock(host.switch_lock);
@@ -692,12 +699,20 @@ static void catalog_worker(void *arg)
 {
     (void)arg;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        /* App stores: written as they change, at most once a second each. */
+        uint32_t due = app_state_flush();
+        ulTaskNotifyTake(pdTRUE, due ? pdMS_TO_TICKS(due) : portMAX_DELAY);
+        if (pending_mark <= 0) continue;
         uint32_t start = jv_now_ms();
         app_catalog_flush();
         jv_log("catalog: job %u ms", (unsigned)(jv_now_ms() - start));
         host.wake();
     }
+}
+
+static void kick_worker(void)
+{
+    if (catalog_task) xTaskNotifyGive(catalog_task);
 }
 #endif
 
@@ -707,8 +722,11 @@ void app_catalog_init(app_catalog_host_t hooks)
     read_directory();
     read_generated();
 #ifdef ESP_PLATFORM
+    app_state_init(kick_worker);
     if (xTaskCreatePinnedToCore(catalog_worker, "catalog", 6144, NULL, 2, &catalog_task, 0) != pdPASS)
         jv_log("catalog: cannot start storage worker");
+#else
+    app_state_init(NULL);
 #endif
 }
 

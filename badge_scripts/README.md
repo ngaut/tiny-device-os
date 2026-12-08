@@ -102,6 +102,7 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `picture(url)` | a public image from the web, on the screen (needs `internet`) |
 | `tone(freq, ms [, vol])`, `melody(notes)` | beeps and tunes through the speaker (not while Jarvis speaks) |
 | `battery()`, `mic_level()`, `voice_level()`, `brightness(pct)` | the battery, how loud it is around, how loud Jarvis's voice is (0..100, 0 unless speaking), the backlight |
+| `store.get(key)`, `store.set(key, value)` | the app's own strings, kept on the badge: through restarts, reboots and updates of the app (a Jarvis edit, an applied update, a USB replace), erased when it is deleted from Trash. 4 KB in all (each entry its key, value and 3 bytes); keys 1 to 32 of `A-Z a-z 0-9 _ . -`; `set(key, nil)` removes. `set` returns true, or false and `"full"` / `"unavailable"` (an app that is not Kept, or Home) |
 | `say(text)` | Jarvis says it aloud (phase `speaking` meanwhile; the user talking interrupts it) |
 | `ask(prompt, fn)` | an answer from Jarvis's language model (prompt up to 64 KB, answer up to 16 KB, one question at a time) |
 | `jarvis(tool, args, fn)` | one of Jarvis's tools: badge_face, status_get, time_now |
@@ -124,6 +125,12 @@ The requests through Jarvis are rate-limited per badge (`RATES` in `server/jarvi
 
 Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
 `require`, `load` or `debug`: a script cannot touch files, the network, keys or audio.
+
+Saving a game: the badge writes the store a moment after `set` (at once after the app is left, else
+at most once a second), never on the Lua task, so `set` is cheap; save when the state settles (a
+move made, a level reached) rather than every frame. Keep the encoding compact, check it on `get`
+(an update may meet an older format) and start fresh when it does not fit. Example:
+`tests/fixtures/xiangqi_full.lua` keeps the position as 90 characters and resumes it at start.
 
 A new script gets the current `link` and `phase` right after `start` (they are otherwise
 sent only when they change).

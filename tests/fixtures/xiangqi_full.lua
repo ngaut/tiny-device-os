@@ -191,6 +191,23 @@ local function computer()
  move(board,best);last=best;ready()
 end
 local function piece_name(x,y) return english[board[y][x]:upper()] end
+-- The game in progress survives restarts, reboots and updates: the badge keeps it in
+-- the app's store, 90 characters a board ('.' empty), saved whenever Red is to move.
+local function encode(b)
+ local s={}
+ for y=1,10 do for x=1,9 do s[#s+1]=b[y][x] or '.' end end
+ return table.concat(s)
+end
+local function decode(s)
+ if type(s)~='string' or #s~=90 or s:find('[^.rheakcpRHEAKCP]') then return nil end
+ local b={}
+ for y=1,10 do b[y]={} for x=1,9 do local c=s:sub(y*9-9+x,y*9-9+x) if c~='.' then b[y][x]=c end end end
+ return b
+end
+local function save()
+ store.set('board',encode(board))
+ store.set('undo',previous and encode(previous) or nil)
+end
 
 -- Touch targets: only what can be chosen now. Your movable pieces; once one is
 -- selected, its destinations too (and the other pieces, to switch). The shared
@@ -326,7 +343,7 @@ local function choose(id,item)
   previous=copy(board)
   move(board,m)
   turn=0;selected=nil;targets={};last=nil
-  after(250,function() computer();screen.draw() end)
+  after(250,function() computer();save();screen.draw() end)
  elseif selected and selected[1]==item.at[1] and selected[2]==item.at[2] then
   selected=nil;targets={}
  else
@@ -345,10 +362,14 @@ screen=d.picker{
   if selected then return 'Not a legal move' end
  end,
  action=function(id)
-  if id=='undo' and previous and turn==1 then board=previous;previous=nil;last=nil;winner=nil;ready()
-  elseif id=='new' and winner then setup();previous=nil;last=nil;winner=nil;ready()
+  if id=='undo' and previous and turn==1 then board=previous;previous=nil;last=nil;winner=nil;ready();save()
+  elseif id=='new' and winner then setup();previous=nil;last=nil;winner=nil;ready();save()
   else return false end
  end
 }
-setup();ready();screen.draw()
+local function resume()
+ local kept=decode(store.get('board'))
+ if kept then board=kept;previous=decode(store.get('undo')) end
+end
+setup();resume();ready();screen.draw()
 on('finger',screen.finger)

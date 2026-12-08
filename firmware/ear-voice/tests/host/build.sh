@@ -22,7 +22,7 @@ fi
 cc -O1 -ffp-contract=off -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread -DLUAI_MAXCCALLS=40 -DLUA_BADGE -DJV_TEST_TRANSPORT \
   -I/tmp -I"$FW/main/jarvis" -I"$FW/main" -I"$CJSON" -I"$COMMON/badge_script/include" -I"$COMMON/kernel_abi/include" -I"$COMMON/lua" -I"$COMMON/motion" -I"$FW/main/fonts" \
   "$FW/main/jarvis/jv_ws.c" "$FW/main/jarvis/jv_client.c" "$FW/main/jarvis/jv_crypto.c" \
-  "$FW/main/app_catalog.c" "$FW/main/app_preview.c" \
+  "$FW/main/app_catalog.c" "$FW/main/app_state.c" "$FW/main/app_preview.c" \
   "$FW/main/system_ui.c" $RUNTIME "$FW/main/text.c" "$FW/main/fonts/si_yuan_black_icon_16.c" "$FW/main/fonts/badge_zh16.c" \
   "$FW/main/fonts/lv_font_montserrat_32.c" "$COMMON/badge_script/badge_script.c" \
   "$FW/main/pose.c" "$COMMON/motion/motion_fusion.c" \

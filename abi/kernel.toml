@@ -5,7 +5,7 @@
 #
 # version: bump it when anything here changes meaning (a name renamed or removed, a limit lowered).
 # The badge says its version in hello ("abi"); Jarvis warns when it is not its own.
-version = 9
+version = 10
 
 # ---------------------------------------------------------------- the wire
 # Text frames: JSON {"v": 1, "type": <name>, ...}. Binary frames: one kind byte, then audio.
@@ -105,6 +105,11 @@ present = "()"
 compose = "(draw, ...)  defer presents until draw succeeds; nested scopes publish once"
 release = "()"
 
+[lua.store]                     # the app's own small store on the badge: kept across restarts, reboots and
+                                # in-place updates of a Kept app, erased with the app (app_state.c)
+get = "(key) -> value | nil"
+set = "(key, value | nil) -> true | false, reason  value: a string (nil removes); reason full | unavailable"
+
 [lua.prelude]                   # Lua the kernel loads before every script (badge_script.c PRELUDE)
 draw = "(shapes | nil)  fill, circle, rect, line, arc, text: drawn with gfx"
 
@@ -195,4 +200,6 @@ files = 16                      # libraries kept on the badge
 file_bytes = 32768
 file_name = 24                  # a library's name: a-z, 0-9, _
 commands = 8                    # command() at most
+app_store = 4096                # bytes in one app's store: each entry is its key, its value and 3 bytes
+app_store_key = 32              # bytes in a store key: A-Z, a-z, 0-9, _ . -
 shell_call_base = 1048576       # the system shell's requests to Jarvis: ids from here (trusted)

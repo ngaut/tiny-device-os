@@ -5,6 +5,7 @@ idf_component_register(
         "main.c"
         "kernel.c"              # the loop: input to the shell, frames, the screen, safe mode
         "app_catalog.c"         # folders and verified storage jobs
+        "app_state.c"           # each app's own store (store.get / store.set)
         "app_source_store.c"    # writable Lua source records
         "app_preview.c"         # asynchronous thumbnail cache
         "system_ui.c"           # versioned writable system shell and recovery

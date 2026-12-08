@@ -44,6 +44,9 @@ cc -std=gnu11 -fsanitize=address,undefined -pthread -I"$FW/main" -I"$FW/main/jar
   -Ifirmware/common/kernel_abi/include "$FW/tests/host/test_app_preview.c" \
   "$FW/tests/host/jv_port_host.c" "$FW/main/app_preview.c" -o /tmp/helmet_preview
 /tmp/helmet_preview
+cc -std=gnu11 -fsanitize=address,undefined -pthread -I"$FW/main" -I"$FW/main/jarvis" -Ifirmware/common/kernel_abi/include \
+  "$FW/tests/host/test_app_state.c" "$FW/main/app_state.c" "$FW/tests/host/jv_port_host.c" -o /tmp/helmet_app_state
+/tmp/helmet_app_state
 cc -std=c11 -fsanitize=address,undefined firmware/ear-voice/tests/host/test_thumbnail.c -o /tmp/helmet_thumbnail && /tmp/helmet_thumbnail
 cc -std=c11 firmware/ear-voice/tests/host/test_touch_irq.c -o /tmp/helmet_touch_irq && /tmp/helmet_touch_irq
 cc -std=c11 firmware/ear-voice/tests/host/test_frame_clock.c -o /tmp/helmet_frame_clock && /tmp/helmet_frame_clock

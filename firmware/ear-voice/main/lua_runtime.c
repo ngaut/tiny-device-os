@@ -2,6 +2,7 @@
 #include "lua_runtime.h"
 #include "system_ui.h"
 #include "app_catalog.h"
+#include "app_state.h"
 #include "app_preview.h"
 #include "thumbnail.h"
 #ifdef ESP_PLATFORM
@@ -515,6 +516,14 @@ static void h_brightness(int pct, void *u)
 static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
 static int h_voice_level(void *u) { return s_voice_level; }
 static int h_battery(void *u) { return s_hooks.battery ? s_hooks.battery() : -1; }
+static int h_store_get(const char *key, char *out, size_t cap, void *u)
+{
+    return vm_of(u) == APP ? app_state_get(key, out, cap) : -1;
+}
+static int h_store_set(const char *key, const char *value, size_t len, void *u)
+{
+    return vm_of(u) == APP ? app_state_set(key, value, len) : 2;
+}
 void script_voice_level(int level) { s_voice_level = level; }
 
 /* ------------------------------------------------------------------ the shell's sys() */
@@ -884,6 +893,7 @@ static const char *load_here(int vm, const char *name, const char *code)   /* s_
         if (s_client) jv_client_script_loading(s_client);
         s_app_budget = 0;
         release_motion();
+        app_state_activate();      /* the old app's store is retired before the new one runs */
     }
     badge_script_t *bs = s_vm[vm].bs;
     if (vm == SHELL && s_panel) panel_position(false, 0);
@@ -1135,6 +1145,13 @@ static const char *load(int vm, const char *name, const char *code)
     return request_load(vm, name, code, false);
 }
 
+/* The app VM with slot's store: Kept slots have one, the saved Jarvis app and Home none. */
+static const char *load_app(int slot, const char *name, const char *code)
+{
+    app_state_prepare(slot == APP_STATE_NEW || (slot > 0 && slot <= APP_LOCAL_LIMIT) ? slot : APP_STATE_NONE);
+    return load(APP, name, code);
+}
+
 /* ------------------------------------------------------------------ the app and its store */
 static void hash_of(const char *code, char hex[65])
 {
@@ -1222,6 +1239,7 @@ void script_init(jv_client_t *client)
                                  .call = h_call, .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
                                  .voice_level = h_voice_level, .present = h_present, .text = h_text,
                                  .now_us = h_now_us, .imu = h_imu, .user = &s_vm[i],
+                                 .store_get = i == APP ? h_store_get : NULL, .store_set = i == APP ? h_store_set : NULL,
                                  .sys = i == SHELL ? h_sys : NULL,
                                  .mem_limit = i == SHELL ? BADGE_SCRIPT_SHELL_MEMORY : 256 * 1024,
                                  .step_limit = i == SHELL ? UI_EVENT_STEPS : BADGE_SCRIPT_STEP_LIMIT,
@@ -1345,7 +1363,7 @@ static const char *install_remote(const char *name, const char *code, int apply_
         if (error) return error;
         local_app=0;
     }
-    const char *e = load(APP, name, code);
+    const char *e = load_app(create ? APP_STATE_NEW : edit ? previous : apply_slot, name, code);
     if (!e && *code) {
         /* Watch early timers/frames before replacing the durable source.
            Only the storage worker waits. Input, audio and Lua keep running. */
@@ -1399,7 +1417,7 @@ static const char *install_remote(const char *name, const char *code, int apply_
     if (e != err) snprintf(err,sizeof err,"%s",e);
     const char *remote_code = app_catalog_source(previous);
     if (previous && remote_code) {
-        if (load(APP,"kept",remote_code)) {
+        if (load_app(previous,"kept",remote_code)) {
             load(APP,"home","");
             generated_app=0;
             if (previous==APP_SAVED_SLOT) pause_saved("Cannot restart app. Retry in Kept.",true);
@@ -1456,7 +1474,7 @@ static bool launch_slot(int index)
     local_app = saved || generated ? 0 : index;
     generated_app = generated ? index : 0;
     if (local_app) jv_script_running(false);
-    if (!load(APP, local_app ? "local" : "kept", code) && (local_app || resume_saved())) {
+    if (!load_app(index, local_app ? "local" : "kept", code) && (local_app || resume_saved())) {
         remote_active = saved;
         if (saved || generated) app_catalog_remember_launch(index);
         activity(code, generated ? "generated" : saved ? NULL : "local app");
@@ -1465,7 +1483,7 @@ static bool launch_slot(int index)
     generated_app=app_catalog_generated(previous) ? previous : 0;
     local_app = previous == APP_SAVED_SLOT || generated_app ? 0 : previous;
     const char *old = previous ? app_catalog_source(previous) : "";
-    if (load(APP, "previous", old)) {
+    if (load_app(previous, "previous", old)) {
         load(APP, "home", "");
         local_app = generated_app = 0;
         remote_active = false;

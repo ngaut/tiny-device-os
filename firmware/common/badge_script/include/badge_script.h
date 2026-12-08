@@ -39,6 +39,10 @@
  *   mic_level() -> 0..100 | nil   how loud it is around the badge now
  *   voice_level() -> 0..100       how loud Jarvis's voice is now (0 while it does not speak)
  *   brightness(percent) / brightness(nil)   the screen's backlight (5..100)
+ *   store.get(key) -> value | nil, store.set(key, value | nil) -> true | false, reason
+ *                               the app's own strings, kept on the badge across restarts, reboots and
+ *                               updates (KABI_LIMIT_APP_STORE bytes in all; keys of 1..32 of A-Z a-z
+ *                               0-9 _ . -); reason "full" or "unavailable" (no store: not a Kept app)
  *   Through Jarvis (on the Mac; fn(result) or fn(nil, error); false when it cannot be sent). The
  *   Mac decides what a program may do (server/jarvis/grants.py: camera, move, internet, speak,
  *   converse, commands); a call it was not granted gets fn(nil, "not allowed: ..."):
@@ -150,6 +154,11 @@ typedef struct {
     /* The library `name`'s Lua source for use(): a malloc'd copy (freed by the caller) and its
        length, or NULL when the badge has none. */
     char *(*lib)(const char *name, size_t *len, void *user);
+    /* The app's own store (store.get / store.set), kept on the badge; NULL: it has none. get copies
+       the value into out (cap bytes, KABI_LIMIT_APP_STORE) and returns its length, -1 when absent.
+       set: value NULL removes the key; 0 kept, 1 full, 2 no store. Memory only: never storage. */
+    int (*store_get)(const char *key, char *out, size_t cap, void *user);
+    int (*store_set)(const char *key, const char *value, size_t len, void *user);
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */

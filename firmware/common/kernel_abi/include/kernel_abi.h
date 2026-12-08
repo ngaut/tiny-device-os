@@ -2,7 +2,7 @@
    change abi/kernel.toml and run python3 scripts/gen_abi.py. */
 #pragma once
 
-#define KABI_VERSION 9
+#define KABI_VERSION 10
 
 /* the wire: audio, binary frame kinds */
 #define KABI_AUDIO_RATE 16000
@@ -109,4 +109,6 @@
 #define KABI_LIMIT_FILE_BYTES 32768
 #define KABI_LIMIT_FILE_NAME 24
 #define KABI_LIMIT_COMMANDS 8
+#define KABI_LIMIT_APP_STORE 4096
+#define KABI_LIMIT_APP_STORE_KEY 32
 #define KABI_LIMIT_SHELL_CALL_BASE 1048576

@@ -808,6 +808,18 @@ magnified copy of the item about 54px above it, where the finger cannot hide it.
 GEN_SYSTEM, LIVE_PICKER_GUIDE = _zoned(GEN_SYSTEM), _zoned(LIVE_PICKER_GUIDE)
 
 
+# The badge's own per-app store (abi/kernel.toml [lua.store]); firmware before it has no store.
+STORE_ABI = 10
+STORE_GUIDE = f"""Saved state: store.get(key) returns a string kept on the badge, or nil.
+store.set(key,value) keeps a string through restarts, reboots and updates of this app
+(value nil removes it; {P.LIMITS['app_store']} bytes per app in all, keys up to {P.LIMITS['app_store_key']} of A-Z a-z 0-9 _ . -).
+It returns false and 'full' or 'unavailable' when it cannot keep it; the app still runs.
+Games and anything the user would miss: save when the state settles (after a move, a score,
+a setting), not every frame, and restore it at startup. Encode compactly (for example one
+character per board square), check what get returns and start fresh when it does not decode.
+remember/recall keep values on the Mac instead."""
+
+
 LIBRARY_GUIDES = {
     "ui": "local ui=use 'ui' supplies shapes for draw() via ui.card{title=t,text=s}, "
           "ui.counter{title=t,value=n}, ui.list{title=t,items=list}, ui.countdown{title=t,left=ms,total=ms}, "
@@ -837,6 +849,8 @@ def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION
     guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
     if display and (abi or 0) >= 9:
         guides.append(LIVE_PICKER_GUIDE)
+    if (abi or 0) >= STORE_ABI:
+        guides.append(STORE_GUIDE)
     steps = P.LIMITS["app_event_steps"] if (abi or 0) >= 7 else 200000
     budget = f"Source limit: {source_limit(abi)} UTF-8 bytes including the app header. Lua instructions per startup/event call: {steps}. Per frame: {P.LIMITS['frame_steps']}."
     return "\n".join([GEN_SYSTEM, budget, *permitted, _perm_note(allowed), *guides, example])
