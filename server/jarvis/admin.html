@@ -148,7 +148,10 @@ document.getElementById("wifinets").onclick = async e => {
   const d = await r.json(); document.getElementById("wifierr").textContent = d.ok ? "" : d.error;
 };
 document.getElementById("text").oninput = () => document.getElementById("sayerr").textContent = "";
-tick(); setInterval(tick, 1000);
+// Poll only while the page is visible: a background tab would keep the Cloud server (billed per
+// hour it is alive) awake all night. Coming back refreshes at once.
+tick(); setInterval(() => { if (!document.hidden) tick(); }, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 </script>
 </body>
 </html>
