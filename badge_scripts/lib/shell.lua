@@ -530,6 +530,7 @@ local function draw_frame(dt)
     (link=='online' and 'Ask again' or interrupted and 'Link lost' or 'Offline')
   local line=full_line(v)
   local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=settings.signal(),
+    why=link=='offline' and detail=='no Wi-Fi' and 'No Wi-Fi' or nil,
     alert=widgets.alert(),line=line and ui.line(line)}
   -- A changed flag repaints the overlay, so a ticking or finished timer pill never goes stale.
   local flag=(status.ring or status.pill) and (status.ring or '')..'|'..(status.pill or '') or nil

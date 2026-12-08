@@ -60,7 +60,8 @@ The kernel counts clicks less than 400 ms apart. A hold of 250 ms or longer canc
 While Jarvis listens, thinks or speaks, a soft activity ring marks the screen edge.
 The current app keeps drawing and receiving touches. Voice does not replace it with the face.
 Status that lasts never covers a running app. While Jarvis is unreachable, a small
-"Connecting" pill sits at the top of the screen instead of the ring. The ring's band
+"Connecting" pill sits at the top of the screen instead of the ring ("No Wi-Fi"
+when the badge has neither Wi-Fi nor a USB link). The ring's band
 would cover a square app's corners and a full-screen app's edges. A timer or
 counter line sits just above a square app, or in that pill over a full-screen app.
 Shell text over an app has a solid backing. A full-screen app keeps the status band

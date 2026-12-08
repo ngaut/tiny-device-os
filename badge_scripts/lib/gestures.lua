@@ -108,8 +108,9 @@ end
 function G.app_tap(r) return not r.top and not r.bottom end
 
 -- t: view, panel, voice (listening/thinking/speaking, started by the wearer), retry (text after a
--- failed turn), link (settings.signal(): reconnecting/error/nil), alert (a timer finished), line
--- (a full-screen app's widget line). Returns ring (a state for the breathing ring) and pill/tone
+-- failed turn), link (settings.signal(): reconnecting/error/nil), why (a short reason it is offline,
+-- e.g. 'No Wi-Fi', instead of 'Connecting'), alert (a timer finished), line (a full-screen app's
+-- widget line). Returns ring (a state for the breathing ring) and pill/tone
 -- (text and colour name for the status pill). Status that lasts never covers a running app: the
 -- ring reaches Z.ring px in from the rim, over a square app's corners and a board's edge rows.
 local PANEL_TEXT = {listening = 'Mic on', thinking = 'Thinking', speaking = 'Speaking', error = 'Check link'}
@@ -120,13 +121,13 @@ function G.status(t)
   elseif t.voice and not t.panel then
     return {ring = t.voice}
   elseif ring and t.panel then           -- panels keep their headings and tabs: the pill, never the ring
-    return {pill = PANEL_TEXT[ring] or 'Connecting',
+    return {pill = PANEL_TEXT[ring] or t.why or 'Connecting',
       tone = ring == 'error' and 'danger' or t.voice and 'accent' or 'warn'}
   elseif t.view == 'app' then            -- one pill, most urgent first
     if ring == 'error' then return {pill = 'Check link', tone = 'danger'}
     elseif t.alert then return {pill = 'Timer done', tone = 'warn'}
     elseif t.line then return {pill = t.line, tone = 'line'}
-    elseif ring then return {pill = 'Connecting', tone = 'warn'} end
+    elseif ring then return {pill = t.why or 'Connecting', tone = 'warn'} end
   elseif ring then return {ring = ring}
   elseif t.alert then return {pill = 'Timer done', tone = 'warn'} end
   return {}

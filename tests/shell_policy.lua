@@ -61,6 +61,10 @@ check(G.app_tap({top = false, bottom = false}) and not G.app_tap({top = true}) a
 local function status(t) return G.status(t) end
 same(status{view = 'app', link = 'reconnecting'}, {pill = 'Connecting', tone = 'warn'}, 'offline over an app')
 same(status{view = 'app', link = 'error'}, {pill = 'Check link', tone = 'danger'}, 'link error over an app')
+same(status{view = 'app', link = 'reconnecting', why = 'No Wi-Fi'}, {pill = 'No Wi-Fi', tone = 'warn'}, 'Wi-Fi off over an app')
+same(status{view = 'apps', panel = true, link = 'reconnecting', why = 'No Wi-Fi'}, {pill = 'No Wi-Fi', tone = 'warn'}, 'Wi-Fi off over a panel')
+same(status{view = 'apps', panel = true, voice = 'listening', why = 'No Wi-Fi'}, {pill = 'Mic on', tone = 'accent'}, 'the mic outranks the reason')
+same(status{view = 'app', link = 'error', why = 'No Wi-Fi'}, {pill = 'Check link', tone = 'danger'}, 'an error outranks the reason')
 same(status{view = 'app', link = 'error', alert = true}, {pill = 'Check link', tone = 'danger'}, 'link error outranks a timer')
 same(status{view = 'app', alert = true, line = 'Tea 0:00'}, {pill = 'Timer done', tone = 'warn'}, 'finished timer')
 same(status{view = 'app', line = 'Tea 3:59', link = 'reconnecting'}, {pill = 'Tea 3:59', tone = 'line'}, 'timer line outranks reconnecting')

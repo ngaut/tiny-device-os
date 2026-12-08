@@ -87,6 +87,7 @@ static int journey_loop(bool connected)
             } else if (!strcmp(line,"home\n")) script_home();
             else if (!strcmp(line,"sleep\n")) script_shell_event("standby","[]");
             else if (!strcmp(line,"disconnect\n")) script_event("link","[\"offline\",\"Cloud timed out\"]");
+            else if (!strcmp(line,"nowifi\n")) script_event("link","[\"offline\",\"no Wi-Fi\"]");
             else if (!strcmp(line,"online\n")) script_event("link","[\"online\",\"fixture\"]");
             else if (!strncmp(line,"on_press ",9)) snprintf(on_press,sizeof on_press,"%s",line+9);
             else if (!strncmp(line,"message ",8)) script_on_shell_message(line+8,NULL);

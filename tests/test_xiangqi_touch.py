@@ -447,6 +447,13 @@ class StatusOverApps(unittest.TestCase):
                     r.expect("Connecting", 14, "bg", "warn", band=self.PILL)
                 self.run_app(canvas, steps)
 
+    def test_wifi_off_says_so_instead_of_connecting(self):
+        def steps(r):
+            r.c.command("nowifi")
+            r.expect("No Wi-Fi", 14, "bg", "warn", band=self.PILL)
+            self.assertEqual(self.covered(r, 1.5), [])
+        self.run_app(360, steps)
+
     def test_timer_line_stays_off_the_app(self):
         timer = json.dumps({"widget": {"kind": "countdown", "id": "t", "title": "Tea", "seconds": 240,
                                        "total": 240}})
