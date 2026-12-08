@@ -1,7 +1,4 @@
-# Jarvis in the cloud: the server in server/jarvis, unchanged, in a container on Vercel (the project
-# tiny-device-os builds this on every push to main; deploy/vercel/README.md). It listens on $PORT; what it
-# writes goes to /tmp/jarvis (deploy/vercel/start.sh) and is lost on a restart, except what the environment
-# holds (JARVIS_LLM_API_KEY, JARVIS_DEVICES: the paired badge, JARVIS_ADMIN_TOKEN).
+# Vercel container for Jarvis. SQLite holds the badge registry across deployments.
 FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .

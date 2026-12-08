@@ -26,7 +26,6 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         self.files = self.root / 'files'
         self.files.mkdir()
         (self.files / '.system-ui').write_bytes(package())
-        (self.root / 'key').write_text('0123456789ab:' + 'b' * 64)
         self.connected = asyncio.Queue()
         self.received = []
         self.lines = []
@@ -35,7 +34,9 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         self.pong = asyncio.Event()
         self.speaking = asyncio.Event()
         self.proc = None
-        store = auth.DeviceStore(self.root / 'devices', '', known=json.dumps({'0123456789ab': {'key': 'b' * 64}}))
+        store = auth.DeviceStore(self.root / 'devices', '')
+        device, key = store.add("fixture", "127.0.0.1")
+        (self.root / 'key').write_text(f"{device}:{key}")
         async def badge(request):
             ws = web.WebSocketResponse(autoping=False)
             await ws.prepare(request)

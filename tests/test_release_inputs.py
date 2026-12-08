@@ -1,5 +1,6 @@
 """Private device data must never enter a normal cloud or firmware build."""
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -27,6 +28,13 @@ class ReleaseInputs(unittest.TestCase):
         self.assertFalse(any(p.startswith(("output/", "firmware/", "face_styles/", "tests/")) for p in inputs))
         self.assertNotIn("deploy/vercel/badge-pins.txt", inputs)
         self.assertNotIn("badge-pins.txt", (ROOT / "deploy/vercel/start.sh").read_text())
+
+    def test_private_sqlite_files_stay_out_of_git_and_cloud(self):
+        names = ["devices.sqlite3", "db/registry.db", "registry.sqlite3-wal", "registry.sqlite3-shm",
+                 "other/test.db-journal", "registry.DB3", ".env.production"]
+        ignored = subprocess.check_output(["git", "check-ignore", "--no-index", "--", *names], cwd=ROOT, text=True)
+        self.assertEqual(set(ignored.splitlines()), set(names))
+        self.assertTrue(set(names).isdisjoint(files()))
 
     def test_offline_bundle(self):
         sources = sorted(LIB.glob("*.lua"))

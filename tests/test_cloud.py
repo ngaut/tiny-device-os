@@ -1,11 +1,10 @@
 """Jarvis in the cloud, offline (no model is called: a fake OpenAI on this computer stands in):
-the environment's secrets, the admin token, the badges from JARVIS_DEVICES, OpenAI's speech services,
+the environment's secrets, the admin token, private SQLite configuration, OpenAI's speech services,
 the logs' 40 MB, and deploy/vercel's config.
 
     python tests/test_cloud.py
 """
 import asyncio
-import json
 import os
 import sys
 import tempfile
@@ -13,7 +12,7 @@ import time
 import tomllib
 from pathlib import Path
 
-for _secret in ("JARVIS_LLM_API_KEY", "JARVIS_ADMIN_TOKEN", "JARVIS_DEVICES", "PORT"):
+for _secret in ("JARVIS_LLM_API_KEY", "JARVIS_ADMIN_TOKEN", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "PORT"):
     os.environ.pop(_secret, None)                  # the real ones never reach a test (or its output)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,27 +37,16 @@ def check(name, ok, detail=""):
 def test_env():
     cfg = config.load("/nonexistent.toml")
     cfg["asr"]["backend"] = cfg["tts"]["backend"] = "openai"
-    devices = {"abc123": {"key": "k" * 64, "node": "badge"}}
     config.apply_key(cfg, {"JARVIS_LLM_API_KEY": "sk-test", "JARVIS_ADMIN_TOKEN": " tok ", "PORT": "8080",
-                           "JARVIS_DEVICES": json.dumps(devices)})
-    check("the environment: the LLM key also for cloud speech, the admin token, the port, the badges",
-          cfg["llm"]["api_key"] == "sk-test" and cfg["asr"]["api_key"] == "sk-test" and cfg["tts"]["api_key"] == "sk-test"
+                           "TURSO_DATABASE_URL": "libsql://example.invalid", "TURSO_AUTH_TOKEN": "fixture"})
+    check("cloud credentials, speech configuration and port",
+          cfg["llm"]["api_key"] == cfg["asr"]["api_key"] == cfg["tts"]["api_key"] == "sk-test"
           and cfg["server"]["admin_token"] == "tok" and cfg["server"]["port"] == 8080
-          and json.loads(cfg["server"]["devices_env"]) == devices, {k: v for k, v in cfg["server"].items() if k != "devices_env"})
+          and cfg["server"]["registry_url"] == "libsql://example.invalid" and cfg["server"]["registry_token"] == "fixture")
     local = config.load("/nonexistent.toml")
     config.apply_key(local, {"JARVIS_LLM_API_KEY": "sk-test"})
     check("on the Mac (mlx speech, no token) nothing changes", local["asr"].get("api_key") == "" and
           local["server"]["admin_token"] == "" and local["server"]["port"] == 8765, local["server"])
-
-
-def test_devices(tmp):
-    f = tmp / "devices.json"
-    f.write_text(json.dumps({"devices": {"filed": {"key": "f" * 64, "node": "badge"}}}))
-    s = auth.DeviceStore(f, "shared", json.dumps({"devices": {"envd": {"key": "e" * 64, "node": "badge"}}}))
-    bad = auth.DeviceStore(tmp / "none.json", "shared", "{not json")
-    check("JARVIS_DEVICES's badges are known beside devices.json's; bad JSON only costs a pairing",
-          s.key_for("envd") == "e" * 64 and s.key_for("filed") == "f" * 64 and bad.devices == {},
-          (s.devices.keys(), bad.devices))
 
 
 async def test_admin_token():
@@ -194,7 +182,6 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         test_env()
-        test_devices(tmp)
         asyncio.run(test_admin_token())
         asyncio.run(test_openai_speech())
         test_logs(tmp)

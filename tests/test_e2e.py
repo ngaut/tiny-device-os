@@ -136,9 +136,9 @@ async def e2e():
     fake = fake_services.make_app()
     fr = await start(fake, FAKE)
     base = f"http://127.0.0.1:{FAKE}/v1"
-    Path("/tmp/jarvis_test_devices.json").unlink(missing_ok=True)
+    Path("/tmp/jarvis_test_devices.sqlite3").unlink(missing_ok=True)
     over = {"server": {"device_key": "k", "log_dir": "/tmp/jarvis_test_logs",
-                       "devices_file": "/tmp/jarvis_test_devices.json"},
+                       "devices_file": "/tmp/jarvis_test_devices.sqlite3"},
             "llm": {"url": base}, "asr": {"backend": "mlx", "url": base}, "tts": {"backend": "mlx", "url": base}}
     ctx, jr, http = await jarvis(over)
     check("TTS sample rate probed at startup (24000)", ctx["tts"].rate == 24000, ctx["tts"].rate)
@@ -404,11 +404,11 @@ async def e2e():
           paired.get("type") == "paired"
           and len(paired.get("device", "")) == 12 and len(paired.get("key", "")) == 64
           and paired["key"] != ctx["cfg"]["server"]["device_key"])
-    stored = json.loads(Path("/tmp/jarvis_test_devices.json").read_text())["devices"]
+    stored = ctx["devices"].devices
     import stat
-    check("the badge's key is kept in devices.json, readable by the owner only",
+    check("the badge's key is kept in SQLite, readable by the owner only",
           stored.get(paired.get("device"), {}).get("key") == paired.get("key")
-          and stat.S_IMODE(Path("/tmp/jarvis_test_devices.json").stat().st_mode) == 0o600, stored)
+          and stat.S_IMODE(Path("/tmp/jarvis_test_devices.sqlite3").stat().st_mode) == 0o600)
     h = badge("--text", "x", "--key", paired.get("key", ""), "--device", paired.get("device", ""))
     h.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/badge")
     await h.login()

@@ -134,9 +134,9 @@ once an hour).
 - The server listens on the LAN (the badge must reach it), so the device key must not be the default: the server refuses to start on the LAN with `change-me`.
 - The admin page and `/api` answer localhost only, because they show conversations and can speak for the user. They also refuse unexpected `Host` headers (DNS rebinding) and non-JSON POSTs (cross-site requests). Set `server.admin_from_lan = true` to open them to the LAN.
 - Jarvis only gets tools for what the badge reported. The badge re-checks every command.
-- The badge gets its own key when it is paired (`devices.json`, beside `config.toml`, mode 0600)
+- The badge gets its own key when it is paired (local `devices.sqlite3`, mode 0600)
   and can be revoked on the admin page. Test clients use `server.device_key` as device `shared`.
-- Anyone who can reach the server can register and use paid services, even after revocation by registering again.
+- **Jarvis Admin → Device access → Require manual approval for new devices** defaults to off. Turn it on to review new registrations, including while the badge is offline. Revocation blocks that registration. Resetting the badge’s registration creates a new identity subject to the current policy.
 - After registration, no key crosses the network. `hello` names the device, the server proves it knows the key
   (`challenge`), then the client proves it (`auth`), both HMAC-SHA256 over fresh nonces
   (`server/jarvis/auth.py`, `protocol/PROTOCOL.md`). A device on the LAN that answers the badge's
@@ -196,7 +196,7 @@ Covers:
 - wrong device key; junk messages; history across reconnects; a newer connection replacing an older one;
 - reasoning / Markdown removal; sentence splitting; TTS sample-rate probing; continuous chunked resampling;
 - admin guards (cross-site POST, bad JSON, DNS rebinding);
-- the files from before one badge (devices.json, standing.json, badge_scripts/main) migrated;
+- the files from before one badge (standing.json, badge_scripts/main) migrated;
 - the badge's firmware built for the PC against the server (`tests/test_badge_client.py`): pairing,
   scripts, libraries, permissions, the IMU and a shake running a standing instruction;
 - standing instructions (`tests/test_standing.py`), script permissions (`tests/test_grants.py`),

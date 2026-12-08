@@ -22,11 +22,12 @@ class VoiceUplink(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);files=root/'files';files.mkdir()
             (files/'.system-ui').write_bytes(package())
-            (root/'key').write_text('0123456789ab:'+ 'b'*64)
             with wave.open(str(root/'speech.wav'),'wb') as wav:
                 wav.setparams((1,2,16000,0,'NONE','not compressed'))
                 wav.writeframes(b'\xe8\x03'*16000)
-            store=auth.DeviceStore(root/'devices','',known=json.dumps({'0123456789ab':{'key':'b'*64}}))
+            store=auth.DeviceStore(root/'devices','')
+            device, key = store.add("fixture", "127.0.0.1")
+            (root/'key').write_text(f"{device}:{key}")
             pong=asyncio.Event();ended=asyncio.Event();started=asyncio.Event()
             lines=[];times={};counts={'samples':0,'after_end':0,'after_stop':0}
             async def badge(request):

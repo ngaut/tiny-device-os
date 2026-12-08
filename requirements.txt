@@ -1,5 +1,5 @@
 aiohttp>=3.9
-cryptography>=44   # P-256 for pinned cloud badges
+cryptography>=44   # authenticated encryption for conversation resumption
 numpy>=1.26
 scipy>=1.10
 soxr>=0.3          # streaming 24 kHz -> 16 kHz resampling of TTS audio (falls back to linear interpolation)

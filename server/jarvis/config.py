@@ -17,7 +17,7 @@ DEFAULTS = {
         "port": 8765,
         "discovery_port": 8766,     # UDP: the badge finds Jarvis on the LAN (0 = off)
         "device_key": "change-me",  # the shared key (test clients); the badge gets its own when paired
-        "devices_file": "devices.json",   # paired badges and their keys (private; relative to the repo)
+        "devices_file": "devices.sqlite3",   # paired badges and their keys (private; relative to the repo)
         "log_dir": "logs",
         "standing_file": "standing.json",  # standing instructions (standing.py; local data, relative to the repo)
         "grants_file": "grants.json",      # what the badge's scripts may do (grants.py; local data)
@@ -87,10 +87,7 @@ def _merge(base, over):
 
 
 def apply_key(cfg, env=None):
-    """Secrets come from the environment, so they need not be in a file: the LLM key (JARVIS_LLM_API_KEY,
-    also the cloud speech services' unless they have their own), the admin page's token
-    (JARVIS_ADMIN_TOKEN) and paired badges (JARVIS_DEVICES: devices.json's "devices", for a server whose
-    disk does not last, such as a cloud container). PORT is the port a host gives the server."""
+    """Read private service credentials and the deployment port from the environment."""
     env = os.environ if env is None else env
     if not cfg["llm"].get("api_key"):
         cfg["llm"]["api_key"] = env.get("JARVIS_LLM_API_KEY", "")
@@ -99,10 +96,9 @@ def apply_key(cfg, env=None):
             cfg[part]["api_key"] = cfg["llm"]["api_key"]
     if env.get("JARVIS_ADMIN_TOKEN"):
         cfg["server"]["admin_token"] = env["JARVIS_ADMIN_TOKEN"].strip()
-    if env.get("JARVIS_BADGE_PINS"):
-        cfg["server"]["badge_pins"] = env["JARVIS_BADGE_PINS"].split()
-    if env.get("JARVIS_DEVICES"):
-        cfg["server"]["devices_env"] = env["JARVIS_DEVICES"]
+    for setting, name in (("registry_url", "TURSO_DATABASE_URL"), ("registry_token", "TURSO_AUTH_TOKEN")):
+        if env.get(name):
+            cfg["server"][setting] = env[name]
     if env.get("PORT", "").isdigit():
         cfg["server"]["port"] = int(env["PORT"])
     return cfg

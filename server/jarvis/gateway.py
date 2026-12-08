@@ -13,6 +13,7 @@ from aiohttp import WSMsgType, web
 from . import auth, conversation, logs, pairing, scripts, standing
 from . import protocol as P
 from . import tools
+from .registry import CloudSQLiteRegistry
 from .badge import Badge
 from .session import Session
 from .turn import run_turn
@@ -142,8 +143,15 @@ def make_app(ctx):
         ctx["workspaces"] = {}
     if "devices" not in ctx:
         s = ctx["cfg"]["server"]
-        ctx["devices"] = auth.DeviceStore(s["devices_file"], s["device_key"], s.get("devices_env"),
-                                          pins=s.get("badge_pins", ()))
+        registry = None
+        if s.get("registry_url") or s.get("registry_token") or s.get("shared_registry_required"):
+            registry = CloudSQLiteRegistry(s.get("registry_url", ""), s.get("registry_token", ""))
+        shared_key = "" if registry is not None else s["device_key"]
+        ctx["devices"] = auth.DeviceStore(s["devices_file"], shared_key, registry=registry)
+        if registry is not None:
+            async def verify_registry(app):
+                await asyncio.to_thread(registry.read)
+            app.on_startup.append(verify_registry)
     ctx["turns"] = collections.deque(maxlen=50)
     ctx["turn_seq"] = 0
     log_dir = Path(ctx["cfg"]["server"]["log_dir"])
@@ -167,6 +175,8 @@ def make_app(ctx):
     app.router.add_post("/api/say", api_say)
     app.router.add_post("/api/wifi", api_wifi)
     app.router.add_post("/api/device", api_device)
+    app.router.add_post("/api/device-policy", api_device_policy)
+    app.cleanup_ctx.append(watch_revocations)
     scripts.setup(app, CTX)
     standing.setup(app, CTX)
     return app
@@ -177,8 +187,7 @@ async def api_status(request):
     c = ctx["cfg"]
     return web.json_response({
         "sessions": [s.summary() for s in ctx["sessions"].values()],
-        "pairs": [],
-        "devices": ctx["devices"].listing(),
+        **await asyncio.to_thread(ctx["devices"].status),
         "turns": list(ctx["turns"]),
         "backends": {"llm": f'{c["llm"]["url"]} · {c["llm"]["model"]}',
                      "asr": f'{c["asr"]["backend"]} · {c["asr"]["model"]}',
@@ -234,17 +243,56 @@ async def api_wifi(request):
     return web.json_response({"ok": True})
 
 
+async def api_device_policy(request):
+    try:
+        body = await request.json()
+        value = body.get("auto_approve")
+        if type(value) is not bool:
+            raise ValueError()
+    except (ValueError, AttributeError):
+        return web.json_response({"error": "Expected an auto_approve boolean"}, status=400)
+    await asyncio.to_thread(request.app[CTX]["devices"].set_auto_approve, value)
+    return web.json_response({"ok": True, "auto_approve": value})
+
+
+async def watch_revocations(app):
+    async def watch():
+        ctx = app[CTX]
+        while True:
+            await asyncio.sleep(5)
+            sessions = list(ctx["sessions"].values())
+            if not sessions:
+                continue
+            try:
+                records = await asyncio.to_thread(lambda: ctx["devices"].devices)
+            except (OSError, ValueError):
+                records = {}  # Suspend device access when the shared registry is unavailable.
+            closing = []
+            for sess in sessions:
+                entry = records.get(sess.device)
+                if sess.device != auth.SHARED and (entry is None or entry.get("state", "approved") != "approved"):
+                    closing.append(sess.ws.close(message=b"registration unavailable"))
+            await asyncio.gather(*closing, return_exceptions=True)
+    task = asyncio.create_task(watch())
+    yield
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
 async def api_device(request):
-    """Revoke a paired badge: {"device": "<id>", "revoke": true}. Its key stops working at once and
-    a connection it has open is closed."""
     ctx = request.app[CTX]
     try:
         body = await request.json()
-        device, revoke = str(body.get("device") or ""), bool(body.get("revoke"))
-    except (ValueError, TypeError, AttributeError):
-        return web.json_response({"ok": False, "error": "bad request"}, status=400)
-    if not revoke or not ctx["devices"].revoke(device):
-        return web.json_response({"ok": False, "error": "no such device"}, status=404)
+        device = body.get("device")
+        approve = body.get("approve") is True
+        if not isinstance(device, str) or approve == (body.get("revoke") is True):
+            raise ValueError()
+    except (ValueError, AttributeError):
+        return web.json_response({"ok": False, "error": "Invalid device action"}, status=400)
+    if not await asyncio.to_thread(ctx["devices"].decide, device, approve):
+        return web.json_response({"ok": False, "error": "Device is no longer available for this action"}, status=404)
+    if approve:
+        return web.json_response({"ok": True})
     log.info("revoked device %s", device)
     for sess in list(ctx["sessions"].values()):
         if getattr(sess, "device", None) == device:
@@ -277,11 +325,22 @@ async def ws_badge(request):
     except json.JSONDecodeError:
         hello = {}
     if isinstance(hello, dict) and hello.get("type") == P.PAIR:
-        return await pairing.pair(ws, ctx, hello, request.remote)
+        try:
+            return await pairing.pair(ws, ctx, hello, request.remote)
+        except (OSError, ValueError):
+            log.exception("Registration storage unavailable")
+            await ws.send_json({"type": P.ERROR, "message": "registration temporarily unavailable"})
+            await ws.close()
+            return ws
     if not isinstance(hello, dict) or hello.get("type") != P.HELLO:
         await ws.close(message=b"expected hello")
         return ws
-    shaken = await auth.handshake(ws, hello, ctx["devices"])
+    try:
+        shaken = await auth.handshake(ws, hello, ctx["devices"])
+    except (OSError, ValueError):
+        log.exception("Device authentication storage unavailable")
+        await ws.close(message=b"registration temporarily unavailable")
+        return ws
     if shaken is None:
         log.warning("refused %s from %s", hello.get("node"), request.remote)
         return ws

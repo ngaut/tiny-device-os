@@ -1,7 +1,6 @@
 """Who may connect, and how they prove it without the key crossing the network.
 
-Keys: every badge gets its own random key when it is paired; they are kept in devices.json (beside
-config.toml, private) and can be revoked one by one. The `server.device_key` from config.toml is
+Keys: every badge gets its own random key when it is paired; they are kept in a private SQLite registry and can be revoked one by one. The `server.device_key` from config.toml is
 the shared key, for test clients, used as device "shared".
 
 Handshake (both sides prove they know the key; nothing on the wire lets anyone else connect):
@@ -13,15 +12,15 @@ HMAC is HMAC-SHA256, written as lowercase hex. A client sends no audio and obeys
 before it has checked the server's proof, so a device that merely answers discovery learns
 nothing it can use.
 """
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
-import os
 import re
 import secrets
 import time
-from pathlib import Path
+from .registry import LocalSQLiteRegistry
 
 log = logging.getLogger("jarvis.auth")
 SHARED = "shared"
@@ -50,84 +49,70 @@ def valid_nonce(s):
 
 
 class DeviceStore:
-    """devices.json: {"devices": {"<id>": {"key", "node", "ip", "paired"}}}, written 0600. `known`: more of
-    them, as JSON (the same file's content, or just its "devices"), from the environment (JARVIS_DEVICES):
-    a server whose disk does not last keeps its badges there."""
+    """Store every badge registration and approval decision in SQLite."""
 
-    def __init__(self, path, shared_key, known=None, pins=()):
-        self.pins = frozenset(pins)
-        if any(not re.fullmatch(r"[0-9a-f]{64}", pin) for pin in self.pins):
-            raise ValueError("invalid cloud badge fingerprint")
-        self.path = Path(path)
+    def __init__(self, path, shared_key, *, registry=None):
+        self.registry = registry if registry is not None else LocalSQLiteRegistry(path)
         self.shared_key = str(shared_key or "")
-        self.devices = {}
-        if known:
-            try:
-                d = json.loads(known)
-                d = d.get("devices", d) if isinstance(d, dict) else {}
-                self.devices = {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("key"), str)}
-            except ValueError as e:
-                log.error("JARVIS_DEVICES is not JSON (%s): its badges will have to pair", e)
-        if self.path.exists():
-            try:
-                self.devices.update(json.loads(self.path.read_text()).get("devices", {}))
-            except (OSError, ValueError) as e:
-                log.error("cannot read %s (%s): paired badges will have to pair again", self.path, e)
+
+    @property
+    def devices(self):
+        return self.registry.read()["devices"]
+
+    def credential(self, device):
+        return self.devices.get(device, {})
 
     def key_for(self, device):
         if device == SHARED:
             return self.shared_key or None
-        d = self.devices.get(device) if isinstance(device, str) else None
-        return d["key"] if d else None
+        entry = self.credential(device)
+        return entry.get("key") if entry.get("state", "approved") == "approved" else None
 
-    def add(self, node, ip):
-        device = secrets.token_hex(6)
-        key = secrets.token_hex(32)
-        self.devices[device] = {"key": key, "node": node, "ip": ip, "paired": time.strftime("%Y-%m-%d %H:%M:%S")}
-        self._save()
-        return device, key
+    def add(self, node, ip, code=None):
+        def register(state):
+            device = secrets.token_hex(6)
+            while device in state["devices"]:
+                device = secrets.token_hex(6)
+            key = secrets.token_hex(32)
+            entry = {"key": key, "node": node, "ip": ip, "paired": time.strftime("%Y-%m-%d %H:%M:%S")}
+            if not state["auto_approve"]:
+                entry.update(state="pending", code=code)
+            state["devices"][device] = entry
+            return device, key
+        return self.registry.change(register)
 
-    def revoke(self, device):
-        if self.devices.pop(device, None) is None:
-            return False
-        self._save()
-        return True
+    def set_auto_approve(self, enabled):
+        self.registry.change(lambda state: state.update(auto_approve=enabled))
 
-    def listing(self):
-        return [{"device": d, "node": v.get("node"), "ip": v.get("ip"), "paired": v.get("paired")}
-                for d, v in sorted(self.devices.items(), key=lambda kv: kv[1].get("paired", ""))]
+    def decide(self, device, approve):
+        def update(state):
+            entry = state["devices"].get(device)
+            if not isinstance(device, str) or not _ID.fullmatch(device):
+                return False
+            if approve and (not entry or entry.get("state") != "pending"):
+                return False
+            if approve:
+                entry.pop("code", None)
+                entry["state"] = "approved"
+            else:
+                state["devices"][device] = {"state": "revoked"}
+            return True
+        return self.registry.change(update)
 
-    def _save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump({"devices": self.devices}, f, indent=1)
-        os.replace(tmp, self.path)
-
-
-def cloud_session(pins, device, public, cnonce, snonce):
-    """Derive a per-connection key only for a fingerprint enrolled by the operator."""
-    if not pins or not isinstance(public, str) or not re.fullmatch(r"04[0-9a-f]{128}", public):
-        return None
-    if hashlib.sha256(f"{device}:{public}".encode()).hexdigest() not in pins:
-        return None
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.hazmat.primitives.kdf.x963kdf import X963KDF
-
-    curve = ec.SECP256R1()
-    try:
-        peer = ec.EllipticCurvePublicKey.from_encoded_point(curve, bytes.fromhex(public))
-    except ValueError:
-        return None
-    ephemeral = ec.generate_private_key(curve)
-    info = f"jarvis-cloud-v1:{device}:{cnonce}:{snonce}".encode()
-    kdf = X963KDF(algorithm=hashes.SHA256(), length=32, sharedinfo=info)
-    key = kdf.derive(ephemeral.exchange(ec.ECDH(), peer)).hex()
-    point = ephemeral.public_key().public_bytes(serialization.Encoding.X962,
-                                                 serialization.PublicFormat.UncompressedPoint)
-    return key, point.hex()
+    def status(self):
+        state = self.registry.read()
+        pairs, devices = [], []
+        for device, entry in state["devices"].items():
+            status = entry.get("state", "approved")
+            if status == "revoked":
+                continue
+            item = {k: entry.get(k) for k in ("node", "paired", "ip")}
+            item["device"] = device
+            if status == "pending":
+                pairs.append(dict(item, code=entry.get("code")))
+            else:
+                devices.append(item)
+        return {"auto_approve": state["auto_approve"], "pairs": pairs, "devices": devices}
 
 
 async def handshake(ws, hello, store, timeout=10.0):
@@ -145,13 +130,13 @@ async def handshake(ws, hello, store, timeout=10.0):
         return await refuse("this client sends its key in clear; it needs the challenge-response hello")
     if not valid_nonce(cnonce) or not isinstance(device, str) or not (device == SHARED or _ID.fullmatch(device)):
         return await refuse("bad hello")
-    key = store.key_for(device)
+    entry = await asyncio.to_thread(store.credential, device)
+    status = entry.get("state", "approved")
+    if status != "approved":
+        return await refuse("approval pending" if status == "pending" else "unknown device")
+    key = store.shared_key if device == SHARED else entry.get("key")
     snonce = new_nonce()
     challenge = {"v": P.VERSION, "type": P.CHALLENGE, "snonce": snonce}
-    if not key and device != SHARED:
-        session = cloud_session(store.pins, device, hello.get("p256"), cnonce, snonce)
-        if session:
-            key, challenge["p256"] = session
     if not key:
         log.warning("unknown device %s", device)
         return await refuse("unknown device")
@@ -166,6 +151,10 @@ async def handshake(ws, hello, store, timeout=10.0):
     if not isinstance(mac, str) or not mac.isascii() or not hmac.compare_digest(mac, client_mac(key, snonce, cnonce)):
         log.warning("bad key from device %s", device)
         return await refuse("bad key")
+    if device != SHARED:
+        current = await asyncio.to_thread(store.credential, device)
+        if current != entry:
+            return await refuse("unknown device")
     hello["resume_token"] = m.get("resume_token")
     return device, cnonce, snonce, key
 

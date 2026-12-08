@@ -2,6 +2,14 @@
 config.toml
 config.toml.old
 devices.json
+devices.json.lock
+.device-registry-*
+# Private SQLite databases, WAL/SHM files, rollback journals
+*.[sS][qQ][lL][iI][tT][eE]*
+*.[dD][bB]
+*.[dD][bB]-*
+*.[dD][bB][3]
+*.[dD][bB][3]-*
 standing.json
 standing.tmp
 grants.json

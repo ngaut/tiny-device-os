@@ -38,14 +38,13 @@ async def main():
     fake = fake_services.make_app()
     fr = await start(fake, FAKE)
     base = f"http://127.0.0.1:{FAKE}/v1"
-    Path("/tmp/jarvis_badge_devices.json").unlink(missing_ok=True)
+    tmp = Path(tempfile.mkdtemp())
     ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": "/tmp/jarvis_test_logs",
-                                             "devices_file": "/tmp/jarvis_badge_devices.json"},
+                                             "devices_file": str(tmp / "devices.sqlite3")},
                                   "llm": {"url": base}, "asr": {"backend": "mlx", "url": base},
                                   "tts": {"backend": "mlx", "url": base}})
     disc = await pairing.start_discovery("127.0.0.1", UDP, JV)
 
-    tmp = Path(tempfile.mkdtemp())
     key_file, wav = tmp / "key", tmp / "speech.wav"
     pcm = (0.2 * 32767 * np.sin(2 * math.pi * 220 * np.arange(16000 * 2) / 16000)).astype("<i2").tobytes()
     wav.write_bytes(audio.pcm_to_wav(pcm, 16000))

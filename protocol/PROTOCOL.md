@@ -26,11 +26,14 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
 - **Pairing**: a badge without a key sends, as its first WebSocket message,
   `{"v":1,"type":"pair","node":"badge","code":"482913"}`.
   The server validates the six-digit format and immediately makes a key for this
-  badge alone, keeps it in `devices.json` (private, mode 0600) and sends
+  badge alone, keeps it in the device registry and sends
   `{"type":"paired","device":"<12 hex>","key":"<64 hex>"}`, then closes. The badge stores both and
-  connects with `hello`. First pairing trusts the first discovery response.
-- **Revoking**: the admin page lists paired badges; Revoke deletes the key and closes the badge's
-  connection. The badge then reports "Jarvis does not know this badge" and keeps retrying slowly; it
+  connects with `hello`. The admin's auto-approval policy defaults to on. With it off,
+  the credential is pending and `hello` returns `error` with message `approval pending`.
+  An administrator can approve the stored registration after disconnect. The next
+  handshake uses the same ID and key. First pairing trusts the first discovery response.
+- **Revoking**: the admin page lists paired badges; Revoke commits a durable denial for the registration ID and closes its local session. Other
+  workers check open sessions every five seconds. Each new handshake checks the shared decision. The badge then reports "Jarvis does not know this badge" and keeps retrying slowly; it
   does not pair again by itself (a device on the network could otherwise make it pair with another
   "Jarvis"). The wearer can reset registration in Settings after confirming Erase key.
 

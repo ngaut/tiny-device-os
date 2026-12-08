@@ -6,10 +6,8 @@
 
 Both need VERCEL_TOKEN, VERCEL_PROJECT_ID and VERCEL_TEAM_ID in the environment (a token from vercel.com/account/settings/tokens, e.g. in
 ~/.zprofile like JARVIS_LLM_API_KEY). --secrets copies from this computer to the project, without printing
-them: JARVIS_LLM_API_KEY (the cloud models: chat, speech recognition and speech), JARVIS_DEVICES (the
-badge's pairing, from devices.json: no new pairing needed) and JARVIS_ADMIN_TOKEN (new; printed once: open
-your deployment URL and enter the token on the sign-in page). Run it again after pairing a
-new badge, then deploy.
+them: JARVIS_LLM_API_KEY (the cloud models: chat, speech recognition and speech), and JARVIS_ADMIN_TOKEN (new; printed once: open
+your deployment URL and enter the token on the sign-in page).
 
 What is sent: requirements.txt, server/jarvis, abi/kernel.toml, badge_scripts/lib,
 this folder (as the Dockerfile and the container's start), and cloud.toml: config.toml's [llm], [jarvis],
@@ -36,7 +34,7 @@ API = "https://api.vercel.com"
 CLOUD = {
     "server": {
         "host": "0.0.0.0", "port": 8080, "discovery_port": 0, "device_key": "@DEVICE_KEY@",
-        "workspace_dir": "/tmp/jarvis/badges", "devices_file": "/tmp/jarvis/devices.json", "log_dir": "/tmp/jarvis/logs", "log_cap_mb": 40,
+        "shared_registry_required": True, "workspace_dir": "/tmp/jarvis/badges", "devices_file": "/tmp/jarvis/devices.sqlite3", "log_dir": "/tmp/jarvis/logs", "log_cap_mb": 40,
         "standing_file": "/tmp/jarvis/standing.json", "grants_file": "/tmp/jarvis/grants.json",
         "scripts_dir": "/tmp/jarvis/badge_scripts", "face_dir": "/tmp/jarvis/face_styles",
     },
@@ -117,17 +115,12 @@ def set_secrets(token):
     llm = os.environ.get("JARVIS_LLM_API_KEY", "")
     if not llm:
         sys.exit("JARVIS_LLM_API_KEY is not in this shell's environment")
-    dev = ROOT / "devices.json"
-    devices = json.loads(dev.read_text()).get("devices", {}) if dev.exists() else {}
-    badges = {k: v for k, v in devices.items() if v.get("node") == "badge"}
     admin = secrets.token_urlsafe(24)
     env = [{"key": "JARVIS_LLM_API_KEY", "value": llm}, {"key": "JARVIS_ADMIN_TOKEN", "value": admin}]
-    if badges:
-        env.append({"key": "JARVIS_DEVICES", "value": json.dumps(badges)})
     for e in env:
         e.update(type="sensitive", target=["production"])
     call("POST", f"/v10/projects/{PROJECT}/env?teamId={TEAM}&upsert=true", token, env)
-    print(f"Set {', '.join(e['key'] for e in env)} on {PROJECT} ({len(badges)} paired badge(s)).")
+    print(f"Set {', '.join(e['key'] for e in env)} on {PROJECT}.")
     print(f"Admin sign-in: open your deployment URL and enter {admin} (shown only now).")
 
 

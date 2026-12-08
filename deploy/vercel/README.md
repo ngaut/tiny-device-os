@@ -9,36 +9,21 @@ Set the badge's Cloud host when using a different deployment.
 | Chat model | OpenAI (`config.toml` [llm]) | the same settings |
 | Speech recognition | MLX, local | OpenAI `gpt-transcribe` |
 | Speech | MLX (Kokoro), local | OpenAI `gpt-4o-mini-tts`, voice `fable` |
-| Admin page | `http://127.0.0.1:8765/`, this Mac only | `https://tiny-device-os.vercel.app/?token=...` once, then a cookie |
+| Admin page | `http://127.0.0.1:8765/`, this Mac only | `https://tiny-device-os.vercel.app/` with admin sign-in |
 | Files Jarvis writes | the repo | `/tmp/jarvis` in the container: gone on a restart or deploy |
 | Logs | `logs/`, the newest 40 MB | Vercel's runtime logs (and `/tmp/jarvis/logs`) |
 
 Each authenticated badge has its own workspace for apps, grants, face styles and standing instructions. The admin API accepts `?device=<registered-id>` for badge-specific actions. With several badges online, choose one before sending a command.
 
-A fresh container loses its server-side files. The badge retains installed apps and libraries. Firmware supporting conversation resumption also keeps an encrypted excerpt of the last four spoken exchanges in RAM. The excerpt includes on-badge answers. Workers on the same Cloud host accept a newer checkpoint after authentication, including when the badge returns to a worker with older history. Power cycling the badge clears its excerpt. Rotating the admin secret invalidates issued excerpts. Anyone can register automatically and incur API charges.
+A fresh container loses its server-side files. The badge retains installed apps and libraries. Firmware supporting conversation resumption also keeps an encrypted excerpt of the last four spoken exchanges in RAM. The excerpt includes on-badge answers. Workers on the same Cloud host accept a newer checkpoint after authentication, including when the badge returns to a worker with older history. Power cycling the badge clears its excerpt. Rotating the admin secret invalidates issued excerpts. Automatic approval is on by default. Approved badges can use paid services.
 
 ## Durable badge registration
 
-A pairing stored only in the instance's temporary directory disappears on restart. Another
-instance may never see it. Existing badges can still use the private `JARVIS_DEVICES` setting.
-The `--secrets` command reads the Mac's registrations and rotates the admin token.
+Connect a private libSQL database to the Vercel Production project. The Turso integration provides `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (write access). All workers must use the same database. Authorization reads use a writer transaction so the next handshake sees a committed revocation. A running session on another worker is checked every five seconds. Local Jarvis uses an owner-only `devices.sqlite3`. Keep these files, their journals and credentials off Git. [Vercel SQLite integration](https://vercel.com/marketplace/tursocloud/database)
 
-For a badge running the P-256 firmware, connect it by USB and check its hardware identity.
-Store its **cloud public fingerprint** in the private production environment variable
-`JARVIS_BADGE_PINS`, separated by whitespace when registering several badges. Redeploy
-to apply it on every instance. Remove the fingerprint from that setting and redeploy
-to revoke registration. Revoke any separately configured legacy key as well. Resetting
-the pairing on the badge changes its fingerprint. Neither fingerprints nor device secrets
-belong in source control. The container preserves the environment supplied by the deployment.
+SQLite is the sole source of badge credentials. A fresh database starts empty. Old JSON registrations and environment fingerprints cannot grant access. Previously paired badges need an explicit pairing reset to enroll again. Keep the SQLite database across redeployments.
 
-The badge offers its public key only over certificate-verified TLS to tiny-device-os.vercel.app.
-The server checks SHA-256 of the ID, a colon and the lowercase uncompressed SEC1 public key
-in hex. A matching fingerprint permits an ephemeral P-256 ECDH exchange. X9.63 with SHA-256
-binds the session key to the ID and both nonces. Both peers check the existing HMAC proofs
-and use that connection's key for signed scripts and libraries. TLS authenticates the
-cloud host. With `27-usb-badge.command --cloud`, the badge runs that same TLS and
-public-key exchange over USB; the Mac forwards encrypted bytes to port 443. Plain
-LAN and local USB connections continue to require a shared registration key.
+In Jarvis Admin, **Device access → Require manual approval for new devices** starts off. A new badge can connect immediately. Turn it on to review subsequent registrations under **Pending approval**. A badge needs one connection to receive and save its unique credential. You can then approve it while offline. It can authenticate on its next connection. Switching the setting affects future registrations only. Revoke removes access for that registration, including on reconnect. A badge whose registration is erased can request a new identity.
 
 ## Deploying
 
@@ -57,10 +42,10 @@ Its secrets are the project's environment variables (Settings, Environment Varia
 | --- | --- |
 | `JARVIS_LLM_API_KEY` | the OpenAI key: chat, speech recognition and speech |
 | `JARVIS_ADMIN_TOKEN` | any long random string; enter it on the sign-in page at `https://tiny-device-os.vercel.app/` |
-| `JARVIS_BADGE_PINS` | whitespace-separated fingerprints for registered P-256 badges |
-| `JARVIS_DEVICES` | the paired badge, from the Mac's `devices.json`, so the badge needs no new pairing |
+| `TURSO_DATABASE_URL` | private libSQL database endpoint |
+| `TURSO_AUTH_TOKEN` | database write token |
 
-`python3 deploy/vercel/deploy.py --secrets` sets all three from this Mac (with `VERCEL_TOKEN` in the
+`python3 deploy/vercel/deploy.py --secrets` sets the model key and a new admin token (with `VERCEL_TOKEN` in the
 environment, along with `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`), without printing the model key; or set them in the dashboard and redeploy. Without
 `JARVIS_ADMIN_TOKEN` the admin page answers no one. `deploy.py` alone also deploys this checkout without
 Git (uncommitted changes too).

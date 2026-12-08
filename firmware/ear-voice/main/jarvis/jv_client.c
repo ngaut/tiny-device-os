@@ -30,7 +30,7 @@
 #define SECRET_LEN 64                /* hex key from pairing */
 #define STATE_KEYS 8
 
-typedef enum { S_DONE, S_STABLE, S_UNREACHABLE, S_UNKNOWN, S_DENIED, S_IMPOSTOR, S_REPLACED } session_end_t;
+typedef enum { S_DONE, S_STABLE, S_UNREACHABLE, S_PENDING, S_UNKNOWN, S_DENIED, S_IMPOSTOR, S_REPLACED } session_end_t;
 
 struct jv_client {
     jv_config_t c;
@@ -70,7 +70,6 @@ struct jv_client {
     /* network task only */
     char device[DEVICE_LEN + 1];     /* from pairing; "" = not paired */
     char key[SECRET_LEN + 1];
-    char session_key[SECRET_LEN + 1];
     char *resume_token; /* Encrypted by the Cloud, held only in RAM. */
     char resume_host[64], resume_device[32];
     char hosts[MAX_HOSTS][64];       /* the cloud Jarvis, or every Jarvis that answered discovery */
@@ -520,7 +519,7 @@ static bool signed_by_jarvis(jv_client_t *c, const char *what, const char *hash,
 {
     char msg[256], mac[65];
     snprintf(msg, sizeof msg, "jarvis-script:%s:%s:%s:%s", c->snonce, c->cnonce, what, hash);
-    jv_hmac_hex(c->session_key, msg, mac);
+    jv_hmac_hex(c->key, msg, mac);
     return jv_equal(mac, sig);
 }
 
@@ -913,7 +912,6 @@ static const char *str_of(const cJSON *j, const char *name)
 
 /* hello -> challenge -> auth -> welcome (server/jarvis/auth.py). The key never crosses the
    network, and nothing else is sent before the server has proved it knows the key. */
-#include "jv_cloud.h"
 
 static void add_files(jv_client_t *c, cJSON *h)
 {
@@ -958,33 +956,23 @@ static session_end_t handshake(jv_client_t *c)
     }
     if (c->ws.tls) cJSON_AddBoolToObject(h,"conversation_resume",true);
     add_files(c,h);
-#ifdef ESP_PLATFORM
-    bool offered = cloud_hello(c,h);
-#endif
-    memcpy(c->session_key,c->key,sizeof c->key);
     if (send_json(c, h) < 0) return S_UNREACHABLE;
 
     cJSON *ch = next_json(c, 5000);
     if (!ch) return S_UNREACHABLE;
     if (is_type(ch, KABI_MSG_ERROR)) {
-        session_end_t e = !strcmp(str_of(ch, "message"), "unknown device") ? S_UNKNOWN : S_UNREACHABLE;
+        const char *reason = str_of(ch, "message");
+        session_end_t e = S_UNREACHABLE;
+        if (!strcmp(reason, "unknown device")) e = S_UNKNOWN;
+        else if (!strcmp(reason, "approval pending")) e = S_PENDING;
         cJSON_Delete(ch);
         return e;
     }
     const char *snonce = str_of(ch, "snonce");
     bool proved = false;
     if (is_type(ch, KABI_MSG_CHALLENGE) && strlen(snonce) == 32) {
-        if (cJSON_GetObjectItem(ch,"p256")) {
-#ifdef ESP_PLATFORM
-            if (!offered || !cloud_session(c,str_of(ch,"p256"),cnonce,snonce))
-#endif
-            {
-                cJSON_Delete(ch);
-                return S_IMPOSTOR;
-            }
-        }
         snprintf(msg, sizeof msg, "jarvis-server:%s:%s", cnonce, snonce);
-        jv_hmac_hex(c->session_key, msg, mac);
+        jv_hmac_hex(c->key, msg, mac);
         proved = jv_equal(mac, str_of(ch, "proof"));
     }
     if (!proved) {
@@ -995,7 +983,7 @@ static session_end_t handshake(jv_client_t *c)
     snprintf(c->cnonce, sizeof c->cnonce, "%s", cnonce);
     snprintf(c->snonce, sizeof c->snonce, "%s", snonce);
     cJSON_Delete(ch);
-    jv_hmac_hex(c->session_key, msg, mac);
+    jv_hmac_hex(c->key, msg, mac);
     cJSON *a = msg_new(KABI_MSG_AUTH);
     cJSON_AddStringToObject(a, "mac", mac);
     if (c->ws.tls && c->resume_token && !strcmp(c->resume_host,c->host) &&
@@ -1006,7 +994,6 @@ static session_end_t handshake(jv_client_t *c)
     cJSON *w = next_json(c, 5000);
     session_end_t end = S_UNREACHABLE;
     if (w && is_type(w, KABI_MSG_WELCOME)) {
-        if (!jv_equal(c->session_key,c->key)) jv_log("cloud public-key authentication accepted");
         end = S_DONE;
     } else if (w && is_type(w, KABI_MSG_ERROR)) {
         end = S_DENIED;                     /* the server knew this ID and proved its key */
@@ -1020,7 +1007,9 @@ static session_end_t session(jv_client_t *c)
     if (!connect_jarvis(c)) return S_UNREACHABLE;
     session_end_t hs = handshake(c);
     if (hs != S_DONE) {
-        if (hs == S_UNKNOWN) {
+        if (hs == S_PENDING) {
+            report(c, JV_PAIRING, "approval");
+        } else if (hs == S_UNKNOWN) {
             jv_log("jarvis: %s returned unknown device for ID %s before challenge", c->host, c->device);
             report(c, JV_OFFLINE, "Jarvis does not know this badge.");
         } else if (hs == S_DENIED) {
@@ -1206,7 +1195,7 @@ static void step(jv_client_t *c)
             end = session(c);
             if (end != S_IMPOSTOR) break;
         }
-        if (end == S_UNKNOWN || end == S_DENIED) wait = 60000;                     /* revoked: no point retrying fast */
+        if (end == S_PENDING || end == S_UNKNOWN || end == S_DENIED) wait = 60000;                     /* revoked: no point retrying fast */
         if (end == S_STABLE) {
             c->backoff_ms = 0;
             return;                         /* reconnect immediately after a healthy session */

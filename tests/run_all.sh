@@ -8,7 +8,7 @@ PY=python3                            # Jarvis's own environment when there is o
 [ -x .venv/bin/python ] && PY=.venv/bin/python
 bash firmware/ear-voice/tests/host/build.sh
 python3 tests/test_abi.py | tail -1        # the kernel interface (abi/kernel.toml) on both sides
-$PY tests/test_cloud_pins.py
+$PY -m unittest tests.test_device_approval
 $PY tests/test_badge_workspaces.py
 $PY -m unittest tests.test_staged_edits
 $PY tests/test_cloud.py

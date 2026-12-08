@@ -88,9 +88,9 @@ async def live():
     fr = await e2e.start(fake, e2e.FAKE)
     base = f"http://127.0.0.1:{e2e.FAKE}/v1"
     FILE.unlink(missing_ok=True)
-    Path("/tmp/jarvis_test_devices.json").unlink(missing_ok=True)
+    Path("/tmp/jarvis_test_devices.sqlite3").unlink(missing_ok=True)
     over = {"server": {"device_key": "k", "log_dir": "/tmp/jarvis_test_logs", "standing_file": str(FILE),
-                       "devices_file": "/tmp/jarvis_test_devices.json"},
+                       "devices_file": "/tmp/jarvis_test_devices.sqlite3"},
             "llm": {"url": base}, "asr": {"backend": "mlx", "url": base}, "tts": {"backend": "mlx", "url": base}}
     ctx, jr, http = await e2e.jarvis(over)
     try:

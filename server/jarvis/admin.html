@@ -25,7 +25,11 @@ button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid
 <body>
 <h1>Jarvis server</h1>
 <div id="backends" class="muted"></div>
-<p>Badge registration is automatic. Anyone who can reach this server can register.</p>
+<h2>Device access</h2>
+<label><input type="checkbox" id="requireApproval" disabled> Require manual approval for new devices</label>
+<div class="muted">Off by default. New badges connect automatically. Turn this on to review new registrations.</div>
+<div id="accessError" role="status" class="err"></div>
+<div id="pending"></div>
 <div id="devices"></div>
 <h2>Badge</h2>
 <label>Device <select id="target"><option value="">Choose a badge</option></select></label>
@@ -49,7 +53,10 @@ const n = v => v === undefined ? "–" : v;
 const target = document.getElementById("target");
 function badgeURL(path) { return path + "?device=" + encodeURIComponent(target.value); }
 target.onchange = () => { document.getElementById("wifinets").replaceChildren(); tick(); };
+const requireApproval = document.getElementById("requireApproval");
+let savingPolicy = false, policyVersion = 0;
 async function tick() {
+  const version = policyVersion;
   try {
     const r = await fetch("/api/status"); const d = await r.json();
     document.getElementById("backends").textContent =
@@ -59,6 +66,13 @@ async function tick() {
        <span class="muted">fw ${esc(s.fw)} · online ${s.connected}s · caps ${esc(s.caps.join(", "))}</span>
        <div class="muted">${esc(JSON.stringify(s.state))}</div></div>`).join("")
       : '<div class="muted">The badge is offline</div>';
+    if (!savingPolicy && version === policyVersion && typeof d.auto_approve === "boolean") {
+      requireApproval.checked = !d.auto_approve;
+      requireApproval.disabled = false;
+    }
+    document.getElementById("pending").innerHTML = d.pairs?.length ? "<h2>Pending approval</h2>" + d.pairs.map(v =>
+      `<div class="card"><b>${esc(v.node)}</b> · ${esc(v.device)} · code ${esc(v.code)}
+       <button data-approve="${esc(v.device)}">Approve</button> <button data-revoke="${esc(v.device)}">Decline</button></div>`).join("") : "";
     const previous = target.value;
     target.replaceChildren(new Option("Choose a badge", ""), ...d.sessions.map(s => new Option(s.device, s.device)));
     target.value = previous || (d.sessions.length === 1 ? d.sessions[0].device : "");
@@ -69,8 +83,8 @@ async function tick() {
         + (wf.networks || []).map(s => `<div>${esc(s)} <button data-forget="${esc(s)}">Forget</button></div>`).join("")
       : d.sessions.length ? "" : "The badge is offline: its networks show when it is connected";
     document.getElementById("devices").innerHTML = (d.devices || []).length ? "<h2>Paired badges</h2>" + d.devices.map(v =>
-      `<div class="card"><b>${esc(v.node)}</b> <span class="muted">${esc(v.device)} · paired ${esc(v.paired)} from ${esc(v.ip)}</span>
-       <button onclick="revoke('${esc(v.device)}')">Revoke</button></div>`).join("") : "";
+      `<div class="card"><b>${esc(v.node)}</b> <span class="muted">${esc(v.device)} · ${esc(v.paired)}</span>
+       <button data-revoke="${esc(v.device)}">Revoke</button></div>`).join("") : "";
     document.getElementById("turns").innerHTML = d.turns.map(t => `<tr>
       <td>${t.turn_id}</td>
       <td>${esc(t.transcript)} → ${esc(t.reply)}${t.error ? `<div class="err">${esc(t.error)}</div>` : ""}${t.cancelled ? ' <span class="pill">interrupted</span>' : ""}</td>
@@ -79,10 +93,37 @@ async function tick() {
       <td class="n">${n(t.first_audio_ms)}</td><td class="n">${n(t.total_ms)}</td></tr>`).join("");
   } catch (e) {}
 }
-async function revoke(device) {
-  if (!confirm("Revoke this badge? It will have to be paired again.")) return;
-  await fetch("/api/device", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({device, revoke: true})});
-  tick();
+async function accessChange(url, body) {
+  const output = document.getElementById("accessError");
+  try {
+    const response = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (!response.ok) throw new Error("Could not save device access. Refresh and try again.");
+    output.textContent = "";
+    return true;
+  } catch (error) {
+    output.textContent = error.message;
+    return false;
+  }
+}
+requireApproval.onchange = async () => {
+  savingPolicy = true;
+  policyVersion++;
+  requireApproval.disabled = true;
+  const required = requireApproval.checked;
+  if (!await accessChange("/api/device-policy", {auto_approve: !required})) requireApproval.checked = !required;
+  savingPolicy = false;
+  policyVersion++;
+  requireApproval.disabled = false;
+  await tick();
+};
+for (const id of ["devices", "pending"]) {
+  document.getElementById(id).onclick = async event => {
+    const {approve, revoke} = event.target.dataset;
+    if (!approve && !revoke) return;
+    if (revoke && !confirm("Block this badge registration?")) return;
+    await accessChange("/api/device", approve ? {device: approve, approve: true} : {device: revoke, revoke: true});
+    await tick();
+  };
 }
 document.getElementById("say").onsubmit = async e => {
   e.preventDefault();

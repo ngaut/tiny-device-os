@@ -7,7 +7,7 @@ and every Jarvis server on the LAN answers the sender with
 
 Pairing (over the normal WebSocket): a badge without a key opens /badge and sends
     {"v":1,"type":"pair","node":"badge","code":"482913"}
-The server immediately issues a device key. Registration is open to all clients.
+The server immediately issues a device key. Access follows the approval policy in Jarvis Admin.
 """
 import asyncio
 import json
@@ -48,14 +48,14 @@ async def start_discovery(host, udp_port, ws_port):
 
 
 async def pair(ws, ctx, m, remote):
-    """Register a badge immediately, retaining the v1 code for compatibility."""
+    """Give the badge a stable credential so its owner can review it after disconnect."""
     code, node = str(m.get("code", "")), str(m.get("node") or "badge")[:40]
     if not _CODE.fullmatch(code):
         message = "pairing code must be six digits"
         await ws.send_str(json.dumps({"v": P.VERSION, "type": P.ERROR, "message": message}))
         await ws.close(message=message.encode())
         return ws
-    device, key = ctx["devices"].add(node, remote)
+    device, key = await asyncio.to_thread(ctx["devices"].add, node, remote, code)
     await ws.send_str(json.dumps({"v": P.VERSION, "type": P.PAIRED, "device": device, "key": key}))
     log.info("paired %s (%s) as device %s", node, remote, device)
     await ws.close(message=b"paired")
