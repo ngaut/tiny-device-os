@@ -2,7 +2,8 @@
 -- with plain Lua (tests/test_shell_policy.py) in milliseconds.
 --   Motion gestures seen from imu() (the kernel only fuses the IMU), a port of the firmware's old C
 --   detectors with the same thresholds; G.route, whose a finger's press is; G.status, what status
---   shows over each surface. Zones come from display.zones (the screen contract).
+--   shows over each surface; G.link, the Jarvis link as the wearer is told it. Zones come from
+--   display.zones (the screen contract).
 --   gestures.new() -> d            a detector
 --   d:update(pitch, roll, az, gx, gy, gz, still, dt_s, now_ms) -> name | nil
 --     "shake": three alternating swings over 110 deg/s on one axis within 0.9 s (then 0.9 s quiet);
@@ -107,8 +108,60 @@ end
 -- A released, unmoved press taps the app only away from the strips.
 function G.app_tap(r) return not r.top and not r.bottom end
 
+-- ------------------------------------------------------------------ the Jarvis link
+-- A status: link and detail (the kernel's 'link' event), endpoint (where Jarvis is), route (Cloud,
+-- Cloud via USB, USB, LAN), stage (one line for the wearer), failure (the last error worth keeping
+-- through automatic retries), since (ms, when link last changed) and requests (pairing requests).
+-- The shell keeps one; the settings panel only shows it. net is sys('wifi').
+function G.unlinked(at)
+  return {link = 'finding', detail = '', endpoint = '', route = 'Jarvis', stage = 'Finding Jarvis',
+    since = at, requests = 0}
+end
+
+function G.wifi_stage(net)
+  if net.waiting_ip then return 'Getting IP address' end
+  if net.status == 'joining' then return 'Joining Wi-Fi' end
+  return net.problem or (net.status == 'searching' and 'Finding Wi-Fi') or 'no Wi-Fi'
+end
+
+function G.link(old, state, why, net, at)
+  local s = {link = state, detail = why or '', endpoint = old.endpoint, failure = old.failure,
+    since = old.link ~= state and at or old.since, requests = old.requests}
+  local detail = s.detail
+  if state == 'connecting' or state == 'online' or state == 'finding' then s.endpoint = detail end
+  if s.endpoint == '' then s.endpoint = net.jarvis or '' end
+  local e = s.endpoint
+  s.route = e:sub(1, 4) == 'usb:' and 'Cloud via USB' or e == 'usb' and 'USB' or
+    (net.jarvis and net.jarvis ~= '' and e == net.jarvis and 'Cloud' or 'LAN')
+  if state == 'pairing' then
+    if old.link ~= state then s.requests = s.requests + 1 end
+    s.stage = detail == 'approval' and (s.route .. ' wants approval') or (s.route .. ': waiting for key')
+  elseif state == 'offline' then
+    s.stage = detail == 'no Wi-Fi' and G.wifi_stage(net)
+      or detail:find('does not know', 1, true) and 'Badge not registered'
+      or detail:find('pretends', 1, true) and 'Server key mismatch'
+      or detail:find('took over', 1, true) and 'Session replaced'
+      or detail == 'Jarvis not found on this network' and 'No LAN server found'
+      or detail ~= '' and detail or 'Offline'
+    if detail ~= 'no Wi-Fi' then s.failure = s.stage else s.failure = net.problem end
+  elseif state == 'online' then s.stage, s.failure = s.route .. ' online', nil
+  elseif state == 'finding' and s.route == 'LAN' then s.stage = 'Searching LAN'
+  else s.stage = 'Connecting to ' .. s.route end
+  return s
+end
+
+-- The ring's link state: nil online, 'error' when the wearer must act (identity or approval),
+-- else 'reconnecting'. The same severity holds through automatic retries.
+function G.signal(s)
+  if s.link == 'online' then return nil end
+  local f = s.failure
+  if f == 'Badge not registered' or f == 'Server key mismatch' or f == 'Badge proof rejected' or
+    (s.link == 'pairing' and s.detail == 'approval') then return 'error' end
+  return 'reconnecting'
+end
+
 -- t: view, panel, voice (listening/thinking/speaking, started by the wearer), retry (text after a
--- failed turn), link (settings.signal(): reconnecting/error/nil), why (a short reason it is offline,
+-- failed turn), link (G.signal: reconnecting/error/nil), why (a short reason it is offline,
 -- e.g. 'No Wi-Fi', instead of 'Connecting'), alert (a timer finished), line (a full-screen app's
 -- widget line). Returns ring (a state for the breathing ring) and pill/tone
 -- (text and colour name for the status pill). Status that lasts never covers a running app: the

@@ -78,6 +78,35 @@ same(status{view = 'face', link = 'reconnecting'}, {ring = 'reconnecting'}, 'hom
 same(status{view = 'face', alert = true}, {pill = 'Timer done', tone = 'warn'}, 'home, finished timer')
 same(status{view = 'face'}, {}, 'nothing to say')
 
+-- ---------------------------------------------------------------- the Jarvis link, as the wearer is told it
+local cloud = {jarvis = 'tiny-device-os.vercel.app'}
+local L = G.unlinked(1000)
+same(L, {link = 'finding', detail = '', endpoint = '', route = 'Jarvis', stage = 'Finding Jarvis',
+  since = 1000, requests = 0}, 'before any link event')
+local function link(state, why, net, at)
+  L = G.link(L, state, why, net or cloud, at or 2000)
+  return L
+end
+check(link('online', 'tiny-device-os.vercel.app').stage == 'Cloud online' and G.signal(L) == nil, 'online over Wi-Fi')
+check(link('online', 'usb:tiny-device-os.vercel.app').route == 'Cloud via USB', 'Cloud relayed over USB')
+check(link('online', 'usb').stage == 'USB online', 'USB')
+check(link('finding', '', {}).stage == 'Searching LAN', 'no Cloud: the LAN')
+check(link('offline', 'connection lost', cloud, 3000).since == 3000 and G.signal(L) == 'reconnecting', 'lost')
+check(link('offline', 'connection lost', cloud, 4000).since == 3000, 'the same state keeps its start')
+check(link('connecting', 'tiny-device-os.vercel.app').stage == 'Connecting to Cloud', 'connecting')
+check(G.signal(link('offline', 'Jarvis does not know this badge.'))== 'error' and L.stage == 'Badge not registered', 'unregistered')
+check(G.signal(link('finding', 'tiny-device-os.vercel.app')) == 'error', 'the error outlasts automatic retries')
+check(L.failure == 'Badge not registered', 'the failure is kept while retrying')
+check(G.signal(link('online', 'tiny-device-os.vercel.app')) == nil and L.failure == nil, 'online clears it')
+check(link('offline', 'no Wi-Fi', {status = 'joining'}).stage == 'Joining Wi-Fi', 'joining Wi-Fi')
+check(link('offline', 'no Wi-Fi', {waiting_ip = true}).stage == 'Getting IP address', 'DHCP')
+check(link('offline', 'no Wi-Fi', {status = 'searching', problem = 'Wrong password'}).failure == 'Wrong password', 'Wi-Fi problem')
+check(link('offline', 'some pretends key').stage == 'Server key mismatch', 'key mismatch')
+local before = L.requests
+check(link('pairing', 'approval').stage == 'Cloud wants approval' and G.signal(L) == 'error', 'approval')
+check(link('pairing', 'key').requests == before + 1, 'one request per pairing, not per event')
+check(link('pairing', '').stage == 'Cloud: waiting for key', 'waiting for the key')
+
 -- Every combination: lasting status never puts the ring over an app or a panel.
 local views = {face = false, app = false, apps = true, settings = true, wifi = true, question = true, widget = true}
 for view, panel in pairs(views) do

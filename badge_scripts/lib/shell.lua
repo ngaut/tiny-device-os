@@ -1,9 +1,30 @@
 -- Trusted system shell. App drawing and touch stay on their own layer.
 -- Bottom opens Kept. Top opens quick controls. Only the key can stop the app.
 local ui, G = use 'ui', use 'gestures'
-local apps,settings,widgets,wifi=use 'apps',use 'settings',use 'widgets',use 'wifi'
-
 local C = use 'chrome'
+
+-- Panels load on first use: the shell carries only what was opened since it started. Until then a
+-- panel answers the shell's every-frame questions (is it showing? asking?) from idle, unloaded.
+local function no() end
+local function lazy(name, idle, ready)
+  local panel = {}
+  setmetatable(panel, {__index = function(_, k)
+    if idle[k] ~= nil then return idle[k] end
+    local m = use(name)
+    setmetatable(panel, {__index = m})
+    if ready then ready(m) end
+    return m[k]
+  end})
+  return panel
+end
+local connection = G.unlinked(now())             -- the Jarvis link as the wearer is told it (G.link)
+local say_caption
+local apps = lazy('apps', {active = no, close = no})
+local settings = lazy('settings', {active = no, close = no, link = no}, function(m) m.link(connection) end)
+local widgets = lazy('widgets', {current = no, asking = no, alert = no, cancel = no, idle = no})
+local wifi = lazy('wifi', {active = no, close = no}, function(m) m.setup(say_caption) end)
+-- This UI's Kept (apps.lua, loaded on first open) reviews app updates: say so at start, not on open.
+sys('catalog', 'supports_updates')
 C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
 local DIM, RED, AMBER, CYAN, WHITE, KEY = C.dim, C.danger, C.warn, C.accent, C.ink, 0xff00ff
 local TALK_MS, DOUBLE_MS, SWIPE_PX = 250, 400, 50
@@ -20,7 +41,7 @@ local retry_until, interrupted
 local owner, indicator, press, redraw
 local overlay_drawn                              -- what the overlay shows now (redrawn when it changes)
 
-local function say_caption(text, rgb, ms) caption = {text = text, rgb = rgb or DIM, ['until'] = ms and now() + ms} end
+function say_caption(text, rgb, ms) caption = {text = text, rgb = rgb or DIM, ['until'] = ms and now() + ms} end
 
 -- The kernel's frame rate (sys('frame_rate')): 5 a second while nothing happens (the face library takes
 -- about 60 ms a frame: at 30 a second, both CPUs were 80% busy and the badge warm).
@@ -84,15 +105,17 @@ local function talk(on)
 end
 
 -- ------------------------------------------------------------------ the face style
-local default = use('facekit').new {}
-local style, tries, tried, told = default, 0, 0, true
+local default                                    -- the built-in face: made only when no style draws
+local function builtin() default = default or use('facekit').new {} return default end
+local style, tries, tried, told = nil, 0, 0, true
 do
   local ok, s = pcall(use, 'face')
   if ok and type(s) == 'table' and type(s.draw) == 'function' then
     style, tried, told = s, 0, false
     tries = s.kit and 8 or 32                     -- every mood once (a facekit style), else in every phase
-  elseif not ok and not tostring(s):find('no library', 1, true) then
-    send('face_error', tostring(s))
+  else
+    if not ok and not tostring(s):find('no library', 1, true) then send('face_error', tostring(s)) end
+    style = builtin()
   end
 end
 local MOODS = {'neutral', 'happy', 'sad', 'angry', 'surprised', 'sleepy', 'thinking', 'love'}
@@ -156,8 +179,6 @@ local function overlay()                         -- over the app: only the lines
   if note then over_line(120, 192, note.text, note.rgb, 16, 222) end
   gfx.present()
 end
-
-wifi.setup(say_caption)
 
 -- Offset is in physical display pixels. Lua arbitrates gestures and the
 -- kernel translates the shell layer without redrawing or reloading the app.
@@ -235,7 +256,9 @@ on('link', function(state, why)
     interrupted=nil
   end
   link, detail = state, why or ''
-  stage,route=settings.link(link,detail)
+  connection = G.link(connection, link, detail, sys('wifi') or {}, now())
+  stage, route = connection.stage, connection.route
+  settings.link(connection)
   if state~='online' and widgets.asking() then widgets.cancel('offline') end
   if (sys('catalog','active') or 0)>0 then caption=nil
   elseif state == 'online' then
@@ -502,7 +525,7 @@ local function face_frame(dt,m)
       dt = 33, trial = true}, 33)
     if not ok then
       send('face_error', 'in mood ' .. mo .. ', phase ' .. ph .. ': ' .. tostring(err))
-      style, tries, told = default, 0, true
+      style, tries, told = builtin(), 0, true
     end
     return
   end
@@ -512,7 +535,7 @@ local function face_frame(dt,m)
   local ok, err = pcall(style.draw, st, st.dt)
   if not ok then
     send('face_error', tostring(err))
-    style = default
+    style = builtin()
     return
   end
   lines_over_face()
@@ -529,7 +552,7 @@ local function draw_frame(dt)
   local retry=retry_until and now()<retry_until and not voice_state and
     (link=='online' and 'Ask again' or interrupted and 'Link lost' or 'Offline')
   local line=full_line(v)
-  local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=settings.signal(),
+  local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=G.signal(connection),
     why=link=='offline' and detail=='no Wi-Fi' and 'No Wi-Fi' or nil,
     alert=widgets.alert(),line=line and ui.line(line)}
   -- A changed flag repaints the overlay, so a ticking or finished timer pill never goes stale.

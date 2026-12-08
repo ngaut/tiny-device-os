@@ -459,5 +459,4 @@ function A.tap(id,held)
     if id=='trash' then print('Apps: awaiting Trash confirmation') end
   end
 end
-cat('supports_updates')
 return A

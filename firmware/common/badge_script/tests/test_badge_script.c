@@ -161,6 +161,7 @@ static uint32_t nus(void *u) { (void)u; us_extra += us_step; return clock_ms * 1
 
 /* Libraries for use(): name -> source */
 static int lib_loads;
+static char lib_names[512];                                     /* ",name,name,..." read from badge_scripts/lib */
 static char *lb(const char *name, size_t *len, void *u)
 {
     (void)u;
@@ -184,6 +185,8 @@ static char *lb(const char *name, size_t *len, void *u)
     bool ours = false;
     for (int i = 0; OURS[i]; i++) ours = ours || !strcmp(name, OURS[i]);
     if (ours) {                                                  /* badge_scripts/lib */
+        size_t used = strlen(lib_names);
+        snprintf(lib_names + used, sizeof lib_names - used, ",%s", name);
         char path[512];
         snprintf(path, sizeof path, "%s/%s.lua", LIB_DIR, name);
         FILE *f = fopen(path, "rb");
@@ -470,7 +473,8 @@ int main(void)
         CHECK(!e && !n_errors,"press freezes pixels and targets until release; view change cancels it: %s",e?e:errors);
         e=badge_script_load(sh_,"configuration footers",
             "local c=use 'chrome' local w=use 'wifi' local s=use 'settings' "
-            "s.link('offline','no Wi-Fi') s.open() s.draw(true) "
+            "local G=use 'gestures' local L=G.unlinked(now()) local function link(st,why) local n=sys('wifi') L=G.link(L,st,why,type(n)=='table' and n or {},now()) s.link(L) return L end "
+            "link('offline','no Wi-Fi') s.open() s.draw(true) "
             "assert(c.hit(35,264)=='wifi' and c.hit(120,264)=='retry' and c.hit(205,264)=='back') "
             "s.quick() s.draw(true) assert(c.hit(35,264)=='settings' and c.hit(120,264)=='mute' and c.hit(205,264)=='close') "
             "w.open() w.draw(true) assert(c.hit(40,264)=='Scan' and c.hit(120,264)=='Phone' and c.hit(200,264)=='Close') "
@@ -571,7 +575,8 @@ int main(void)
         e = badge_script_load(sh_, "network stages",
             "local s=use 'settings' local net={status='joining'} "
             "sys=function() return net end "
-            "assert(s.link('offline','no Wi-Fi')=='Joining Wi-Fi') "
+            "local G=use 'gestures' local L=G.unlinked(now()) local function link(st,why) local n=sys('wifi') L=G.link(L,st,why,type(n)=='table' and n or {},now()) s.link(L) return L end "
+            "assert(link('offline','no Wi-Fi').stage=='Joining Wi-Fi') "
             "net.waiting_ip=true s.open() s.draw(true) "
             "local c=use 'chrome' local id,g=c.hit(110,220) "
             "net={status='searching',problem='Wi-Fi join failed',retry_ms=1250} c.refresh() s.draw(false) "
@@ -694,15 +699,16 @@ int main(void)
         reset();
         e=badge_script_load(signal,"connection ring",
             "local c=use 'chrome' local s=use 'settings' "
-            "s.link('online','cloud') assert(s.signal()==nil) "
-            "assert(s.link('online','usb:tiny-device-os.vercel.app')=='Cloud via USB online') "
-            "s.link('offline','connection lost') assert(s.signal()=='reconnecting') "
-            "s.link('connecting','cloud') assert(s.signal()=='reconnecting') "
-            "s.link('offline','Jarvis does not know this badge.') assert(s.signal()=='error') "
-            "s.link('finding','cloud') assert(s.signal()=='error') "
-            "s.link('online','cloud') assert(s.signal()==nil) "
-            "s.link('connecting','cloud') assert(s.signal()=='reconnecting') "
-            "s.link('pairing','approval') assert(s.signal()=='error') "
+            "local G=use 'gestures' local L=G.unlinked(now()) local function link(st,why) local n=sys('wifi') L=G.link(L,st,why,type(n)=='table' and n or {},now()) s.link(L) return L end "
+            "link('online','cloud') assert(G.signal(L)==nil) "
+            "assert(link('online','usb:tiny-device-os.vercel.app').stage=='Cloud via USB online') "
+            "link('offline','connection lost') assert(G.signal(L)=='reconnecting') "
+            "link('connecting','cloud') assert(G.signal(L)=='reconnecting') "
+            "link('offline','Jarvis does not know this badge.') assert(G.signal(L)=='error') "
+            "link('finding','cloud') assert(G.signal(L)=='error') "
+            "link('online','cloud') assert(G.signal(L)==nil) "
+            "link('connecting','cloud') assert(G.signal(L)=='reconnecting') "
+            "link('pairing','approval') assert(G.signal(L)=='error') "
             "local mode='reconnecting' on('mode',function(v) mode=v end) "
             "on('frame',function() c.compose(function() "
             "gfx.clear(0) gfx.rect(110,110,20,20,0x00ff00) "
@@ -956,10 +962,18 @@ int main(void)
         reset();
         sysbuf[0] = 0;
         size_t n = 0;
+        lib_names[0] = 0;
         char *code = lb("shell", &n, NULL);
         e = badge_script_load(sh_, "shell", code);
         free(code);
-        CHECK(!e, "shell.lua loads (with ui, sfx, gestures, facekit, wifi): %s", e ? e : "");
+        CHECK(!e, "shell.lua loads (with ui, gestures, chrome, facekit): %s", e ? e : "");
+        /* Panels load on first open; the picker only in apps. */
+        CHECK(!strstr(lib_names, ",apps") && !strstr(lib_names, ",settings") && !strstr(lib_names, ",wifi") &&
+              !strstr(lib_names, ",widgets") && !strstr(lib_names, ",keyboard") && !strstr(lib_names, ",picker") &&
+              strstr(lib_names, ",facekit"),
+              "the shell starts without its panels or the picker: %s", lib_names);
+        CHECK(strstr(sysbuf, "supports_updates") != NULL,
+              "the shell declares Kept's update review at start, before Kept loads: %s", sysbuf);
         CHECK(badge_script_memory(sh_) < BADGE_SCRIPT_SHELL_MEMORY / 2,
               "the loaded shell leaves half of its memory free: %zu bytes used", badge_script_memory(sh_));
         badge_script_event(sh_, "link", "[\"online\",\"\"]");
