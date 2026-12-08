@@ -1,4 +1,4 @@
-"""Local USB mirror. Approve the visible tab ID from the account running the server."""
+"""Local USB mirror for the badge. Opens with this Mac account's owner link; no per-tab approval."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,21 +6,25 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import socket
-import socketserver
-import stat
 import subprocess
-import threading
 import time
 
-from scripts.badge_debug import Client, connection, decode_screen
+from scripts.finger import validate as validate_trace
+from scripts.badge_debug import Client, DebugBusy, connection, decode_screen
+from scripts.send_app_to_inbox import BadgeAbsent
+from scripts.usb_debug_transport import BridgeClosed, ReaderBusy
 
-from scripts.studio_access import Access, TrustStore
+from scripts.studio_access import Access, OwnerKey
 
 HOST = "127.0.0.1:8766"
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parent / "output/simulator"
+RECORDINGS = SIM / "recordings"
+# A busy, paused or reconnecting link: drop this tab's pending gesture and retry. Access never
+# depends on the link; the badge's identity is checked again on every frame.
+TRANSIENT = (TimeoutError, ReaderBusy, DebugBusy, BridgeClosed, BadgeAbsent,
+             BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 
 def diagnostics(s):
@@ -60,6 +64,7 @@ def diagnostics(s):
         )
         motion["hz"] = m.get("hz")
     return dict(
+        physical_capture=s.get("physical_touch_capture") is True,
         secure=s.get("usb_security") == "mutual TLS",
         battery=s.get("battery_percent"),
         motion=motion,
@@ -75,59 +80,64 @@ def diagnostics(s):
     )
 
 
-def owner_socket():
-    directory = Path("/tmp") / f"badge-studio-{os.getuid()}"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    s = directory.lstat()
-    if not stat.S_ISDIR(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o077:
-        raise PermissionError("Unsafe authorization socket directory")
-    return str(directory / "owner.sock")
-
-
-class Owner(socketserver.StreamRequestHandler):
-    def handle(self):
-        self.request.settimeout(3)
-        cmd = self.rfile.readline(64).decode("ascii").strip().split()
-        with self.server.access.lock:
-            try:
-                msg = self.command(cmd)
-            except Exception:
-                msg = "Could not change access. Check Studio permissions and the trusted USB connection."
-        self.wfile.write(msg.encode())
-
-    def command(self, cmd):
-        a = self.server.access
-        if cmd == ["lock"]:
-            a.revoke()
-            return "Locked. Browser trust revoked."
-        if len(cmd) != 2 or cmd[0] not in ("view", "control", "trust-view", "trust-control"):
-            return "Invalid command"
-        scope, code = cmd
-        device = None
-        if scope.startswith("trust-"):
-            entry = a.pending.get(code)
-            if not entry or entry[1] <= time.time():
-                return "Unknown or expired tab ID"
-            if not entry[2]:
-                return "This tab cannot save a browser key. Use a regular profile or temporary approval."
-            with connection(self.server.badge) as usb:
-                s = Client(usb).status()
-                if s.get("usb_security") != "mutual TLS" or not a.matches(s["badge"]):
-                    return "Connect the trusted USB badge first."
-                device = s["badge"]
-        if not a.approve(code, scope.endswith("control"), device):
-            return "Unknown or expired tab ID"
-        return (
-            f"Authorized browser for {self.server.badge} until revoked."
-            if device
-            else "Authorized tab for 30 minutes."
-        )
-
-
 class Simulator:
     process = None
 
-    def frame(self, events):
+    areas = None
+    stream = None
+    sock = None
+    journal = None
+    started = 0.0
+
+    def record(self, events):
+        """Keep simulated input locally, timestamped, so a session can be replayed exactly."""
+        if not events:
+            return
+        if self.journal is None:
+            RECORDINGS.mkdir(parents=True, exist_ok=True)
+            self.started = time.monotonic()
+            self.journal = open(RECORDINGS / time.strftime("touches-%Y%m%d-%H%M%S.jsonl"), "a", buffering=1)
+        ms = round((time.monotonic() - self.started) * 1000)
+        for event in events:
+            self.journal.write(json.dumps([ms, *event]) + "\n")
+
+    def log(self):
+        RECORDINGS.mkdir(parents=True, exist_ok=True)
+        return open(RECORDINGS / time.strftime("simulator-%Y%m%d-%H%M%S.log"), "ab")
+
+    def native_frame(self, events, inspect):
+        if self.process is None or self.process.poll() is not None:
+            if self.stream:
+                self.stream.close()
+                self.sock.close()
+            self.sock, child = socket.socketpair()
+            self.sock.settimeout(8)
+            self.stream = self.sock.makefile("rwb")
+            with child, self.log() as log:
+                self.process = subprocess.Popen(
+                    [SIM / "StudioSimulator", "127.0.0.1", "1", "-", "0"], stdin=child,
+                    stdout=log, stderr=log,
+                    env=dict(os.environ, JV_JOURNEY_IO="1", JV_FILES_DIR=str(SIM / "browser-files"),
+                             JV_KEY_FILE=str(SIM / "browser-key"), ASAN_OPTIONS="detect_leaks=0"))
+        commands = {"p": "pointer", "h": "home", "t": "studio_tilt"}
+        try:
+            lines = [" ".join(map(str, [commands[cmd], *args])) for cmd,*args in events]
+            self.stream.write(("\n".join(lines + (["areas"] if inspect else []) + ["screen"]) + "\n").encode())
+            self.stream.flush()
+            for _ in lines:
+                if self.stream.readline() != b"ok\n":
+                    raise RuntimeError("Simulator input failed")
+            self.areas = json.loads(self.stream.readline()) if inspect else None
+            frame = self.stream.read(259200)
+            if len(frame)!=259200:
+                raise RuntimeError("Incomplete simulator frame")
+            return frame
+        except (OSError, ValueError, RuntimeError):
+            self.process.kill()
+            self.process.wait()
+            raise
+
+    def frame(self, events, inspect=False):
         lines = []
         for cmd, *args in events:
             if cmd not in ("t", "p", "h") or len(args) != {"t": 2, "p": 3, "h": 0}[cmd]:
@@ -135,6 +145,9 @@ class Simulator:
             if any(type(x) is not int or abs(x) > 359 for x in args):
                 raise ValueError()
             lines.append(" ".join(map(str, [cmd, *args])))
+        self.record(events)
+        if (SIM / "StudioSimulator").is_file():
+            return self.native_frame(events,inspect)
         if self.process is None or self.process.poll() is not None:
             self.process = subprocess.Popen(
                 [SIM / "BrowserSimulator", "127.0.0.1", "1", "-", "0"],
@@ -160,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, data=b"", status=200, kind="application/octet-stream", info=None):
+    def send(self, data=b"", status=200, kind="application/octet-stream", info=None, frame=None):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
@@ -173,14 +186,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         if info is not None:
             self.send_header("X-Badge", json.dumps(info, allow_nan=False, separators=(",", ":")))
-            if self.server.access.frame:
-                self.send_header("X-Frame", self.server.access.frame[0])
+            if frame:
+                self.send_header("X-Frame", frame)
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
         assets = {
-            "/identity.js": ("identity.js", "text/javascript"),
+            "/touch-review.js": ("touch-review.js", "text/javascript"),
             "/": ("index.html", "text/html"),
             "/studio.js": ("studio.js", "text/javascript"),
             "/style.css": ("style.css", "text/css"),
@@ -191,13 +204,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send((HERE / "studio" / name).read_bytes(), kind=mime + "; charset=utf-8")
 
     def do_POST(self):
-        token = self.headers.get("X-Session", "")
+        a = self.server.access
+        tab = self.headers.get("X-Tab", "")
         if (
             self.headers.get("Host") != HOST
             or self.headers.get("Origin") != "http://" + HOST
-            or not re.fullmatch("[a-f0-9]{64}", token)
+            or not re.fullmatch("[a-f0-9]{32}", tab)
         ):
             return self.send(status=403)
+        if not a.valid(self.headers.get("X-Session", "")):
+            return self.send(status=401)
         self.connection.settimeout(5)
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -208,154 +224,138 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
         except ValueError:
             return self.send(status=400)
-        a = self.server.access
         with a.lock:
-            if self.path == "/pair":
-                try:
-                    return self.send(a.pair(token, events[0] if events else None).encode())
-                except ValueError:
-                    return self.send(status=429)
-            if self.path == "/challenge":
-                nonce = a.challenge(token, events[0]) if len(events) == 1 else None
-                return self.send(nonce.encode()) if nonce else self.send(status=403)
-            if self.path == "/resume":
-                if len(events) != 1 or not a.resume(token, events[0]):
-                    return self.send(status=403)
-            if not a.valid(token):
-                can_resume = a.grant and (not a.active or a.remaining() <= 0)
-                return self.send(status=401 if can_resume else 403)
-            if self.path in ("/session", "/resume"):
-                return self.send(
-                    json.dumps(
-                        dict(
-                            control=a.control,
-                            badge=self.server.badge,
-                            trusted=a.trusted,
-                            seconds=None if a.trusted else int(a.remaining()),
-                        )
-                    ).encode()
-                )
+            if self.path == "/session":
+                return self.send(json.dumps(dict(badge=self.server.badge or "the connected badge")).encode())
             if self.path == "/lock":
-                if a.trusted:
-                    try:
-                        a.revoke()
-                    except OSError:
-                        return self.send(status=500)
-                else:
-                    a.clear()
+                try:
+                    self.server.key.lock()
+                except OSError:
+                    return self.send(status=500)
+                print("Locked. Every browser lost access. Run Badge Studio again for a new link.", flush=True)
                 return self.send()
             if self.path == "/sim":
                 try:
-                    pixels = self.server.sim.frame(events)
+                    inspect = self.headers.get("X-Hit-Areas") == "on"
+                    pixels = self.server.sim.frame(events, inspect)
                 except Exception:
                     return self.send(status=503)
-                return self.send(pixels)
+                return self.send(pixels, info=dict(simulated=True, areas=self.server.sim.areas if inspect else None))
             if self.path != "/usb":
                 return self.send(status=404)
-            if events and (not a.control or self.headers.get("X-Control") != "on"):
+            if events and self.headers.get("X-Control") != "on":
                 return self.send(status=403)
-            if events and (
-                len(events) != 5
-                or any(type(x) is not int for x in events)
-                or not all(0 <= x < 360 for x in events[:4])
-                or not 40 <= events[4] <= 5000
+            recording = self.headers.get("X-Touch-Recording", "")
+            capture = None
+            if recording:
+                if events:
+                    return self.send(status=403)
+                match = re.fullmatch(r"(start|read|stop)/([1-9][0-9]{0,9})/([0-9]{1,10})", recording)
+                if not match or max(int(match[2]), int(match[3])) > 2147483647:
+                    return self.send(status=400)
+                capture = dict(action=match[1], session=int(match[2]), after=int(match[3]))
+            trace = bool(events and isinstance(events[0], list))
+            if trace:
+                try:
+                    validate_trace(events)
+                except ValueError:
+                    return self.send(status=400)
+            elif events and (
+                len(events) != 5 or any(type(x) is not int for x in events)
+                or not all(0 <= x < 360 for x in events[:4]) or not 40 <= events[4] <= 5000
             ):
                 return self.send(status=400)
-            if events and (
-                not a.frame
-                or self.headers.get("X-Frame") != a.frame[0]
-                or a.frame[1] <= time.time()
-            ):
-                a.frame = None
+            if events and not a.fresh(tab, self.headers.get("X-Frame")):
+                a.frames.pop(tab, None)
                 return self.send(status=412)
             try:
-                with connection(self.server.badge) as device:
+                # Wait briefly for a command-line tool's turn; the page retries after that.
+                with connection(self.server.badge, wait=2) as device:
                     client = Client(device)
                     s = client.status()
                     a.observe(s)
                     if events:
-                        if not a.valid(token) or a.frame[1] <= time.time():
+                        # After observe(): a restart or another badge has discarded the frame.
+                        if not a.take(tab, self.headers.get("X-Frame")):
                             return self.send(status=412)
-                        a.frame = None
-                        client.gesture(*events)
+                        if trace:
+                            client.trace(events)
+                        else:
+                            client.gesture(*events)
                         s = client.status()
                         a.observe(s)
-                    pixels = decode_screen(*client.request("screen"))
                     info = diagnostics(s)
+                    if self.headers.get("X-Hit-Areas") == "on" and info["physical_capture"]:
+                        info["areas"] = client.hit_map()
+                    if capture:
+                        if not info["physical_capture"]:
+                            info["capture_error"] = "Recorder firmware required"
+                        else:
+                            try:
+                                fmt, data = client.request("touch.capture", **capture)
+                                if fmt != "json":
+                                    raise ValueError("Unexpected touch capture response")
+                                info["capture"] = json.loads(data)
+                                info["capture"]["slot"] = s.get("active_slot", 0)
+                                info["capture"]["app_taps"] = s.get("app_taps_queued", 0)
+                            except RuntimeError as exc:
+                                if str(exc) not in ("recorder busy","recording ended","debug busy"):
+                                    raise
+                                info["capture_error"] = str(exc)
+                    pixels = decode_screen(*client.request("screen"))
             except PermissionError:
-                a.interrupted()
                 return self.send(status=409)
+            except TRANSIENT:
+                a.frames.pop(tab, None)
+                return self.send(status=503)
             except Exception:
                 a.interrupted()
                 return self.send(status=503)
-            if not a.valid(token):
-                return self.send(status=401 if a.trusted else 403)
-            if a.control:
-                a.frame = (secrets.token_hex(16), time.time() + 15)
-            self.send(pixels, info=info)
+            self.send(pixels, info=info, frame=a.offer(tab))
+
+
+def link(key):
+    return f"http://{HOST}/#key={key}"
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--badge")
-    g.add_argument("--approve", metavar="TAB_ID")
-    g.add_argument("--lock", action="store_true")
-    p.add_argument(
-        "--control", action="store_true", help="Also allow gesture control in the approved tab"
-    )
-    p.add_argument(
-        "--trust",
-        action="store_true",
-        help="Remember this browser for the connected badge until revoked. Replaces previous trust.",
-    )
+    p.add_argument("--badge", default="", help="Badge ID or suffix (default: any badge this Mac is enrolled on)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--lock", action="store_true", help="Revoke every browser now (works while Studio runs or not)")
+    g.add_argument("--link", action="store_true", help="Print the owner link and exit")
+    p.add_argument("--no-open", action="store_true", help="Do not open the link in the default browser")
     args = p.parse_args()
-    if args.trust and not args.approve:
-        p.error("--trust requires --approve")
-    if args.approve is not None and not re.fullmatch("[a-fA-F0-9]{10}", args.approve):
-        p.error("Enter the ID shown in your own Studio tab")
-    if args.control and not args.approve:
-        p.error("--control requires --approve")
-    path = owner_socket()
-    if args.lock or args.approve:
-        with socket.socket(socket.AF_UNIX) as sock:
-            try:
-                sock.connect(path)
-            except (ConnectionRefusedError, FileNotFoundError):
-                if not args.lock:
-                    p.error("Start Badge Studio first")
-                # Take the listening port to exclude a concurrent startup.
-                with ThreadingHTTPServer(("127.0.0.1", 8766), Handler):
-                    TrustStore().revoke()
-                print("Locked. Browser trust revoked.")
-                return
-            cmd = (
-                "lock"
-                if args.lock
-                else ("trust-" if args.trust else "")
-                + ("control " if args.control else "view ")
-                + args.approve.upper()
-            )
-            sock.sendall((cmd + "\n").encode())
-            reply = sock.recv(128).decode()
-            print(reply)
-            if not reply.startswith(("Locked", "Authorized")):
-                raise SystemExit(1)
-        return
-    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}:?){2,6}", args.badge):
+    if args.badge and not re.fullmatch(r"(?:[0-9a-fA-F]{2}:?){2,6}", args.badge):
         p.error("Expected a badge ID or suffix")
-    with ThreadingHTTPServer(("127.0.0.1", 8766), Handler) as http:
+    key = OwnerKey()
+    if args.lock:
+        key.lock()
+        print("Locked. Every browser lost access. Run Badge Studio again for a new link.")
+        return
+    url = link(key.get())
+    if args.link:
+        print(url)
+        return
+
+    def show():
+        print(f"Badge Studio: {url}", flush=True)
+        if not args.no_open:
+            subprocess.run(["open", url], check=False)
+
+    try:
+        http = ThreadingHTTPServer(("127.0.0.1", 8766), Handler)
+    except OSError:
+        print("Badge Studio is already running.")
+        show()
+        return
+    with http:
         http.badge = args.badge
-        http.access = Access(TrustStore(), args.badge)
+        http.key = key
+        http.access = Access(key, args.badge)
         http.sim = Simulator()
-        Path(path).unlink(missing_ok=True)
-        with socketserver.UnixStreamServer(path, Owner) as admin:
-            os.chmod(path, 0o600)
-            admin.access = http.access
-            admin.badge = http.badge
-            threading.Thread(target=admin.serve_forever, daemon=True).start()
-            print(f"Open http://{HOST} and approve the tab ID from this Mac account.", flush=True)
-            http.serve_forever()
+        show()
+        http.serve_forever()
 
 
 if __name__ == "__main__":

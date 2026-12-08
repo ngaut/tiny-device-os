@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Badge Studio</title>
   <link rel="stylesheet" href="/style.css">
-  <script defer src="/identity.js"></script>
+  <script defer src="/touch-review.js"></script>
   <script defer src="/studio.js"></script>
 </head>
 <body>
@@ -13,18 +13,15 @@
   <header class="masthead">
     <h1>Badge Studio</h1>
     <details id="access" hidden>
-      <summary aria-label="Browser access settings"><span id="timer">Access</span></summary>
-      <div class="access-menu"><p id="permission"></p><button id="lock">Lock tab</button></div>
+      <summary aria-label="Studio access"><span id="timer">Owner access</span></summary>
+      <div class="access-menu"><p id="permission">This browser opened Studio's owner link from this Mac.</p><button id="lock">Lock Studio</button></div>
     </details>
   </header>
   <section id="gate">
-    <h2 id="reason" role="status">Checking browser…</h2>
+    <h2 id="reason" role="status">Connecting…</h2>
     <div id="instructions" hidden>
-      <p>Open <strong>Approve Studio.command</strong> on your Mac and enter this tab’s ID.</p>
-      <output id="code" aria-label="Approval ID"></output>
-      <p class="secondary">This ID is valid for 3 minutes.</p>
-      <p id="policy"></p>
-      <label><input type="checkbox" id="offline"> Start in the offline simulator</label>
+      <p>Open <strong>Badge Studio.command</strong> on your Mac. It opens Studio with its owner link.</p>
+      <p class="secondary">Or run <code>.venv-flash/bin/python -m scripts.badge_studio</code> from the project.</p>
     </div>
     <button id="renew" hidden>Reconnect</button>
   </section>
@@ -37,6 +34,7 @@
         </div>
         <div class="display">
           <canvas id="badge" width="360" height="360" aria-label="Round badge screen"></canvas>
+          <canvas id="trail" width="360" height="360" aria-hidden="true"></canvas>
           <span id="placeholder" aria-hidden="true"></span>
         </div>
         <footer>
@@ -44,6 +42,25 @@
           <button id="home" hidden>Home</button>
           <p id="hint"></p>
         </footer>
+        <section id="touchReview" hidden aria-label="Touch debugging">
+          <label id="liveTouchOption"><input type="checkbox" id="liveTouches"> Show live device taps</label>
+          <label><input type="checkbox" id="showAreas"> Show tap areas</label>
+          <button id="recordTouch" type="button">Record physical taps</button>
+          <button id="saveTouches" type="button" hidden>Save report</button>
+          <p id="recordState" role="status"></p>
+          <p id="liveTouchStatus" hidden></p>
+          <figure id="sceneNotice" hidden>
+            <canvas id="priorTouchFrame" width="360" height="360" aria-label="Touches on their preceding sampled frame"></canvas>
+            <figcaption>Screen changed · touches on the preceding sampled frame</figcaption>
+          </figure>
+          <small id="footprintKey" hidden>Pink pixels show the full area swept by an estimated 44 px fingertip.</small>
+          <label id="touchPick" hidden>Review contact <select id="contactList"></select></label>
+          <div id="contactFrames" hidden>
+            <figure><canvas id="landFrame" width="360" height="360"></canvas><figcaption>Previous mirror frame · pixel coverage</figcaption></figure>
+            <figure><canvas id="resultFrame" width="360" height="360"></canvas><figcaption>Frame after release</figcaption></figure>
+          </div>
+          <p id="contactMeta"></p>
+        </section>
       </article>
       <aside id="details" aria-label="Badge details">
         <h2>Badge <span id="device"></span></h2>

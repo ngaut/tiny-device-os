@@ -70,3 +70,15 @@ th:first-child { width: 30%; text-align: left }
   aside { padding-inline: 6px }
   .display { width: min(78%, 42svh, 330px) }
 }
+
+#trail { position:absolute; inset:0; pointer-events:none; background:transparent; box-shadow:none }
+#touchReview { margin-top:16px; border-top:1px solid var(--line); padding-top:14px }
+#touchReview button { margin-right:5px }
+#recordState,#contactMeta { font-size:.88rem; margin:8px 0; color:var(--secondary) }
+#touchPick select { max-width:100%; font:inherit }
+#contactFrames:not([hidden]) { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px }
+#contactFrames figure { margin:0; min-width:0 }
+#contactFrames canvas { box-shadow:none }
+#sceneNotice { margin:12px 0; max-width:230px }
+#sceneNotice canvas { box-shadow:none }
+#contactFrames figcaption { margin-top:8px; font-size:.8rem }

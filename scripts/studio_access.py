@@ -1,6 +1,12 @@
-"""One owner-approved browser key, one live tab and one exact USB badge."""
+"""Badge Studio access: one owner key, private to the Mac account that runs Studio.
 
-import json
+Whoever can read ~/.badge-studio/owner.key can already use this account's USB identity
+(badge_debug, installers), so the key is the same trust boundary, not a new one. Studio
+opens http://127.0.0.1:8766/#key=... once; the page keeps the key in this origin's storage
+and sends it as a header, which other websites cannot do (Host and Origin are checked too).
+Lock rotates the key: every browser holding the old one loses access at once.
+"""
+
 import os
 from pathlib import Path
 import re
@@ -10,23 +16,14 @@ import tempfile
 import threading
 import time
 
-TEMP_SECONDS = 30 * 60
-TRUST_IDLE = 5 * 60
-PAIR_SECONDS = 180
 BADGE_ID = r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}"
-PUBLIC_KEY = r"04[0-9a-f]{128}"  # uncompressed P-256 point
+KEY = r"[0-9a-f]{64}"
+FRAME_SECONDS = 15
+MAX_TABS = 16
 
 
-def public_key(key):
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    if not isinstance(key, str) or not re.fullmatch(PUBLIC_KEY, key):
-        raise ValueError("Browser key unavailable")
-    return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), bytes.fromhex(key))
-
-
-class TrustStore:
-    """Public key only. Private to the Mac account, outside the project."""
+class OwnerKey:
+    """The owner key file, owner-only, outside the project. Re-read when it changes."""
 
     def __init__(self, directory=None):
         self.directory = directory or Path.home() / ".badge-studio"
@@ -34,165 +31,104 @@ class TrustStore:
         s = self.directory.lstat()
         if not stat.S_ISDIR(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o077:
             raise PermissionError("Unsafe Badge Studio directory")
-        self.path = self.directory / "browser.json"
+        self.path = self.directory / "owner.key"
+        self._seen = None
+        self._key = None
 
-    def read(self):
+    def _read(self):
         try:
             fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
-            return None
+            return None, None
         with os.fdopen(fd) as f:
             s = os.fstat(fd)
             if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o077:
-                raise PermissionError("Unsafe Badge Studio trust file")
-            grant = json.loads(f.read(2048))
-        if (
-            not isinstance(grant, dict)
-            or type(grant.get("control")) is not bool
-            or not re.fullmatch(BADGE_ID, grant.get("badge", ""))
-        ):
-            raise ValueError("Invalid Badge Studio grant")
-        public_key(grant["key"])
-        return grant
+                raise PermissionError("Unsafe Badge Studio key file")
+            key = f.read(128).strip()
+        if not re.fullmatch(KEY, key):
+            raise ValueError("Invalid Badge Studio key")
+        return key, (s.st_ino, s.st_mtime_ns, s.st_size)
 
-    def save(self, grant):
-        with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as f:
+    def current(self):
+        """The key now, or None after a lock until Studio makes a new one."""
+        try:
+            s = os.stat(self.path, follow_symlinks=False)
+            seen = (s.st_ino, s.st_mtime_ns, s.st_size)
+        except FileNotFoundError:
+            self._seen = self._key = None
+            return None
+        if seen != self._seen:
+            self._key, self._seen = self._read()
+        return self._key
+
+    def get(self):
+        """The key, made on first use."""
+        return self.current() or self.rotate()
+
+    def rotate(self):
+        key = secrets.token_hex(32)
+        with tempfile.NamedTemporaryFile("w", dir=self.directory, delete=False) as f:
             path = Path(f.name)
             try:
-                f.write(json.dumps(grant).encode())
+                os.chmod(path, 0o600)
+                f.write(key + "\n")
                 f.flush()
                 os.fsync(f.fileno())
                 path.replace(self.path)
             finally:
                 path.unlink(missing_ok=True)
+        self._seen = None
+        return self.current()
 
-    def revoke(self):
+    def lock(self):
+        """Revoke every browser. The next Studio start (or --open) makes a new key."""
         self.path.unlink(missing_ok=True)
+        self._seen = self._key = None
 
 
 class Access:
-    def __init__(self, store=None, badge=""):
+    def __init__(self, key, badge=""):
         self.lock = threading.RLock()
-        self.pending = {}
-        self.challenges = {}
+        self.key = key
         self.suffix = badge.replace(":", "").upper()
-        self.store = store
-        self.grant = store.read() if store else None
-        self.clear()
-
-    def clear(self):
-        self.active = None
-        self.deadline = self.expires = 0
-        self.control = self.trusted = False
-        self.device = self.last_uptime = self.frame = None
-
-    def revoke(self):
-        self.clear()
-        self.challenges.clear()
-        self.pending.clear()
-        self.grant = None
-        if self.store:
-            self.store.revoke()
-
-    def _renew(self):
-        duration = TRUST_IDLE if self.trusted else TEMP_SECONDS
-        self.deadline = time.monotonic() + duration
-        self.expires = time.time() + duration
-
-    def _start(self, token, control, device=None):
-        self.clear()
-        self.active, self.control = token, control
-        self.trusted = device is not None
-        self.device = device
-        self._renew()
-
-    def pair(self, token, key=None):
-        if key is not None and (not isinstance(key, str) or not re.fullmatch(PUBLIC_KEY, key)):
-            raise ValueError("Invalid key")
-        now = time.time()
-        self.pending = {k: v for k, v in self.pending.items() if v[1] > now and v[0] != token}
-        if len(self.pending) >= 32:
-            raise ValueError("Too many pending tabs")
-        code = secrets.token_hex(5).upper()
-        self.pending[code] = (token, now + PAIR_SECONDS, key)
-        return code
-
-    def matches(self, badge):
-        return re.fullmatch(BADGE_ID, badge) and badge.replace(":", "").endswith(self.suffix)
-
-    def approve(self, code, control, device=None):
-        token, until, key = self.pending.get(code, (None, 0, None))
-        if until <= time.time():
-            return False
-        if device is not None:
-            public_key(key)
-            if not self.store or not self.matches(device):
-                raise ValueError("Unexpected device")
-            grant = dict(key=key, control=control, badge=device)
-            self.store.save(grant)
-            self.grant = grant
-        self.pending.clear()
-        self.challenges.clear()
-        self._start(token, control, device)
-        return True
-
-    def challenge(self, token, key):
-        g = self.grant
-        if not g or g["key"] != key or not self.matches(g["badge"]):
-            return None
-        now = time.monotonic()
-        self.challenges = {k: v for k, v in self.challenges.items() if v[1] > now}
-        if len(self.challenges) >= 32:
-            return None
-        nonce = secrets.token_hex(32)
-        self.challenges[token] = (nonce, now + 30)
-        return nonce
-
-    def resume(self, token, signature):
-        nonce, until = self.challenges.pop(token, (None, 0))
-        if (
-            not self.grant
-            or until <= time.monotonic()
-            or not isinstance(signature, str)
-            or not re.fullmatch("[0-9a-f]{128}", signature)
-        ):
-            return False
-        from cryptography.exceptions import InvalidSignature
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import ec, utils
-
-        sig = utils.encode_dss_signature(int(signature[:64], 16), int(signature[64:], 16))
-        try:
-            public_key(self.grant["key"]).verify(
-                sig, f"badge-studio/v1:{nonce}:{token}".encode(), ec.ECDSA(hashes.SHA256())
-            )
-        except InvalidSignature:
-            return False
-        self._start(token, self.grant["control"], self.grant["badge"])
-        return True
-
-    def remaining(self):
-        return min(self.deadline - time.monotonic(), self.expires - time.time())
+        self.frames = {}
+        self.last_uptime = None
 
     def valid(self, token):
-        if self.remaining() <= 0 or not secrets.compare_digest(self.active, token):
-            return False
-        if self.trusted:
-            self._renew()
-        return True
+        k = self.key.current()
+        return bool(k and isinstance(token, str) and secrets.compare_digest(k, token))
+
+    def matches(self, badge):
+        return bool(re.fullmatch(BADGE_ID, badge or "")) and badge.replace(":", "").endswith(self.suffix)
+
+    # Gestures act on the frame a tab last saw. Each tab has its own, so two tabs never
+    # invalidate each other; any change of badge or a restart discards them all.
+    def offer(self, tab):
+        self.frames.pop(tab, None)
+        while len(self.frames) >= MAX_TABS:
+            self.frames.pop(next(iter(self.frames)))
+        frame = secrets.token_hex(16)
+        self.frames[tab] = (frame, time.monotonic() + FRAME_SECONDS)
+        return frame
+
+    def take(self, tab, frame):
+        expected, until = self.frames.pop(tab, (None, 0))
+        return bool(expected and isinstance(frame, str) and until > time.monotonic()
+                    and secrets.compare_digest(expected, frame))
+
+    def fresh(self, tab, frame):
+        expected, until = self.frames.get(tab, (None, 0))
+        return bool(expected and isinstance(frame, str) and until > time.monotonic()
+                    and secrets.compare_digest(expected, frame))
 
     def interrupted(self):
-        self.frame = self.last_uptime = None
-        if not self.trusted:
-            self.clear()
+        self.frames.clear()
+        self.last_uptime = None
 
     def observe(self, s):
-        if (
-            s.get("usb_security") != "mutual TLS"
-            or not self.matches(s["badge"])
-            or (self.device and self.device != s["badge"])
-        ):
+        if s.get("usb_security") != "mutual TLS" or not self.matches(s.get("badge")):
+            self.interrupted()
             raise PermissionError("Wrong badge")
         if self.last_uptime is not None and s["uptime_ms"] < self.last_uptime:
-            raise ConnectionError("Badge restarted")
-        self.device, self.last_uptime = s["badge"], s["uptime_ms"]
+            self.frames.clear()  # a restart: no gesture may act on a screen from before it
+        self.last_uptime = s["uptime_ms"]
