@@ -42,6 +42,44 @@ else:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_MAX = 1024
 CLOUD_HOST = 'tiny-device-os.vercel.app'   # the badge's default Jarvis Cloud
+REST_GRACE = 120          # seconds a badge rests before the Cloud relay sleeps
+
+
+class RestGate:
+    """The Cloud relay sleeps while the badge does. An open Cloud connection keeps the Jarvis
+    instance (and its bill) running though nobody uses the badge. The shell logs
+    'standby: screen off' when it rests and 'standby: screen on' when anything wakes it; after
+    REST_GRACE seconds of rest the relay stops its hellos and closes the stream, as an unplugged
+    cable would, and it resumes as soon as the screen wakes."""
+    OFF, ON = b'standby: screen off', b'standby: screen on'
+
+    def __init__(self, grace=REST_GRACE, clock=time.monotonic):
+        self.grace, self.clock = grace, clock
+        self.since = None          # when the badge started resting; None = awake
+        self.line = bytearray()
+
+    def feed(self, data):
+        self.line += data
+        *lines, rest = self.line.split(b'\n')
+        self.line = bytearray(rest[-512:])
+        for ln in lines:
+            if self.OFF in ln:
+                self.resting()
+            elif self.ON in ln:
+                self.awake()
+
+    def resting(self, already=False):
+        """The badge rests (already: found resting, so the grace is over)."""
+        if already:
+            self.since = self.clock() - self.grace
+        elif self.since is None:
+            self.since = self.clock()
+
+    def awake(self):
+        self.since = None
+
+    def asleep(self):
+        return self.since is not None and self.clock() - self.since >= self.grace
 
 
 def is_bridge_command(command):
@@ -120,6 +158,8 @@ class Bridge:
         self.line = bytearray()
         self.debug = None
         self.paused = threading.Event()        # a test tool cut the Jarvis relay; debugging continues
+        self.rest = RestGate() if cloud_host else None   # Cloud only: a local Jarvis costs nothing
+        self.asleep = False                    # the relay sleeps with the badge (RestGate)
 
     # ---- hooks for the local tools' relay
     def relay(self, on):
@@ -130,6 +170,18 @@ class Bridge:
         else:
             self.paused.set()
             self.say("Jarvis relay paused by a local test tool")
+
+    def relaying(self):
+        """Whether hellos go out now: not paused by a tool, and the badge not long at rest."""
+        asleep = bool(self.rest) and self.rest.asleep()
+        if asleep != self.asleep:
+            self.asleep = asleep
+            if asleep:
+                self.say(f"badge resting {self.rest.grace} s: Cloud relay sleeps until it wakes")
+                self.close_tcp(tell=False, reason="badge resting")
+            else:
+                self.say("badge awake: Cloud relay resumes")
+        return not asleep and not self.paused.is_set()
 
     def write(self, data):
         with self.wlock:
@@ -145,6 +197,8 @@ class Bridge:
     def on_log(self, data):
         if self.debug:
             self.debug.log(data)
+        if self.rest:
+            self.rest.feed(data)
         self.line += data
         *lines, rest = self.line.split(b"\n")
         for ln in lines:
@@ -157,7 +211,7 @@ class Bridge:
             if self.debug:
                 self.debug.response(f)
             return
-        if self.paused.is_set():
+        if self.paused.is_set() or self.asleep:
             return
         if len(f) < 6 or crc16(f[:-2]) != int.from_bytes(f[-2:], "big"):
             if self.sock:
@@ -255,7 +309,7 @@ class Bridge:
     def hello(self):
         while self.alive:
             try:
-                if not self.paused.is_set():
+                if self.relaying():
                     self.write(frame(b"H", 0, self.hello_data))
             except (OSError, serial.SerialException):
                 self.alive = False

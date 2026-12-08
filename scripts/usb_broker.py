@@ -9,6 +9,8 @@ It stays while the badge is plugged in, and exits when the badge has been gone f
 or when usb_bridge.py asks for the port ("yield", e.g. for a local Jarvis). With --no-cloud it
 only serves tools and exits after a minute without them. "hold" releases the port while
 flashing; it reopens when the holder disconnects. "relay-off" pauses the Cloud relay for tests.
+The relay also sleeps while the badge rests (usb_bridge.RestGate), so an unused badge does not
+keep Jarvis Cloud running.
 """
 import argparse
 import os
@@ -20,10 +22,10 @@ import serial
 
 if __package__:
     from .usb_bridge import CLOUD_HOST, Bridge, Deframer, RollingLog, crc16, frame
-    from .usb_debug_transport import DebugRelay, ReaderBusy, claim_reader
+    from .usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
 else:
     from usb_bridge import CLOUD_HOST, Bridge, Deframer, RollingLog, crc16, frame
-    from usb_debug_transport import DebugRelay, ReaderBusy, claim_reader
+    from usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IDLE_SECONDS = 60
@@ -36,6 +38,7 @@ class Owner:
         self.wlock = threading.Lock()
         self.held = threading.Event()
         self.ready = threading.Event()   # requests wait for this, not fail, while the badge reconnects
+        self.checked = threading.Event() # whether the badge was already resting is known
         self.stop = threading.Event()
         self.tools = None                # the DebugRelay serving local tools
         # The Cloud relay: the bridge's own code, writing through this owner. Never decrypts.
@@ -44,9 +47,9 @@ class Owner:
             threading.Thread(target=self.hello, daemon=True).start()
 
     def hello(self):
-        """Advertise the Cloud tunnel twice a second while the badge is here and not paused."""
+        """Advertise the Cloud tunnel twice a second while the badge is here, awake and not paused."""
         while not self.stop.wait(0.5):
-            if self.ready.is_set() and not self.cloud.paused.is_set():
+            if self.ready.is_set() and self.checked.is_set() and self.cloud.relaying():
                 try:
                     self.write(frame(b'H', 0, self.cloud.hello_data))
                 except OSError:
@@ -55,6 +58,27 @@ class Owner:
     def relay(self, on):
         if self.cloud:
             self.cloud.relay(on)
+
+    def check_rest(self, ask=None):
+        """A badge already resting logs no new standby line: ask its screen before the first hello."""
+        try:
+            if ask is None:
+                if __package__:
+                    from .badge_usb import Client
+                else:
+                    from badge_usb import Client
+                def ask():
+                    conn = DebugConnection(self.port)
+                    try:
+                        return Client(conn, timeout=20).status()
+                    finally:
+                        conn.close()
+            if ask().get('backlight') == 0:
+                self.cloud.rest.resting(already=True)
+        except Exception as err:          # older firmware, or the badge left: relay as before
+            self.cloud.say(f"could not ask whether the badge rests ({err})")
+        finally:
+            self.checked.set()
 
     # hooks the relay calls
     def hold(self, on):
@@ -76,7 +100,9 @@ class Owner:
 
     def drop(self):
         self.ready.clear()
+        self.checked.clear()
         if self.cloud:
+            self.cloud.rest.awake()
             self.cloud.close_tcp(tell=False, reason='badge disconnected')
         with self.wlock:
             device, self.device = self.device, None
@@ -92,6 +118,8 @@ class Owner:
 
     def on_log(self, data):
         self.tools.log(data)
+        if self.cloud:
+            self.cloud.rest.feed(data)
         self.log.write(data.decode(errors='replace'))
         self.log.flush()
 
@@ -121,6 +149,8 @@ class Owner:
         with self.wlock:
             self.device = device
         self.ready.set()
+        if self.cloud:
+            threading.Thread(target=self.check_rest, daemon=True).start()
         return True
 
     def run(self):

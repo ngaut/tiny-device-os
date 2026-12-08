@@ -49,6 +49,10 @@ class UiSleep(unittest.TestCase):
                 self.assertNotIn('BRIGHTNESS 20',after.split(marker)[0], 'UI reload woke a sleeping screen')
                 self.assertIn('BRIGHTNESS 20',after,'Wake failed to restore the native saved brightness: '+run.stdout+run.stderr)
             self.assertNotIn('BRIGHTNESS 0',after,'The wake went straight back to black')
+            if sleep:   # the Mac's Cloud relay sleeps and wakes on these lines (usb_bridge.RestGate)
+                log=run.stdout+run.stderr
+                self.assertIn('standby: screen off',log)
+                self.assertIn('standby: screen on',log.split('standby: screen off',1)[1])
             if app:self.assertEqual((root/'key.lua').read_text(),original)
 
     def test_key_wakes_after_asleep_ui_update(self):self.exercise({'JV_KEYS':'1600:80'})

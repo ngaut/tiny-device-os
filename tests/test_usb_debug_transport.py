@@ -12,7 +12,7 @@ import unittest.mock
 from unittest.mock import patch
 
 from scripts.badge_usb import Client, connection
-from scripts.usb_bridge import Bridge, Deframer, crc16, frame
+from scripts.usb_bridge import Bridge, Deframer, RestGate, crc16, frame
 from scripts.badge_usb import transfer
 from scripts.usb_debug_transport import DebugConnection, DebugPeer, DebugRelay, ReaderBusy, claim_reader, endpoint
 
@@ -270,6 +270,7 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.owner.tools=DebugRelay(port,self.owner.write,Deframer,frame,crc16,self.owner)
         self.addCleanup(self.owner.tools.close)
         self.owner.device=Device()
+        self.owner.checked.set()                          # (check_rest has its own test)
 
     def kinds(self,seconds):
         end,seen=time.monotonic()+seconds,[]
@@ -299,6 +300,42 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.assertEqual(cloud.data,b'TLS bytes')
         self.owner.drop()
         self.assertTrue(cloud.closed)                      # unplugged: the Cloud stream ends
+
+
+    def test_the_relay_sleeps_while_the_badge_rests_and_wakes_with_it(self):
+        clock=[100.0]
+        self.owner.cloud.rest=RestGate(grace=120,clock=lambda:clock[0])
+        cloud=Cloud(); self.owner.cloud.sock=cloud; self.owner.cloud.cid=7
+        self.owner.ready.set()
+        self.owner.on_log(b'I (5) jarvis: [shell] standby: scr')
+        self.owner.on_log(b'een off\r\nI (6) kernel: cpu: busy 3% / 1%\r\n')   # a line split across reads
+        self.assertIn(b'H',self.kinds(1.1))                # resting, but only for a moment
+        clock[0]+=121
+        self.kinds(.6)
+        self.assertNotIn(b'H',self.kinds(1.1))             # long at rest: as if unplugged
+        self.assertTrue(cloud.closed)                      # nothing keeps Jarvis Cloud running
+        self.owner.on_frame(raw(frame(b'O',8)))            # a stale open is not relayed
+        self.assertIsNone(self.owner.cloud.sock)
+        self.owner.on_log(b'I (7) jarvis: [shell] standby: screen on\n')
+        self.assertIn(b'H',self.kinds(1.1))                # touched: back at the next hello
+
+    def test_a_badge_found_resting_sleeps_at_once(self):
+        self.owner.checked.clear()
+        self.owner.ready.set()
+        self.assertNotIn(b'H',self.kinds(.7))              # no hello before the screen is known
+        self.owner.check_rest(lambda:{'backlight':0})
+        self.assertNotIn(b'H',self.kinds(1.1))
+        self.owner.on_log(b'standby: screen on\n')
+        self.assertIn(b'H',self.kinds(1.1))
+
+    def test_an_unknown_screen_relays_as_before(self):
+        self.owner.checked.clear()
+        self.owner.ready.set()
+        def ask(): raise TimeoutError('older firmware')
+        self.owner.check_rest(ask)
+        self.assertIn(b'H',self.kinds(1.1))
+        self.owner.drop()                                  # a replugged badge is asked again
+        self.assertFalse(self.owner.checked.is_set())
 
 
 class KeepOnline(unittest.TestCase):

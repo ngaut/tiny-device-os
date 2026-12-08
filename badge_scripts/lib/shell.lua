@@ -76,8 +76,9 @@ end
 local function rest(on)
   if on == resting then return end
   resting = on
+  -- (the Mac's USB relay sleeps and wakes on these two lines: usb_bridge.RestGate)
   if on then sys('backlight',0) print('standby: screen off')
-  else brightness() end                       -- native saved brightness survives Lua replacement
+  else brightness() print('standby: screen on') end  -- native saved brightness survives Lua replacement
   sys('sensors', not on, not on)                 -- (imu, mic)
   gestures(not on)
   frame_rate(on and 0 or FPS_IDLE)

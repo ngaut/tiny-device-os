@@ -9,6 +9,9 @@ plaintext commands and an encrypted replay. Verify rapid reconnection, a
 trusted capture and input, interrupted maintenance and Cloud relay recovery.
 Check Wi-Fi association and direct Cloud reachability separately. Keep the
 generic image free of credentials. Report open hardware recovery paths.
+Check that a resting badge and a background admin tab leave Jarvis Cloud
+idle: any open connection or periodic poll keeps the Vercel instance running
+and uses up the free tier.
 
 Run the selected motion prompt example with the native display library. Check
 label, rectangle and circle arguments together with a tap and a moving object.

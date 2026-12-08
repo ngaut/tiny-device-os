@@ -49,6 +49,17 @@ without pausing it. To test a lost USB link, `scripts.badge_debug.relay_paused`
 cuts the Jarvis relay (no hellos, nothing relayed) while debugging continues,
 until that connection closes. The ring and Quick Controls identify `Cloud via USB`.
 
+The relay sleeps while the badge rests, so an unused badge does not keep Jarvis
+Cloud (and its Vercel instance) running. The shell logs `standby: screen off`
+when it rests and `standby: screen on` when touch, the key or the wake phrase
+wakes it. Two minutes after the first, the owner stops its hellos and closes the
+Cloud stream, as an unplugged cable would; the second brings it back at the next
+hello, and the badge reconnects in a few seconds. A badge already resting when
+the owner connects is asked its backlight first. While the relay sleeps, Jarvis
+cannot reach the badge, and a wake phrase heard then shows `Ask again` once the
+link is back. A badge with working Wi-Fi reaches Cloud directly instead, so this
+saves Cloud time only for a badge without Wi-Fi.
+
 ## Replaying finger input
 
 ```sh
