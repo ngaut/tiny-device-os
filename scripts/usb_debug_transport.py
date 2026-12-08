@@ -394,7 +394,7 @@ class DebugRelay:
 
 
 class DebugConnection:
-    """The small read/write interface used by badge_debug.Client."""
+    """The small read/write interface used by badge_usb.Client."""
     def __init__(self, port):
         self.sock = socket.socket(socket.AF_UNIX)
         try:

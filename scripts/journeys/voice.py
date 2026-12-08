@@ -3,7 +3,7 @@
 import re
 import subprocess
 import time
-from ..badge_debug import Client
+from ..badge_usb import Client
 from .. import quiet_voice
 from .driver import cloud_route, case, require, unchanged
 
@@ -58,7 +58,7 @@ def start_question(r, asleep):
 @case("interruption", "interrupt")
 def interruption(r):
     """Break USB Cloud during Thinking, verify Link lost and Ask again, then time recovery."""
-    from ..badge_debug import relay_paused as maintenance
+    from ..badge_usb import relay_paused as maintenance
 
     with r.connect():
         require(r.status()["link_detail"].startswith("usb:"), "Requires active USB Cloud bridge")
@@ -147,7 +147,7 @@ def recover_usb(r, start, route):
 @case("wifi-handoff", "handoff")
 def wifi_handoff(r):
     """Pause USB relay, authenticate and complete a spoken turn over Wi-Fi, then verify USB recovery."""
-    from ..badge_debug import relay_paused as maintenance
+    from ..badge_usb import relay_paused as maintenance
 
     with r.connect():
         s = r.status()

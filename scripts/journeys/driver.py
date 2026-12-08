@@ -95,7 +95,7 @@ class Runner:
 
     @contextmanager
     def connect(self):
-        from ..badge_debug import Client, connection
+        from ..badge_usb import Client, connection
         with connection(self.args.badge) as dev:
             self.c = Client(dev)
             yield self.c

@@ -383,7 +383,7 @@ class RouteTests(unittest.TestCase):
     @patch("scripts.journeys.voice.recover_usb")
     @patch("scripts.journeys.voice.spoken_turn")
     @patch("scripts.journeys.voice.Client")
-    @patch("scripts.badge_debug.relay_paused", return_value=nullcontext())
+    @patch("scripts.badge_usb.relay_paused", return_value=nullcontext())
     def test_handoff_checks_exact_authenticated_route_and_restores_even_on_failure(
         self, maintenance, client, speak, recover
     ):

@@ -12,9 +12,9 @@ import threading
 import time
 
 from scripts.finger import validate as validate_trace
-from scripts.badge_debug import Client, DebugBusy, connection, decode_screen
-from scripts.send_app_to_inbox import BadgeAbsent, target
-from scripts.usb_debug_transport import BridgeClosed, DebugConnection, ReaderBusy, start_owner
+from scripts.badge_screen import decode_screen
+from scripts.badge_usb import BadgeAbsent, Client, DebugBusy, connection, keep_online
+from scripts.usb_debug_transport import BridgeClosed, ReaderBusy
 
 from scripts.studio_access import Access, OwnerKey
 
@@ -317,21 +317,6 @@ class Handler(BaseHTTPRequestHandler):
 
 def link(key):
     return f"http://{HOST}/#key={key}"
-
-
-def keep_online(badge, every=5):
-    """While Studio runs, the badge has a USB owner, which relays Jarvis Cloud by default."""
-    while True:
-        try:
-            port = target(badge)
-        except ValueError:
-            port = None                       # unplugged, or several badges and no --badge
-        if port:
-            try:
-                DebugConnection(port).close()  # the bridge or an owner already serves it
-            except OSError:
-                start_owner(port)
-        time.sleep(every)
 
 
 def main():

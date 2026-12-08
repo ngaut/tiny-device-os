@@ -30,9 +30,9 @@ REASONS = dict(panel="a panel is open", finger="a finger is on the screen", key=
 def wait_until_idle(device, limit=WAIT_SECONDS, say=print):
     """Wait, instead of failing, while the badge is in a state that refuses a UI swap."""
     if __package__:
-        from .badge_debug import Client
+        from .badge_usb import Client
     else:
-        from badge_debug import Client
+        from badge_usb import Client
     client, told, deadline = Client(device), None, time.monotonic() + limit
     while True:
         busy = client.status().get("ui_update_busy") or []
@@ -48,9 +48,9 @@ def wait_until_idle(device, limit=WAIT_SECONDS, say=print):
 
 def install(device, data, wait=0):
     if __package__:
-        from .send_app_to_inbox import transfer
+        from .badge_usb import transfer
     else:
-        from send_app_to_inbox import transfer
+        from badge_usb import transfer
     deadline = time.monotonic() + wait
     while True:
         if wait:
@@ -74,9 +74,9 @@ def install(device, data, wait=0):
 
 def main():
     if __package__:
-        from .send_app_to_inbox import connection
+        from .badge_usb import connection
     else:
-        from send_app_to_inbox import connection
+        from badge_usb import connection
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--badge", default='', help="Badge ID or suffix, e.g. A1:B2 (default: the only badge on USB)")
     parser.add_argument("--recover", action="store_true",

@@ -8,11 +8,12 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
-from scripts.badge_debug import Client, connection
+from scripts.badge_usb import Client, connection
 from scripts.usb_bridge import Bridge, Deframer, crc16, frame
-from scripts.send_app_to_inbox import transfer
+from scripts.badge_usb import transfer
 from scripts.usb_debug_transport import DebugConnection, DebugPeer, DebugRelay, ReaderBusy, claim_reader, endpoint
 
 
@@ -33,7 +34,7 @@ class DebugTransport(unittest.TestCase):
         # Nothing serves the socket: the tool starts an owner (which exits while the bridge
         # holds the reader) and reports busy. It never opens the serial port itself.
         port=self.port+'-reconnecting'
-        with claim_reader(port), patch('scripts.badge_debug.target', return_value=port), \
+        with claim_reader(port), patch('scripts.badge_usb.target', return_value=port), \
              patch('scripts.usb_debug_transport.start_owner') as start:
             with self.assertRaises(ReaderBusy), connection('test', wait=0.2):
                 self.fail("connected without an owner")
@@ -241,7 +242,7 @@ class DebugTransport(unittest.TestCase):
 
     def test_debug_connection_uses_the_running_owner(self):
         self.reply=lambda request:self.response(request[2],b'{"online":true}')
-        with patch('scripts.badge_debug.target',return_value=self.port), \
+        with patch('scripts.badge_usb.target',return_value=self.port), \
              patch('scripts.usb_debug_transport.start_owner') as start:
             with connection('A1:B2') as device:
                 self.assertEqual(Client(device).status(),{'online':True})
@@ -298,5 +299,35 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.assertEqual(cloud.data,b'TLS bytes')
         self.owner.drop()
         self.assertTrue(cloud.closed)                      # unplugged: the Cloud stream ends
+
+
+class KeepOnline(unittest.TestCase):
+    """Studio and the login item keep an owner (and so the Cloud relay) for a plugged-in badge."""
+
+    def loop_once(self, served):
+        from scripts import badge_usb
+        class Stop(Exception): pass
+        def connect(port):
+            if not served: raise FileNotFoundError(port)
+            return unittest.mock.Mock()
+        with patch.object(badge_usb, 'target', return_value='/dev/cu.test'), \
+             patch.object(badge_usb, 'DebugConnection', side_effect=connect), \
+             patch.object(badge_usb, 'start_owner') as start, \
+             patch.object(badge_usb.time, 'sleep', side_effect=Stop):
+            with self.assertRaises(Stop):
+                badge_usb.keep_online('b9f4')
+        return start
+
+    def test_starts_an_owner_only_when_nothing_serves_the_badge(self):
+        self.loop_once(False).assert_called_once_with('/dev/cu.test')
+        self.loop_once(True).assert_not_called()
+
+    def test_login_item_runs_the_loop_from_this_checkout(self):
+        from scripts.usb_login import LABEL, ROOT, plist
+        p = plist('/venv/python', 'b9f4')
+        self.assertEqual(p['Label'], LABEL)
+        self.assertEqual(p['ProgramArguments'], ['/venv/python', '-m', 'scripts.badge_usb', 'keep-online', '--badge', 'b9f4'])
+        self.assertEqual(p['WorkingDirectory'], str(ROOT))
+        self.assertTrue(p['KeepAlive'] and p['RunAtLoad'])
 
 if __name__=='__main__': unittest.main()

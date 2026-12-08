@@ -1,0 +1,9 @@
+{
+ "app": "tests/fixtures/xiangqi_full.lua",
+ "source": "badge B9:F4, 2026-12-08: contact end points from a physical session aiming at the bottom row (timing reconstructed)",
+ "note": "Fingers aimed at bottom-row pieces landed 27-60 px below them, in the shell's swipe-up strip, and were dropped until edge rows reached the rim.",
+ "contacts": [
+  {"samples": [[0, 1, 261, 314], [60, 2, 261, 315], [140, 0, 261, 315]], "expect": {"text": "Horse H1", "size": 20, "fg": "ink"}},
+  {"samples": [[0, 1, 74, 333], [90, 2, 73, 334], [180, 0, 73, 334]], "expect": {"text": "Chariot A1", "size": 20, "fg": "ink"}}
+ ]
+}
