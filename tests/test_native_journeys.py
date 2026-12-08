@@ -223,3 +223,59 @@ end)
                 self.assertIs(stored(".state-01", "3"), True)
                 self.assertIs(stored(".state-02", "1"), True)
 
+    def test_jarvis_app_replaces_a_running_local_app_which_keeps_its_state(self):
+        from scripts.journeys.driver import digest
+        from scripts.update_badge_ui import package
+        local = ("local d=use 'display'\n"
+                 "local n=tonumber(store.get('runs') or '0')+1\n"
+                 "assert(store.set('runs',tostring(n)))\n"
+                 "local text='Local '..n\n"
+                 "d.render(text,function() d.label(120,80,text,d.ink,22) end)\n")
+        made = ("-- jarvis-app " + "d" * 32 + " Made\nlocal d=use 'display'\n"
+                "d.render('made',function() d.label(120,80,'Jarvis made',d.ink,22) end)\n")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".system-ui").write_bytes(package())
+            (root / ".peer1").write_text(local)
+            r = Disposable(SimpleNamespace(screens=False, settings=False), root, tmp)
+            r.name = "local-replaced"
+            def press(*pattern):
+                x, y = r.expect(*pattern)
+                r.c.gesture(x, y, x, y, 90)
+            def candidate(base):
+                (root / ".candidate").write_text(made)
+                r.c.send("candidate new@" + base)
+                return r.c.stream.readline().decode().strip()
+            def kept(slot):
+                return [a["state"] for a in r.c.status()["apps"] if a["slot"] == slot] == [1]
+            with r.boot():
+                # Keep the USB app from Inbox and run it: it counts its runs in its store.
+                r.before = r.c.status()
+                r.grid(0)
+                r.c.gesture(100, 130, 100, 130, 90)
+                press("Keep", 20, "bg", "accent")
+                for _ in range(40):
+                    if kept(1):
+                        break
+                    time.sleep(.05)
+                x, y = r.expect("Kept", 20, band=(55, 95))
+                r.c.gesture(x, y, x, y, 90)
+                r.expect("Kept", 20, "accent", band=(55, 95))
+                r.c.gesture(100, 130, 100, 130, 90)
+                r.expect("Local 1", 22)
+                self.assertEqual(r.c.status()["active_slot"], 1)
+                # A request naming another app is refused; the local app runs on.
+                self.assertEqual(candidate("0" * 64), "App changed. Open the intended app and try again.")
+                self.assertEqual(r.c.status()["active_slot"], 1)
+                # Jarvis's new app, naming the local app it replaces, runs; the local app stays in Kept.
+                self.assertEqual(candidate(digest(local.encode())), "ok")
+                r.expect("Jarvis made", 22)
+                status = r.c.status()
+                self.assertEqual(status["active_slot"], 2)
+                self.assertTrue(kept(1))
+                # Run again from Kept, the local app finds its state.
+                r.before = r.c.status()
+                r.grid()
+                r.c.gesture(100, 130, 100, 130, 90)
+                r.expect("Local 2", 22)
+

@@ -1014,10 +1014,15 @@ def program_libraries(sess, ctx):
 
 
 LOCAL_APP_ACTIVE = "Local app active. Go Home on the badge first."
+# From this kernel interface a new Jarvis app replaces a running local (USB) app, which stays in
+# Kept with its saved state; the badge still checks the request names the app it runs (@hash).
+LOCAL_REPLACE_ABI = 10
 
 
-def program_blocked(sess):
-    if getattr(sess, "script_note", None) == "local app":
+def program_blocked(sess, create=False):
+    """A local app blocks edits and resets; a new app only on firmware that cannot replace it."""
+    if getattr(sess, "script_note", None) == "local app" and not (
+            create and (getattr(sess, "abi", None) or 0) >= LOCAL_REPLACE_ABI):
         return LOCAL_APP_ACTIVE
     return None
 
@@ -1052,7 +1057,8 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
             return {"ok": False, "error": why + " Open the intended preview in Kept and say “edit this app”."}
         snapshot = (matches[0].get("revision"), "generated")
     stage = action == "edit" and not reset and getattr(sess, "staged_edits", False) and snapshot[1] == "generated"
-    blocked = None if stage else program_blocked(sess)
+    creating = action == "create" and not reset
+    blocked = None if stage else program_blocked(sess, creating)
     if blocked:
         return {"ok": False, "error": blocked, "retryable": False}
     target = (sess.script_hash, getattr(sess, "script_note", None))
@@ -1115,7 +1121,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
     t0 = time.monotonic()
     last_err = None
     for attempt in range(GEN_TRIES):
-        blocked = None if stage else program_blocked(sess)
+        blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
         try:
@@ -1124,7 +1130,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
                                        overrides={"temperature": GEN_TEMPERATURES[attempt]})
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
-        blocked = None if stage else program_blocked(sess)
+        blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
         if not stage and target != (sess.script_hash, sess.script_note):
@@ -1171,9 +1177,11 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
                                                  "across callbacks; do not repeat the same rendering loops."}]
     # Failed launches roll back on the badge. The server copy can be
     # missing, unreadable or older than the app in writable storage.
-    blocked = program_blocked(sess)
+    blocked = program_blocked(sess, creating)
     if blocked:
         return {"ok": False, "error": blocked, "retryable": False}
+    if not stage and target != (sess.script_hash, getattr(sess, "script_note", None)):
+        return {"ok": False, "error": APP_CHANGED, "retryable": False}
     return {"ok": False, "error": f"the app did not work: {last_err}"}
 
 

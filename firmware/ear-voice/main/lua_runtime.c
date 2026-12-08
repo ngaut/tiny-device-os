@@ -1382,6 +1382,10 @@ static const char *install_remote(const char *name, const char *code)
         return NULL;
     }
     static char err[256];
+    /* An explicit Jarvis app replaces a running local app: it stays in Kept, and
+       its store (written as it changed) comes back when it runs again. */
+    int previous_local=local_app;
+    local_app=0;
     const char *e = load_app(create ? APP_STATE_NEW : edit ? previous : APP_STATE_NONE, name, code);
     if (!e && *code) e = watch_startup();
     if (!e && (create || edit)) {
@@ -1416,13 +1420,16 @@ static const char *install_remote(const char *name, const char *code)
     }
     if (e != err) snprintf(err,sizeof err,"%s",e);
     const char *remote_code = app_catalog_source(previous);
+    local_app=previous_local;
+    if (local_app) jv_script_running(false);
     if (previous && remote_code) {
-        if (load_app(previous,"kept",remote_code)) {
+        if (load_app(previous,previous_local ? "local" : "kept",remote_code)) {
             load(APP,"home","");
-            generated_app=0;
+            generated_app=local_app=0;
             if (previous==APP_SAVED_SLOT) pause_saved("Cannot restart app. Retry in Kept.",true);
             else activity("","parked");
-        } else set_hash(remote_code);
+        } else if (previous_local) activity(remote_code,"local app");
+        else set_hash(remote_code);
     } else {
         load(APP,"home","");
         set_hash("");
@@ -1474,7 +1481,9 @@ const char *script_on_script(const char *name, const char *code, void *user)
         err = request_load(APP, "edit", code, true);
         if (!err) err = app_catalog_stage(name+6,code);
     } else {
-        err = local_app ? "Local app active. Go Home on the badge first." : install_remote(name, code);
+        /* Only an explicit app request (its @hash names the active app) replaces a local app. */
+        bool request = !strncmp(name,"new@",4) || !strncmp(name,"edit@",5) || !strncmp(name,"save@",5);
+        err = local_app && !request ? "Local app active. Go Home on the badge first." : install_remote(name, code);
     }
     jv_unlock(app_switch);
     return err;

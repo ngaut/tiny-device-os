@@ -494,7 +494,8 @@ touch events run independently of transfers. Use
 `dt_ms` or `now()` for motion and elapsed time because the actual frame rate
 depends on how much drawing the app does. Launching
 a different app ends the previous session. Double-click the button to stop the app. Local apps cannot call
-Jarvis or replace the saved server app. Jarvis creates each new app in its own writable Kept slot. Editing updates the open app in place. Reboot can reopen the selected generated app. The separately installed admin script has its own slot. Scripts
+Jarvis or replace the saved server app. Asking Jarvis for a new app while a local app runs
+replaces it on screen; the local app stays in Kept and finds its store when it runs again. Jarvis creates each new app in its own writable Kept slot. Editing updates the open app in place. Reboot can reopen the selected generated app. The separately installed admin script has its own slot. Scripts
 that wait for input or a timer may have no first-frame preview.
 
 An app that calls `touch()` or registers `on("touch", fn)` owns presses on its
