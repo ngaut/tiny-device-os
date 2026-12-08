@@ -92,6 +92,8 @@ typedef struct {
     esp_err_t last_error;
     uint8_t out_level_percent; /* streaming: RMS of the block last sent to the speaker, -50..0 dBFS */
     bool out_active;           /* streaming: queued audio reached the speaker within the last 120 ms */
+    bool test_muted;
+    uint32_t stream_mic_blocks, stream_restarts;
 } sugarat_audio_status_t;
 
 /** Streaming microphone callback: 16 kHz mono samples, called on the microphone task every 16 ms. */
@@ -102,7 +104,12 @@ typedef struct {
     sugarat_audio_mic_cb_t on_mic; /* may be NULL for playback only */
     void *user_data;
     uint32_t playback_buffer_ms;   /* PSRAM playback queue, 200..10000 ms */
+    void (*prepare_mic)(int16_t *samples, size_t count); /* optional input fixture before metering */
 } sugarat_audio_stream_config_t;
+
+/* Volatile output isolation for a USB test. Keeps I2S and its timing active. */
+void sugarat_audio_test_mute(bool mute);
+uint32_t sugarat_audio_test_frames(void);
 
 /**
  * Default configuration: 5 s recording buffer, BSP microphone scaling, system volume.

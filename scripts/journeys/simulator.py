@@ -8,6 +8,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..finger import validate as validate_trace
 from ..update_badge_ui import package, LIB
 from .driver import Runner, digest, require, unchanged
 from .pixels import ROOT
@@ -49,12 +50,46 @@ class Simulator:
         )
         return s
 
+    def hit_map(self):
+        self.send("areas")
+        return json.loads(self.stream.readline())
+
+    def replay_contact(self, samples):
+        """Replay a recorder contact, including its lift or cancellation, on the native simulator."""
+        if not isinstance(samples, list) or len(samples) < 2:
+            raise ValueError("A complete recorded contact is required")
+        previous = -1
+        for index, row in enumerate(samples):
+            if not isinstance(row, list) or len(row) != 4 or any(type(v) is not int for v in row):
+                raise ValueError("Expected [milliseconds, phase, x, y] samples")
+            ms, phase, x, y = row
+            if index == 0:
+                phases = (1,)
+            elif index == len(samples) - 1:
+                phases = (0, 3)
+            else:
+                phases = (2,)
+            if ms < 0 or ms < previous or phase not in phases or not (0 <= x < 360 and 0 <= y < 360):
+                raise ValueError("Invalid recorded contact")
+            previous = ms
+        if previous - samples[0][0] > 300000:
+            raise ValueError("Contact exceeds the recording duration")
+        start = time.monotonic()
+        for ms, phase, x, y in samples:
+            deadline = start + (ms - samples[0][0]) / 1000
+            time.sleep(max(0, deadline - time.monotonic()))
+            self.command(f"pointer {phase} {x} {y}")
+
     def request(self, op, **kwargs):
         if op == "screen":
             self.send("screen")
             return "rgb565be", self.stream.read(360 * 360 * 2)
         require(op == "motion.tilt", "Unsupported simulator operation")
         self.command("tilt {pitch} {roll} {ms}".format(**kwargs))
+
+    def trace(self, points):
+        self.command("trace " + json.dumps(validate_trace(points), separators=(",", ":")))
+        time.sleep(0.20)
 
     def gesture(self, *g):
         self.command("gesture " + " ".join(map(str, g)))

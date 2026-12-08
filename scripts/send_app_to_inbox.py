@@ -21,12 +21,32 @@ else:
     from usb_secure import open_secure
 
 
+class BadgeAbsent(ValueError):
+    """No matching badge on USB right now (unplugged or re-enumerating)."""
+
+
+ESPRESSIF = 0x303A
+
+
+def only_badge():
+    """The suffix of the one badge on USB, for tools run without --badge."""
+    found = {(p.serial_number or "").replace(":", "").lower() for p in comports()
+             if p.vid == ESPRESSIF and len((p.serial_number or "").replace(":", "")) == 12}
+    if not found:
+        raise BadgeAbsent("Connect a badge over USB")
+    if len(found) != 1:
+        raise ValueError("Several badges are connected. Choose one with --badge (its last four hex digits)")
+    return found.pop()
+
+
 def target(suffix):
-    suffix = suffix.replace(":", "").lower()
+    suffix = (suffix or "").replace(":", "").lower() or only_badge()
     if len(suffix) < 4 or any(c not in "0123456789abcdef" for c in suffix):
         raise ValueError("Specify at least the last four hex digits of the badge ID")
     ports = [p.device for p in comports() if
              (p.serial_number or "").replace(":", "").lower().endswith(suffix)]
+    if not ports:
+        raise BadgeAbsent("Connect exactly one matching badge")
     if len(ports) != 1:
         raise ValueError("Connect exactly one matching badge")
     return ports[0]
@@ -103,7 +123,7 @@ def transfer(device, kind, ack, title, code, log=lambda _: None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--badge",required=True,help="Badge ID or suffix, e.g. A1:B2")
+    p.add_argument("--badge",default="",help="Badge ID or suffix, e.g. A1:B2 (default: the only badge on USB)")
     p.add_argument("files",type=Path,nargs="+")
     args=p.parse_args()
     with connection(args.badge) as device:

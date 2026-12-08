@@ -25,7 +25,7 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
   merely answers discovery gets nothing.
 - **Pairing**: a badge without a key sends, as its first WebSocket message,
   `{"v":1,"type":"pair","node":"badge","code":"482913"}`.
-  The server validates the six-digit format and immediately makes a key for this
+  The code is a string of six ASCII digits. The server validates it and immediately makes a key for this
   badge alone, keeps it in the device registry and sends
   `{"type":"paired","device":"<12 hex>","key":"<64 hex>"}`, then closes. The badge stores both and
   connects with `hello`. The admin's auto-approval policy defaults to on. With it off,
@@ -150,6 +150,7 @@ again whenever the file changes through `POST /api/script`:
 - The badge answers `script_status {name, ok, error?, hash}`. `hash` is what it runs and keeps
   now: after a refusal (a syntax error, an error at the top level) it runs the script it had. It
   keeps the script across restarts and runs it at once.
+- ABI 9 delivers shell-routed contact events to apps that register a `finger` handler. Down, move, up and cancel use the app canvas coordinates. System edge gestures stay with the shell.
 - ABI 8 allocates receive space in PSRAM on demand and accepts a full-size script even with six-byte JSON escapes. Jarvis checks the smaller wire limit before sending to older firmware.
 - `script_msg {data}` (Jarvis → badge): any JSON value for the app's `on("message")`.
 - `shell_msg {data}` (Jarvis → badge): for the system shell's `on("message")`: the widgets of

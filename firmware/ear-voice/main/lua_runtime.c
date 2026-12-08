@@ -654,7 +654,8 @@ static char *h_sys(const char *op, const char *args_json, void *u)
                  app && badge_script_wants_frames(app) ? "true" : "false", size, app ? badge_script_name(app) : "");
         out = json_dup(buf);
     } else if (!strcmp(op, "app_touch")) {            /* the finger on the app's square, now */
-        if (app) badge_script_touch(app, cJSON_IsTrue(a0), a1 ? a1->valueint : 0, a2 ? a2->valueint : 0, jv_now_ms());
+        if (app) badge_script_touch(app, cJSON_IsTrue(a0), a1 ? a1->valueint : 0, a2 ? a2->valueint : 0, jv_now_ms(),
+                                    cJSON_IsTrue(cJSON_GetArrayItem(a, 3)));
     } else if (!strcmp(op, "app_tap") && cJSON_IsString(a0)) {
         if (app) {
             int at=SQ_AT, size=240;
@@ -1668,6 +1669,16 @@ void script_frame(void)
 }
 
 /* USB inspection never runs Lua, changes the catalog or consumes display damage. */
+char *script_debug_hit_map(void)
+{
+    if (!s_mu) return NULL;
+    jv_lock(s_mu);
+    bool shell=s_panel || s_mode==SCRIPT_LAYERS_SHELL || !app_vm_loaded;
+    char *json=badge_script_hit_map(s_vm[shell ? SHELL : APP].bs,shell,s_panel ? s_offset : 0);
+    jv_unlock(s_mu);
+    return json;
+}
+
 bool script_debug_tilt(int pitch,int roll,int ms)
 {
     if (!s_mu || pitch < -180 || pitch > 180 || roll < -90 || roll > 90 || ms<0 || ms>5000)

@@ -1,5 +1,6 @@
 """Run after tests/host/build.sh. No hardware or external services."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -18,6 +19,118 @@ class NativeJourneys(unittest.TestCase):
                 r = Disposable(SimpleNamespace(screens=False, settings=False), Path(tmp), tmp)
                 result = run_one(r, name)
                 self.assertEqual(result["result"], "PASS", result)
+
+    def test_recipe_waits_for_delayed_app_feedback_after_one_tap(self):
+        from scripts.journeys.apps import app_recipe
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipe = root / "recipe.json"
+            r = Disposable(SimpleNamespace(screens=False, settings=False, recipe=recipe), root, tmp)
+            r.name = "app-recipe"
+            r.seed()
+            fixture = r.saved.read_text()
+            immediate_update = "then count=count+1 update() end"
+            self.assertIn(immediate_update, fixture)
+            r.saved.write_text(fixture.replace(
+                immediate_update,
+                "then after(1200,function() count=count+1 update() end) end",
+            ))
+            with r.boot():
+                r.expect("Score 0!", 22)
+                recipe.write_text(json.dumps(dict(slot=r.before["active_slot"], steps=[dict(
+                    gesture=[180,240,180,240,100], region=[90,92,180,35], result="changed",
+                )])))
+                before = r.status()["app_taps_queued"]
+                app_recipe(r)
+                r.expect("Score 1!", 22)
+                self.assertEqual(r.status()["app_taps_queued"], before+1)
+
+    def test_live_hit_areas_follow_render_and_ownership(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            r = Disposable(SimpleNamespace(screens=False, settings=False), root, tmp)
+            r.seed()
+            r.saved.write_text("""
+local d=use 'display'
+local moved=false
+local function paint()
+ d.screen_target(moved and 45 or 40,100,40,42,'piece',3)
+ d.target(30,50,20,20,'piece')
+ d.target(40,52,4,4,nil)
+end
+local function render() d.render('board',paint,true) end
+render()
+on('touch',function(_,x,y)
+ if d.hit(x,y)=='piece' then moved=true;render() end
+end)
+""")
+            with r.boot():
+                geometry = r.c.hit_map()
+                self.assertTrue(geometry["complete"])
+                self.assertEqual(geometry["surface"], "app")
+                self.assertEqual(geometry["boxes"], [[40,100,80,142,1],[90,110,110,130,1],[100,112,104,116,0]])
+                self.assertIn([37,97,83,145,1], geometry["padding"])
+                with self.assertRaises(ValueError):
+                    r.c.replay_contact([[10,1,95,115],[45,2,97,116]])
+                r.c.replay_contact([[10,1,95,115],[45,2,97,116],[110,0,96,114]])
+                self.assertEqual(r.c.hit_map()["boxes"][0], [45,100,85,142,1])
+
+    def test_switching_apps_discards_the_old_pending_timer(self):
+        from scripts.journeys.driver import digest
+        from scripts.update_badge_ui import package
+
+        # Each app paints with the same renderer, so the visible label and
+        # callback log identify which Lua instance actually owned the screen.
+        paint = """
+local d=use 'display'
+local function draw(text)
+  d.render(text,function() d.label(120,80,text,d.ink,22) end)
+end
+"""
+        peer = paint + """
+draw('Peer')
+after(3800,function() draw('Peer ready') end)
+on('touch',function() draw('Peer tapped') end)
+"""
+        timer = paint + """
+draw('Timer')
+on('touch',function()
+  draw('Pending')
+  after(3200,function() print('journey_timer_delivered') draw('Delivered') end)
+end)
+"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".system-ui").write_bytes(package())
+            r = Disposable(SimpleNamespace(screens=False, settings=False), root, tmp)
+            with r.boot():
+                base = ""
+                for key, title, code in [("a", "Peer", peer), ("b", "Timer", timer)]:
+                    candidate = f"-- jarvis-app {key*32} {title}\n{code}".encode()
+                    (root / ".candidate").write_bytes(candidate)
+                    r.c.send("candidate new@" + base)
+                    self.assertEqual(r.c.stream.readline(), b"ok\n", title)
+                    base = digest(candidate)
+                    r.before = r.c.status()
+                    r.expect(title, 22)
+
+                r.c.gesture(180, 140, 180, 140, 100)
+                r.expect("Delivered", 22, timeout=6)
+                start = r.c.status()["uptime_ms"]
+                r.c.gesture(180, 140, 180, 140, 100)
+                r.expect("Pending", 22)
+                r.before = r.c.status()
+                r.grid()
+                r.c.gesture(100, 130, 100, 130, 90)
+                r.before = r.c.status()
+                r.expect("Peer", 22)
+                self.assertEqual(r.before["active_slot"], 1)
+                self.assertLess(r.before["uptime_ms"] - start, 3200)
+                r.expect("Peer ready", 22, timeout=6)
+                r.c.gesture(180, 140, 180, 140, 100)
+                r.expect("Peer tapped", 22)
+            self.assertEqual((root / "simulator.log").read_text().count("journey_timer_delivered"), 1)
 
     def test_generated_apps_survive_edit_failure_switch_and_boot(self):
         from scripts.journeys.driver import digest

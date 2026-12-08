@@ -29,9 +29,9 @@ class DeviceApproval(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.close)
         return client
 
-    async def pair(self, client):
+    async def pair(self, client, code="123456"):
         ws = await client.ws_connect("/badge")
-        await ws.send_json({"v": 1, "type": "pair", "code": "123456", "node": "test"})
+        await ws.send_json({"v": 1, "type": "pair", "code": code, "node": "test"})
         result = await ws.receive_json()
         self.assertEqual(result["type"], "paired")
         await ws.close()
@@ -50,6 +50,19 @@ class DeviceApproval(unittest.IsolatedAsyncioTestCase):
         await ws.send_json({"type": "auth", "mac": auth.client_mac(badge["key"], challenge["snonce"], nonce)})
         self.assertEqual((await ws.receive_json())["type"], "welcome")
         return ws
+
+    async def test_manual_approval_displays_only_valid_badge_codes(self):
+        client = await self.worker()
+        response = await client.post("/api/device-policy", json={"auto_approve": False}, headers=self.headers)
+        self.assertEqual(response.status, 200)
+        for code in (123456, "１２３４５６"):
+            with self.subTest(code=code):
+                async with client.ws_connect("/badge") as ws:
+                    await ws.send_json({"v": 1, "type": "pair", "code": code})
+                    self.assertEqual((await ws.receive_json())["type"], "error")
+        badge = await self.pair(client, "012345")
+        state = await (await client.get("/api/status", headers=self.headers)).json()
+        self.assertEqual([(p["device"], p["code"]) for p in state["pairs"]], [(badge["device"], "012345")])
 
     async def test_offline_decisions_and_cross_worker_revocation(self):
         admin, badge_worker = await self.worker(), await self.worker()

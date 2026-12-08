@@ -2,6 +2,7 @@
 
 import json
 import time
+from ..finger import validate as validate_trace
 from .driver import Skip, case, digest, require
 from .pixels import crop
 
@@ -38,8 +39,9 @@ def recipe_steps(plan, active):
     require(isinstance(steps, list) and 1 <= len(steps) <= 64, "Expected 1 to 64 steps")
     for s in steps:
         require(
-            {"gesture", "region", "result"} <= set(s) <= {"gesture", "region", "result", "sha256"},
-            "Expected gesture, region, result and optional sha256",
+            {"region", "result"} <= set(s) <= {"gesture", "trace", "region", "result", "sha256"}
+            and len({"gesture", "trace"} & set(s)) == 1,
+            "Expected one gesture or trace, region, result and optional sha256",
         )
         if "sha256" in s:
             require(
@@ -48,15 +50,18 @@ def recipe_steps(plan, active):
                 and set(s["sha256"]) <= set("0123456789abcdef"),
                 "Invalid expected pixel digest",
             )
-        g = s["gesture"]
-        require(
-            isinstance(g, list)
-            and len(g) == 5
-            and all(type(v) is int for v in g)
-            and all(60 <= v < 300 for v in g[:4])
-            and 40 <= g[4] <= 2500,
-            "Invalid app gesture",
-        )
+        if "trace" in s:
+            validate_trace(s["trace"], low=60, high=299, max_ms=2500)
+        else:
+            g = s["gesture"]
+            require(
+                isinstance(g, list)
+                and len(g) == 5
+                and all(type(v) is int for v in g)
+                and all(60 <= v < 300 for v in g[:4])
+                and 40 <= g[4] <= 2500,
+                "Invalid app gesture",
+            )
         rect = s["region"]
         require(
             isinstance(rect, list) and len(rect) == 4 and all(type(v) is int for v in rect),
@@ -85,18 +90,26 @@ def app_recipe(r):
         require(
             crop(r.capture(), *rect) == before, "Animated assertion region. Choose a stable area."
         )
-        r.app_gesture(step["gesture"], rect, before)
+        if "trace" in step:
+            r.app_trace(step["trace"], rect, before)
+        else:
+            r.app_gesture(step["gesture"], rect, before)
         time.sleep(0.35)
-        after = crop(r.capture(), *rect)
-        r.save(str(i))
-        require(not r.status()["panel"], "An app gesture opened a panel")
         expected = step["result"]
-        ok = {
-            "changed": after != before,
-            "same": after == before,
-            "initial": after == crop(initial, *rect),
-        }
-        require(ok[expected], f"Step {i} expected region to be {expected}")
-        r.metrics.setdefault("regions", []).append(digest(after))
-        if "sha256" in step:
-            require(digest(after) == step["sha256"], f"Wrong rendered result at step {i}")
+        initial_region = crop(initial, *rect) if expected == "initial" else None
+        deadline = time.monotonic() + 4
+        while True:
+            after = crop(r.capture(), *rect)
+            require(not r.status()["panel"], "An app gesture opened a panel")
+            matches = (after != before if expected == "changed" else
+                       after == (before if expected == "same" else initial_region))
+            actual_hash = digest(after)
+            hash_matches = "sha256" not in step or actual_hash == step["sha256"]
+            if matches and hash_matches:
+                break
+            if expected == "same" or time.monotonic() >= deadline:
+                require(matches, f"Step {i} expected region to be {expected}")
+                raise RuntimeError(f"Wrong rendered result at step {i}")
+            time.sleep(0.15)
+        r.save(str(i))
+        r.metrics.setdefault("regions", []).append(actual_hash)

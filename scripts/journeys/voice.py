@@ -1,9 +1,10 @@
-"""Acoustic turns through the actual microphone, server and speaker."""
+"""Exercise the voice pipeline over USB, with optional physical acoustic checks."""
 
 import re
 import subprocess
 import time
 from ..badge_debug import Client
+from .. import quiet_voice
 from .driver import cloud_route, case, require, unchanged
 
 
@@ -11,6 +12,18 @@ def start_question(r, asleep):
     require(r.status()["cloud_link"] == 3, "Jarvis must be online for speech")
     if asleep:
         r.until(lambda s: not s["backlight"], "Badge never reached standby", 46)
+    if not r.args.acoustic:
+        pcm = quiet_voice.fixture("What is two plus three?", wake=r.args.wake_file)
+        r.c.logs.clear()
+        test_id = quiet_voice.start(r.c, pcm)
+        try:
+            r.until(lambda s: s["backlight"] and s["voice_phase"] == 1, "No quiet wake detection", 12)
+            r.metrics["listening"] = True
+            r.until(lambda s: s["voice_phase"] == 2, "No Thinking phase", 16)
+        except BaseException:
+            quiet_voice.cancel(r.c, test_id)
+            raise
+        return test_id
     # Local speech synthesis. Do not record microphone audio or save transcripts.
     wake = r.args.wake_file or r.tmp / "wake.wav"
     if not r.args.wake_file:
@@ -64,14 +77,28 @@ def interruption(r):
 
 @case("voice", "voice")
 def voice(r):
-    """Wake from standby acoustically and verify a new request, speech playback and idle."""
+    """Wake from standby and verify a new request, speech playback and idle."""
     spoken_turn(r, True)
 
 
 def spoken_turn(r, asleep):
     route = r.status()["link_detail"]
     r.metrics.update(request_completed=False, via_usb=route.startswith("usb:"))
-    start_question(r, asleep)
+    test_id = start_question(r, asleep)
+    if test_id:
+        result = quiet_voice.finish(r.c, test_id)
+        lines = r.c.logs.decode(errors="replace")
+        playback = re.findall(r"stream reply: (\d+) ms played, (\d+) underruns", lines)
+        require(r.status()["link_detail"] == route, "Voice route changed")
+        require(re.search(r"\b(five|5)\b|五", result["reply"], re.IGNORECASE),
+                "Unexpected answer to the arithmetic question")
+        require(lines.count("detected Jarvis") == 1 and len(playback) == 1,
+                "Expected one wake and one reply playback")
+        r.metrics.update(request_completed=True, quiet=True, reply_samples=result["reply_samples"],
+                         reply_peak=result["reply_peak"], muted_frames=result["muted_frames"],
+                         played_ms=int(playback[0][0]), underruns=int(playback[0][1]))
+        require(r.metrics["underruns"] == 0, "Reply playback underrun")
+        return
     end = time.monotonic() + 40
     while time.monotonic() < end:
         lines = r.c.listen(0.3)

@@ -80,7 +80,7 @@ struct badge_script {
     bool compose_pending;
     struct { bool down; int x, y; uint32_t at, seen; } touch;   /* (on the square); seen: at when last presented */
     int co, cs;                 /* the canvas: its corner in the frame buffer, its size (SQ_AT, SQ or 0, FB) */
-    bool touch_handler;
+    bool touch_handler, finger_handler;
     unsigned input_losses;
     volatile bool touch_read;   /* the script called touch(): presses on its square are its own */
     struct {
@@ -396,6 +396,7 @@ static int l_on(lua_State *L)
     luaL_checkstring(L, 1);
     if (!lua_isnoneornil(L, 2)) luaL_checktype(L, 2, LUA_TFUNCTION);
     if (!strcmp(lua_tostring(L, 1), KABI_EVENT_TOUCH)) s->touch_handler = lua_isfunction(L, 2);
+    if (!strcmp(lua_tostring(L, 1), KABI_EVENT_FINGER)) s->finger_handler = lua_isfunction(L, 2);
     lua_rawgeti(L, LUA_REGISTRYINDEX, s->handlers);
     lua_pushvalue(L, 1);
     lua_pushvalue(L, 2);
@@ -1144,6 +1145,81 @@ static int l_touch(lua_State *L)
 
 /* gfx.canvas([size]) -> size: 360 = the whole round screen (centre 180, 180; the corners are off it),
    240 = the square in the middle (the default). */
+/* Keep references, not a second copy of the hit map. A USB/simulator read
+ * walks raw array entries under the VM lock; it never calls app code. */
+static const char target_tables[2]={0,0};
+static int l_hit_tables(lua_State *L)
+{
+    for (int k=0;k<2;k++) {
+        luaL_checktype(L,k+1,LUA_TTABLE);
+        lua_pushvalue(L,k+1);
+        lua_rawsetp(L,LUA_REGISTRYINDEX,&target_tables[k]);
+    }
+    return 0;
+}
+
+char *badge_script_hit_map(badge_script_t *s, bool shell, int offset)
+{
+    enum { LIMIT=96 };
+    lua_State *L=s ? s->L : NULL;
+    cJSON *root=cJSON_CreateObject();
+    if (!root) return NULL;
+    cJSON_AddStringToObject(root,"surface",shell ? "shell" : "app");
+    bool complete=true,known=false;
+    int base=L ? lua_gettop(L) : 0, ids=0;
+    if (L && lua_checkstack(L,LIMIT+8)) {
+        for (int i=0;i<LIMIT;i++) lua_pushnil(L);
+        known=true;
+        for (int k=0;k<2;k++) {
+            cJSON *rows=cJSON_AddArrayToObject(root,k ? "padding" : "boxes");
+            lua_rawgetp(L,LUA_REGISTRYINDEX,&target_tables[k]);
+            if (!lua_istable(L,-1)) { known=false; lua_pop(L,1); continue; }
+            if (lua_rawlen(L,-1)>LIMIT) complete=false;
+            for (size_t i=1;i<=lua_rawlen(L,-1) && i<=LIMIT;i++) {
+                lua_rawgeti(L,-1,i);
+                int a[5]={0};
+                double geometry[4]={0};
+                bool valid=lua_istable(L,-1);
+                for (int j=0;valid && j<4;j++) {
+                    lua_rawgeti(L,-1,j+1);
+                    double n=lua_tonumber(L,-1);
+                    valid=lua_type(L,-1)==LUA_TNUMBER && isfinite(n) && fabs(n)<100000;
+                    if (valid) geometry[j]=n;
+                    lua_pop(L,1);
+                }
+                if (valid) {
+                    lua_rawgeti(L,-1,5);
+                    if (lua_toboolean(L,-1)) {
+                        int id=1;
+                        while (id<=ids && !lua_rawequal(L,-1,base+id)) id++;
+                        if (id>LIMIT) complete=false;
+                        else {
+                            if (id>ids) { lua_copy(L,-1,base+id); ids=id; }
+                            a[4]=id;
+                        }
+                    }
+                    lua_pop(L,1);
+                    /* Core entries store width/height; expanded entries store right/bottom. */
+                    a[0]=(int)ceil(geometry[0])+60; a[1]=(int)ceil(geometry[1])+60+offset;
+                    a[2]=(int)ceil(geometry[2]+(k ? 0 : geometry[0]))+60;
+                    a[3]=(int)ceil(geometry[3]+(k ? 0 : geometry[1]))+60+offset;
+                    cJSON *row=cJSON_CreateIntArray(a,5);
+                    if (!row || !rows) { cJSON_Delete(row); complete=false; }
+                    else cJSON_AddItemToArray(rows,row);
+                } else complete=false;
+                lua_pop(L,1);
+            }
+            lua_pop(L,1);
+        }
+        lua_settop(L,base);
+    }
+    cJSON_AddBoolToObject(root,"known",known);
+    cJSON_AddBoolToObject(root,"complete",complete && known);
+    char *json=cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return json;
+}
+
 static int l_gfx_canvas(lua_State *L)
 {
     badge_script_t *s = fb_of(L);
@@ -1411,7 +1487,7 @@ static int open_sandbox(lua_State *L)
     static const luaL_Reg gfx[] = {
         {"circle", l_gfx_circle}, {"line", l_gfx_line}, {"arc", l_gfx_arc}, {"roundrect", l_gfx_roundrect},
         {"clear", l_gfx_clear}, {"rect", l_gfx_rect}, {"pixels", l_gfx_pixels}, {"indexed", l_gfx_indexed}, {"text", l_gfx_text},
-        {"present", l_gfx_present}, {"compose", l_gfx_compose}, {"release", l_gfx_release}, {"canvas", l_gfx_canvas}, {NULL, NULL},
+        {"present", l_gfx_present}, {"compose", l_gfx_compose}, {"release", l_gfx_release}, {"canvas", l_gfx_canvas}, {"_hit_tables",l_hit_tables}, {NULL, NULL},
     };
     luaL_newlib(L, gfx);
     lua_setfield(L, -2, "gfx");
@@ -1517,7 +1593,7 @@ void badge_script_check_syntax(const badge_script_t *s, const char *code, char *
 const char *badge_script_load(badge_script_t *s, const char *name, const char *code)
 {
     unload(s);
-    s->touch_read = s->touch_handler = false;
+    s->touch_read = s->touch_handler = s->finger_handler = false;
     if (s->h.lock) s->h.lock(s->h.user);
     for (int i = 0; i < s->q_len; i++) ev_free(s, queued(s, i)->args);
     s->q_len = 0;
@@ -1817,16 +1893,22 @@ void badge_script_tick(badge_script_t *s)
     }
 }
 
-void badge_script_touch(badge_script_t *s, bool down, int x, int y, uint32_t at_ms)
+void badge_script_touch(badge_script_t *s, bool down, int x, int y, uint32_t at_ms, bool cancelled)
 {
     if (s->h.lock) s->h.lock(s->h.user);
-    if (down != s->touch.down || x != s->touch.x || y != s->touch.y) {
+    bool was_down = s->touch.down;
+    bool changed = down != was_down || x != s->touch.x || y != s->touch.y;
+    if (changed) {
         s->touch.down = down;
         s->touch.x = x;
         s->touch.y = y;
         s->touch.at = at_ms;
     }
     if (s->h.unlock) s->h.unlock(s->h.user);
+    if ((s->finger_handler || s->finger_open) && (changed || cancelled)) {
+        int state = cancelled ? 3 : !down ? 0 : was_down ? 2 : 1;
+        badge_script_finger(s, state, x + SQ_AT - s->co, y + SQ_AT - s->co);
+    }
 }
 
 static uint32_t now_us(badge_script_t *s) { return s->h.now_us ? s->h.now_us(s->h.user) : now_ms(s) * 1000u; }
@@ -1842,7 +1924,7 @@ static int push_handler_p(lua_State *L)
 
 bool badge_script_reads_touch(badge_script_t *s)
 {
-    return s->L && (s->touch_read || s->touch_handler);
+    return s->L && (s->touch_read || s->touch_handler || s->finger_handler);
 }
 
 bool badge_script_wants_frames(badge_script_t *s)

@@ -46,7 +46,7 @@ def main():
     else:
         from send_app_to_inbox import connection
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--badge", required=True, help="Badge ID or suffix, e.g. A1:B2")
+    parser.add_argument("--badge", default='', help="Badge ID or suffix, e.g. A1:B2 (default: the only badge on USB)")
     parser.add_argument("--recover", action="store_true",
                         help="Remove the writable UI and load the built-in UI")
     args = parser.parse_args()

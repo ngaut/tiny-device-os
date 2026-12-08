@@ -104,19 +104,44 @@ static bool s_debug_active;
 static debug_gesture_t s_debug_gesture;
 static int64_t s_debug_since;
 
+static touch_capture_t capture;
+static portMUX_TYPE capture_lock=portMUX_INITIALIZER_UNLOCKED;
+static atomic_bool capturing;
+
+const char *kernel_touch_batch(const char *action, uint32_t id, uint32_t after, touch_batch_t *batch)
+{
+    portENTER_CRITICAL(&capture_lock);
+    uint32_t now=esp_timer_get_time()/1000;
+    const char *err=touch_batch(&capture,now,action,id,after,batch);
+    atomic_store(&capturing,capture.session!=0);
+    portEXIT_CRITICAL(&capture_lock);
+    return err;
+}
+
+static void record_physical(unsigned phase, int x, int y)
+{
+    if (!atomic_load(&capturing)) return;
+    portENTER_CRITICAL(&capture_lock);
+    uint32_t now=esp_timer_get_time()/1000;
+    touch_append(&capture,now,phase,x+SQ_AT,y+SQ_AT);
+    atomic_store(&capturing,capture.session!=0);
+    portEXIT_CRITICAL(&capture_lock);
+}
+
 static void finger_sample(bool down, int x, int y, bool injected)
 {
     bool shell = script_shell_running();
     if (down && !s_finger.down) {
-        if (!injected) contacts++;
+        if (!injected) { contacts++; record_physical(TOUCH_DOWN,x,y); }
         s_finger.down = true;
         s_finger.rx = x, s_finger.ry = y;
         if (shell) script_finger(1, x, y);
     } else if (down && (abs(x - s_finger.rx) >= MOVE_PX || abs(y - s_finger.ry) >= MOVE_PX)) {
         s_finger.rx = x, s_finger.ry = y;
+        if (!injected) record_physical(TOUCH_MOVE,x,y);
         if (shell) script_finger(2, x, y);
     } else if (!down && s_finger.down) {
-        if (!injected) releases++;
+        if (!injected) { releases++; record_physical(TOUCH_UP,s_finger.x,s_finger.y); }
         s_finger.down = false;
         if (shell) script_finger(0, s_finger.x, s_finger.y);
     }
@@ -184,6 +209,7 @@ static bool finger(int64_t now)
         if (s_debug_active) debug_cancel(2);  /* unknown physical state: stop injecting */
         if (!unread_since) { unread_since=now; deferred++; }
         if (s_finger.down && now-unread_since>=250000) {
+            record_physical(TOUCH_CANCEL,s_finger.x,s_finger.y);
             if (script_shell_running()) script_finger(3,s_finger.x,s_finger.y);
             s_finger.down=false;
             cancelled++;

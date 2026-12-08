@@ -9,8 +9,9 @@ from .pixels import crop
 
 @case("health")
 def health(r):
-    """Check firmware, UI hashes, private USB, memory, battery, uptime and a decodable frame."""
+    """Check firmware, UI hashes, app storage, private USB, memory, battery, uptime and a decodable frame."""
     s = r.status()
+    require(s.get("app_storage_mounted") is True, "Writable app filesystem is unavailable or unreported")
     require(s["psram_free"] > 0 and s["internal_heap_free"] > 0, "Missing memory telemetry")
     require(
         s["battery_mv"] > 0 and 0 <= s["battery_percent"] <= 100, "Battery telemetry unavailable"

@@ -11,7 +11,7 @@ from scripts.badge_journeys import CASES, selected, reliability
 from scripts.journeys.guards import Change
 from scripts.journeys.simulator import Disposable
 from scripts.journeys.apps import app_recipe, recipe_steps
-from scripts.journeys.system import direct_cloud, internet
+from scripts.journeys.system import direct_cloud, health, internet
 from scripts.journeys.voice import wifi_handoff
 from scripts.journeys.driver import Runner, digest, unchanged, validate
 from scripts.journeys.pixels import Labels, ROOT
@@ -42,6 +42,13 @@ def state():
 
 
 class GuardTests(unittest.TestCase):
+    def test_online_badge_with_unmounted_storage_fails_health(self):
+        r = Mock()
+        r.status.return_value = dict(state(), cloud_link=3, app_storage_mounted=False)
+        with self.assertRaisesRegex(RuntimeError, "app filesystem"):
+            health(r)
+        r.capture.assert_not_called()
+
     def test_cloud_route_requires_the_configured_host_and_online_state(self):
         from scripts.journeys.driver import cloud_route
         for detail, expected in [("cloud.test","wifi"), ("usb:cloud.test","usb"),
@@ -311,6 +318,14 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 recipe_steps(bad, 5)
 
+    def test_trace_recipe_checks_every_sample_before_dispatch(self):
+        path = [[0,120,120],[150,200,125],[500,122,121]]
+        step = dict(trace=path, region=[100,100,40,40], result="changed")
+        self.assertEqual(recipe_steps(dict(slot=2, steps=[step]), 2), [step])
+        bad = dict(step, trace=[path[0],[150,35,120],path[-1]])
+        with self.assertRaises(ValueError):
+            recipe_steps(dict(slot=2, steps=[step,bad]), 2)
+
     def test_recipe_needs_observed_state_change(self):
         r = Mock()
         r.before = {"active_slot": 8}
@@ -328,7 +343,7 @@ class GuardTests(unittest.TestCase):
             b'"changed"', b'"changed","sha256":"' + b"0" * 64 + b'"'
         )
         r.capture.side_effect = [blank, blank, blank, b"\xff" * 259200]
-        with self.assertRaisesRegex(RuntimeError, "Wrong rendered result"):
+        with patch("scripts.journeys.apps.time.monotonic", side_effect=[0, 5]), self.assertRaisesRegex(RuntimeError, "Wrong rendered result"):
             app_recipe(r)
 
 

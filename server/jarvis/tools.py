@@ -40,8 +40,8 @@ SPECS = {
                        "description": "Create a separate app or edit the app open when the wearer started speaking."},
             "app_title": {"type": "string", "description": "For an edit to a named app, use its Kept title. Omit for this app."},
             "reset": {"type": "boolean", "description": "True only to stop the app and return Home."},
-            "interaction": {"type": "string", "enum": ["static", "animated", "motion", "background"],
-                            "description": "Choose the primary design: static includes taps, animated uses frames, "
+            "interaction": {"type": "string", "enum": ["static", "picker", "animated", "motion", "background"],
+                            "description": "Choose the primary design: static includes buttons, picker previews items under a finger on boards and maps, animated uses frames, "
                                            "motion uses the badge sensor, background needs no screen."},
             "allow": {"type": "array", "items": {"type": "string", "enum": PERMS},
                       "description": "only if needed: internet, speak (Jarvis says its words), converse (it "

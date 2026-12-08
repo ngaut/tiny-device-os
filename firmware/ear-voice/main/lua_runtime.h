@@ -111,6 +111,7 @@ void script_transfer_done(uint16_t **out);
 /* Read-only full 360x360 frame in display byte order. Does not acknowledge damage. */
 bool script_screen_snapshot(uint16_t *out);
 /* Caller frees JSON. No credentials, transcripts or app source. */
+char *script_debug_hit_map(void);
 char *script_debug_state(void);
 bool script_debug_tilt(int pitch,int roll,int ms);
 /* Safe mode draws the shell's layer itself: the rectangle of fb (360 x 360 RGB565) to that layer. */

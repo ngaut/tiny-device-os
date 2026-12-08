@@ -12,7 +12,9 @@ for f in "$COMMON"/lua/*.c; do                       # Lua itself: built once, i
   o="$O/$(basename "$f" .c).o"; [ "$o" -nt "$f" ] || cc -O1 -g -w $SAN -DLUAI_MAXCCALLS=40 -DLUA_BADGE -I"$COMMON/lua" -c "$f" -o "$o"
 done
 MAIN="$HERE/badge_sim.c"; RUNTIME="$FW/main/lua_runtime.c"; OUT=/tmp/badge_sim
-if [ "${1:-}" = "--screen-test" ]; then
+if [ "${1:-}" = "--studio" ]; then
+  mkdir -p "$ROOT/output/simulator"; OUT="$ROOT/output/simulator/StudioSimulator"
+elif [ "${1:-}" = "--screen-test" ]; then
   MAIN="$HERE/test_screen_snapshot.c"; RUNTIME=""; OUT=/tmp/badge_screen_test
 elif [ "${1:-}" = "--motion-test" ]; then
   MAIN="$HERE/test_motion_api.c"; RUNTIME=""; OUT=/tmp/badge_motion_test

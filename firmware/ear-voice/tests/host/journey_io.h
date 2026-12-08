@@ -1,6 +1,6 @@
 /* Host-only test adapter. One private socket on stdin, no listener or network.
    Use the same Lua input, screen snapshot and status functions as USB. */
-#include "cJSON.h"
+#include "debug_trace_json.h"
 #include "jv_crypto.h"
 static int journey_loop(bool connected)
 {
@@ -22,6 +22,10 @@ static int journey_loop(bool connected)
             fprintf(out,"%s\n",json);
             free(json);
             cJSON_Delete(s);
+        } else if (!strcmp(line,"areas\n")) {
+            char *map=script_debug_hit_map();
+            fprintf(out,"%s\n",map ? map : "null");
+            free(map);
         } else if (!strncmp(line,"candidate ",10)) {
             char *name=line+10, *code=NULL;
             size_t n;
@@ -37,25 +41,47 @@ static int journey_loop(bool connected)
             if (!script_screen_snapshot(pixels)) return 4;
             fwrite(pixels,sizeof pixels,1,out);
         } else {
-            if (sscanf(line,"gesture %d %d %d %d %d",&x,&y,&u,&v,&ms)==5) {
-                if (ms<40 || ms>5000 || x<0 || y<0 || u<0 || v<0 ||
-                    x>=360 || y>=360 || u>=360 || v>=360) return 5;
+            debug_gesture_t g={.count=2};
+            bool trace=!strncmp(line,"trace ",6);
+            if (trace || sscanf(line,"gesture %d %d %d %d %d",&x,&y,&u,&v,&ms)==5) {
+                if (trace) {
+                    cJSON *points=cJSON_Parse(line+6);
+                    bool valid=debug_trace_parse(points,&g);
+                    cJSON_Delete(points);
+                    if (!valid) return 5;
+                } else {
+                    g.points[0]=(debug_point_t){0,x,y};
+                    g.points[1]=(debug_point_t){ms,u,v};
+                    if (!debug_gesture_valid(&g)) return 5;
+                }
                 journey_held = true;
-                script_finger(1,x-60,y-60);
-                int last = 0;
-                for (int t=20; t<ms; t+=20) {
+                ms=g.points[g.count-1].ms;
+                int prev_x=g.points[0].x, prev_y=g.points[0].y;
+                script_finger(1,prev_x-60,prev_y-60);
+                int last=0;
+                while (last<ms) {
+                    int t=last+10<ms ? last+10 : ms;
                     jv_sleep_ms(t-last);
                     last=t;
                     if (on_press[0] && t>=ms/2) {
                         script_on_shell_message(on_press,NULL);
                         on_press[0]=0;
                     }
-                    if (u!=x || v!=y)
-                        script_finger(2,x-60+(u-x)*t/ms,y-60+(v-y)*t/ms);
+                    debug_gesture_sample(&g,t,&x,&y);
+                    if (abs(x-prev_x)>=2 || abs(y-prev_y)>=2) {
+                        script_finger(2,x-60,y-60);
+                        prev_x=x; prev_y=y;
+                    }
                 }
-                jv_sleep_ms(ms-last);
-                script_finger(0,u-60,v-60);
+                script_finger(0,x-60,y-60);
                 journey_held = false;
+            } else if (sscanf(line,"pointer %d %d %d",&ms,&x,&y)==3) {
+                if (ms<0 || ms>3 || x<0 || y<0 || x>=360 || y>=360) return 7;
+                journey_held=ms==1 || ms==2;
+                script_input_now(journey_held,false);
+                script_finger(ms,x-60,y-60);
+            } else if (sscanf(line,"studio_tilt %d %d",&x,&y)==2) {
+                script_debug_tilt(y,x,(x || y) ? 350 : 0);
             } else if (sscanf(line,"tilt %d %d %d",&x,&y,&ms)==3) {
                 if (!script_debug_tilt(x,y,ms)) return 6;
             } else if (!strcmp(line,"home\n")) script_home();

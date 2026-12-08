@@ -1,6 +1,7 @@
 /* The badge's board: see badge_hal.h. From the SDGOODS BSP (Apache-2.0): sdgoods_input.c,
    sdgoods_power.c, sdgoods_nvs.c, sdgoods_hw_info.c and the launcher's app_sdk.c, without LVGL. */
 #include "badge_hal.h"
+#include "appdata_mount.h"
 #include "touch_irq.h"
 
 #include <errno.h>
@@ -314,12 +315,7 @@ esp_err_t hal_appdata_dir(char *out, size_t out_len)
     xSemaphoreTake(s_appdata_mu, portMAX_DELAY);
     esp_err_t r = ESP_OK;
     if (s_wl == WL_INVALID_HANDLE) {
-        esp_vfs_fat_mount_config_t cfg = {
-            .format_if_mount_failed = false,      /* keep what is there */
-            .max_files = 8,
-            .allocation_unit_size = 4096,
-        };
-        r = esp_vfs_fat_spiflash_mount_rw_wl(APPDATA_BASE, APPDATA_LABEL, &cfg, &s_wl);
+        r = badge_appdata_mount(APPDATA_BASE, APPDATA_LABEL, &s_wl);
         if (r != ESP_OK) {
             s_wl = WL_INVALID_HANDLE;
             ESP_LOGW(TAG, "appdata: %s", esp_err_to_name(r));

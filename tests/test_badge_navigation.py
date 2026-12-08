@@ -10,7 +10,7 @@ import tempfile
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "server"))
-from jarvis.scripts import compact, DISPLAY_EXAMPLE, MOTION_DISPLAY_EXAMPLE, _code_of
+from jarvis.scripts import compact, DISPLAY_EXAMPLE, LIVE_PICKER_EXAMPLE, MOTION_DISPLAY_EXAMPLE, _code_of
 
 LIB = REPO / "badge_scripts" / "lib"
 
@@ -36,6 +36,54 @@ def display_example(saved, env):
                          capture_output=True, text=True, check=True, timeout=8, env=env)
     assert "count=2" in run.stderr and "runtime error" not in run.stderr, run.stderr
     print("Jarvis's display example counts taps on the button only.")
+
+
+def picker_example(saved, env):
+    guide = (REPO / "badge_scripts/README.md").read_text().split("### Dense touch targets", 1)[1]
+    app = _code_of(guide[guide.index("```lua"):])
+    saved.write_text(app + """
+after(1300,function() assert(selected=='pier') end)
+after(1850,function() assert(selected=='pier' and d.hit(100,214)=='cancel') end)
+after(2900,function() assert(selected=='east' and d.hit(100,214)==nil) end)
+after(3750,function() assert(selected=='east' and d.hit(100,214)=='cancel') end)
+after(4250,function() assert(selected=='east' and d.hit(100,214)==nil) print('picker passed') end)
+""")
+    # Hold the blank edge of the right cell for 720 ms. A later drag across
+    # the open chooser must leave it open until Cancel receives a real tap.
+    env = dict(env, JV_FINGERS="2000:1:234:30,2720:0:234:30,3300:1:45:105,3450:2:170:105,3600:0:170:105",
+               JV_TAPS="900@208:120,1500@44:84,3050@44:80,3900@120:214",
+               JV_IP_DELAY_MS="5000")
+    env.pop("JV_HOME_AT", None)
+    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "5"],
+                   capture_output=True, text=True, check=True, timeout=10, env=env)
+    assert "picker passed" in run.stderr and "runtime error" not in run.stderr, run.stderr
+    print("Shared picker selected off-center, resolved a crowded tap and preserved selection on Cancel.")
+
+
+def live_picker_example(saved, env):
+    # Run the exact guide Jarvis receives through the shell and app input queues.
+    app = _code_of(LIVE_PICKER_EXAMPLE)
+    saved.write_text(app + """
+local function check(t,expected)
+  after(t,function() assert(selected==expected,'unexpected selection at '..t) end)
+end
+check(850,nil) -- pressing B previews a reason
+check(1100,nil) -- correcting onto A still only previews
+check(1400,'a')
+after(1500,function() selected=nil end)
+check(2050,nil) -- cancel after down on A
+check(2550,nil) -- lift on the unavailable B
+after(2850,function() s.draw() end)
+check(3300,nil) -- external state changed during a press
+after(3400,function() print('live picker passed') end)
+""")
+    env = dict(env, JV_FINGERS="650:1:80:142,950:2:80:123,1200:0:80:123,"
+               "1650:1:80:115,1800:3:80:115,2150:1:80:157,2350:0:80:157,"
+               "2700:1:80:115,3100:0:80:115", JV_TAPS="", JV_IP_DELAY_MS="5000")
+    env.pop("JV_HOME_AT", None)
+    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "4"],
+                   capture_output=True, text=True, env=env, check=True, timeout=10)
+    assert "live picker passed" in run.stderr and "runtime error" not in run.stderr, run.stderr
 
 
 def motion_example(saved, env):
@@ -271,6 +319,8 @@ def main():
         assert states[:2] == ["LINK OFFLINE no Wi-Fi", "LINK FINDING"], states
         print("Jarvis waited for the IP address and woke early.")
         display_example(saved, env)
+        picker_example(saved, env)
+        live_picker_example(saved, env)
         motion_example(saved, env)
         sliding_panels(saved, env)
         slow_display(saved, env)

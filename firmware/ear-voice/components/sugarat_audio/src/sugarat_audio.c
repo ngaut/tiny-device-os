@@ -8,6 +8,7 @@
 #include "sugarat_audio.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include "board_pins.h"
@@ -19,6 +20,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "badge_hal.h"
@@ -87,11 +89,14 @@ static int16_t s_stereo[BLOCK * 2];
 static StreamBufferHandle_t s_play_queue;
 static sugarat_audio_stream_config_t s_stream_cfg;
 static volatile bool s_flush;
-static volatile bool s_mic_run;
+static atomic_bool s_mic_run;
+static atomic_int s_mic_error;
+static atomic_uint mic_blocks;
 static volatile bool s_rest;         /* sugarat_audio_stream_rest(): no microphone, no silence written */
 static volatile bool s_tx_resting;   /* the speaker's channel is off: a write wakes the stream */
 static TaskHandle_t s_mic_task;
-static TaskHandle_t s_mic_waiter;
+static StaticSemaphore_t mic_done_storage;
+static SemaphoreHandle_t mic_done;
 static int16_t s_play[BLOCK];
 static int32_t s_gain = -1; /* volume percent applied to the previous speaker block; -1 before the first */
 
@@ -135,9 +140,33 @@ static void emit(sugarat_audio_event_type_t type, sugarat_audio_state_t op, esp_
 
 /* ---- speaker ---------------------------------------------------------------------------- */
 
+static bool test_muted;
+static uint32_t test_frames;
+void sugarat_audio_test_mute(bool mute)
+{
+    portENTER_CRITICAL(&s_lock);
+    test_muted=mute;
+    if (mute) {
+        test_frames=0;
+        gpio_set_level(BOARD_AUDIO_PA_EN_GPIO,!BOARD_AUDIO_PA_EN_ACTIVE_LEVEL);
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
+
+uint32_t sugarat_audio_test_frames(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    uint32_t frames=test_frames;
+    portEXIT_CRITICAL(&s_lock);
+    return frames;
+}
+
 static void pa_set(bool on)
 {
+    portENTER_CRITICAL(&s_lock);
+    on=on && !test_muted;
     gpio_set_level(BOARD_AUDIO_PA_EN_GPIO, on ? BOARD_AUDIO_PA_EN_ACTIVE_LEVEL : !BOARD_AUDIO_PA_EN_ACTIVE_LEVEL);
+    portEXIT_CRITICAL(&s_lock);
 }
 
 static uint8_t current_volume(void)
@@ -153,7 +182,7 @@ static uint8_t current_volume(void)
 static esp_err_t spk_write_frames(const int16_t *stereo, size_t frames)
 {
     size_t written = 0;
-    return i2s_channel_write(s_tx, stereo, frames * 2 * sizeof(int16_t), &written, pdMS_TO_TICKS(IO_TIMEOUT_MS));
+    return i2s_channel_write(s_tx, stereo, frames * 2 * sizeof(int16_t), &written, IO_TIMEOUT_MS);
 }
 
 static esp_err_t spk_silence(uint32_t ms)
@@ -210,7 +239,13 @@ static esp_err_t spk_play_block(const int16_t *mono, size_t n)
     }
     s_gain = vol;
     pa_set(true);
-    return spk_write_frames(s_stereo, n);
+    esp_err_t err=spk_write_frames(s_stereo,n);
+    if (err==ESP_OK) {
+        portENTER_CRITICAL(&s_lock);
+        if (test_muted) test_frames+=n;
+        portEXIT_CRITICAL(&s_lock);
+    }
+    return err;
 }
 
 static void run_synth(const audio_cmd_t *cmd)
@@ -320,7 +355,7 @@ static void clear_level(void)
 static esp_err_t mic_read_block(int16_t *out, size_t *n)
 {
     size_t bytes = 0;
-    esp_err_t err = i2s_channel_read(s_rx, s_mic_raw, sizeof(s_mic_raw), &bytes, pdMS_TO_TICKS(IO_TIMEOUT_MS));
+    esp_err_t err = i2s_channel_read(s_rx, s_mic_raw, sizeof(s_mic_raw), &bytes, IO_TIMEOUT_MS);
     *n = bytes / sizeof(int32_t);
     for (size_t i = 0; i < *n; i++) {
         out[i] = sat16(s_mic_raw[i] >> s_cfg.mic_shift);
@@ -453,6 +488,8 @@ static void mic_task(void *arg)
             size_t n = 0;
             err = mic_read_block(s_mono, &n);
             if (err == ESP_OK && n > 0) {
+                mic_blocks++;
+                if (s_stream_cfg.prepare_mic) s_stream_cfg.prepare_mic(s_mono,n);
                 update_level(s_mono, n);
                 if (s_stream_cfg.on_mic) {
                     s_stream_cfg.on_mic(s_mono, n, s_stream_cfg.user_data);
@@ -465,10 +502,8 @@ static void mic_task(void *arg)
             s_status.last_error = err;
             portEXIT_CRITICAL(&s_lock);
         }
-        TaskHandle_t waiter = s_mic_waiter;
-        if (waiter) {
-            xTaskNotifyGive(waiter);
-        }
+        s_mic_error=err;
+        xSemaphoreGive(mic_done);
     }
 }
 
@@ -497,10 +532,8 @@ static void mic_stop(void)
     if (!s_mic_run) {
         return;
     }
-    s_mic_waiter = xTaskGetCurrentTaskHandle();
     s_mic_run = false;
-    (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IO_TIMEOUT_MS * 2));
-    s_mic_waiter = NULL;
+    xSemaphoreTake(mic_done,portMAX_DELAY);
     (void)i2s_channel_disable(s_rx);
     clear_level();
 }
@@ -512,14 +545,14 @@ static esp_err_t mic_go(void)
         err = mic_warmup();
     }
     if (err == ESP_OK) {
-        s_mic_waiter = NULL;
+        s_mic_error=ESP_OK;
         s_mic_run = true;
         xTaskNotifyGive(s_mic_task);
     }
     return err;
 }
 
-static void run_stream(void)
+static esp_err_t run_stream(void)
 {
     const sugarat_audio_state_t op = SUGARAT_AUDIO_STATE_STREAMING;
     set_state(op, 0);
@@ -528,7 +561,7 @@ static void run_stream(void)
         err = mic_warmup();
     }
     if (err == ESP_OK) {
-        s_mic_waiter = NULL;
+        s_mic_error=ESP_OK;
         s_mic_run = true;
         xTaskNotifyGive(s_mic_task);
         err = i2s_channel_enable(s_tx);
@@ -547,6 +580,10 @@ static void run_stream(void)
     const int64_t started_us = esp_timer_get_time();
     bool tx_on = err == ESP_OK;
     while (err == ESP_OK && !interrupted()) {
+        if (s_mic_run && s_mic_error!=ESP_OK) {
+            err=s_mic_error;
+            break;
+        }
         /* Resting: the microphone off; and with nothing to play, the speaker's channel too, until a
            write (or the end of rest) wakes this task. */
         if (s_rest && s_mic_run) {
@@ -660,18 +697,14 @@ static void run_stream(void)
         set_progress((uint32_t)((now - started_us) / 1000));
     }
     /* Stop the microphone task before releasing its channel. */
-    if (s_mic_run) {
-        s_mic_waiter = xTaskGetCurrentTaskHandle();
-        s_mic_run = false;
-        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IO_TIMEOUT_MS * 2));
-        s_mic_waiter = NULL;
-    }
-    (void)i2s_channel_disable(s_rx);          /* (already off when resting: an error, ignored) */
+    if (s_mic_run) mic_stop();
+    else (void)i2s_channel_disable(s_rx); /* warm-up may have failed before capture started */
     clear_level();
     set_out_level(NULL, 0, false);
-    if (tx_on && (pa_on || err == ESP_OK)) {
+    if (tx_on && err == ESP_OK) {
         spk_end();
     } else if (tx_on) {
+        pa_set(false);
         (void)i2s_channel_disable(s_tx);
     }
     set_state(SUGARAT_AUDIO_STATE_IDLE, 0);
@@ -681,6 +714,7 @@ static void run_stream(void)
     } else {
         emit(SUGARAT_AUDIO_EVENT_STOPPED, op, ESP_OK, 0);
     }
+    return err;
 }
 
 static void audio_task(void *arg)
@@ -705,7 +739,14 @@ static void audio_task(void *arg)
             run_mic(&cmd);
             break;
         case CMD_STREAM:
-            run_stream();
+            while (run_stream()==ESP_ERR_TIMEOUT && !interrupted()) {
+                portENTER_CRITICAL(&s_lock);
+                s_status.stream_restarts++;
+                portEXIT_CRITICAL(&s_lock);
+                ESP_LOGW(TAG,"restarting I2S stream after timeout");
+                vTaskDelay(pdMS_TO_TICKS(100));
+                if (interrupted()) break;
+            }
             break;
         }
     }
@@ -816,6 +857,7 @@ esp_err_t sugarat_audio_init(const sugarat_audio_config_t *config)
     s_rec_cap = (size_t)RATE * cfg.record_max_ms / 1000u;
     s_rec = heap_caps_malloc(s_rec_cap * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_queue = xQueueCreate(1, sizeof(audio_cmd_t));
+    mic_done=xSemaphoreCreateBinaryStatic(&mic_done_storage);
     if (!s_rec || !s_queue || xTaskCreate(audio_task, "sugarat_audio", 4096, NULL, 5, &s_task) != pdPASS ||
         xTaskCreate(mic_task, "sugarat_mic", 3072, NULL, 6, &s_mic_task) != pdPASS) {
         heap_caps_free(s_rec);
@@ -1057,6 +1099,8 @@ bool sugarat_audio_get_status(sugarat_audio_status_t *out)
     }
     portENTER_CRITICAL(&s_lock);
     *out = s_status;
+    out->test_muted=test_muted;
+    out->stream_mic_blocks=mic_blocks;
     portEXIT_CRITICAL(&s_lock);
     if (s_ready) {
         out->volume_percent = current_volume(); /* live value, also when idle */

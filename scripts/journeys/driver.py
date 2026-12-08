@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import time
 
+from ..finger import validate as validate_trace
 from ..badge_screen import decode_screen, png
 from ..update_badge_ui import NAMES, LIB
 from .pixels import Labels
@@ -160,12 +161,16 @@ class Runner:
             self.args.settings and action in PREFERENCES.get(self.name, ())
         )
 
-    def _send(self, g, panel, *, label=None, band=(0, 360), dx=0, drift=0, region=None):
+    def _send(self, g, panel, *, label=None, band=(0, 360), dx=0, drift=0, region=None, trace=None):
         require(not self.input_uncertain, "Previous input result unknown. No further input.")
         g, s = checked_input(self, g, panel, label, band, dx, drift, region)
         self.steps.append(f"gesture {g[0]},{g[1]} to {g[2]},{g[3]} {g[4]}ms")
         self.input_uncertain = True
-        self.c.gesture(*g)
+        if trace is None:
+            self.c.gesture(*g)
+        else:
+            self.metrics.setdefault("finger_traces", []).append(trace)
+            self.c.trace(trace)
         if region is not None:
             after = self.c.status()
             unchanged(s, after, app_input=True)
@@ -180,6 +185,11 @@ class Runner:
 
     def app_gesture(self, g, rect, expected):
         self._send(g, False, region=(rect, expected))
+
+    def app_trace(self, points, rect, expected):
+        validate_trace(points, low=60, high=299, max_ms=2500)
+        self._send((*points[0][1:], *points[-1][1:], points[-1][0]), False,
+                   region=(rect, expected), trace=points)
 
     def tap(self, *pattern, band=(0, 360), dx=0, drift=0, ms=85):
         self._send((ms,), True, label=pattern, band=band, dx=dx, drift=drift)

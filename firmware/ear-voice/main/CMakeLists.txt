@@ -18,6 +18,7 @@ idf_component_register(
         "wifi.c"                # Wi-Fi: kept networks, set from Jarvis or the setup hotspot
         "usb_owner.c"
         "usb_debug.c"           # local screen, input and diagnostics over USB
+        "debug_voice.c"
         "usb_link.c"            # Jarvis over the USB cable (scripts/usb_bridge.py on the Mac)
         "pose.c"
         "imu.c"

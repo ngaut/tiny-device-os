@@ -274,6 +274,7 @@ def checked_input(r, g, panel, label, band, dx, drift, region):
             r.name
             in (
                 "app-recipe",
+                "finger-picker",
                 "lifecycle",
                 "fixture",
                 "update-recovery",

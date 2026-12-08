@@ -9,6 +9,7 @@ import select
 import socket
 import stat
 import threading
+import time
 
 
 def endpoint(port):
@@ -24,21 +25,33 @@ def private_directory(path):
         raise RuntimeError('USB debug directory must be private to this user')
 
 
+class BridgeClosed(RuntimeError):
+    """The bridge dropped this request: busy, paused by an installer, or restarting."""
+
+
 class ReaderBusy(RuntimeError):
     pass
 
 
 @contextmanager
-def claim_reader(port):
-    """Reserve the reader across TLS reconnects, even while no socket exists."""
+def claim_reader(port, wait=0.0):
+    """Reserve the reader across TLS reconnects, even while no socket exists.
+
+    Waits up to `wait` seconds for another tool (Studio's mirror, a capture) to finish its
+    turn. Nothing has been sent while waiting, so taking turns never repeats a request."""
     path = endpoint(port) + '.lock'
     private_directory(path)
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ReaderBusy('USB reader busy or bridge reconnecting. Try again shortly.') from None
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise ReaderBusy('USB reader busy or bridge reconnecting. Try again shortly.') from None
+                time.sleep(0.05)
         yield
     finally:
         os.close(fd)  # Keep the inode stable for other processes.
@@ -225,7 +238,7 @@ class DebugConnection:
         except socket.timeout:
             return b''
         if not data:
-            raise RuntimeError('USB debug bridge closed the connection (busy or stopped)')
+            raise BridgeClosed('USB debug bridge closed the connection (busy or stopped)')
         return data
 
     def close(self):

@@ -8,12 +8,37 @@ import tempfile
 import unittest
 import zlib
 
+from scripts.finger import finger_path, validate
 from scripts.badge_debug import Client, SCREEN_BYTES, decode_screen, png
 from scripts.usb_bridge import Deframer, crc16, frame
 from scripts.send_app_to_inbox import install
 from scripts.gen_abi import load as load_abi
 
 ROOT=Path(__file__).resolve().parents[1]
+
+
+class FingerTraces(unittest.TestCase):
+    def test_seeded_roll_dwell_and_curved_swipe(self):
+        for profile in ("tap", "careful", "swipe"):
+            args = dict(profile=profile, end=(245, 220) if profile == "swipe" else None)
+            path = finger_path(140, 120, seed=5, **args)
+            self.assertEqual(path, finger_path(140, 120, seed=5, **args))
+            self.assertNotEqual(path, finger_path(140, 120, seed=11, **args))
+            self.assertNotEqual(path[0][1:], [140, 120])
+            self.assertTrue(any(a[1:] == b[1:] for a,b in zip(path,path[1:])))
+            if profile == "careful":
+                self.assertGreater(path[-1][0], 600)
+            if profile == "swipe":
+                self.assertGreater(len(path), 4)
+
+    def test_invalid_intermediate_points_and_edges(self):
+        for mid in ([0,120,130], [300,120,130], [50,-1,140], [50,130,360], [50,True,125]):
+            with self.assertRaises(ValueError):
+                validate([[0,120,140],mid,[200,120,140]])
+        with self.assertRaises(ValueError):
+            finger_path(359,359,seed=5)
+        with self.assertRaisesRegex(ValueError, "round display"):
+            finger_path(20,20,seed=5)
 
 
 class InboxCapacity(unittest.TestCase):
@@ -146,16 +171,37 @@ class DebugTests(unittest.TestCase):
     def test_native_gesture_and_compression(self):
         source=r'''
 #include "debug_gesture.h"
+#include "debug_touch_capture.h"
 #include "debug_image.h"
 #include <assert.h>
 #include <string.h>
 int main(void) {
-  debug_gesture_t g={180,350,180,30,400}; int x,y;
+  touch_capture_t c={0}; touch_batch_t batch;
+  touch_append(&c,10,TOUCH_DOWN,1,2); assert(!c.total);
+  assert(!touch_batch(&c,11,"start",7,0,&batch));
+  touch_append(&c,12,TOUCH_UP,2,3); assert(!c.total);
+  touch_append(&c,13,TOUCH_DOWN,120,145);
+  for (int i=0;i<98;i++) touch_append(&c,14+i,TOUCH_MOVE,121+i,146);
+  touch_append(&c,114,TOUCH_CANCEL,219,146);
+  assert(!touch_batch(&c,116,"read",7,0,&batch));
+  assert(batch.lost==4 && batch.first==5 && batch.count==96 && batch.total==100);
+  assert(batch.samples[95].phase==TOUCH_CANCEL && batch.samples[95].ms==103);
+  assert(touch_batch(&c,117,"start",8,0,&batch));
+  assert(!touch_batch(&c,118,"stop",7,100,&batch) && !c.session && !c.total);
+  assert(!touch_batch(&c,120,"start",8,0,&batch));
+  touch_append(&c,121,TOUCH_DOWN,90,90);
+  assert(touch_batch(&c,121+TOUCH_LEASE_MS,"read",8,0,&batch));
+  debug_gesture_t g={2,{{0,180,350},{400,180,30}}}; int x,y;
   assert(debug_gesture_valid(&g));
   assert(debug_gesture_sample(&g,0,&x,&y) && x==180 && y==350);
   assert(debug_gesture_sample(&g,200,&x,&y) && y==190);
   assert(!debug_gesture_sample(&g,450,&x,&y) && y==30);
-  g.x1=360; assert(!debug_gesture_valid(&g));
+  g=(debug_gesture_t){4,{{0,40,80},{80,65,92},{230,65,92},{320,42,78}}};
+  assert(debug_gesture_valid(&g));
+  assert(debug_gesture_sample(&g,155,&x,&y) && x==65 && y==92);
+  assert(!debug_gesture_sample(&g,320,&x,&y) && x==42 && y==78);
+  g.points[1].ms=0; assert(!debug_gesture_valid(&g)); g.points[1].ms=80;
+  g.points[1].x=360; assert(!debug_gesture_valid(&g));
   unsigned char in[259200],out[259200]; memset(in,0xc0,sizeof in);
   size_t n=debug_image_rle(in,sizeof in,out);assert(n==8);
   assert(out[0]==255 && out[1]==255 && out[2]==0xc0 && out[3]==0xc0);

@@ -31,11 +31,29 @@ class DebugTransport(unittest.TestCase):
         port=self.port+'-reconnecting'
         with claim_reader(port), patch('scripts.badge_debug.target', return_value=port), \
              patch('scripts.badge_debug.exclusive_connection') as direct:
-            with self.assertRaises(ReaderBusy), connection('test'):
+            with self.assertRaises(ReaderBusy), connection('test', wait=0.2):
                 self.fail("opened a second serial reader")
             direct.assert_not_called()
         with claim_reader(port):
             pass
+
+    def test_tools_take_turns_instead_of_failing_busy(self):
+        # Studio's mirror holds the reader for one short request; a command-line tool waits.
+        import threading
+        port=self.port+'-turns'
+        held=threading.Event()
+        def studio():
+            with claim_reader(port):
+                held.set()
+                time.sleep(0.3)
+        t=threading.Thread(target=studio); t.start()
+        held.wait(2)
+        with self.assertRaises(ReaderBusy), claim_reader(port):
+            pass
+        start=time.monotonic()
+        with claim_reader(port, wait=3):
+            self.assertGreater(time.monotonic()-start, 0.1)
+        t.join()
 
     def setUp(self):
         self.directory=tempfile.TemporaryDirectory()

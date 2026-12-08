@@ -11,7 +11,7 @@ PY=.venv-flash/bin/python
 $PY -m scripts.badge_journeys --list
 $PY -m scripts.badge_journeys --badge A1:B2
 $PY -m scripts.badge_journeys --badge A1:B2 --only close remove-cancel inbox-multi trash-cancel --screens
-$PY -m scripts.badge_journeys --badge A1:B2 --settings --interrupt --gain 1.4 --require-cloud --screens
+$PY -m scripts.badge_journeys --badge A1:B2 --settings --interrupt --require-cloud --screens
 $PY -m scripts.badge_journeys --badge A1:B2 --only panel-snap-back tile-drag-cancel --repeat 3
 $PY -m scripts.badge_journeys --badge A1:B2 --voice --only close voice --repeat 3
 $PY -m scripts.badge_journeys --badge A1:B2 --network --only internet direct-cloud
@@ -22,7 +22,7 @@ $PY -m scripts.badge_journeys --host --only host
 
 - **Standard run** uses the existing authenticated debug relay or an exclusive trusted connection when no bridge is running. Close other live debuggers first. Wi-Fi and Jarvis can be offline. Add `--require-cloud` to require a working Jarvis session.
 - **Settings** temporarily changes brightness, speaker volume, mute and spoken replies. The script checks restoration. If the cable is pulled or the screen changes, inspect the settings before trying again.
-- **Voice** plays “Jarvis” and a short arithmetic question through the Mac speakers and sends a real turn to the configured Jarvis service. Enable spoken replies, unmute the speaker and keep the badge within earshot. `--gain` affects test playback only. `--wake-file` can supply a local recording. Each case makes one attempt. Playback telemetry does not establish the words or perceived quality of the answer.
+- **Voice** sends a synthesized wake phrase and arithmetic question through the trusted USB debugger. Both speakers stay silent. Enable spoken replies so the test can verify returned audio. Add `--acoustic` to play the fixture through the Mac speaker and listen to the badge in the room. `--gain` controls acoustic playback only. `--wake-file` supplies a recorded wake phrase. Each case makes one attempt.
 - **Interruption** requires an active USB Cloud bridge. It temporarily takes over USB during a test turn and returns the port to the bridge. It includes a fresh voice test after recovery unless `--only` restricts the list.
 - **Network** tests direct HTTPS separately from Jarvis over the relay. An HTTP response establishes reachability and certificate validation. It cannot prove a successful Jarvis login. No portal terms or credentials are submitted.
 - **Handoff** briefly suspends the USB internet relay. It requires a healthy USB Cloud session and associated Wi-Fi. Only a signed session on the configured direct route triggers the spoken test. Recovery checks the original USB route even if the direct leg fails. Run direct HTTPS and handoff separately so a failed probe cannot skip the second check.
@@ -47,11 +47,11 @@ Each ID works with `--only`. Select the associated option for nonstandard cases.
 
 | ID | Option | What the script checks |
 |---|---|---|
-| `health` | standard | Check firmware, UI hashes, private USB, memory, battery, uptime and a decodable frame. |
+| `health` | standard | Check firmware, UI hashes, app storage, private USB, memory, battery, uptime and a decodable frame. |
 | `connectivity` | standard | Separate Wi-Fi association, IP and signal from authenticated Jarvis transport. |
 | `internet` | `--network` | Require HTTP 204 from Cloudflare’s connectivity check over badge Wi-Fi. A failure can be specific to this endpoint. |
 | `direct-cloud` | `--network` | Probe HTTPS on the configured Cloud host over badge Wi-Fi, without USB routing. |
-| `edges` | standard | Top and bottom taps, short pulls and a long edge press never open panels or start voice. |
+| `edges` | standard | Top and bottom taps, short pulls and a long edge press never open panels or start voice. A full-screen touch app may receive the taps (a board edge row); short pulls cancel its press. |
 | `panels` | standard | Swipe each panel open and closed with the same app still active. |
 | `close` | standard | Release once with drift at the left, middle and right of Kept Close or Resume. |
 | `imu` | standard | Verify fresh physical IMU samples while the screen is awake. |
@@ -82,12 +82,13 @@ Each ID works with `--only`. Select the associated option for nonstandard cases.
 | `mute` | `--settings` | Mute then restore a non-muted speaker and compare the displayed volume. |
 | `standby` | standard | Wait for automatic screen-off, check IMU sleep and wake by edge tap. |
 | `interruption` | `--interrupt` | Break USB Cloud during Thinking, verify Link lost and Ask again, then time recovery. |
-| `voice` | `--voice` | Wake from standby acoustically and verify a new request, speech playback and idle. |
+| `voice` | `--voice` | Wake from standby and verify transcription, reply audio and return to idle. |
 | `tilt` | `--motion` | Inject a brief tilt into a running motion app and verify real input resumes. |
 | `app-recipe` | `--recipe` | Run a reviewed JSON sequence on one active Lua app and check each region's pixels. |
 | `owner` | `--owner` | With the bridge stopped, check unauthorized commands, certificates, replay and reconnect. |
 | `fixture-preview` | `--fixture` | Launch the [two-color fixture](tests/fixtures/preview_swatch.lua) from Kept, then match both colors in its live screen and its tile on two openings. |
 | `fixture` | `--fixture` | Verify exact scores and one tap per release, timer continuity under both panels, both tilt directions and override expiry. |
+| `finger-picker` | `--isolated` | Replay imperfect landings on the shared picker. Verify the chosen ID, one tap after a slow cell-edge press, and zero taps after dragging away and back. |
 | `lifecycle` | `--isolated` | Batch Keep, rename, switch, run the fixture, update asleep, stop and remove, restore, relaunch, empty Trash and check deletion after reboot. |
 | `popup` | `--isolated` | Answer single and multiple choices, cancel and disconnect over an active app. Verify the app keeps its state. Server delivery and acknowledgement ordering are checked separately in `test_clarification.py`. |
 | `batch-pages` | `--isolated` | Select Inbox entries 1 and 7 across pages. Cancel once, confirm Remove, then use To Inbox. Check every folder and all eight source files. |
@@ -118,7 +119,7 @@ Inspect the current screen and slot with the [USB debugger](USB_DEBUG.md). Save 
 .venv-flash/bin/python -m scripts.badge_journeys --badge A1:B2 --motion --only tilt
 ```
 
-Gesture fields are start x/y, end x/y and duration in milliseconds. Region fields are left, top, width and height. Coordinates use the full display. Add 60 to each axis for a Lua app drawn on the central 240-pixel square. Change the endpoint to drag or increase the duration to hold. Every region must be stable before its gesture. `changed` and `same` compare with the previous frame. `initial` compares with the frame at the beginning of the recipe. An optional `sha256` on a step checks its exact final region against a reviewed reference. Use 64 lowercase hex digits over the cropped, row-major RGB565 big-endian bytes. The report records the observed digests. A different pixel alone does not prove the right game rule fired. Pair the relevant pixels with a rule-level host test.
+Gesture fields are start x/y, end x/y and duration in milliseconds. Region fields are left, top, width and height. Coordinates use the full display. Add 60 to each axis for a Lua app drawn on the central 240-pixel square. Change the endpoint to drag or increase the duration to hold. Every region must be stable before its gesture. For a change or a return to the initial image, the runner waits up to four seconds after the first result capture and checks the requested digest when supplied. It sends the gesture once. `changed` and `same` compare with the previous frame. `initial` compares with the frame at the beginning of the recipe. An optional `sha256` on a step checks its exact final region against a reviewed reference. Use 64 lowercase hex digits over the cropped, row-major RGB565 big-endian bytes. The report records the observed digests. A different pixel alone does not prove the right game rule fired. Pair the relevant pixels with a rule-level host test.
 
 The runner validates the entire sequence before sending it. It restricts gestures to the app square, pins the active slot and allows app tap counts to increase. Slot numbers can be reused. Confirm the app before starting. App actions can themselves write data or invoke services. There is no automatic undo.
 
@@ -129,6 +130,7 @@ Use `--host --only host` or `bash tests/run_all.sh`. The suite uses disposable s
 | User journey | Checks and test entry points |
 |---|---|
 | Install, upgrade, boot and recover | Flash planning, partition and checksum safeguards, package integrity, failed install and recovery in `test_badge_tool.py`, `test_badge_ui_update.py`, `test_release_inputs.py` |
+| Switch games while a timed action is pending | `NativeJourneys.test_switching_apps_discards_the_old_pending_timer` in `test_native_journeys.py` arms a timer, switches through Kept, and verifies the new app still receives its own timer and taps after the old deadline. |
 | Trust a Mac, connect, disconnect, reconnect | Certificate and USB framing checks, dropped replies, busy readers, slow debugger, reconnect and Cloud traffic in `test_usb_secure.py`, `test_usb_debug_transport.py`, `test_usb_bridge.py`, `test_tls_usb.py` |
 | Open Studio in a browser | Temporary approval, telemetry privacy, signed reconnection, badge changes, revocation and stale gestures in `test_badge_studio.py` and `test_studio_trust.py`. On a Mac with Chrome, run `.venv-flash/bin/python -m tests.studio_browser_smoke` for a real page reload and simulated USB interruption in a disposable profile. |
 | One click, double click, triple click, hold, bounce | Sleep/wake, Home, shutdown and talk arbitration in `test_physical_key.py` and the Lua shell tests |
@@ -172,3 +174,5 @@ Register a small case in `scripts/journeys/`. Start and finish with panels close
 ### Edit a Kept app while another app runs
 
 Run `.venv/bin/python -m unittest tests.test_staged_edits` after the native host build. The test uses temporary badge storage, authenticated loopback workers and a deterministic app generator. It checks source recovery on a fresh worker, switching apps during generation, a pending update across restart, rendered Apply and Discard controls, the resulting screen pixels, named edits and refusal of ambiguous or stale targets.
+
+App recipes accept a `trace` in place of a `gesture`. Each sample is `[elapsed_ms,x,y]` in full-screen pixels. Every sample must stay inside the active app (60–299 on both axes), and the contact must finish within 2.5 seconds. The report records the path that was sent. Use `finger-picker` for a repeatable native simulator example.

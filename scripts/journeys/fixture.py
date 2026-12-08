@@ -4,7 +4,8 @@ import json
 import time
 from .driver import case, require, digest
 from .guards import Change
-from .pixels import crop
+from .pixels import ROOT, crop
+from ..finger import finger_path
 from .simulator import Disposable
 from .apps import tilt
 from .navigation import edit_name, character, tab, selected, HEADER, FIELD
@@ -65,6 +66,36 @@ def fixture(r):
     tilt(r)
     add(r, 3)
     score(r, 4)
+
+
+@case("finger-picker", "isolated")
+def finger_picker(r):
+    """Verify a slow off-center tap, ambiguous landing, reversed drag and cell-edge choice."""
+    require(isinstance(r, Disposable), "Disposable simulator required")
+    r.seed()
+    guide = (ROOT / "badge_scripts/README.md").read_text().split("### Dense touch targets", 1)[1]
+    r.saved.write_text(guide.split("```lua", 1)[1].split("```", 1)[0])
+    rect = (60, 245, 240, 40)
+
+    def contact(points):
+        r.app_trace(points, rect, crop(r.capture(), *rect))
+
+    with r.boot():
+        r.expect("Tap a stop", 20)
+        contact(finger_path(240, 180, seed=5, profile="careful"))
+        r.expect("pier", 20)
+        contact(finger_path(175, 190, seed=11))
+        r.expect("pier", 20)
+        # Land between stops; the path rolls off to the right before release.
+        contact([[0, 104, 140], [65, 109, 144], [230, 109, 144], [410, 106, 141]])
+        r.expect("Choose a stop", 20)
+        count = r.status()["app_taps_queued"]
+        contact([[0, 255, 146], [180, 190, 120], [320, 185, 125], [650, 257, 147]])
+        r.expect("Choose a stop", 20)
+        require(r.status()["app_taps_queued"] == count, "Reversed drag was classified as a tap")
+        contact(finger_path(275, 102, seed=5, profile="careful"))
+        r.expect("east", 20)
+        require(r.status()["app_taps_queued"] == count + 1, "Cell-edge press must select once")
 
 
 def details(r, col):

@@ -1,13 +1,17 @@
 /* Bounded diagnostic worker. No rendering, storage or USB writes on input/RX tasks. */
 #include "usb_debug.h"
+#include "app_data_store.h"
+#include "debug_voice.h"
 #include "usb_owner.h"
 #include "debug_image.h"
+#include "debug_trace_json.h"
 #include "kernel.h"
 #include "lua_runtime.h"
 #include "wifi.h"
 #include "voice.h"
 #include "sugarat_imu.h"
 #include "sugarat_battery.h"
+#include "sugarat_audio.h"
 #include "badge_hal.h"
 #include "jv_crypto.h"
 #include "cJSON.h"
@@ -70,7 +74,15 @@ static char *status(void)
     cJSON *o=runtime ? cJSON_Parse(runtime) : NULL;
     free(runtime);
     if (!o) return NULL;
+    cJSON_AddBoolToObject(o,"physical_touch_capture",true);
     cJSON_AddStringToObject(o,"usb_security","mutual TLS");
+    cJSON_AddBoolToObject(o,"app_storage_mounted",app_data_store_dir()[0] != 0);
+    sugarat_audio_status_t audio;
+    if (sugarat_audio_get_status(&audio)) {
+        cJSON_AddBoolToObject(o,"audio_test_muted",audio.test_muted);
+        cJSON_AddNumberToObject(o,"mic_blocks",audio.stream_mic_blocks);
+        cJSON_AddNumberToObject(o,"audio_restarts",audio.stream_restarts);
+    }
     sugarat_battery_state_t battery;
     if (sugarat_battery_get_state(&battery) && battery.available) {
         cJSON_AddNumberToObject(o,"battery_mv",battery.average_mv);
@@ -185,7 +197,15 @@ static void execute(uint8_t cid,cJSON *o)
 {
     cJSON *op=cJSON_GetObjectItemCaseSensitive(o,"op");
     if (!cJSON_IsString(op)) { error(cid,"missing op"); return; }
-    if (!strcmp(op->valuestring,"network.probe")) {
+    if (!strcmp(op->valuestring,"voice.test")) {
+        cJSON *out=cJSON_CreateObject();
+        const char *why=debug_voice_request(request_generation,o,out);
+        char *json=why ? NULL : cJSON_PrintUnformatted(out);
+        if (json) reply(cid,"json",json,strlen(json));
+        else error(cid,why ? why : "Voice test status unavailable");
+        free(json);
+        cJSON_Delete(out);
+    } else if (!strcmp(op->valuestring,"network.probe")) {
         char *s=network_probe(o);
         if (s) reply(cid,"json",s,strlen(s)); else error(cid,"probe unavailable");
         free(s);
@@ -193,6 +213,32 @@ static void execute(uint8_t cid,cJSON *o)
         char *s=status();
         if (s) reply(cid,"json",s,strlen(s)); else error(cid,"status unavailable");
         free(s);
+    } else if (!strcmp(op->valuestring,"touch.areas")) {
+        char *map=script_debug_hit_map();
+        if (map) reply(cid,"json",map,strlen(map)); else error(cid,"hit map unavailable");
+        free(map);
+    } else if (!strcmp(op->valuestring,"touch.capture")) {
+        int id,after;
+        cJSON *action=cJSON_GetObjectItemCaseSensitive(o,"action");
+        if (!cJSON_IsString(action) || !integer(o,"session",&id) || id<1 ||
+            !integer(o,"after",&after) || after<0) { error(cid,"invalid capture request"); return; }
+        touch_batch_t batch;
+        const char *err=kernel_touch_batch(action->valuestring,id,after,&batch);
+        if (err) { error(cid,err); return; }
+        /* One compact JSON response, allocated only on the diagnostic worker. */
+        size_t cap=128+batch.count*54;
+        char *body=malloc(cap);
+        if (!body) { error(cid,"capture unavailable"); return; }
+        size_t n=snprintf(body,cap,"{\"first\":%lu,\"total\":%lu,\"lost\":%lu,\"samples\":[",
+                          (unsigned long)batch.first,(unsigned long)batch.total,(unsigned long)batch.lost);
+        for (size_t i=0;i<batch.count;i++) {
+            touch_sample_t *p=&batch.samples[i];
+            n+=snprintf(body+n,cap-n,"%s[%lu,%u,%d,%d]",i?",":"",(unsigned long)p->ms,
+                        (unsigned)p->phase,(int)p->x,(int)p->y);
+        }
+        memcpy(body+n,"]}",2);
+        reply(cid,"json",body,n+2);
+        free(body);
     } else if (!strcmp(op->valuestring,"screen")) {
         uint8_t *pixels=heap_caps_malloc(SCREEN_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
         if (!pixels || !script_screen_snapshot((uint16_t *)pixels)) error(cid,"screen unavailable");
@@ -208,10 +254,15 @@ static void execute(uint8_t cid,cJSON *o)
         if (!integer(o,"pitch",&p) || !integer(o,"roll",&r) || !integer(o,"ms",&ms) ||
             !script_debug_tilt(p,r,ms)) error(cid,"Invalid tilt or no motion app");
         else reply(cid,"json","{}",2);
-    } else if (!strcmp(op->valuestring,"gesture")) {
-        debug_gesture_t g;
-        if (!integer(o,"x0",&g.x0) || !integer(o,"y0",&g.y0) || !integer(o,"x1",&g.x1) ||
-            !integer(o,"y1",&g.y1) || !integer(o,"duration_ms",&g.duration_ms) || !debug_gesture_valid(&g)) {
+    } else if (!strcmp(op->valuestring,"gesture") || !strcmp(op->valuestring,"touch.trace")) {
+        debug_gesture_t g={.count=2};
+        if (!strcmp(op->valuestring,"touch.trace")) {
+            if (!debug_trace_parse(cJSON_GetObjectItemCaseSensitive(o,"points"),&g)) {
+                error(cid,"invalid timed touch path"); return;
+            }
+        } else if (!integer(o,"x0",&g.points[0].x) || !integer(o,"y0",&g.points[0].y) ||
+                   !integer(o,"x1",&g.points[1].x) || !integer(o,"y1",&g.points[1].y) ||
+                   !integer(o,"duration_ms",&g.points[1].ms) || !debug_gesture_valid(&g)) {
             error(cid,"coordinates must be 0..359; duration 40..5000 ms"); return;
         }
         const char *why=kernel_debug_gesture(&g);
@@ -246,6 +297,7 @@ static void worker(void *unused)
 
 void usb_debug_start(usb_debug_send_fn send)
 {
+    debug_voice_init();
     transmit=send;
     queue=xQueueCreate(1,sizeof(request_t));
     if (queue && xTaskCreate(worker,"usb_debug",12288,NULL,1,NULL)!=pdPASS) {

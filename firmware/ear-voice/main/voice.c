@@ -1,5 +1,6 @@
 /* See voice.h. SPDX-License-Identifier: Apache-2.0 */
 #include "voice.h"
+#include "debug_voice.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -100,6 +101,7 @@ static void on_link(jv_link_t link, const char *detail, void *user)
     ESP_LOGI(TAG, "link %d %s", link, detail);
     if (link != JV_ONLINE) {
         wake_word_cancel();
+        debug_voice_link_lost();
         radio_awake(false);
         script_strings(KABI_EVENT_PHASE,"idle",NULL);
     }
@@ -116,6 +118,7 @@ static void on_phase(const char *phase, void *user)
     s_snap.phase = p;
     taskEXIT_CRITICAL(&s_lock);
     ESP_LOGI(TAG,"phase %s",phase);
+    debug_voice_phase(p);
     if (p==VOICE_IDLE && (s_reply_queued || s_reply_silent)) {
         ESP_LOGI(TAG,"reply PCM: queued=%u silent=%u",s_reply_queued,s_reply_silent);
         s_reply_queued=s_reply_silent=0;
@@ -177,6 +180,7 @@ static void save_voice_preferences(void)
 static void on_audio(const int16_t *pcm, size_t n, void *user)
 {
     if (!requested_replies) { s_reply_silent+=n; return; }
+    if (!debug_voice_reply(pcm,n)) return;
     int16_t out[640];
     while (n && requested_replies) {
         size_t k = n < 640 ? n : 640;
@@ -212,6 +216,7 @@ static void on_flush(void *user)
 
 static void on_text(const char *kind, const char *text, void *user)
 {
+    debug_voice_text(kind,text);
     script_strings(KABI_EVENT_TEXT, kind, text);
     if (strcmp(kind, "transcript") == 0) {
         taskENTER_CRITICAL(&s_lock);
@@ -305,6 +310,7 @@ static bool wake_trigger(bool start)
         voice_snapshot(&state);
         if (!s_talk_down && state.link==JV_ONLINE && state.phase==VOICE_IDLE) {
             s_auto_talk=true;
+            debug_voice_wake_start();
             /* Local feedback and radio wake must not wait for a Cloud round trip. */
             script_shell_event(KABI_EVENT_VOICE_WAKE,"[true]");
             radio_awake(true);
@@ -324,7 +330,7 @@ static bool wake_trigger(bool start)
 static void network_task(void *arg)
 {
     /* Streaming must be started from a worker task, not the audio task or LVGL. */
-    sugarat_audio_stream_config_t sc = {.on_mic = on_mic, .playback_buffer_ms = 3000};
+    sugarat_audio_stream_config_t sc = {.on_mic = on_mic, .prepare_mic=debug_voice_mic, .playback_buffer_ms = 3000};
     esp_err_t err = sugarat_audio_stream_start(&sc);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "audio stream: %s", esp_err_to_name(err));
@@ -389,6 +395,7 @@ void voice_talk(bool down)
 {
     if (!s_client) return;
     if (down) {
+        debug_voice_real_turn();
         sugarat_audio_stream_flush();      /* stop Jarvis talking at once; the server flushes too */
         radio_awake(true);
     }
@@ -467,6 +474,7 @@ bool voice_audio_busy(void) { return s_audio_mu && tune_busy(); }
 
 void voice_audio_pump(void)
 {
+    debug_voice_tick();
     save_voice_preferences();
     int pct = requested_volume;
     if (pct >= 0 && pct != hal_volume()) {

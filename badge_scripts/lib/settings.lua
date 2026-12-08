@@ -47,9 +47,8 @@ local function connection_panel()
   local waiting=link=='offline' and detail=='no Wi-Fi'
   if waiting and net.status=='joining' then color=AMBER end
   local title=waiting and wifi_stage(net) or stage
-  -- Status changes repaint text. Only enabling/disabling Retry changes
-  -- the control map. Keep an in-progress press through Wi-Fi retries.
-  local full=C.layout(link=='offline',#parents)
+  local needs_pair=stage=='Badge not registered'
+  local full=C.layout(link=='offline',needs_pair,#parents)
   if C.changed('status',route,title,color,stage,link,detail,failure,net.status,net.problem,net.ssid,host) and not full then
     gfx.clear(C.bg)
     full=true
@@ -57,7 +56,8 @@ local function connection_panel()
   local progress=link=='pairing' and ('Request '..requests..' / '..elapsed())
     or (link=='offline' and 'Retrying / ' or 'Connected / ')..elapsed()
   if link=='finding' or link=='connecting' then progress='Waiting / '..elapsed() end
-  if waiting and net.status=='off' then progress='No saved networks'
+  if needs_pair then progress='Saved key rejected'
+  elseif waiting and net.status=='off' then progress='No saved networks'
   elseif waiting and net.retry_ms then progress=(net.status=='not here' and 'Next scan in ' or 'Next try in ')..math.ceil(net.retry_ms/1000)..'s'
   elseif waiting and net.status=='joining' then progress='Waiting / '..elapsed() end
   progress=notice and now()<notice_end and notice or progress
@@ -75,9 +75,8 @@ local function connection_panel()
     C.label(120,98,host:sub(1,cut),DIM,15,222)
     C.label(120,116,host:sub(cut+1),DIM,15,222)
   else C.label(120,106,host,DIM,15,222) end
-  if stage=='Badge not registered' then
-    text_line('Register the public',150,WHITE)
-    text_line('fingerprint via USB.',170,WHITE)
+  if needs_pair then
+    C.control('reset',0,142,240,42,'Pair again',CYAN)
   elseif stage=='Server key mismatch' then
     text_line('Verify your server',150,WHITE)
     text_line('before pairing again.',170,WHITE)
@@ -94,7 +93,7 @@ local function connection_panel()
   elseif link=='online' then text_line(sys('wake_word') and 'Say "Jarvis"' or 'Jarvis connected',158,WHITE)
   else text_line('Apps work offline',158,DIM) end
   C.footer('wifi',0,201,70,39,'Wi-Fi',CYAN,8,1)
-  if link=='offline' then C.footer('retry',74,201,91,39,'Retry now',nil,1,1)
+  if link=='offline' and not needs_pair then C.footer('retry',74,201,91,39,'Retry now',nil,1,1)
   end
   C.footer('back',169,201,71,39,#parents>0 and 'Back' or 'Close',nil,0)
 end
@@ -236,7 +235,7 @@ local function menu()
     C.control('reset',0,134,240,45,'Reset pairing',RED)
     back()
   elseif screen=='reset' then
-    C.ring('Advanced')
+    C.ring('Jarvis pairing')
     C.symbol(23,'!')
     C.label(120,58,'Reset pairing?',WHITE,25)
     text_line('Erases the saved key.',96,WHITE)
@@ -277,7 +276,7 @@ function S.tap(id)
   elseif id=='apps' or id=='close' then S.close() return id
   elseif id=='forget' then
     if screen=='reset' then sys('forget') S.close() end
-  elseif id=='reset' and screen~='advanced' then return
+  elseif id=='reset' and screen~='advanced' and not (screen=='connection' and stage=='Badge not registered') then return
   else
     parents[#parents+1]=screen
     screen=id

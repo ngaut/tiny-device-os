@@ -14,11 +14,15 @@ import time
 from contextlib import contextmanager
 
 if __package__:
+    from .touch_report import record as record_touches
+    from .finger import finger_path, validate as validate_trace
     from .badge_screen import SCREEN_BYTES, decode_screen, png
     from .send_app_to_inbox import connection as exclusive_connection, target
     from .usb_bridge import Deframer, crc16, frame
     from .usb_debug_transport import DebugConnection, claim_reader
 else:
+    from touch_report import record as record_touches
+    from finger import finger_path, validate as validate_trace
     from badge_screen import SCREEN_BYTES, decode_screen, png
     from send_app_to_inbox import connection as exclusive_connection, target
     from usb_bridge import Deframer, crc16, frame
@@ -27,13 +31,17 @@ else:
 
 
 
+# Command-line tools wait their turn behind Studio's mirror or another short request.
+TURN_SECONDS = 20
+
+
 @contextmanager
-def connection(badge):
+def connection(badge, wait=TURN_SECONDS):
     port = target(badge)
     try:
         device = DebugConnection(port)
     except (FileNotFoundError, ConnectionRefusedError):
-        with claim_reader(port), exclusive_connection(badge, pause_bridge=False) as device:
+        with claim_reader(port, wait), exclusive_connection(badge, pause_bridge=False) as device:
             yield device
     else:
         try:
@@ -93,15 +101,17 @@ class Client:
 
     def request(self, op, **fields):
         # The worker can finish sending the last chunk before releasing its
-        # busy flag. Only retry explicitly refused, read-only snapshots.
-        if op not in ('status', 'screen'):
+        # busy flag. A busy reply means the chunk never entered the worker.
+        # Its explicit sample offset also prevents duplicate audio.
+        retry_busy = op in ('status', 'screen') or (op == 'voice.test' and fields.get('action') == 'chunk')
+        if not retry_busy:
             pause = self._completed_at + .05 - time.monotonic()
             if pause > 0:
                 time.sleep(pause)
         try:
             return self._request(op, **fields)
         except DebugBusy:
-            if op not in ('status', 'screen'):
+            if not retry_busy:
                 raise
             time.sleep(.075)
             return self._request(op, **fields)
@@ -145,6 +155,19 @@ class Client:
         if any(type(v) is not int or not 0 <= v < 360 for v in (x0, y0, x1, y1)) or not 40 <= duration_ms <= 5000:
             raise ValueError('Coordinates must be 0..359; duration 40..5000 ms')
         fmt, data = self.request('gesture', x0=x0, y0=y0, x1=x1, y1=y1, duration_ms=duration_ms)
+        self._released(fmt, data)
+
+    def hit_map(self):
+        fmt, data = self.request("touch.areas")
+        if fmt != "json":
+            raise RuntimeError("Expected touch areas")
+        return json.loads(data)
+
+    def trace(self, points):
+        self._released(*self.request('touch.trace', points=validate_trace(points)))
+
+    @staticmethod
+    def _released(fmt, data):
         if fmt != 'json' or json.loads(data).get('released') is not True:
             raise RuntimeError('Gesture was not released')
         # Let the shell process release and start any transition. Callers still
@@ -163,9 +186,17 @@ class Client:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--badge', required=True, help='Badge MAC or suffix, e.g. A1:B2')
+    parser.add_argument('--badge', default='', help='Badge MAC or suffix, e.g. A1:B2 (default: the only badge on USB)')
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('status')
+    sub.add_parser('areas', help='Show the active shared Lua hit map in screen coordinates')
+    p = sub.add_parser('record-touches', help='Save actual touch paths, tap-area overlays and sampled frames')
+    p.add_argument('directory', type=Path)
+    p.add_argument('--seconds', type=int, default=20)
+    p = sub.add_parser('quiet-voice', help='Run one hands-free voice turn with both speakers silent')
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument('--say', metavar='TEXT', help='Synthesize the wake phrase and request to a file on macOS')
+    group.add_argument('--wav', type=Path, help='16 kHz mono PCM16 WAV containing wake phrase and request')
     sub.add_parser('motion', help='Compare the live sensor and the last reading delivered to Lua')
     p = sub.add_parser('tilt', help='Temporarily feed an absolute pose to the running motion app')
     p.add_argument('pitch', type=int)
@@ -182,6 +213,15 @@ def main():
             p.add_argument('end_x', type=int); p.add_argument('end_y', type=int)
         p.add_argument('--ms', type=int, default={'tap':120,'hold':800,'swipe':500}[name])
         p.add_argument('--screen', type=Path, help='Save the following screen')
+    p = sub.add_parser('finger', help='Replay one imperfect contact and print its timed path')
+    p.add_argument('x', type=int); p.add_argument('y', type=int)
+    p.add_argument('--profile', choices=['tap','careful','swipe'], default='tap')
+    p.add_argument('--end', type=int, nargs=2, metavar=('X','Y'))
+    p.add_argument('--seed', type=int, help='Repeat the same aim error, roll and duration')
+    p.add_argument('--screen', type=Path)
+    p = sub.add_parser('trace', help='Replay a JSON array of [ms,x,y] samples')
+    p.add_argument('path', type=Path)
+    p.add_argument('--screen', type=Path)
     p = sub.add_parser('logs'); p.add_argument('--seconds', type=float, default=10)
     p = sub.add_parser('capture'); p.add_argument('directory', type=Path)
     p = sub.add_parser('wifi')
@@ -193,6 +233,14 @@ def main():
         client = Client(device)
         if args.command == 'status':
             print(json.dumps(client.status(), indent=2))
+        elif args.command == 'quiet-voice':
+            if __package__:
+                from . import quiet_voice
+            else:
+                import quiet_voice
+            pcm = quiet_voice.fixture(args.say, args.wav)
+            result = quiet_voice.finish(client, quiet_voice.start(client, pcm))
+            print(json.dumps(result, indent=2, ensure_ascii=False))
         elif args.command in ('motion', 'tilt'):
             if args.command == 'tilt':
                 client.request('motion.tilt', pitch=args.pitch, roll=args.roll, ms=args.ms)
@@ -214,6 +262,22 @@ def main():
             print('Gesture released. Verify the resulting screen or status.')
             if args.screen:
                 client.screen(args.screen); print(args.screen.resolve())
+        elif args.command in ('finger','trace'):
+            if args.command=='finger':
+                seed=args.seed if args.seed is not None else secrets.randbits(32)
+                print(f'Seed {seed}',flush=True)
+                points=finger_path(args.x,args.y,seed=seed,profile=args.profile,end=args.end)
+            else:
+                points=validate_trace(json.loads(args.path.read_text()))
+            print(json.dumps(points),flush=True)
+            client.trace(points)
+            if args.screen:
+                client.screen(args.screen); print(args.screen.resolve())
+        elif args.command == 'record-touches':
+            count=record_touches(client,args.directory,args.seconds)
+            print(f'{count} completed contacts in {args.directory.resolve()}')
+        elif args.command == 'areas':
+            print(json.dumps(client.hit_map(), indent=2))
         elif args.command == 'logs':
             if not 0 < args.seconds <= 60:
                 parser.error('--seconds must be 0..60')

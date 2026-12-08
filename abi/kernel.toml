@@ -5,7 +5,7 @@
 #
 # version: bump it when anything here changes meaning (a name renamed or removed, a limit lowered).
 # The badge says its version in hello ("abi"); Jarvis warns when it is not its own.
-version = 8
+version = 9
 
 # ---------------------------------------------------------------- the wire
 # Text frames: JSON {"v": 1, "type": <name>, ...}. Binary frames: one kind byte, then audio.
@@ -161,7 +161,7 @@ mood = "(mood)"
 touch = "(kind, x, y)"
 gesture = "(name)"
 frame = "(dt_ms, n)"
-finger = "(state, x, y, sampled_ms?)  the shell: up | down | move | cancel, on the square (the ring: -60..299)"
+finger = "(state, x, y, sampled_ms?)  down | move | up | cancel; shell: square-relative; ABI 9 apps: shell-routed contacts in canvas coordinates"
 key = "(state, ms)  the shell: the power key down | up, held ms"
 app = "(state)  the shell: {running, screen, touch, frames, canvas} when it changes"
 standby = "()  the shell: turn the screen off while local voice recognition stays active"

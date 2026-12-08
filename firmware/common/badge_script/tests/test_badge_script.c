@@ -319,6 +319,40 @@ int main(void)
         "d.text_action('pause',0,160,110,36,'Pause') assert(d.hit(2,162)=='pause')");
     CHECK(!e && !n_errors,"app controls reject unreachable rectangles with repairable layout errors: %s",e?e:errors);
     reset();
+    presents=0;
+    e=badge_script_load(s,"empty picker taps",
+        "local d=use 'display' local s=d.picker{points={},select=error,paint=function() end} "
+        "s.draw() for i=1,50 do s.touch('tap',i,i) end");
+    CHECK(!e && presents==1,"50 empty taps cause zero additional presents: %d, %s",presents,e?e:"");
+    reset();
+    e=badge_script_load(s,"board picks stay on the board",
+        "local d=use 'display' local picked={} local pts={{id='piece',x=20,y=40},{id='other',x=44,y=40}} "
+        "local s=d.picker{points=function() return pts end,paint=function() end,"
+        "select=function(id) picked[#picked+1]=id; pts={{id='move',x=68,y=80},{id='next',x=92,y=80}} end} "
+        "s.draw() s.touch('tap',32,40) assert(#picked==0 and d.hit(120,214)~='cancel') "
+        "s.touch('tap',29,45) s.touch('tap',77,85) assert(#picked==2 and picked[1]=='piece' and picked[2]=='move')");
+    CHECK(!e && !n_errors,"two off-center taps make a move without a menu: %s",e?e:errors);
+    reset();
+    e=badge_script_load(s,"crowded picker",
+        "local d=use 'display' local pts={} local selected,actions=nil,0 "
+        "local s=d.picker{chooser=true,area={0,0,210,200},points=function() return pts end,"
+        "select=function(id) selected=id end,paint=function() d.control('other',210,200,30,40,'A') end,"
+        "action=function(id) assert(id=='other') actions=actions+1 end} "
+        "local tap=function(x,y) s.touch('tap',x,y) end "
+        "for i=1,11 do pts[i]={x=35,y=35,id=i,label='Site '..i} end "
+        "s.draw() tap(100,100) assert(not selected) tap(35,35) "
+        "s.touch('double_tap',30,54) assert(not selected and d.hit(200,214)=='next') "
+        "tap(200,214) tap(32,214) tap(200,214) local wanted=d.hit(50,106).id "
+        "tap(50,106) assert(selected==wanted) "
+        "s.touch('double_tap',230,218) assert(actions==0) tap(230,218) assert(actions==1) "
+        "local a={id='a',x=20,y=20,label='A'} local b={id='b',x=20,y=38,label='B'} "
+        "pts={b,a} tap(20,21) assert(selected=='a') selected=wanted "
+        "tap(20,30) assert(d.hit(0,22).id=='a' and d.hit(239,189).id=='b') "
+        "a.x=40 tap(120,72) assert(selected==wanted) "
+        "tap(30,29) pts={b} tap(175,72) assert(selected==wanted) "
+        "pts={b,a} tap(30,29) s.cancel() assert(d.hit(230,218)=='other')");
+    CHECK(!e && !n_errors,"picker preserves identity, cancellation and paged choices: %s",e?e:errors);
+    reset();
     e=badge_script_load(s,"shared typography",
         "local d,ui=use 'display',use 'ui' "
         "local lines=d.lines('alpha beta gamma',16,80,3) assert(lines[1]=='alpha beta' and lines[2]=='gamma') "
@@ -987,11 +1021,22 @@ int main(void)
         panel_text[0]=0;
         badge_script_event(sh_, "link", "[\"offline\",\"Jarvis does not know this badge\"]"); run(sh_,40);
         badge_script_frame(sh_);
-        CHECK(strstr(panel_text,"Badge not registered") && strstr(panel_text,"fingerprint via USB.")
+        CHECK(strstr(panel_text,"Badge not registered") && strstr(panel_text,"Pair again")
               && !strstr(sysbuf,"forget"), "key error has guidance and preserves the key");
+        sysbuf[0]=0;
+        press_at(sh_,160,165,40);
+        press_at(sh_,160,165,40);
+        CHECK(strstr(panel_text,"Reset pairing?") && !strstr(sysbuf,"forget"),
+              "rejected registration opens confirmation and repeat tap preserves key");
+        press_at(sh_,58,218,40);
+        CHECK(!strstr(sysbuf,"forget"),"cancelling recovery keeps the rejected registration");
+        panel_text[0]=0;
+        badge_script_event(sh_, "link", "[\"offline\",\"no answer from Jarvis\"]"); run(sh_,40);
+        badge_script_frame(sh_);
+        CHECK(strstr(panel_text,"Retry now"), "transport failure offers retry");
         press_at(sh_,120,220,40);
         CHECK(strstr(sysbuf,"retry[]") && !strstr(sysbuf,"forget") && strstr(panel_text,"Retry requested"),
-              "manual retry preserves the identity");
+              "manual retry preserves the identity: %s / %s",sysbuf,panel_text);
         press_at(sh_,180,220,40); /* Back to quick controls */
         press_at(sh_,200,220,40); /* Close quick controls */
         panel_test=false;
@@ -1940,7 +1985,7 @@ int main(void)
     CHECK(!e && badge_script_wants_frames(s), "a script with on('frame') wants frames");
     badge_script_frame(s);
     clock_ms += 16;
-    badge_script_touch(s, true, 50, 60, clock_ms);
+    badge_script_touch(s, true, 50, 60, clock_ms, false);
     clock_ms += 5;
     badge_script_frame(s);
     CHECK(strstr(logbuf, "f\t1\t0\tfalse") && strstr(logbuf, "f\t2\t21\ttrue") && shown_px[60 * 240 + 50] != 0 && shown_px[59 * 240 + 50] == 0,
@@ -1956,7 +2001,7 @@ int main(void)
                                      "gfx.rect(0, 0, 1, 1, 'red') gfx.present() end) "
                                      "on('message', function() local p = perf() send('perf', p) end)");
     clock_ms += 16;
-    badge_script_touch(s, true, 1, 1, clock_ms);
+    badge_script_touch(s, true, 1, 1, clock_ms, false);
     clock_ms += 7;
     for (int i = 0; i < 3; i++) {
         us_step = i == 0 ? 2500 : 0;

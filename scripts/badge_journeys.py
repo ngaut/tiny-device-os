@@ -103,6 +103,8 @@ def main():
         help="Repeat selected reversible cases. Stop on the first failure.",
     )
     parser.add_argument("--require-cloud", action="store_true")
+    parser.add_argument("--acoustic", action="store_true",
+                        help="Play voice fixtures aloud on the Mac and badge for a physical audio test")
     parser.add_argument(
         "--recipe", type=Path, help="JSON gestures for the active app. Use --only app-recipe."
     )

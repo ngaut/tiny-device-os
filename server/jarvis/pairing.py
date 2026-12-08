@@ -17,7 +17,7 @@ import re
 from . import protocol as P
 
 log = logging.getLogger("jarvis.pairing")
-_CODE = re.compile(r"^\d{6}$")
+_CODE = re.compile(r"[0-9]{6}")
 
 
 class Discovery(asyncio.DatagramProtocol):
@@ -49,8 +49,9 @@ async def start_discovery(host, udp_port, ws_port):
 
 async def pair(ws, ctx, m, remote):
     """Give the badge a stable credential so its owner can review it after disconnect."""
-    code, node = str(m.get("code", "")), str(m.get("node") or "badge")[:40]
-    if not _CODE.fullmatch(code):
+    code = m.get("code")
+    node = str(m.get("node") or "badge")[:40]
+    if not isinstance(code, str) or not _CODE.fullmatch(code):
         message = "pairing code must be six digits"
         await ws.send_str(json.dumps({"v": P.VERSION, "type": P.ERROR, "message": message}))
         await ws.close(message=message.encode())
