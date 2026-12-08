@@ -665,8 +665,9 @@ print(...) logs locally. send(name,data) logs to Jarvis. perf() reports timing, 
 Safe Lua base, math, string, table, utf8 and coroutine only. No os, io, require, load or debug.
 
 Jarvis calls
-Handle offline sends (false) and callbacks fn(result) or fn(nil,error).
-clock(fn) gives local year,month,day,hour,min,sec,wday. ask(prompt,fn) returns text.
+ask(prompt,fn) returns a boolean. On false, clear the pending state and let the user retry.
+On true, fn receives the reply text or (nil,error). Ignore replies from before a reset.
+clock(fn) gives local year,month,day,hour,min,sec,wday.
 remember(key,value), recall(key,fn), status(text or nil), jarvis(tool,args,fn) with
 "badge_face", "status_get" or "time_now". Only use the additional permissions listed below.
 """
@@ -675,7 +676,11 @@ DISPLAY_GUIDE = """For controls and changing readouts use local d=use 'display'.
 Use d.control(id,x,y,w,h,label,color,bg,pad) to draw a button and register its entire touch area.
 Optional pad expands only the touch area (pixels, or {left=...,right=...,top=...,bottom=...}).
 Use d.hit(x,y) in on('touch',fn); do not duplicate coordinate tests or poll taps in a frame loop.
-For custom-painted areas register d.target(x,y,w,h,id,pad). It preserves the artwork under the target.
+Register custom-painted areas with d.target(x,y,w,h,id,pad) and use d.hit so their tappable geometry also appears in Badge Studio.
+For tap-only point selection use s=d.picker{area={x,y,w,h},points=eligible,paint=paint,select=select}.
+eligible is a list or a function returning {id=stable_id,x=center_x,y=center_y,label=short_name} entries.
+s.draw(); on('touch',s.touch). Board games use one tap for a piece and one for a legal move. Highlight both on the board. Use chooser=true only when the user needs a list of overlapping items.
+In paint draw the board and ordinary controls; add action=function(id) ... end for those controls. Call s.draw() after timer updates.
 Use d.row(id,y,label,last) for navigation or d.toggle(id,y,label,on) for a boolean.
 Both use the full width and 49px of height. Update your state on hit and redraw.
 Use d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
@@ -753,6 +758,44 @@ PERMISSION_API = {
     "internet": "fetch(url,fn) reads a public URL as r.status, r.json or r.body. picture(url,fn) shows an image.",
 }
 
+LIVE_PICKER_EXAMPLE = """For a touch board, grid or map that needs finger preview, use the live shared picker:
+```lua
+local d=use 'display'
+local items={{id='a',x=80,y=115,w=42,h=42,label='A'},
+             {id='b',x=80,y=157,w=42,h=42,label='B',reason='Unavailable'}}
+local selected
+local s=d.picker{live=true,points=items,
+  paint=function()
+    for _,p in ipairs(items) do
+      d.circle(p.x,p.y,16,p.id==selected and d.accent or d.dim,false,2)
+      d.label(p.x,p.y-8,p.label,d.ink,16,28)
+    end
+  end,
+  select=function(id) selected=id end}
+s.draw()
+on('finger',s.finger)
+```"""
+
+LIVE_PICKER_GUIDE = """Use s=d.picker{live=true,points=items,paint=paint,select=select} for direct touch boards and maps.
+s.draw(); on('finger',s.finger). Give every visible item a stable ID, center, nonoverlapping cell width and height. Set reason on an
+unavailable item to explain a touch. The picker previews while held and commits once on lift.
+For a 360px board set canvas=360 and area={left,top,width,height} inside y=60..299. Draw nothing
+above y=30: the shell's status pill (link, timer) sits there. Supply
+points in the same coordinates you draw. Optional pad extends into unclaimed space.
+For scrolling implement pan(dx,dy,phase) using incremental pixel deltas; phases are start, move,
+end and cancel. Restore the starting viewport on cancel. Bind only the finger handler for this picker.
+Use points=function() return items end for changing moves. Call s.draw() after external state changes.
+For a dense game board set snap=34: a touch goes to the nearest movable piece or legal destination
+within 34px, so the whole board fits on screen without zooming or panning. Give every piece own=14 so a
+touch on a piece means that piece, never a nearby destination; add pieces that cannot be chosen with a
+short reason (under 20 characters). Set empty=function() returning a short reason for a touch on an
+empty point that reaches no choice (for example 'General in check', 'Not a legal move', or nil), so no
+touch is silent and an empty point never names a neighbouring piece. Set edge={top=30,bottom=60} so a finger
+landing below the bottom row or above the top row still reaches it. With label=false,
+paint(full,item,message) draws the preview itself: a short title (under 18 characters) and a
+magnified copy of the item about 54px above it, where the finger cannot hide it."""
+
+
 LIBRARY_GUIDES = {
     "ui": "local ui=use 'ui' supplies shapes for draw() via ui.card{title=t,text=s}, "
           "ui.counter{title=t,value=n}, ui.list{title=t,items=list}, ui.countdown{title=t,left=ms,total=ms}, "
@@ -768,7 +811,9 @@ LIBRARY_GUIDES = {
 def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION):
     """Use the caller's interaction design and the badge's effective display API."""
     display = "display" in libraries
-    if interaction == "motion" and "motion" in libraries:
+    if interaction == "picker" and display and (abi or 0) >= 9:
+        example = LIVE_PICKER_EXAMPLE
+    elif interaction == "motion" and "motion" in libraries:
         example = MOTION_DISPLAY_EXAMPLE if display else MOTION_EXAMPLE
     elif interaction in ("animated", "motion"):
         example = FRAME_EXAMPLE
@@ -778,6 +823,8 @@ def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION
         example = DISPLAY_EXAMPLE if display else CARD_EXAMPLE
     permitted = [api for perm, api in PERMISSION_API.items() if perm in allowed]
     guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
+    if display and (abi or 0) >= 9:
+        guides.append(LIVE_PICKER_GUIDE)
     steps = P.LIMITS["app_event_steps"] if (abi or 0) >= 7 else 200000
     budget = f"Source limit: {source_limit(abi)} UTF-8 bytes including the app header. Lua instructions per startup/event call: {steps}. Per frame: {P.LIMITS['frame_steps']}."
     return "\n".join([GEN_SYSTEM, budget, *permitted, _perm_note(allowed), *guides, example])
@@ -1028,7 +1075,12 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
     llm = ctx["llm"]
     libraries = program_libraries(sess, ctx)
     system = gen_system(allowed, interaction=interaction, libraries=libraries, abi=sess.abi)
-    instruction = "Edit the supplied revision." if current else "Create a separate app."
+    instruction = (
+        "Edit the supplied revision. Its source defines this app. Use earlier dialogue to resolve "
+        "references in the current request. Keep unrelated requests for other apps out of this edit. "
+        "For a layout-only edit, preserve rules, local computation, service calls and callback behavior."
+        if current else "Create a separate app."
+    )
     messages = [{"role": "system", "content": system + "\n" + instruction}, *program_dialogue(hv)]
     if current:
         source = current[header.end():] if header else current

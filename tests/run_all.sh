@@ -26,10 +26,10 @@ $PY tests/test_badge_tool.py | tail -1
 USBPY=$PY                             # the USB bridge's own (pyserial), as 27-usb-badge makes it
 [ -x .venv-usb/bin/python ] && USBPY=.venv-usb/bin/python
 $USBPY tests/test_usb_bridge.py | tail -1
-$USBPY -m unittest tests.test_badge_debug tests.test_usb_debug_transport tests.test_badge_studio tests.test_badge_journeys tests.test_native_journeys
+$USBPY -m unittest tests.test_badge_debug tests.test_usb_debug_transport tests.test_badge_studio tests.test_badge_journeys tests.test_native_journeys tests.test_quiet_voice
 if [ -x .venv-flash/bin/python ]; then .venv-flash/bin/python -m unittest tests.test_usb_secure tests.test_studio_trust; fi
 $PY -m unittest tests.test_ws_send tests.test_physical_key tests.test_halo_mask tests.test_wake_word
-$PY -m unittest tests.test_ui_sleep tests.test_ui_performance tests.test_app_preview_pixels tests.test_chess_app tests.test_voice_uplink tests.test_tls_usb
+$PY -m unittest tests.test_ui_sleep tests.test_ui_performance tests.test_app_preview_pixels tests.test_chess_app tests.test_xiangqi_touch tests.test_voice_uplink tests.test_tls_usb
 bash firmware/ear-voice/tests/host/build.sh --screen-test
 ASAN_OPTIONS=detect_leaks=0 /tmp/badge_screen_test
 bash firmware/ear-voice/tests/host/build.sh --motion-test

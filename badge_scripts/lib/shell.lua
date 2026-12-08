@@ -122,16 +122,37 @@ local function lines_over_face()
   if app_line then text_line(app_line.text, 136, app_line.rgb, 32) end
 end
 
+-- A timer or counter line over a full-screen app: it has no free rim, so the
+-- line takes the status pill. A square app shows it in the rim above the square.
+local function full_line(v)
+  return v=='app' and app.canvas==360 and widgets.current() or nil
+end
+
+-- Text over an app sits on a solid backing. Drawn straight onto the shell
+-- layer's key colour, its anti-aliased edges would show as a magenta fringe,
+-- and an app's own colours could hide it.
+local function over_line(cx,y,text,rgb,size,width)
+  size=size or 16
+  local s=C.fit(text,size,width)
+  local w=math.min(width,gfx.text(0,-400,s,0,size))
+  C.box(cx-w//2-8,y-3,w+16,size+6,C.bg,(size+6)//2)
+  C.label(cx,y,s,rgb,size,width)
+end
+
 local function overlay()                         -- over the app: only the lines it needs
-  local w=widgets.current()
+  local w=app.canvas~=360 and widgets.current()
   local note=caption and not caption.voice and caption
   local key = (app_line and app_line.text or '') .. '|' .. (w and ui.line(w) or '') .. '|' .. (note and note.text or '')
   if key == overlay_drawn then return end
   overlay_drawn = key
   gfx.clear(KEY)
-  if app_line then text_line(app_line.text, 136, app_line.rgb, 32) end
-  if w then text_line(ui.line(w), 20, w.color or CYAN) end
-  if note then text_line(note.text, 192, note.rgb) end
+  if app_line then over_line(120, 136, app_line.text, app_line.rgb, 32, 222) end
+  if w then                                      -- above the square, below the status pill
+    gfx.canvas(360)
+    over_line(180, 32, ui.line(w), w.color or CYAN, 16, 176)
+    gfx.canvas(240)
+  end
+  if note then over_line(120, 192, note.text, note.rgb, 16, 222) end
   gfx.present()
 end
 
@@ -166,7 +187,7 @@ local function cancel_press()
   C.release()
   if settle then end_slide(settle.view,settle.opened) end
   if press and press.sliding then end_slide(press.owner,press.closing) end
-  if press and press.app then sys('app_touch',false,press.x0,press.y0) end
+  if press and press.app then sys('app_touch',false,press.x0,press.y0,true) end
   press=nil
 end
 
@@ -332,7 +353,10 @@ local function capture(x,y,at)
   p.top=y<0
   p.dir=p.top and 1 or p.bottom and -1 or nil
   local inside=app.canvas==360 or (x>=0 and x<240 and y>=0 and y<240)
-  p.app=v=='app' and app.touch and inside and not p.top and not p.bottom
+  -- A full-screen touch app also hears presses that start in the strips: a
+  -- board's edge row sits beside them and a finger lands low. The strips stay
+  -- the shell's: once the press becomes a pull the app's press is cancelled.
+  p.app=v=='app' and app.touch and inside and (app.canvas==360 or not p.top and not p.bottom)
   if p.app then sys('app_touch',true,x,y) end
 
 end
@@ -354,6 +378,7 @@ local function slide(p,dx,dy,release)
     local current=surface()
     if p.owner~=current and not shared_rim(p.owner,current) then cancel_press() return true end
     p.sliding,p.peak=true,0
+    if p.app then sys('app_touch',false,p.x0,p.y0,true) p.app=false end
     C.release()
     frame_rate(FPS_LIVE)
     if not p.closing then
@@ -400,7 +425,10 @@ on('finger',function(state,x,y,at)
   end
   press=nil
   C.release()
-  if p.app then sys('app_touch',false,x,y) end
+  if p.app then
+    if p.owner==surface() then sys('app_touch',false,x,y)
+    else sys('app_touch',false,x,y,true) end
+  end
   local v,held=p.owner,(at-p.t0)&0xffffffff
   local delay=(now()-at)&0xffffffff
   if delay>=100 then print("Touch: delayed",v,delay) end
@@ -421,7 +449,9 @@ on('finger',function(state,x,y,at)
     else print("Touch:",v,not p.id and "no target" or p.cancel and "left target" or "drag",
       p.x0,p.y0,x,y,held) end
   elseif not p.drag then
-    if app.running and not p.top and not p.bottom and held<500 then
+    -- A deliberate stationary press still activates on release. Drag and
+    -- system-edge gestures have already been handled above.
+    if app.running and not p.top and not p.bottom then
       local second=last_tap and ((at-last_tap.t)&0xffffffff)<DOUBLE_MS
         and (p.x0-last_tap.x)^2+(p.y0-last_tap.y)^2<=16^2
       sys('app_tap',second and 'double_tap' or 'tap',p.x0,p.y0)
@@ -505,7 +535,9 @@ local function draw_frame(dt)
   local retry=retry_until and now()<retry_until and not voice_state and
     (link=='online' and 'Ask again' or interrupted and 'Link lost' or 'Offline')
   local ring_state=voice_state or retry and 'error' or settings.signal()
-  local flag=retry or ring_state or widgets.alert() and 'Timer done' or nil
+  local line=full_line(v)
+  -- A changed flag repaints the overlay, so a ticking or finished timer pill never goes stale.
+  local flag=retry or ring_state or widgets.alert() and 'Timer done' or line and ui.line(line) or nil
   local changed=v~=owner
   local force=changed or flag~=indicator
   if changed then
@@ -549,15 +581,26 @@ local function draw_frame(dt)
   elseif v=='question' or v=='widget' then widgets.draw(force)
   elseif v=='app' then overlay()
   else face_frame(dt,m) end
+  -- Over an app, status that lasts (the link, a timer) never covers the app:
+  -- the ring reaches 30 px in from the rim (a square app's corners, a full-screen
+  -- board's edge rows). It goes to the pill in the top rim instead. Brief voice
+  -- feedback the wearer started keeps the breathing ring.
   if retry then
     if not system_view(v) then C.voice_ring('error',now()) end
     C.indicator(retry,C.danger)
+  elseif voice_state and not system_view(v) then C.voice_ring(voice_state,now())
   elseif ring_state and system_view(v) then
     -- Panels use the reserved status area. A wide rim would cover their
-    -- headings, tabs and bottom navigation; apps retain the breathing ring.
+    -- headings, tabs and bottom navigation.
     local text=ring_state=='listening' and 'Mic on' or ring_state=='thinking' and 'Thinking'
       or ring_state=='speaking' and 'Speaking' or ring_state=='error' and 'Check link' or 'Connecting'
     C.indicator(text,ring_state=='error' and C.danger or voice_state and C.accent or C.warn)
+  elseif v=='app' and flag then
+    -- One pill, most urgent first. A full-screen app's timer line lives here too.
+    if ring_state=='error' then C.indicator('Check link',C.danger)
+    elseif widgets.alert() then C.indicator('Timer done')
+    elseif line then C.indicator(ui.line(line),line.color or CYAN)
+    elseif ring_state then C.indicator('Connecting',C.warn) end
   elseif ring_state then C.voice_ring(ring_state,now())
   elseif flag then C.indicator(flag) end
 end

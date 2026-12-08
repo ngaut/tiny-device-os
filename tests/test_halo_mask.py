@@ -5,6 +5,7 @@ import re
 import unittest
 
 from scripts.generate_halo_mask import source, START, END, ALPHABET
+from scripts.update_badge_ui import package
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -13,7 +14,10 @@ class HaloMaskTests(unittest.TestCase):
     def test_generated_source_matches_library(self):
         text = (ROOT / 'badge_scripts/lib/display.lua').read_text()
         self.assertEqual(text[text.index(START):text.index(END) + len(END)], source())
-        self.assertLess(len(text.encode()), 32768)
+        # display.lua ships only in the system UI package (never as a synced 32 KiB library):
+        # the firmware (system_ui.c) and installer allow 64 KiB per file and 192 KiB in all.
+        self.assertLessEqual(len(text.encode()), 65536)
+        package()
 
     def test_mask_covers_annulus_without_spikes(self):
         rows = re.findall(r'\{(\d+),\[\[(.*?)\]\]\}', source())

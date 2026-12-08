@@ -325,10 +325,16 @@ class Prompt(unittest.TestCase):
         self.assertIsNone(scripts.lint("gfx.circle(120,120,30,'red',true) gfx.present()", [], []))
         self.assertIn("gfx.star does not exist", scripts.lint("gfx.star(120,120,30)", [], []))
         self.assertIsNone(scripts.lint("draw({{'circle',120,120,30,'red',true}})", [], []))
-        for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout"):
+        for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout", "d.picker"):
             self.assertIn(api, scripts.DISPLAY_GUIDE)
         self.assertIn("d.hit", scripts.DISPLAY_GUIDE)
         self.assertNotIn("covers the app while Jarvis talks", scripts.GEN_SYSTEM)
+
+    def test_live_picker_requires_current_firmware_and_display(self):
+        for abi, libraries, available in ((9, {"display"}, True), (8, {"display"}, False), (9, set(), False)):
+            prompt = scripts.gen_system(set(), abi=abi, libraries=libraries)
+            self.assertEqual(scripts.LIVE_PICKER_GUIDE in prompt, available)
+        self.assertIsNone(scripts.lint(scripts._code_of(scripts.LIVE_PICKER_EXAMPLE), [], {"display"}))
 
     def test_writer_uses_the_target_badge_instruction_budget(self):
         for abi, steps in ((6, 200000), (7, 20000000)):
@@ -368,6 +374,7 @@ class Prompt(unittest.TestCase):
     def test_one_example_and_permission_boundaries(self):
         for interaction, display, example in [
             ("static", True, scripts.DISPLAY_EXAMPLE),
+            ("picker", True, scripts.LIVE_PICKER_EXAMPLE),
             ("static", False, scripts.CARD_EXAMPLE),
             ("animated", True, scripts.FRAME_EXAMPLE),
             ("motion", True, scripts.MOTION_DISPLAY_EXAMPLE),

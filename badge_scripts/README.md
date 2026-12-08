@@ -59,6 +59,12 @@ The kernel counts clicks less than 400 ms apart. A hold of 250 ms or longer canc
 
 While Jarvis listens, thinks or speaks, a soft activity ring marks the screen edge.
 The current app keeps drawing and receiving touches. Voice does not replace it with the face.
+Status that lasts never covers a running app. While Jarvis is unreachable, a small
+"Connecting" pill sits at the top of the screen instead of the ring. The ring reaches 30 px in from the edge:
+it would cover a square app's corners and a full-screen app's edges. A timer or
+counter line sits just above a square app, or in that pill over a full-screen app.
+Shell text over an app has a solid backing. A full-screen app should keep its top
+30 px (y < 30) clear for the pill.
 
 ## By hand
 
@@ -100,7 +106,7 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); 16 KB of JSON, 20 at once then 10 a second; false when not sent |
 
 | `on("frame", fn(dt_ms, n))` | every display frame (up to 60 a second) while the program has it: realtime programs, games |
-| `touch()` | the finger now: down, x, y on the canvas (a press on it is the program's while it holds the screen; screen holds stay with the interface. The top and bottom edges are reserved for navigation) |
+| `touch()` | the finger now: down, x, y on the canvas (a press on it is the program's while it holds the screen; screen holds stay with the interface. The top and bottom edges are reserved for navigation: on a 360 canvas a press there reaches the program until it becomes a pull, which cancels it) |
 | `gfx.canvas`, `gfx.clear`, `gfx.rect`, `gfx.text`, `gfx.pixels`, `gfx.present`, `gfx.release` | the round screen, 360 x 360: a script draws on the 240 x 240 square in the middle (the default; `gfx.clear` and `draw`'s fill colour the ring around it too) or, after `gfx.canvas(360)`, the whole circle (centre 180, 180); `present()` shows what changed; text of any size from 8 to 200 px (the 16 and 32 px fonts, scaled smoothly) |
 | `imu()` | the badge now, held upright with the screen toward you: pitch (tip, + = the top edge away), roll (tilt, + = the right side down), yaw (turn, + = right; drifts slowly), in degrees; rates (deg/s), acceleration (g), still; nil without an IMU. Easier: the `motion` library |
 | `on("gesture", fn(name))` | `"shake"`, `"tilt_left"`, `"tilt_right"`, `"tip_forward"`, `"tip_back"`, `"face_down"` from the badge's own detectors (a pose held a moment; Jarvis gets them too: standing instructions on them) |
@@ -207,6 +213,78 @@ empty space can return to that control. Release allows 8 pixels of drift
 through `d.retains(id,generation,x,y)`. This never selects a neighbour or
 disabled control. Crossing another control, changing the screen or dragging
 40 pixels cancels the tap. Navigation gestures use the same retention rule.
+
+For a custom board painted on `gfx.canvas(360)`, use `d.screen_target(x,y,w,h,id,pad)` to register full-screen pixel rectangles. Keep them inside the app input band (y from 60 through 299). Convert full-screen input back with `d.hit(x-60,y-60)`. Register the selectable cells in the same paint pass that draws them, including disabled cells that should block neighboring padding. Badge Studio can overlay these exact registered rectangles and margins on the USB mirror or native simulator.
+
+### Dense touch targets
+
+Use a picker for nearby stops, pieces or markers. Supply eligible centers in 240 × 240 app coordinates and a stable string or number ID for each one. Labels can include a name and grid reference to distinguish similar choices.
+
+```lua
+local d=use 'display'
+local stops={{id='west',x=32,y=80,label='West'},
+             {id='east',x=56,y=80,label='East'},
+             {id='pier',x=180,y=120,label='Pier'}}
+local selected
+local screen=d.picker{
+  chooser=true, title='Choose a stop', area={0,0,240,184}, points=stops,
+  select=function(id) selected=id end,
+  paint=function()
+    for _,s in ipairs(stops) do
+      d.circle(s.x,s.y,8,s.id==selected and d.accent or d.ink,true)
+    end
+    d.label(120,194,selected or 'Tap a stop',d.ink,20,224)
+  end
+}
+screen.draw()
+on('touch',screen.touch)
+```
+
+By default, one tap selects the closest eligible point within 32 pixels and keeps the board visible. An exact tie leaves selection unchanged. For games, highlight the selected piece and legal destinations in place. Set `chooser=true` for overlapping landmarks that need an explicit choice, as in the map example. In that mode, an isolated center within 32 pixels selects directly. A tap within 8 pixels of a center also selects it if the next center is at least 12 pixels farther away. Ambiguous taps open the chooser, where the entire cell around each label is tappable. An empty tap costs zero paints. For changing options, pass `points=function() return eligible_points end`. A choice is revalidated against its ID, position and label before selection. Register ordinary controls inside `paint` and handle their IDs with `action=function(id) ... end`. Return false from `action` or `select` if nothing changed. Call `screen.draw()` after an external update and `screen.cancel()` to dismiss an open chooser.
+
+**Press, adjust and release (ABI 9).** Set `live=true` on a picker and bind
+`on('finger',screen.finger)` after `screen.draw()`. Each point supplies
+`{id,x,y,w,h,label}`. Use nonoverlapping cells. Set `reason` on an
+unavailable item. Pressing it displays that reason, including after lift.
+An enabled item previews its label and outline on down, follows small corrections
+and invokes `select(id,item)` once on lift. A cancellation discards the press.
+Use `canvas=360,area={x,y,w,h}` for a full-canvas board. Input, area and item
+centers then use screen pixels. Ordinary controls in `paint` retain their
+documented coordinates. Optional `pad` reaches into unclaimed space.
+For a pannable view, `pan(dx,dy,phase)` receives incremental pixel deltas,
+starting with `start` after 48 pixels of travel, then `move` and `end`.
+Restore the viewport on `cancel`. Call `screen.draw()` when external state
+changes to invalidate a pending selection. The controller installs no timer.
+
+**Snap to the nearest legal choice.** For a dense board where a fingertip
+covers several points (a full xiangqi or chess board), set `snap=34`. Supply the
+choices that act (movable pieces and legal destinations) and, with `reason`,
+every other piece the player might touch. The press goes to the nearest choice
+within `snap` pixels, so cells need not be fingertip-sized.
+
+Give every piece `own=14` (its disc plus a margin). A touch within `own` of a
+piece always means that piece, eligible or not, so a finger aimed at a piece
+never commits a neighbouring destination. Leave `own` off empty-square
+destinations so they win only in open space. An item with `reason` and no `own`
+claims `core` pixels (default 10). A piece explains only a touch on itself. A
+board touch that reaches no choice shows `empty` (a string, or a function
+returning one or nil), such as `'General in check'` or `'Not a legal move'`: an
+empty point is never blamed on a neighbouring piece. While held, the current choice keeps the press unless another is
+`hysteresis` pixels nearer (default 6). Leaving `area` shows no choice and
+lifting there cancels. Set `label=false` to draw the preview yourself: `paint`
+receives `(full,item,message)`, the previewed item and the reason being shown,
+also while an unavailable item is held. The picker rings the previewed item
+(accent, or warn for a reason) clear of the item's own marks. The finger hides
+the item, so also draw a magnified copy about 54 px above it while held.
+
+A finger aimed at an edge row often lands beyond it: on the badge, touches
+meant for a 360 board's bottom row arrived up to 60 px below it. Set
+`edge={top=30,bottom=60}` (or one number for every side) to take touches that
+far outside `area`, moved onto its border before snapping. Leave a side without
+`edge` so sliding off the board there still cancels. On a 360 canvas the shell
+also passes presses that start in the top and bottom gesture strips to a touch
+app. If the press becomes a pull, the shell opens its panel and cancels the
+app's press. Controls (`d.screen_target`) still belong in y=60..299.
 
 ### Native shapes and rendering budgets
 
