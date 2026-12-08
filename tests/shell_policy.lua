@@ -57,6 +57,70 @@ same(route{view = 'apps', panel = true, y = 250}, {top = false, bottom = true, p
 same(route{view = 'widget', panel = true, y = -10}, {top = true, bottom = false, widget_edge = true, dir = 1, app = false}, 'widget rim')
 check(G.app_tap({top = false, bottom = false}) and not G.app_tap({top = true}) and not G.app_tap({bottom = true}), 'taps away from strips')
 
+-- ---------------------------------------------------------------- when a press becomes a pull
+local size = Z.size
+local function pull(t) t.size = size return G.pull(t) end
+check(G.travel(1, 500, size) == size and G.travel(1, -20, size) == 0 and G.travel(-1, -70, size) == 70, 'travel')
+check(pull{dir = 1, dx = 18, dy = 17} == 'sideways', 'across first: the axis locks sideways')
+check(pull{dir = 1, dx = 18, dy = 18} == nil, 'a diagonal is not yet sideways')
+check(pull{dir = 1, dx = 0, dy = 9} == nil and pull{dir = 1, dx = 0, dy = 10} == 'pull', '10 px down from the top pulls')
+check(pull{dir = -1, dx = 0, dy = 10} == nil and pull{dir = -1, dx = 0, dy = -10} == 'pull', 'up from the bottom')
+check(pull{dir = 1, dx = 12, dy = 12} == nil, 'no further down than across: not yet')
+-- On an open panel a pull closes it; a press on one of its buttons may roll a little first.
+check(pull{dir = -1, closing = true, held = 'row', retained = true, dx = 0, dy = -39} == nil, 'a roll on a button')
+check(pull{dir = -1, closing = true, held = 'row', retained = true, dx = 0, dy = -40} == 'pull', 'too far for a roll')
+check(pull{dir = -1, closing = true, held = 'row', retained = false, dx = 0, dy = -21} == nil, 'held slop is 22')
+check(pull{dir = -1, closing = true, held = 'row', retained = false, dx = 0, dy = -22} == 'pull', 'off its button: pull')
+check(pull{dir = -1, closing = true, dx = 0, dy = -10} == 'pull', 'from empty panel space, 10 px')
+
+-- ---------------------------------------------------------------- where the panel goes
+check(G.hidden('apps', size) == size and G.hidden('settings', size) == -size, 'Kept below, controls above')
+check(G.drag_offset(-1, false, size, 100) == size - 100, 'Kept follows an opening pull up')
+check(G.drag_offset(1, false, -size, 100) == -size + 100, 'controls follow an opening pull down')
+check(G.drag_offset(1, true, size, 100) == 100, 'a closing pull moves Kept away')
+check(G.settles_open(false, G.SWIPE, G.SWIPE) and not G.settles_open(false, G.SWIPE - 1, G.SWIPE - 1), 'opens at SWIPE')
+check(G.settles_open(false, 55, 55 + G.REVERSE - 1), 'a small turn back still opens')
+check(not G.settles_open(false, 55, 55 + G.REVERSE), 'turning back REVERSE px retracts it')
+check(not G.settles_open(true, 60, 60) and G.settles_open(true, 30, 30), 'a closing pull closes at SWIPE')
+check(G.settles_open(true, 60, 60 + G.REVERSE), 'a closing pull turned back leaves it open')
+local a = {start = 1000, from = 200, to = 0}
+check(G.settle(a, 1000) == 200 and G.settle(a, 1070) == 50 and G.settle(a, 1000 + G.SETTLE_MS) == nil, 'eases to rest')
+
+-- ---------------------------------------------------------------- what a release does
+local function release(t)
+  t.dx, t.dy = t.dx or 0, t.dy or 0
+  return G.release(t)
+end
+check(release{view = 'apps', panel = true, bottom = true, dy = -G.SWIPE} == 'close', 'up-swipe from the strip closes')
+check(release{view = 'apps', panel = true, bottom = true, dy = -G.SWIPE, dx = G.SWIPE, id = 'x'} ~= 'close', 'not when it went across')
+check(release{view = 'settings', panel = true, dy = -80, id = 'x', drag = true} == nil, 'an up-swipe away from the strip is a drag')
+check(release{view = 'apps', panel = true, dx = -G.PAGE, dy = 10, drag = true} == 'page', "Kept's page turns")
+check(release{view = 'settings', panel = true, dx = -G.PAGE, drag = true} == nil, 'other panels do not page')
+check(release{view = 'apps', panel = true, id = 'tile', dx = 3} == 'activate', 'a press on a tile')
+local none, why = release{view = 'apps', panel = true, id = 'tile', cancel = true}
+check(none == nil and why == 'left target', 'left its target')
+none, why = release{view = 'apps', panel = true}
+check(none == nil and why == 'no target', 'no target')
+none, why = release{view = 'apps', panel = true, id = 'tile', drag = true}
+check(none == nil and why == 'drag', 'a drag that came back is no tap')
+check(release{view = 'app', running = true} == 'app_tap', 'an app tap')
+check(release{view = 'app', running = true, drag = true} == nil, 'an app drag is no tap')
+check(release{view = 'app', running = true, bottom = true} == nil, 'no app tap from a strip')
+check(release{view = 'face'} == nil, 'Home without an app')
+check(release{view = 'widget', panel = true, widget_edge = true, top = true, running = true} == nil, 'a widget rim is no tap')
+check(G.dragged(24, 32) and not G.dragged(23, 32), 'DRAG px')
+
+-- ---------------------------------------------------------------- tap or double tap
+local kind, last = G.tap(nil, 1000, 100, 100)
+check(kind == 'tap' and last.t == 1000, 'first tap')
+check(G.tap(last, 1000 + G.DOUBLE_MS - 1, 100 + G.DOUBLE_PX, 100) == 'double_tap', 'soon and near: double')
+check(G.tap(last, 1000 + G.DOUBLE_MS, 100, 100) == 'tap', 'too late')
+check(G.tap(last, 1100, 100 + G.DOUBLE_PX + 1, 100) == 'tap', 'too far')
+kind, last = G.tap(last, 1100, 101, 101)
+check(kind == 'double_tap' and last == nil, 'a double tap starts afresh')
+kind, last = G.tap(nil, 0xffffff00, 50, 50)
+check(G.tap(last, 0x40, 50, 50) == 'double_tap', 'across the 32-bit clock wrap')
+
 -- ---------------------------------------------------------------- what status shows where
 local function status(t) return G.status(t) end
 same(status{view = 'app', link = 'reconnecting'}, {pill = 'Connecting', tone = 'warn'}, 'offline over an app')
@@ -77,6 +141,35 @@ same(status{view = 'apps', panel = true, retry = 'Offline'}, {pill = 'Offline', 
 same(status{view = 'face', link = 'reconnecting'}, {ring = 'reconnecting'}, 'home shows the ring')
 same(status{view = 'face', alert = true}, {pill = 'Timer done', tone = 'warn'}, 'home, finished timer')
 same(status{view = 'face'}, {}, 'nothing to say')
+
+-- ---------------------------------------------------------------- the Jarvis link, as the wearer is told it
+local cloud = {jarvis = 'tiny-device-os.vercel.app'}
+local L = G.unlinked(1000)
+same(L, {link = 'finding', detail = '', endpoint = '', route = 'Jarvis', stage = 'Finding Jarvis',
+  since = 1000, requests = 0}, 'before any link event')
+local function link(state, why, net, at)
+  L = G.link(L, state, why, net or cloud, at or 2000)
+  return L
+end
+check(link('online', 'tiny-device-os.vercel.app').stage == 'Cloud online' and G.signal(L) == nil, 'online over Wi-Fi')
+check(link('online', 'usb:tiny-device-os.vercel.app').route == 'Cloud via USB', 'Cloud relayed over USB')
+check(link('online', 'usb').stage == 'USB online', 'USB')
+check(link('finding', '', {}).stage == 'Searching LAN', 'no Cloud: the LAN')
+check(link('offline', 'connection lost', cloud, 3000).since == 3000 and G.signal(L) == 'reconnecting', 'lost')
+check(link('offline', 'connection lost', cloud, 4000).since == 3000, 'the same state keeps its start')
+check(link('connecting', 'tiny-device-os.vercel.app').stage == 'Connecting to Cloud', 'connecting')
+check(G.signal(link('offline', 'Jarvis does not know this badge.'))== 'error' and L.stage == 'Badge not registered', 'unregistered')
+check(G.signal(link('finding', 'tiny-device-os.vercel.app')) == 'error', 'the error outlasts automatic retries')
+check(L.failure == 'Badge not registered', 'the failure is kept while retrying')
+check(G.signal(link('online', 'tiny-device-os.vercel.app')) == nil and L.failure == nil, 'online clears it')
+check(link('offline', 'no Wi-Fi', {status = 'joining'}).stage == 'Joining Wi-Fi', 'joining Wi-Fi')
+check(link('offline', 'no Wi-Fi', {waiting_ip = true}).stage == 'Getting IP address', 'DHCP')
+check(link('offline', 'no Wi-Fi', {status = 'searching', problem = 'Wrong password'}).failure == 'Wrong password', 'Wi-Fi problem')
+check(link('offline', 'some pretends key').stage == 'Server key mismatch', 'key mismatch')
+local before = L.requests
+check(link('pairing', 'approval').stage == 'Cloud wants approval' and G.signal(L) == 'error', 'approval')
+check(link('pairing', 'key').requests == before + 1, 'one request per pairing, not per event')
+check(link('pairing', '').stage == 'Cloud: waiting for key', 'waiting for the key')
 
 -- Every combination: lasting status never puts the ring over an app or a panel.
 local views = {face = false, app = false, apps = true, settings = true, wifi = true, question = true, widget = true}

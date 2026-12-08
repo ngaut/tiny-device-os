@@ -336,16 +336,25 @@ class Prompt(unittest.TestCase):
         self.assertIsNone(scripts.lint("gfx.circle(120,120,30,'red',true) gfx.present()", [], []))
         self.assertIn("gfx.star does not exist", scripts.lint("gfx.star(120,120,30)", [], []))
         self.assertIsNone(scripts.lint("draw({{'circle',120,120,30,'red',true}})", [], []))
-        for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout", "d.picker"):
+        for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout"):
             self.assertIn(api, scripts.DISPLAY_GUIDE)
+        self.assertIn("d.picker", scripts.PICKER_GUIDE)
         self.assertIn("d.hit", scripts.DISPLAY_GUIDE)
         self.assertNotIn("covers the app while Jarvis talks", scripts.GEN_SYSTEM)
 
-    def test_live_picker_requires_current_firmware_and_display(self):
-        for abi, libraries, available in ((9, {"display"}, True), (8, {"display"}, False), (9, set(), False)):
+    def test_live_picker_requires_current_firmware_display_and_the_picker_library(self):
+        both = {"display", "picker"}
+        for abi, libraries, available in ((9, both, True), (8, both, False), (9, {"display"}, False),
+                                          (9, {"picker"}, False), (9, set(), False)):
             prompt = scripts.gen_system(set(), abi=abi, libraries=libraries)
             self.assertEqual(scripts.LIVE_PICKER_GUIDE in prompt, available)
-        self.assertIsNone(scripts.lint(scripts._code_of(scripts.LIVE_PICKER_EXAMPLE), [], {"display"}))
+            self.assertEqual(scripts.PICKER_GUIDE in prompt, libraries == both)
+        example = scripts._code_of(scripts.LIVE_PICKER_EXAMPLE)
+        self.assertIsNone(scripts.lint(example, [], both))
+        # d.picker loads the picker library on its first call: a badge without it must not get such an app.
+        self.assertIn("picker library", scripts.lint(example, [], {"display"}))
+        self.assertIn("preview=function(item,x,y,r)", scripts.LIVE_PICKER_GUIDE)
+        self.assertNotIn("54px", scripts.LIVE_PICKER_GUIDE)
 
     def test_writer_uses_the_target_badge_instruction_budget(self):
         for abi, steps in ((6, 200000), (7, 20000000)):
@@ -391,15 +400,16 @@ class Prompt(unittest.TestCase):
             ("motion", True, scripts.MOTION_DISPLAY_EXAMPLE),
             ("motion", False, scripts.MOTION_EXAMPLE),
         ]:
-            prompt = scripts.gen_system(set(), interaction=interaction, libraries={"display", "motion"} if display else {"motion"})
+            prompt = scripts.gen_system(set(), interaction=interaction,
+                                        libraries={"display", "motion", "picker"} if display else {"motion"})
             self.assertEqual(prompt.count("```lua"), 1)
             self.assertIn(example, prompt)
             self.assertEqual(scripts.DISPLAY_GUIDE in prompt, display)
             self.assertNotIn(scripts.PERMISSION_API["speak"], prompt)
             code = scripts._code_of(example)
             self.assertIsNone(scripts.check(code))
-            self.assertIsNone(scripts.lint(code, [], ["display", "motion"]))
-            self.assertIsNotNone(scripts.lint(code+"say('test')", [], ["display", "motion"]))
+            self.assertIsNone(scripts.lint(code, [], ["display", "motion", "picker"]))
+            self.assertIsNotNone(scripts.lint(code+"say('test')", [], ["display", "motion", "picker"]))
         self.assertIn(scripts.PERMISSION_API["speak"], scripts.gen_system({"speak"}))
 
 

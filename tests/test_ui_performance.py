@@ -26,7 +26,7 @@ sys=function(op,...)
   if op=='wifi' then return {status='offline',networks={},nearby={{ssid='Test',open=true,rssi=-65}}} end
   return native(op,...)
 end
-local w=use 'wifi'
+local w=wifi                   -- the shell's own panel: it loads wifi.lua on first use
 local draw,callbacks=w.draw,0
 w.draw=function(...) callbacks=callbacks+1 return draw(...) end
 after(250,function() w.open() end)

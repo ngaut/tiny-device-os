@@ -131,7 +131,8 @@ def main():
     kit = read("badge_scripts", "lib", "facekit.lua")
     kit_moods = re.findall(r"^  ([a-z]+) = function", re.search(r"local MOODS = \{(.*?)\n\}", kit, re.S).group(1), re.M)
     check("facekit.lua draws every mood of the spec", sorted(kit_moods) == sorted(names["moods"]), kit_moods)
-    gest = read("badge_scripts", "lib", "gestures.lua")
+    # (the motion detectors only: the touch decisions below them name taps, not gestures)
+    gest = read("badge_scripts", "lib", "gestures.lua").split("touches and status")[0]
     seen = set(re.findall(r"'(shake|face_down|tilt_left|tilt_right|tip_forward|tip_back|[a-z]+_[a-z]+)'", gest))
     check("gestures.lua's gestures are the spec's", seen == set(names["gestures"]), sorted(seen ^ set(names["gestures"])))
     check("Jarvis's moods, gestures and limits come from the spec",

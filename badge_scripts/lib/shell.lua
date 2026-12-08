@@ -1,12 +1,33 @@
 -- Trusted system shell. App drawing and touch stay on their own layer.
 -- Bottom opens Kept. Top opens quick controls. Only the key can stop the app.
 local ui, G = use 'ui', use 'gestures'
-local apps,settings,widgets,wifi=use 'apps',use 'settings',use 'widgets',use 'wifi'
-
 local C = use 'chrome'
+
+-- Panels load on first use: the shell carries only what was opened since it started. Until then a
+-- panel answers the shell's every-frame questions (is it showing? asking?) from idle, unloaded.
+local function no() end
+local function lazy(name, idle, ready)
+  local panel = {}
+  setmetatable(panel, {__index = function(_, k)
+    if idle[k] ~= nil then return idle[k] end
+    local m = use(name)
+    setmetatable(panel, {__index = m})
+    if ready then ready(m) end
+    return m[k]
+  end})
+  return panel
+end
+local connection = G.unlinked(now())             -- the Jarvis link as the wearer is told it (G.link)
+local say_caption
+local apps = lazy('apps', {active = no, close = no})
+local settings = lazy('settings', {active = no, close = no, link = no}, function(m) m.link(connection) end)
+local widgets = lazy('widgets', {current = no, asking = no, alert = no, cancel = no, idle = no})
+local wifi = lazy('wifi', {active = no, close = no}, function(m) m.setup(say_caption) end)
+-- This UI's Kept (apps.lua, loaded on first open) reviews app updates: say so at start, not on open.
+sys('catalog', 'supports_updates')
 C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
 local DIM, RED, AMBER, CYAN, WHITE, KEY = C.dim, C.danger, C.warn, C.accent, C.ink, 0xff00ff
-local TALK_MS, DOUBLE_MS, SWIPE_PX = 250, 400, 50
+local TALK_MS = 250
 local Z = C.zones                                -- the screen contract (display.lua)
 local TOP, BOTTOM = G.strips(Z)                  -- square y: the system strips begin above/below these
 
@@ -20,7 +41,7 @@ local retry_until, interrupted
 local owner, indicator, press, redraw
 local overlay_drawn                              -- what the overlay shows now (redrawn when it changes)
 
-local function say_caption(text, rgb, ms) caption = {text = text, rgb = rgb or DIM, ['until'] = ms and now() + ms} end
+function say_caption(text, rgb, ms) caption = {text = text, rgb = rgb or DIM, ['until'] = ms and now() + ms} end
 
 -- The kernel's frame rate (sys('frame_rate')): 5 a second while nothing happens (the face library takes
 -- about 60 ms a frame: at 30 a second, both CPUs were 80% busy and the badge warm).
@@ -84,15 +105,17 @@ local function talk(on)
 end
 
 -- ------------------------------------------------------------------ the face style
-local default = use('facekit').new {}
-local style, tries, tried, told = default, 0, 0, true
+local default                                    -- the built-in face: made only when no style draws
+local function builtin() default = default or use('facekit').new {} return default end
+local style, tries, tried, told = nil, 0, 0, true
 do
   local ok, s = pcall(use, 'face')
   if ok and type(s) == 'table' and type(s.draw) == 'function' then
     style, tried, told = s, 0, false
     tries = s.kit and 8 or 32                     -- every mood once (a facekit style), else in every phase
-  elseif not ok and not tostring(s):find('no library', 1, true) then
-    send('face_error', tostring(s))
+  else
+    if not ok and not tostring(s):find('no library', 1, true) then send('face_error', tostring(s)) end
+    style = builtin()
   end
 end
 local MOODS = {'neutral', 'happy', 'sad', 'angry', 'surprised', 'sleepy', 'thinking', 'love'}
@@ -157,8 +180,6 @@ local function overlay()                         -- over the app: only the lines
   gfx.present()
 end
 
-wifi.setup(say_caption)
-
 -- Offset is in physical display pixels. Lua arbitrates gestures and the
 -- kernel translates the shell layer without redrawing or reloading the app.
 local offset,settle
@@ -180,9 +201,8 @@ end
 local function animate()
   local a=settle
   if not a then return end
-  local t=math.min(1,(now()-a.start)/140)
-  if t>=1 then end_slide(a.view,a.opened)
-  else shift(math.floor(a.to+(a.from-a.to)*(1-t)^2+0.5)) end
+  local y=G.settle(a,now())
+  if y then shift(y) else end_slide(a.view,a.opened) end
 end
 local function cancel_press()
   C.release()
@@ -235,7 +255,9 @@ on('link', function(state, why)
     interrupted=nil
   end
   link, detail = state, why or ''
-  stage,route=settings.link(link,detail)
+  connection = G.link(connection, link, detail, sys('wifi') or {}, now())
+  stage, route = connection.stage, connection.route
+  settings.link(connection)
   if state~='online' and widgets.asking() then widgets.cancel('offline') end
   if (sys('catalog','active') or 0)>0 then caption=nil
   elseif state == 'online' then
@@ -355,20 +377,17 @@ local function capture(x,y,at)
 
 end
 
--- Lock the axis early. An acquired drag never becomes a tap, even if the
--- finger returns to the starting point. Reversing 30px cancels a long pull.
+-- Whether a press becomes a pull, how far the panel follows and whether it
+-- settles open are gestures.lua's (G.pull, G.drag_offset, G.settles_open).
 local function slide(p,dx,dy,release)
   if not p.dir then return false end
-  local distance=math.max(0,math.min(360,p.dir*dy))
+  local distance=G.travel(p.dir,dy,Z.size)
   if not p.sliding then
-    if math.abs(dx)>=18 and math.abs(dx)>math.abs(dy) then
-      p.dir=nil
-      return false
-    end
-    local slop=p.closing and p.id and 22 or 10
-    -- A small vertical roll inside a button is still a press.
-    if p.closing and p.id and distance<40 and C.retains(p.id,p.epoch,p.x0+dx,p.y0+dy) then return false end
-    if distance<slop or distance<=math.abs(dx) then return false end
+    local held=p.closing and p.id
+    local what=G.pull{dir=p.dir,closing=p.closing,held=held,dx=dx,dy=dy,size=Z.size,
+      retained=held and C.retains(p.id,p.epoch,p.x0+dx,p.y0+dy)}
+    if what=='sideways' then p.dir=nil end
+    if what~='pull' then return false end
     local current=surface()
     if p.owner~=current and not shared_rim(p.owner,current) then cancel_press() return true end
     p.sliding,p.peak=true,0
@@ -377,17 +396,16 @@ local function slide(p,dx,dy,release)
     frame_rate(FPS_LIVE)
     if not p.closing then
       p.owner=p.dir<0 and 'apps' or 'settings'
-      shift(-360*p.dir)
+      shift(-Z.size*p.dir)
       if p.owner=='apps' then apps.open(true) else settings.quick() end
       redraw()
     end
   end
   p.peak=math.max(p.peak,distance)
-  local hidden=p.owner=='apps' and 360 or -360
-  shift(p.closing and p.dir*distance or hidden+p.dir*distance)
+  local hidden=G.hidden(p.owner,Z.size)
+  shift(G.drag_offset(p.dir,p.closing,hidden,distance))
   if release then
-    local commit=distance>=SWIPE_PX and p.peak-distance<30
-    local opened=commit~=(p.closing==true)
+    local opened=G.settles_open(p.closing,distance,p.peak)
     press=nil
     settle={view=p.owner,opened=opened,start=now(),from=offset,to=opened and 0 or hidden}
     if settle.to==offset then end_slide(p.owner,opened) end
@@ -405,7 +423,7 @@ on('finger',function(state,x,y,at)
   if state~='move' and state~='up' then cancel_press() redraw() return end
   local dx,dy=x-p.x0,y-p.y0
   if slide(p,dx,dy,state=='up') then return end
-  if dx*dx+dy*dy>=40*40 then p.drag=true end
+  if G.dragged(dx,dy) then p.drag=true end
   if p.epoch then
     local id,epoch=C.hit(x,y)
     -- Leaving into empty space only disarms the press until it returns.
@@ -426,32 +444,30 @@ on('finger',function(state,x,y,at)
   local v,held=p.owner,(at-p.t0)&0xffffffff
   local delay=(now()-at)&0xffffffff
   if delay>=100 then print("Touch: delayed",v,delay) end
-  local up=p.bottom and -dy>=SWIPE_PX and -dy>math.abs(dx)
-  if v~=surface() then return
-  elseif system_view(v) and not p.widget_edge then
+  if v~=surface() then return end
+  local panel=system_view(v) and not p.widget_edge
+  if panel then
     local _,epoch=C.hit(x,y)
     if epoch~=p.epoch then print("Touch: layout changed",v) return end
     if v=='apps' and apps.trace_dialog then apps.trace_dialog(p,x,y) end
-    if up then
-      if v=='apps' then apps.close()
-      elseif v=='settings' then settings.close()
-      elseif v=='wifi' then wifi.close() settings.close()
-      elseif v=='question' then widgets.cancel()
-      else widgets.tap('dismiss') end
-    elseif v=='apps' and math.abs(dx)>=48 and math.abs(dx)>math.abs(dy) then apps.swipe(dx)
-    elseif p.id and not p.cancel and not p.drag then activate(v,p.id,held)
-    else print("Touch:",v,not p.id and "no target" or p.cancel and "left target" or "drag",
-      p.x0,p.y0,x,y,held) end
-  elseif not p.drag then
-    -- A deliberate stationary press still activates on release. Drag and
-    -- system-edge gestures have already been handled above.
-    if app.running and G.app_tap(p) then
-      local second=last_tap and ((at-last_tap.t)&0xffffffff)<DOUBLE_MS
-        and (p.x0-last_tap.x)^2+(p.y0-last_tap.y)^2<=16^2
-      sys('app_tap',second and 'double_tap' or 'tap',p.x0,p.y0)
-      last_tap=not second and {t=at,x=p.x0,y=p.y0} or nil
-    end
   end
+  -- What a release does is gestures.lua's G.release (host-tested); the shell only carries it out.
+  local action,why=G.release{view=v,panel=system_view(v),widget_edge=p.widget_edge,top=p.top,bottom=p.bottom,
+    dx=dx,dy=dy,drag=p.drag,id=p.id,cancel=p.cancel,running=app.running}
+  if action=='close' then
+    if v=='apps' then apps.close()
+    elseif v=='settings' then settings.close()
+    elseif v=='wifi' then wifi.close() settings.close()
+    elseif v=='question' then widgets.cancel()
+    else widgets.tap('dismiss') end
+  elseif action=='page' then apps.swipe(dx)
+  elseif action=='activate' then activate(v,p.id,held)
+  elseif action=='app_tap' then
+    -- A deliberate stationary press still activates on release.
+    local kind
+    kind,last_tap=G.tap(last_tap,at,p.x0,p.y0)
+    sys('app_tap',kind,p.x0,p.y0)
+  elseif panel then print("Touch:",v,why,p.x0,p.y0,x,y,held) end
   redraw()
 end)
 
@@ -502,7 +518,7 @@ local function face_frame(dt,m)
       dt = 33, trial = true}, 33)
     if not ok then
       send('face_error', 'in mood ' .. mo .. ', phase ' .. ph .. ': ' .. tostring(err))
-      style, tries, told = default, 0, true
+      style, tries, told = builtin(), 0, true
     end
     return
   end
@@ -512,7 +528,7 @@ local function face_frame(dt,m)
   local ok, err = pcall(style.draw, st, st.dt)
   if not ok then
     send('face_error', tostring(err))
-    style = default
+    style = builtin()
     return
   end
   lines_over_face()
@@ -529,7 +545,7 @@ local function draw_frame(dt)
   local retry=retry_until and now()<retry_until and not voice_state and
     (link=='online' and 'Ask again' or interrupted and 'Link lost' or 'Offline')
   local line=full_line(v)
-  local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=settings.signal(),
+  local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=G.signal(connection),
     why=link=='offline' and detail=='no Wi-Fi' and 'No Wi-Fi' or nil,
     alert=widgets.alert(),line=line and ui.line(line)}
   -- A changed flag repaints the overlay, so a ticking or finished timer pill never goes stale.

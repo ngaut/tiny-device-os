@@ -245,6 +245,7 @@ def rgb565(rgb):
 
 
 ACCENT = rgb565(0x68E3CE)
+WARN = rgb565(0xFFCC71)
 
 
 def ring_pixels(frame, cx, cy, radius, color):
@@ -358,6 +359,37 @@ class EdgeRowsAndStrips(unittest.TestCase):
                 r.c.command(f"pointer 1 {ax + 2} {ay - 50}")
                 r.c.command(f"pointer 0 {ax + 2} {ay - 50}")
                 r.expect("Red to play", 20)
+
+    def test_the_picker_places_the_magnified_preview(self):
+        """The app draws the held item (preview=); the picker places it. On the top rows there is no
+        room above, so it may not rise past the board's top edge (the title is there), and it must
+        stay clear of the fingertip and inside the safe circle. Lower rows keep it straight above."""
+        with TemporaryDirectory() as tmp:
+            r = self.boot(tmp, APP.read_text())
+            with r.boot():
+                r.expect("Red to play", 20)
+                board_top = 66
+                for (file, rank), what in (((1, 1), "Black's Chariot"), ((9, 1), "Black's Chariot"),
+                                           ((2, 3), "Black's Cannon"), ((5, 4), "Black's Pawn")):
+                    px, py = point(file, rank)
+                    r.c.command(f"pointer 1 {px} {py}")
+                    r.expect(what, 20, "warn")
+                    time.sleep(0.3)                     # the same reason may already be showing
+                    frame = r.capture()
+                    found = [(x, y) for y in range(max(0, py - 70), min(360, py + 70))
+                             for x in range(max(0, px - 70), min(360, px + 70))
+                             if (x - px) ** 2 + (y - py) ** 2 >= 50 ** 2
+                             and ring_pixels(frame, x, y, 26, WARN) >= 14]
+                    self.assertTrue(found, f"no magnified preview near {what} at {px},{py}")
+                    cx = sum(x for x, _ in found) / len(found)
+                    cy = sum(y for _, y in found) / len(found)
+                    self.assertGreaterEqual(cy - 27, board_top - 1, f"{what}: above the board's top edge")
+                    self.assertGreaterEqual((cx - px) ** 2 + (cy - py) ** 2, 53 ** 2, f"{what}: under the finger")
+                    self.assertLessEqual((cx - 180) ** 2 + (cy - 180) ** 2, (Z["safe"] - 27 + 1) ** 2, what)
+                    if rank >= 4:
+                        self.assertEqual((round(cx), round(cy)), (px, py - 54), f"{what}: straight above")
+                    r.c.command(f"pointer 0 {px} {py}")
+                    r.expect(what, 20, "warn")      # the reason stays after lift
 
 
 # Shows each finger event as the app hears it, on a 240 square or the whole 360 screen.

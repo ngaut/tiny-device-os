@@ -1,59 +1,30 @@
 local C=use 'chrome'
 local S={}
 local CYAN,AMBER,RED,DIM,WHITE=C.accent,C.warn,C.danger,C.dim,C.ink
-local link,detail,screen='finding','',nil
+local G=use 'gestures'
+-- The Jarvis link as the shell keeps it (gestures.lua's G.link); this panel only shows it.
+local L,screen=G.unlinked(now()),nil
 local function text_line(t,y,color) C.label(120,y,t,color,16,238) end
-local endpoint, route, stage, failure = '', 'Jarvis', 'Finding Jarvis', nil
-local since, requests = now(), 0
 local parents,notice,notice_end={},nil,0
 local function elapsed()
-  return math.max(0,(now()-since)//1000)..'s'
-end
-local function wifi_stage(net)
-  if net.waiting_ip then return 'Getting IP address' end
-  if net.status=='joining' then return 'Joining Wi-Fi' end
-  return net.problem or (net.status=='searching' and 'Finding Wi-Fi') or 'no Wi-Fi'
-end
-local function update_link(previous)
-  local net=sys('wifi') or {}
-  if link=='connecting' or link=='online' or link=='finding' then
-    endpoint=detail
-  end
-  if endpoint=='' then endpoint=net.jarvis or '' end
-  route=endpoint:sub(1,4)=='usb:' and 'Cloud via USB' or endpoint=='usb' and 'USB' or
-    (net.jarvis and net.jarvis~='' and endpoint==net.jarvis and 'Cloud' or 'LAN')
-  if previous~=link then since=now() end
-  if link=='pairing' then
-    if previous~=link then requests=requests+1 end
-    stage=detail=='approval' and (route..' wants approval') or (route..': waiting for key')
-  elseif link=='offline' then
-    stage=detail=='no Wi-Fi' and wifi_stage(net)
-      or detail:find('does not know',1,true) and 'Badge not registered'
-      or detail:find('pretends',1,true) and 'Server key mismatch'
-      or detail:find('took over',1,true) and 'Session replaced'
-      or detail=='Jarvis not found on this network' and 'No LAN server found'
-      or detail~='' and detail or 'Offline'
-    if detail~='no Wi-Fi' then failure=stage else failure=net.problem end
-  elseif link=='online' then stage=route..' online' failure=nil
-  elseif link=='finding' and route=='LAN' then stage='Searching LAN'
-  else stage='Connecting to '..route end
-  if screen=='quick' or screen=='connection' then C.refresh(screen) end
+  return math.max(0,(now()-L.since)//1000)..'s'
 end
 
 local function connection_panel()
+  local link,detail,endpoint,route,stage,failure=L.link,L.detail,L.endpoint,L.route,L.stage,L.failure
   local net=sys('wifi') or {}
   local host=endpoint~='' and endpoint or net.jarvis or ''
   local color=link=='online' and CYAN or link=='offline' and RED or AMBER
   local waiting=link=='offline' and detail=='no Wi-Fi'
   if waiting and net.status=='joining' then color=AMBER end
-  local title=waiting and wifi_stage(net) or stage
+  local title=waiting and G.wifi_stage(net) or stage
   local needs_pair=stage=='Badge not registered'
   local full=C.layout(link=='offline',needs_pair,#parents)
   if C.changed('status',route,title,color,stage,link,detail,failure,net.status,net.problem,net.ssid,host) and not full then
     gfx.clear(C.bg)
     full=true
   end
-  local progress=link=='pairing' and ('Request '..requests..' / '..elapsed())
+  local progress=link=='pairing' and ('Request '..L.requests..' / '..elapsed())
     or (link=='offline' and 'Retrying / ' or 'Connected / ')..elapsed()
   if link=='finding' or link=='connecting' then progress='Waiting / '..elapsed() end
   if needs_pair then progress='Saved key rejected'
@@ -109,12 +80,13 @@ local function volume()
   return v
 end
 local function quick()
+  local link,detail,route,stage=L.link,L.detail,L.route,L.stage
   local net=sys('wifi') or {}
   local level=battery()
   local light=sys('backlight') or last_light
   local status=link=='online' and 'Jarvis online' or stage
   if link=='offline' and detail=='no Wi-Fi' then
-    status=net.retry_ms and ((net.status=='not here' and 'Next scan in ' or 'Wi-Fi retry in ')..math.ceil(net.retry_ms/1000)..'s') or wifi_stage(net)
+    status=net.retry_ms and ((net.status=='not here' and 'Next scan in ' or 'Wi-Fi retry in ')..math.ceil(net.retry_ms/1000)..'s') or G.wifi_stage(net)
   end
   local vol=volume()
   local online,ssid=link=='online',net.ssid or 'Networks'
@@ -160,20 +132,10 @@ local function quick()
   end
 end
 
-function S.link(state,why)
-  local previous=link
-  link,detail=state,why or ''
-  update_link(previous)
-  return stage,route
-end
-S.elapsed=elapsed
--- Keep the same severity through automatic retries. A lost connection can
--- recover on its own; identity/approval failures need the wearer's attention.
-function S.signal()
-  if link=='online' then return nil end
-  if failure=='Badge not registered' or failure=='Server key mismatch' or
-    failure=='Badge proof rejected' or (link=='pairing' and detail=='approval') then return 'error' end
-  return 'reconnecting'
+-- The shell's link status changed (and once when this panel loads).
+function S.link(status)
+  L=status
+  if screen=='quick' or screen=='connection' then C.refresh(screen) end
 end
 function S.active() return screen~=nil end
 local function root(view)
@@ -265,9 +227,9 @@ function S.tap(id)
     end
   elseif id=='replies' and screen=='sound' then
     sys('voice_replies',not sys('voice_replies'))
-  elseif id=='retry' and screen=='connection' and link=='offline' then
+  elseif id=='retry' and screen=='connection' and L.link=='offline' then
     local net=sys('wifi') or {}
-    if detail=='no Wi-Fi' and #(net.networks or {})==0 and net.status~='connected' then return 'wifi' end
+    if L.detail=='no Wi-Fi' and #(net.networks or {})==0 and net.status~='connected' then return 'wifi' end
     local ok=sys('retry')
     notice=ok and 'Retry requested' or (ok==false and 'Busy. Try again.' or 'Update badge firmware')
     notice_end=now()+1800
@@ -276,7 +238,7 @@ function S.tap(id)
   elseif id=='apps' or id=='close' then S.close() return id
   elseif id=='forget' then
     if screen=='reset' then sys('forget') S.close() end
-  elseif id=='reset' and screen~='advanced' and not (screen=='connection' and stage=='Badge not registered') then return
+  elseif id=='reset' and screen~='advanced' and not (screen=='connection' and L.stage=='Badge not registered') then return
   else
     parents[#parents+1]=screen
     screen=id

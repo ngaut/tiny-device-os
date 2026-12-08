@@ -688,10 +688,6 @@ Use d.control(id,x,y,w,h,label,color,bg,pad) to draw a button and register its e
 Optional pad expands only the touch area (pixels, or {left=...,right=...,top=...,bottom=...}).
 Use d.hit(x,y) in on('touch',fn); do not duplicate coordinate tests or poll taps in a frame loop.
 Register custom-painted areas with d.target(x,y,w,h,id,pad) and use d.hit so their tappable geometry also appears in Badge Studio.
-For tap-only point selection use s=d.picker{area={x,y,w,h},points=eligible,paint=paint,select=select}.
-eligible is a list or a function returning {id=stable_id,x=center_x,y=center_y,label=short_name} entries.
-s.draw(); on('touch',s.touch). Board games use one tap for a piece and one for a legal move. Highlight both on the board. Use chooser=true only when the user needs a list of overlapping items.
-In paint draw the board and ordinary controls; add action=function(id) ... end for those controls. Call s.draw() after timer updates.
 Use d.row(id,y,label,last) for navigation or d.toggle(id,y,label,on) for a boolean.
 Both use the full width and 49px of height. Update your state on hit and redraw.
 Use d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
@@ -723,6 +719,13 @@ once. In on('frame',fn), skip until 125 ms have elapsed, then draw app content, 
 and gfx.present() inside d.compose(function() ... end). The painter preserves touch targets.
 For status colors, reuse that painter: glow(now(),colors), with a predefined color table;
 omit colors to restore its original palette. Do not create painters or color tables each frame.
+"""
+
+# d.picker loads the picker library on its first call: offer it only where the badge keeps that library.
+PICKER_GUIDE = """For tap-only point selection use s=d.picker{area={x,y,w,h},points=eligible,paint=paint,select=select}.
+eligible is a list or a function returning {id=stable_id,x=center_x,y=center_y,label=short_name} entries.
+s.draw(); on('touch',s.touch). Board games use one tap for a piece and one for a legal move. Highlight both on the board. Use chooser=true only when the user needs a list of overlapping items.
+In paint draw the board and ordinary controls; add action=function(id) ... end for those controls. Call s.draw() after timer updates.
 """
 
 DISPLAY_EXAMPLE = """Example for a tap counter
@@ -803,8 +806,9 @@ short reason (under 20 characters). Set empty=function() returning a short reaso
 empty point that reaches no choice (for example 'General in check', 'Not a legal move', or nil), so no
 touch is silent and an empty point never names a neighbouring piece. Set edge={top=30,bottom=60} so a finger
 landing below the bottom row or above the top row still reaches it. With label=false,
-paint(full,item,message) draws the preview itself: a short title (under 18 characters) and a
-magnified copy of the item about 54px above it, where the finger cannot hide it."""
+paint(full,item,message) draws the title itself (under 18 characters). Set preview=function(item,x,y,r)
+to draw the held item magnified, centred at x,y within radius r: the picker draws its backing disc and
+places it clear of the finger and of the board's top edge. Do not position a magnified copy yourself."""
 GEN_SYSTEM, LIVE_PICKER_GUIDE = _zoned(GEN_SYSTEM), _zoned(LIVE_PICKER_GUIDE)
 
 
@@ -835,7 +839,8 @@ LIBRARY_GUIDES = {
 def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION):
     """Use the caller's interaction design and the badge's effective display API."""
     display = "display" in libraries
-    if interaction == "picker" and display and (abi or 0) >= 9:
+    picker = display and "picker" in libraries
+    if interaction == "picker" and picker and (abi or 0) >= 9:
         example = LIVE_PICKER_EXAMPLE
     elif interaction == "motion" and "motion" in libraries:
         example = MOTION_DISPLAY_EXAMPLE if display else MOTION_EXAMPLE
@@ -847,7 +852,9 @@ def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION
         example = DISPLAY_EXAMPLE if display else CARD_EXAMPLE
     permitted = [api for perm, api in PERMISSION_API.items() if perm in allowed]
     guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
-    if display and (abi or 0) >= 9:
+    if picker:
+        guides.append(PICKER_GUIDE)
+    if picker and (abi or 0) >= 9:
         guides.append(LIVE_PICKER_GUIDE)
     if (abi or 0) >= STORE_ABI:
         guides.append(STORE_GUIDE)
@@ -946,6 +953,9 @@ def lint(code, allowed, libraries, *, needs_screen=True):
                     "speak": " To get words across, put them on the screen: show(text) (no permission needed).",
                     "converse": " To get words across, put them on the screen: show(text) (no permission needed)."}.get(perm, "")
             return f"this script has no permission for {what}: remove those calls.{hint}"
+    if re.search(r"\.picker\s*[{(]", src) and "picker" not in libraries:
+        return ("d.picker needs the picker library, which this badge does not have yet. Use d.target and "
+                "d.hit for the touch areas instead.")
     display = "display" in _USE.findall(src) and re.search(r"\.render\s*\(", src)
     if not display and not _SCREEN_CALL.search(src) and needs_screen:
         return "Show the result on startup with draw() or show(). Use a frame loop only for motion."
