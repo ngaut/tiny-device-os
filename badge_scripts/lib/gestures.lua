@@ -2,8 +2,8 @@
 -- with plain Lua (tests/test_shell_policy.py) in milliseconds.
 --   Motion gestures seen from imu() (the kernel only fuses the IMU), a port of the firmware's old C
 --   detectors with the same thresholds; G.route, whose a finger's press is; G.status, what status
---   shows over each surface; G.link, the Jarvis link as the wearer is told it. Zones come from
---   display.zones (the screen contract).
+--   shows over each surface; G.link, the Jarvis link as the wearer is told it; G.pull, G.release,
+--   G.tap and G.settle, what a press becomes. Zones come from display.zones (the screen contract).
 --   gestures.new() -> d            a detector
 --   d:update(pitch, roll, az, gx, gy, gz, still, dt_s, now_ms) -> name | nil
 --     "shake": three alternating swings over 110 deg/s on one axis within 0.9 s (then 0.9 s quiet);
@@ -107,6 +107,87 @@ end
 
 -- A released, unmoved press taps the app only away from the strips.
 function G.app_tap(r) return not r.top and not r.bottom end
+
+-- ------------------------------------------------------------------ pulls, releases and taps
+-- A press that began in a strip (dir 1: a pull down from the top, -1: up from the bottom), or on a
+-- panel that a pull would close (closing), may become a pull. Pixels and milliseconds.
+G.SWIPE = 50          -- a pull this long opens or closes its panel; an up-swipe this long closes one
+G.REVERSE = 30        -- ...unless the finger turned back this far from its furthest point
+G.DRAG = 40           -- a press that travelled this far is a drag: never a tap or a button
+G.PAGE = 48           -- a sideways swipe this long turns Kept's page
+G.DOUBLE_MS = 400     -- a second tap this soon after the first...
+G.DOUBLE_PX = 16      -- ...and this close to it is a double tap
+G.SETTLE_MS = 140     -- a released panel eases to rest in this time
+
+function G.dragged(dx, dy) return dx * dx + dy * dy >= G.DRAG * G.DRAG end
+
+-- How far a pull has gone along its direction (0..size).
+function G.travel(dir, dy, size) return math.max(0, math.min(size, dir * dy)) end
+
+-- Where a panel rests while hidden: Kept below the screen, the controls above it.
+function G.hidden(view, size) return view == 'apps' and size or -size end
+
+-- Before a press is a pull. t: dir, closing, held (it began on one of the panel's controls),
+-- retained (that control still holds the finger: display's retains), dx, dy, size. Returns
+-- 'sideways' (it moved across first: the axis is locked and it never becomes a pull), 'pull' (it is
+-- one from now on, even if the finger comes back) or nil (not yet).
+function G.pull(t)
+  local ax, distance = abs(t.dx), G.travel(t.dir, t.dy, t.size)
+  if ax >= 18 and ax > abs(t.dy) then return 'sideways' end
+  local held = t.closing and t.held
+  if held and distance < G.DRAG and t.retained then return nil end    -- a small roll on a button
+  if distance < (held and 22 or 10) or distance <= ax then return nil end
+  return 'pull'
+end
+
+-- Where the dragged panel sits (screen px from open; 0 is fully open): a closing pull moves it
+-- away, an opening one brings it in from hidden.
+function G.drag_offset(dir, closing, hidden, distance)
+  return closing and dir * distance or hidden + dir * distance
+end
+
+-- A released pull: does its panel end open? It commits at SWIPE px unless the finger turned back
+-- REVERSE px from its furthest point (peak); a committed closing pull closes.
+function G.settles_open(closing, distance, peak)
+  local commit = distance >= G.SWIPE and peak - distance < G.REVERSE
+  return commit ~= (closing == true)
+end
+
+-- The settling panel's offset at time at (a: start, from, to), or nil once it is at rest.
+function G.settle(a, at)
+  local t = math.min(1, (at - a.start) / G.SETTLE_MS)
+  if t >= 1 then return nil end
+  return math.floor(a.to + (a.from - a.to) * (1 - t) ^ 2 + 0.5)
+end
+
+-- A released press that did not become a pull. t: view, panel (a system panel shows), widget_edge,
+-- bottom/top (G.route), dx, dy, drag (it travelled DRAG px at some point), id (the control it holds),
+-- cancel (it left that control), running (an app runs). Returns 'close' (an up-swipe from the
+-- bottom strip closes the panel), 'page' (Kept turns a page), 'activate' (the held control),
+-- 'app_tap', or nil and why.
+function G.release(t)
+  local dx, dy = t.dx, t.dy
+  if t.panel and not t.widget_edge then
+    if t.bottom and -dy >= G.SWIPE and -dy > abs(dx) then return 'close' end
+    if t.view == 'apps' and abs(dx) >= G.PAGE and abs(dx) > abs(dy) then return 'page' end
+    if t.id and not t.cancel and not t.drag then return 'activate' end
+    return nil, not t.id and 'no target' or t.cancel and 'left target' or 'drag'
+  end
+  if t.drag then return nil, 'drag' end
+  if t.running and G.app_tap(t) then return 'app_tap' end
+  return nil, t.running and 'strip' or 'no app'
+end
+
+-- An app tap: 'double_tap' when it follows the last single tap (last: t, x, y) within DOUBLE_MS
+-- (on the wrapping 32-bit ms clock) and DOUBLE_PX, else 'tap'. Returns the kind and the tap to
+-- remember for the next one (none after a double tap).
+function G.tap(last, at, x, y)
+  if last and ((at - last.t) & 0xffffffff) < G.DOUBLE_MS
+     and (x - last.x) ^ 2 + (y - last.y) ^ 2 <= G.DOUBLE_PX ^ 2 then
+    return 'double_tap', nil
+  end
+  return 'tap', {t = at, x = x, y = y}
+end
 
 -- ------------------------------------------------------------------ the Jarvis link
 -- A status: link and detail (the kernel's 'link' event), endpoint (where Jarvis is), route (Cloud,

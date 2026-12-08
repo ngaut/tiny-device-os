@@ -27,7 +27,7 @@ local wifi = lazy('wifi', {active = no, close = no}, function(m) m.setup(say_cap
 sys('catalog', 'supports_updates')
 C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
 local DIM, RED, AMBER, CYAN, WHITE, KEY = C.dim, C.danger, C.warn, C.accent, C.ink, 0xff00ff
-local TALK_MS, DOUBLE_MS, SWIPE_PX = 250, 400, 50
+local TALK_MS = 250
 local Z = C.zones                                -- the screen contract (display.lua)
 local TOP, BOTTOM = G.strips(Z)                  -- square y: the system strips begin above/below these
 
@@ -201,9 +201,8 @@ end
 local function animate()
   local a=settle
   if not a then return end
-  local t=math.min(1,(now()-a.start)/140)
-  if t>=1 then end_slide(a.view,a.opened)
-  else shift(math.floor(a.to+(a.from-a.to)*(1-t)^2+0.5)) end
+  local y=G.settle(a,now())
+  if y then shift(y) else end_slide(a.view,a.opened) end
 end
 local function cancel_press()
   C.release()
@@ -378,20 +377,17 @@ local function capture(x,y,at)
 
 end
 
--- Lock the axis early. An acquired drag never becomes a tap, even if the
--- finger returns to the starting point. Reversing 30px cancels a long pull.
+-- Whether a press becomes a pull, how far the panel follows and whether it
+-- settles open are gestures.lua's (G.pull, G.drag_offset, G.settles_open).
 local function slide(p,dx,dy,release)
   if not p.dir then return false end
-  local distance=math.max(0,math.min(360,p.dir*dy))
+  local distance=G.travel(p.dir,dy,Z.size)
   if not p.sliding then
-    if math.abs(dx)>=18 and math.abs(dx)>math.abs(dy) then
-      p.dir=nil
-      return false
-    end
-    local slop=p.closing and p.id and 22 or 10
-    -- A small vertical roll inside a button is still a press.
-    if p.closing and p.id and distance<40 and C.retains(p.id,p.epoch,p.x0+dx,p.y0+dy) then return false end
-    if distance<slop or distance<=math.abs(dx) then return false end
+    local held=p.closing and p.id
+    local what=G.pull{dir=p.dir,closing=p.closing,held=held,dx=dx,dy=dy,size=Z.size,
+      retained=held and C.retains(p.id,p.epoch,p.x0+dx,p.y0+dy)}
+    if what=='sideways' then p.dir=nil end
+    if what~='pull' then return false end
     local current=surface()
     if p.owner~=current and not shared_rim(p.owner,current) then cancel_press() return true end
     p.sliding,p.peak=true,0
@@ -400,17 +396,16 @@ local function slide(p,dx,dy,release)
     frame_rate(FPS_LIVE)
     if not p.closing then
       p.owner=p.dir<0 and 'apps' or 'settings'
-      shift(-360*p.dir)
+      shift(-Z.size*p.dir)
       if p.owner=='apps' then apps.open(true) else settings.quick() end
       redraw()
     end
   end
   p.peak=math.max(p.peak,distance)
-  local hidden=p.owner=='apps' and 360 or -360
-  shift(p.closing and p.dir*distance or hidden+p.dir*distance)
+  local hidden=G.hidden(p.owner,Z.size)
+  shift(G.drag_offset(p.dir,p.closing,hidden,distance))
   if release then
-    local commit=distance>=SWIPE_PX and p.peak-distance<30
-    local opened=commit~=(p.closing==true)
+    local opened=G.settles_open(p.closing,distance,p.peak)
     press=nil
     settle={view=p.owner,opened=opened,start=now(),from=offset,to=opened and 0 or hidden}
     if settle.to==offset then end_slide(p.owner,opened) end
@@ -428,7 +423,7 @@ on('finger',function(state,x,y,at)
   if state~='move' and state~='up' then cancel_press() redraw() return end
   local dx,dy=x-p.x0,y-p.y0
   if slide(p,dx,dy,state=='up') then return end
-  if dx*dx+dy*dy>=40*40 then p.drag=true end
+  if G.dragged(dx,dy) then p.drag=true end
   if p.epoch then
     local id,epoch=C.hit(x,y)
     -- Leaving into empty space only disarms the press until it returns.
@@ -449,32 +444,30 @@ on('finger',function(state,x,y,at)
   local v,held=p.owner,(at-p.t0)&0xffffffff
   local delay=(now()-at)&0xffffffff
   if delay>=100 then print("Touch: delayed",v,delay) end
-  local up=p.bottom and -dy>=SWIPE_PX and -dy>math.abs(dx)
-  if v~=surface() then return
-  elseif system_view(v) and not p.widget_edge then
+  if v~=surface() then return end
+  local panel=system_view(v) and not p.widget_edge
+  if panel then
     local _,epoch=C.hit(x,y)
     if epoch~=p.epoch then print("Touch: layout changed",v) return end
     if v=='apps' and apps.trace_dialog then apps.trace_dialog(p,x,y) end
-    if up then
-      if v=='apps' then apps.close()
-      elseif v=='settings' then settings.close()
-      elseif v=='wifi' then wifi.close() settings.close()
-      elseif v=='question' then widgets.cancel()
-      else widgets.tap('dismiss') end
-    elseif v=='apps' and math.abs(dx)>=48 and math.abs(dx)>math.abs(dy) then apps.swipe(dx)
-    elseif p.id and not p.cancel and not p.drag then activate(v,p.id,held)
-    else print("Touch:",v,not p.id and "no target" or p.cancel and "left target" or "drag",
-      p.x0,p.y0,x,y,held) end
-  elseif not p.drag then
-    -- A deliberate stationary press still activates on release. Drag and
-    -- system-edge gestures have already been handled above.
-    if app.running and G.app_tap(p) then
-      local second=last_tap and ((at-last_tap.t)&0xffffffff)<DOUBLE_MS
-        and (p.x0-last_tap.x)^2+(p.y0-last_tap.y)^2<=16^2
-      sys('app_tap',second and 'double_tap' or 'tap',p.x0,p.y0)
-      last_tap=not second and {t=at,x=p.x0,y=p.y0} or nil
-    end
   end
+  -- What a release does is gestures.lua's G.release (host-tested); the shell only carries it out.
+  local action,why=G.release{view=v,panel=system_view(v),widget_edge=p.widget_edge,top=p.top,bottom=p.bottom,
+    dx=dx,dy=dy,drag=p.drag,id=p.id,cancel=p.cancel,running=app.running}
+  if action=='close' then
+    if v=='apps' then apps.close()
+    elseif v=='settings' then settings.close()
+    elseif v=='wifi' then wifi.close() settings.close()
+    elseif v=='question' then widgets.cancel()
+    else widgets.tap('dismiss') end
+  elseif action=='page' then apps.swipe(dx)
+  elseif action=='activate' then activate(v,p.id,held)
+  elseif action=='app_tap' then
+    -- A deliberate stationary press still activates on release.
+    local kind
+    kind,last_tap=G.tap(last_tap,at,p.x0,p.y0)
+    sys('app_tap',kind,p.x0,p.y0)
+  elseif panel then print("Touch:",v,why,p.x0,p.y0,x,y,held) end
   redraw()
 end)
 

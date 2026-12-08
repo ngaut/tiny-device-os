@@ -57,6 +57,70 @@ same(route{view = 'apps', panel = true, y = 250}, {top = false, bottom = true, p
 same(route{view = 'widget', panel = true, y = -10}, {top = true, bottom = false, widget_edge = true, dir = 1, app = false}, 'widget rim')
 check(G.app_tap({top = false, bottom = false}) and not G.app_tap({top = true}) and not G.app_tap({bottom = true}), 'taps away from strips')
 
+-- ---------------------------------------------------------------- when a press becomes a pull
+local size = Z.size
+local function pull(t) t.size = size return G.pull(t) end
+check(G.travel(1, 500, size) == size and G.travel(1, -20, size) == 0 and G.travel(-1, -70, size) == 70, 'travel')
+check(pull{dir = 1, dx = 18, dy = 17} == 'sideways', 'across first: the axis locks sideways')
+check(pull{dir = 1, dx = 18, dy = 18} == nil, 'a diagonal is not yet sideways')
+check(pull{dir = 1, dx = 0, dy = 9} == nil and pull{dir = 1, dx = 0, dy = 10} == 'pull', '10 px down from the top pulls')
+check(pull{dir = -1, dx = 0, dy = 10} == nil and pull{dir = -1, dx = 0, dy = -10} == 'pull', 'up from the bottom')
+check(pull{dir = 1, dx = 12, dy = 12} == nil, 'no further down than across: not yet')
+-- On an open panel a pull closes it; a press on one of its buttons may roll a little first.
+check(pull{dir = -1, closing = true, held = 'row', retained = true, dx = 0, dy = -39} == nil, 'a roll on a button')
+check(pull{dir = -1, closing = true, held = 'row', retained = true, dx = 0, dy = -40} == 'pull', 'too far for a roll')
+check(pull{dir = -1, closing = true, held = 'row', retained = false, dx = 0, dy = -21} == nil, 'held slop is 22')
+check(pull{dir = -1, closing = true, held = 'row', retained = false, dx = 0, dy = -22} == 'pull', 'off its button: pull')
+check(pull{dir = -1, closing = true, dx = 0, dy = -10} == 'pull', 'from empty panel space, 10 px')
+
+-- ---------------------------------------------------------------- where the panel goes
+check(G.hidden('apps', size) == size and G.hidden('settings', size) == -size, 'Kept below, controls above')
+check(G.drag_offset(-1, false, size, 100) == size - 100, 'Kept follows an opening pull up')
+check(G.drag_offset(1, false, -size, 100) == -size + 100, 'controls follow an opening pull down')
+check(G.drag_offset(1, true, size, 100) == 100, 'a closing pull moves Kept away')
+check(G.settles_open(false, G.SWIPE, G.SWIPE) and not G.settles_open(false, G.SWIPE - 1, G.SWIPE - 1), 'opens at SWIPE')
+check(G.settles_open(false, 55, 55 + G.REVERSE - 1), 'a small turn back still opens')
+check(not G.settles_open(false, 55, 55 + G.REVERSE), 'turning back REVERSE px retracts it')
+check(not G.settles_open(true, 60, 60) and G.settles_open(true, 30, 30), 'a closing pull closes at SWIPE')
+check(G.settles_open(true, 60, 60 + G.REVERSE), 'a closing pull turned back leaves it open')
+local a = {start = 1000, from = 200, to = 0}
+check(G.settle(a, 1000) == 200 and G.settle(a, 1070) == 50 and G.settle(a, 1000 + G.SETTLE_MS) == nil, 'eases to rest')
+
+-- ---------------------------------------------------------------- what a release does
+local function release(t)
+  t.dx, t.dy = t.dx or 0, t.dy or 0
+  return G.release(t)
+end
+check(release{view = 'apps', panel = true, bottom = true, dy = -G.SWIPE} == 'close', 'up-swipe from the strip closes')
+check(release{view = 'apps', panel = true, bottom = true, dy = -G.SWIPE, dx = G.SWIPE, id = 'x'} ~= 'close', 'not when it went across')
+check(release{view = 'settings', panel = true, dy = -80, id = 'x', drag = true} == nil, 'an up-swipe away from the strip is a drag')
+check(release{view = 'apps', panel = true, dx = -G.PAGE, dy = 10, drag = true} == 'page', "Kept's page turns")
+check(release{view = 'settings', panel = true, dx = -G.PAGE, drag = true} == nil, 'other panels do not page')
+check(release{view = 'apps', panel = true, id = 'tile', dx = 3} == 'activate', 'a press on a tile')
+local none, why = release{view = 'apps', panel = true, id = 'tile', cancel = true}
+check(none == nil and why == 'left target', 'left its target')
+none, why = release{view = 'apps', panel = true}
+check(none == nil and why == 'no target', 'no target')
+none, why = release{view = 'apps', panel = true, id = 'tile', drag = true}
+check(none == nil and why == 'drag', 'a drag that came back is no tap')
+check(release{view = 'app', running = true} == 'app_tap', 'an app tap')
+check(release{view = 'app', running = true, drag = true} == nil, 'an app drag is no tap')
+check(release{view = 'app', running = true, bottom = true} == nil, 'no app tap from a strip')
+check(release{view = 'face'} == nil, 'Home without an app')
+check(release{view = 'widget', panel = true, widget_edge = true, top = true, running = true} == nil, 'a widget rim is no tap')
+check(G.dragged(24, 32) and not G.dragged(23, 32), 'DRAG px')
+
+-- ---------------------------------------------------------------- tap or double tap
+local kind, last = G.tap(nil, 1000, 100, 100)
+check(kind == 'tap' and last.t == 1000, 'first tap')
+check(G.tap(last, 1000 + G.DOUBLE_MS - 1, 100 + G.DOUBLE_PX, 100) == 'double_tap', 'soon and near: double')
+check(G.tap(last, 1000 + G.DOUBLE_MS, 100, 100) == 'tap', 'too late')
+check(G.tap(last, 1100, 100 + G.DOUBLE_PX + 1, 100) == 'tap', 'too far')
+kind, last = G.tap(last, 1100, 101, 101)
+check(kind == 'double_tap' and last == nil, 'a double tap starts afresh')
+kind, last = G.tap(nil, 0xffffff00, 50, 50)
+check(G.tap(last, 0x40, 50, 50) == 'double_tap', 'across the 32-bit clock wrap')
+
 -- ---------------------------------------------------------------- what status shows where
 local function status(t) return G.status(t) end
 same(status{view = 'app', link = 'reconnecting'}, {pill = 'Connecting', tone = 'warn'}, 'offline over an app')
