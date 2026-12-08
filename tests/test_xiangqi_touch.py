@@ -6,6 +6,7 @@ Board points are at x = 72 + 27*(file-1), y = 80 + 23*(rank_from_top-1) in scree
 """
 
 import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -13,6 +14,8 @@ import time
 import unittest
 
 from scripts.journeys.simulator import Disposable
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from jarvis.zones import ZONES as Z  # noqa: E402 (the screen contract, display.lua)
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "tests/fixtures/xiangqi_full.lua"  # the full-board app, as installed on the badge
@@ -400,12 +403,16 @@ gfx.clear(0x205020) d.label(180,170,'filled',d.ink,20,200) gfx.present()
 
 class StatusOverApps(unittest.TestCase):
     """Lasting shell status never covers a running app. Seen on the badge: while reconnecting, the
-    breathing ring (30 px wide) covered a full-screen board's edge rows; it also covers a square
-    app's corners (they reach 170 px from the centre). A timer line sat on the board's top row."""
+    breathing ring covered a full-screen board's edge rows; it also covers a square app's corners.
+    A timer line sat on the board's top row."""
 
     GREEN = rgb565(0x205020)
     # The rim band the ring would cover, a square app's corners, and the old timer line (y 80).
-    PROBES = [(180, 345), (15, 180), (345, 180), (65, 65), (295, 295), (65, 295), (180, 80), (120, 80)]
+    _s, _q, _r = Z["size"], Z["square"], Z["ring"]
+    PROBES = [(_s // 2, _s - _r // 2), (_r // 2, _s // 2), (_s - _r // 2, _s // 2), (_q + 5, _q + 5),
+              (_s - _q - 5, _s - _q - 5), (_q + 5, _s - _q - 5), (180, 80), (120, 80)]
+    PILL = (Z["pill_y"] - 3, Z["status"])                    # the status band
+    ABOVE_SQUARE = (Z["status"] - 4, Z["square"] - 4)          # between the band and a square app
 
     @staticmethod
     def pixel(frame, x, y):
@@ -437,14 +444,14 @@ class StatusOverApps(unittest.TestCase):
                 def steps(r):
                     r.c.command("disconnect")
                     self.assertEqual(self.covered(r), [])
-                    r.expect("Connecting", 14, "bg", "warn", band=(5, 30))
+                    r.expect("Connecting", 14, "bg", "warn", band=self.PILL)
                 self.run_app(canvas, steps)
 
     def test_timer_line_stays_off_the_app(self):
         timer = json.dumps({"widget": {"kind": "countdown", "id": "t", "title": "Tea", "seconds": 240,
                                        "total": 240}})
         # A full-screen app: the timer is the status pill. A square app: a backed line above the square.
-        for canvas, look in ((360, (14, "bg", "accent", (5, 30))), (240, (16, "accent", "bg", (26, 56)))):
+        for canvas, look in ((360, (14, "bg", "accent", self.PILL)), (240, (16, "accent", "bg", self.ABOVE_SQUARE))):
             with self.subTest(canvas=canvas):
                 def steps(r):
                     r.c.command("message " + timer)

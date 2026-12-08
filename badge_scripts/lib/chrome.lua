@@ -3,11 +3,12 @@ assert(gfx.compose,'System UI needs transactional rendering firmware')
 local C={}
 for k,v in pairs(use 'display') do C[k]=v end
 
--- Top of the round display is reserved for recording and timer feedback.
+-- The status pill: the top of the round display (zones.status) is the shell's.
 function C.indicator(text,color)
+  local Z=C.zones
   gfx.canvas(360)
-  C.box(133,8,94,19,color or (text=='Mic on' and C.danger or C.warn),9)
-  C.label(180,10,text,C.bg,14,88)
+  C.box(Z.pill_x,Z.pill_y,Z.pill_w,Z.pill_h,color or (text=='Mic on' and C.danger or C.warn),Z.pill_h//2)
+  C.label(Z.pill_x+Z.pill_w//2,Z.pill_y+2,text,C.bg,14,Z.pill_w-6)
   gfx.canvas(240)
   gfx.present()
 end

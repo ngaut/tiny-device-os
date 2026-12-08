@@ -38,6 +38,7 @@ from pathlib import Path
 from aiohttp import web
 
 from . import conversation
+from .zones import ZONES
 from . import auth
 from . import grants
 from . import protocol as P
@@ -608,6 +609,16 @@ async def settled(sess, wait=120.0):
 
 
 # ---------------------------------------------------------------- written by Jarvis's LLM
+
+
+def _zoned(text):
+    z = ZONES                                        # badge_scripts/lib/display.lua
+    for token, value in (("@SAFE@", z["safe"]), ("@TOP@", z["strip"]),
+                         ("@BOTTOM@", z["size"] - z["strip"] - 1), ("@STATUS@", z["status"])):
+        text = text.replace(token, str(value))
+    return text
+
+
 GEN_MARK = "You write Lua scripts for a badge"        # (tests/fake_services.py knows this line)
 MOODS = ", ".join(P.MOODS)           # abi/kernel.toml
 GEN_SYSTEM = GEN_MARK + """. Return one complete Lua 5.4 code block. Start with a short comment
@@ -626,9 +637,9 @@ Choose the simplest screen.
 
 Screen and graphics
 The default square is 240 by 240, center (120,120). gfx.canvas(360) uses the round screen,
-center (180,180), safe radius 170. Colors accept names, "#rrggbb" or 0xrrggbb.
+center (180,180), safe radius @SAFE@. Colors accept names, "#rrggbb" or 0xrrggbb.
 With the shared display's 240px coordinates, keep app tap targets inside 0..239.
-On a 360px canvas, keep them within y=60..299 and the circular screen boundary.
+On a 360px canvas, keep them within y=@TOP@..@BOTTOM@ and the circular screen boundary.
 The top/bottom strips belong to system swipes; system footers there do not receive app taps.
 gfx.clear(color), gfx.rect(x,y,w,h,color), gfx.roundrect(x,y,w,h,color,radius),
 gfx.circle(x,y,r,color,filled,width), gfx.line(x1,y1,x2,y2,color,width),
@@ -779,8 +790,8 @@ on('finger',s.finger)
 LIVE_PICKER_GUIDE = """Use s=d.picker{live=true,points=items,paint=paint,select=select} for direct touch boards and maps.
 s.draw(); on('finger',s.finger). Give every visible item a stable ID, center, nonoverlapping cell width and height. Set reason on an
 unavailable item to explain a touch. The picker previews while held and commits once on lift.
-For a 360px board set canvas=360 and area={left,top,width,height} inside y=60..299. Draw nothing
-above y=30: the shell's status pill (link, timer) sits there. Supply
+For a 360px board set canvas=360 and area={left,top,width,height} inside y=@TOP@..@BOTTOM@. Draw nothing
+above y=@STATUS@: the shell's status pill (link, timer) sits there. Supply
 points in the same coordinates you draw. Optional pad extends into unclaimed space.
 For scrolling implement pan(dx,dy,phase) using incremental pixel deltas; phases are start, move,
 end and cancel. Restore the starting viewport on cancel. Bind only the finger handler for this picker.
@@ -794,6 +805,7 @@ touch is silent and an empty point never names a neighbouring piece. Set edge={t
 landing below the bottom row or above the top row still reaches it. With label=false,
 paint(full,item,message) draws the preview itself: a short title (under 18 characters) and a
 magnified copy of the item about 54px above it, where the finger cannot hide it."""
+GEN_SYSTEM, LIVE_PICKER_GUIDE = _zoned(GEN_SYSTEM), _zoned(LIVE_PICKER_GUIDE)
 
 
 LIBRARY_GUIDES = {

@@ -4,6 +4,19 @@ local C = {
   dim=0xb2c5dd, accent=0x68e3ce, warn=0xffcc71, danger=0xff9eab, rose=0x502538
 }
 
+-- The screen contract, defined once, in full-screen pixels. The shell routes touches and
+-- places its status by it; server/jarvis/scripts.py quotes it in the app guide; tests check
+-- against it. Keep it a flat table of whole numbers: those tools read this literal.
+C.zones={
+  size=360,     -- the round display
+  square=60,    -- a 240 px app spans square..size-square-1 both ways; its corners reach r=170
+  strip=60,     -- a press in the top or bottom strip may become a system pull
+  status=30,    -- the status pill (link, timer) lies above this; full-screen apps leave it clear
+  ring=30,      -- the breathing voice ring covers this many px in from the rim
+  safe=170,     -- draw within this radius of the centre
+  pill_x=133, pill_y=8, pill_w=94, pill_h=19,
+}
+
 -- Compose a whole frame before publishing it. Child views may present their
 -- work, but the screen must never see a background without its overlays.
 C.compose=gfx.compose or function()

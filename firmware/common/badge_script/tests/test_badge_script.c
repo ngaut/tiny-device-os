@@ -633,7 +633,7 @@ int main(void)
     /* Countdown arcs and voice feedback share the production frame budget. */
     {
         badge_script_host_t hs=h;
-        hs.mem_limit=512*1024;
+        hs.mem_limit=BADGE_SCRIPT_SHELL_MEMORY;
         hs.frame_step_limit=60000;
         badge_script_t *clock=badge_script_new(&hs);
         reset();
@@ -651,7 +651,7 @@ int main(void)
     {
         badge_script_host_t hs = h;
         hs.sys = sy;
-        hs.mem_limit = 512 * 1024;
+        hs.mem_limit = BADGE_SCRIPT_SHELL_MEMORY;
         hs.step_limit = 200000;
         badge_script_t *idle = badge_script_new(&hs);
         size_t len;
@@ -689,7 +689,7 @@ int main(void)
        takes the app's centre or touch target. Severity survives retries. */
     {
         badge_script_host_t hs=h;
-        hs.sys=sy; hs.mem_limit=512*1024; hs.frame_step_limit=60000;
+        hs.sys=sy; hs.mem_limit=BADGE_SCRIPT_SHELL_MEMORY; hs.frame_step_limit=60000;
         badge_script_t *signal=badge_script_new(&hs);
         reset();
         e=badge_script_load(signal,"connection ring",
@@ -732,7 +732,7 @@ int main(void)
     {
         badge_script_host_t hs = h;
         hs.sys = sy;
-        hs.mem_limit = 512 * 1024;
+        hs.mem_limit = BADGE_SCRIPT_SHELL_MEMORY;
         hs.step_limit = 200000;
         badge_script_t *sh_ = badge_script_new(&hs);
         reset();
@@ -826,7 +826,7 @@ int main(void)
         uint32_t saved_clock=clock_ms;
         badge_script_host_t hs=h;
         hs.sys=sy;
-        hs.mem_limit=512*1024;
+        hs.mem_limit=BADGE_SCRIPT_SHELL_MEMORY;
         badge_script_t *sh_=badge_script_new(&hs);
         reset();
         presents=0;
@@ -951,7 +951,7 @@ int main(void)
     {
         badge_script_host_t hs = h;
         hs.sys = sy;
-        hs.mem_limit = 512 * 1024;
+        hs.mem_limit = BADGE_SCRIPT_SHELL_MEMORY;
         badge_script_t *sh_ = badge_script_new(&hs);
         reset();
         sysbuf[0] = 0;
@@ -960,6 +960,8 @@ int main(void)
         e = badge_script_load(sh_, "shell", code);
         free(code);
         CHECK(!e, "shell.lua loads (with ui, sfx, gestures, facekit, wifi): %s", e ? e : "");
+        CHECK(badge_script_memory(sh_) < BADGE_SCRIPT_SHELL_MEMORY / 2,
+              "the loaded shell leaves half of its memory free: %zu bytes used", badge_script_memory(sh_));
         badge_script_event(sh_, "link", "[\"online\",\"\"]");
         run(sh_, 30);
         presents = 0;

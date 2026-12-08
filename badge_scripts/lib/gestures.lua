@@ -1,5 +1,8 @@
--- gestures: the badge's motion gestures, seen from imu() (the system shell runs them; the kernel only
--- fuses the IMU). A port of the firmware's old C detectors, same thresholds.
+-- gestures: the shell's pure decisions. No drawing, no state of its own: host tests run this file
+-- with plain Lua (tests/test_shell_policy.py) in milliseconds.
+--   Motion gestures seen from imu() (the kernel only fuses the IMU), a port of the firmware's old C
+--   detectors with the same thresholds; G.route, whose a finger's press is; G.status, what status
+--   shows over each surface. Zones come from display.zones (the screen contract).
 --   gestures.new() -> d            a detector
 --   d:update(pitch, roll, az, gx, gy, gz, still, dt_s, now_ms) -> name | nil
 --     "shake": three alternating swings over 110 deg/s on one axis within 0.9 s (then 0.9 s quiet);
@@ -75,6 +78,58 @@ function G:update(pitch, roll, az, gx, gy, gz, still, dt, now)
   local s = self:shake({gx, gy, gz}, now)
   local h = self:hold(pitch, roll, az, still, dt, now)       -- (both see every sample)
   return s or h
+end
+
+-- ------------------------------------------------------------------ touches and status
+-- Square coordinates: the 240 px app square's; a full-screen pixel is square + Z.square.
+function G.strips(Z)                    -- presses with y < top or y >= bottom start in a strip
+  return Z.strip - Z.square, Z.size - Z.strip - Z.square
+end
+
+-- t: view (surface name), panel (a system panel is showing), canvas (240 or 360), touch (the app
+-- takes finger contacts), x, y. Returns top/bottom (the press began in a strip), widget_edge, panel
+-- (the panel's own controls take it), dir (1: a pull down from the top, -1: up from the bottom)
+-- and app (the app hears the press too, until it turns into a pull).
+function G.route(Z, t)
+  local top, bottom = G.strips(Z)
+  local side = Z.size - 2 * Z.square
+  local r = {top = t.y < top, bottom = t.y >= bottom}
+  r.widget_edge = t.view == 'widget' and (r.top or r.bottom)
+  if t.panel and not r.widget_edge then r.panel = true return r end
+  r.dir = r.top and 1 or r.bottom and -1 or nil
+  local inside = t.canvas == 360 or (t.x >= 0 and t.x < side and t.y >= 0 and t.y < side)
+  -- A full-screen touch app also hears presses that start in a strip: a board's edge row sits
+  -- beside it and a finger lands low. Once the press becomes a pull, the app's is cancelled.
+  r.app = t.view == 'app' and t.touch and inside and (t.canvas == 360 or not r.top and not r.bottom) or false
+  return r
+end
+
+-- A released, unmoved press taps the app only away from the strips.
+function G.app_tap(r) return not r.top and not r.bottom end
+
+-- t: view, panel, voice (listening/thinking/speaking, started by the wearer), retry (text after a
+-- failed turn), link (settings.signal(): reconnecting/error/nil), alert (a timer finished), line
+-- (a full-screen app's widget line). Returns ring (a state for the breathing ring) and pill/tone
+-- (text and colour name for the status pill). Status that lasts never covers a running app: the
+-- ring reaches Z.ring px in from the rim, over a square app's corners and a board's edge rows.
+local PANEL_TEXT = {listening = 'Mic on', thinking = 'Thinking', speaking = 'Speaking', error = 'Check link'}
+function G.status(t)
+  local ring = t.voice or t.retry and 'error' or t.link
+  if t.retry then
+    return {ring = not t.panel and 'error' or nil, pill = t.retry, tone = 'danger'}
+  elseif t.voice and not t.panel then
+    return {ring = t.voice}
+  elseif ring and t.panel then           -- panels keep their headings and tabs: the pill, never the ring
+    return {pill = PANEL_TEXT[ring] or 'Connecting',
+      tone = ring == 'error' and 'danger' or t.voice and 'accent' or 'warn'}
+  elseif t.view == 'app' then            -- one pill, most urgent first
+    if ring == 'error' then return {pill = 'Check link', tone = 'danger'}
+    elseif t.alert then return {pill = 'Timer done', tone = 'warn'}
+    elseif t.line then return {pill = t.line, tone = 'line'}
+    elseif ring then return {pill = 'Connecting', tone = 'warn'} end
+  elseif ring then return {ring = ring}
+  elseif t.alert then return {pill = 'Timer done', tone = 'warn'} end
+  return {}
 end
 
 return G

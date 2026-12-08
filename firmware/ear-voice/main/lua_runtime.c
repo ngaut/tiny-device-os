@@ -1223,7 +1223,7 @@ void script_init(jv_client_t *client)
                                  .voice_level = h_voice_level, .present = h_present, .text = h_text,
                                  .now_us = h_now_us, .imu = h_imu, .user = &s_vm[i],
                                  .sys = i == SHELL ? h_sys : NULL,
-                                 .mem_limit = i == SHELL ? 512 * 1024 : 256 * 1024,
+                                 .mem_limit = i == SHELL ? BADGE_SCRIPT_SHELL_MEMORY : 256 * 1024,
                                  .step_limit = i == SHELL ? UI_EVENT_STEPS : BADGE_SCRIPT_STEP_LIMIT,
                                  .frame_step_limit = FRAME_STEPS};
         s_vm[i].bs = badge_script_new(&h);

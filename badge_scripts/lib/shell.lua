@@ -7,7 +7,8 @@ local C = use 'chrome'
 C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
 local DIM, RED, AMBER, CYAN, WHITE, KEY = C.dim, C.danger, C.warn, C.accent, C.ink, 0xff00ff
 local TALK_MS, DOUBLE_MS, SWIPE_PX = 250, 400, 50
-local BOTTOM = 240                               -- (on the square: the screen's bottom 60 px)
+local Z = C.zones                                -- the screen contract (display.lua)
+local TOP, BOTTOM = G.strips(Z)                  -- square y: the system strips begin above/below these
 
 local link, detail, phase, heard = 'finding', '', 'idle', ''
 local jarvis_mood, app_mood, flash_mood, flash_until, mood_told = 'neutral', nil, nil, 0, nil
@@ -149,7 +150,7 @@ local function overlay()                         -- over the app: only the lines
   if app_line then over_line(120, 136, app_line.text, app_line.rgb, 32, 222) end
   if w then                                      -- above the square, below the status pill
     gfx.canvas(360)
-    over_line(180, 32, ui.line(w), w.color or CYAN, 16, 176)
+    over_line(180, Z.status + 2, ui.line(w), w.color or CYAN, 16, 176)
     gfx.canvas(240)
   end
   if note then over_line(120, 192, note.text, note.rgb, 16, 222) end
@@ -336,27 +337,20 @@ local function capture(x,y,at)
   local v=surface()
   if not owner then redraw() end
   if owner~=v then
-    local rim=(y<0 or y>=BOTTOM) and shared_rim(owner,v)
+    local rim=(y<TOP or y>=BOTTOM) and shared_rim(owner,v)
     redraw()
     if not rim or owner~=v then print("Touch: screen changed") return end
   end
-  local p={owner=v,x0=x,y0=y,t0=at,bottom=y>=BOTTOM}
+  local r=G.route(Z,{view=v,panel=system_view(v),canvas=app.canvas,touch=app.touch,x=x,y=y})
+  local p={owner=v,x0=x,y0=y,t0=at,top=r.top,bottom=r.bottom,widget_edge=r.widget_edge,dir=r.dir,app=r.app}
   press=p
-  p.widget_edge=v=='widget' and (y<0 or p.bottom)
-  if system_view(v) and not p.widget_edge then
+  if r.panel then
     p.id,p.epoch=C.capture(x,y)
     if v=='apps' and apps.is_grid() then p.dir=1
     elseif v=='settings' and settings.is_quick() then p.dir=-1 end
     p.closing=p.dir~=nil
     return
   end
-  p.top=y<0
-  p.dir=p.top and 1 or p.bottom and -1 or nil
-  local inside=app.canvas==360 or (x>=0 and x<240 and y>=0 and y<240)
-  -- A full-screen touch app also hears presses that start in the strips: a
-  -- board's edge row sits beside them and a finger lands low. The strips stay
-  -- the shell's: once the press becomes a pull the app's press is cancelled.
-  p.app=v=='app' and app.touch and inside and (app.canvas==360 or not p.top and not p.bottom)
   if p.app then sys('app_touch',true,x,y) end
 
 end
@@ -451,7 +445,7 @@ on('finger',function(state,x,y,at)
   elseif not p.drag then
     -- A deliberate stationary press still activates on release. Drag and
     -- system-edge gestures have already been handled above.
-    if app.running and not p.top and not p.bottom then
+    if app.running and G.app_tap(p) then
       local second=last_tap and ((at-last_tap.t)&0xffffffff)<DOUBLE_MS
         and (p.x0-last_tap.x)^2+(p.y0-last_tap.y)^2<=16^2
       sys('app_tap',second and 'double_tap' or 'tap',p.x0,p.y0)
@@ -534,10 +528,11 @@ local function draw_frame(dt)
   local voice_state=talking and 'listening' or phase~='idle' and phase or nil
   local retry=retry_until and now()<retry_until and not voice_state and
     (link=='online' and 'Ask again' or interrupted and 'Link lost' or 'Offline')
-  local ring_state=voice_state or retry and 'error' or settings.signal()
   local line=full_line(v)
+  local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=settings.signal(),
+    alert=widgets.alert(),line=line and ui.line(line)}
   -- A changed flag repaints the overlay, so a ticking or finished timer pill never goes stale.
-  local flag=retry or ring_state or widgets.alert() and 'Timer done' or line and ui.line(line) or nil
+  local flag=(status.ring or status.pill) and (status.ring or '')..'|'..(status.pill or '') or nil
   local changed=v~=owner
   local force=changed or flag~=indicator
   if changed then
@@ -581,28 +576,11 @@ local function draw_frame(dt)
   elseif v=='question' or v=='widget' then widgets.draw(force)
   elseif v=='app' then overlay()
   else face_frame(dt,m) end
-  -- Over an app, status that lasts (the link, a timer) never covers the app:
-  -- the ring reaches 30 px in from the rim (a square app's corners, a full-screen
-  -- board's edge rows). It goes to the pill in the top rim instead. Brief voice
-  -- feedback the wearer started keeps the breathing ring.
-  if retry then
-    if not system_view(v) then C.voice_ring('error',now()) end
-    C.indicator(retry,C.danger)
-  elseif voice_state and not system_view(v) then C.voice_ring(voice_state,now())
-  elseif ring_state and system_view(v) then
-    -- Panels use the reserved status area. A wide rim would cover their
-    -- headings, tabs and bottom navigation.
-    local text=ring_state=='listening' and 'Mic on' or ring_state=='thinking' and 'Thinking'
-      or ring_state=='speaking' and 'Speaking' or ring_state=='error' and 'Check link' or 'Connecting'
-    C.indicator(text,ring_state=='error' and C.danger or voice_state and C.accent or C.warn)
-  elseif v=='app' and flag then
-    -- One pill, most urgent first. A full-screen app's timer line lives here too.
-    if ring_state=='error' then C.indicator('Check link',C.danger)
-    elseif widgets.alert() then C.indicator('Timer done')
-    elseif line then C.indicator(ui.line(line),line.color or CYAN)
-    elseif ring_state then C.indicator('Connecting',C.warn) end
-  elseif ring_state then C.voice_ring(ring_state,now())
-  elseif flag then C.indicator(flag) end
+  -- What shows where is gestures.lua's G.status (host-tested): lasting status never covers an app.
+  if status.ring then C.voice_ring(status.ring,now()) end
+  if status.pill then
+    C.indicator(status.pill,status.tone=='line' and (line.color or CYAN) or C[status.tone])
+  end
 end
 redraw=function(dt) C.compose(draw_frame,dt) end
 on('frame',redraw)

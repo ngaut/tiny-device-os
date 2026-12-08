@@ -116,6 +116,9 @@ enum {
     BADGE_SCRIPT_FRAME_STEPS = KABI_LIMIT_FRAME_STEPS,
     BADGE_SCRIPT_DRAW_PIXELS = 16 * 360 * 360, /* native pixel visits per call */
     BADGE_SCRIPT_MAX_CODE = KABI_LIMIT_SCRIPT_CODE,     /* bytes of Lua source */
+    /* The system shell's Lua heap (PSRAM, taken only as used; ~5 MB is free). At 512 KB the
+       loaded shell peaked within 2 KB of its limit; tests keep half of this free after loading. */
+    BADGE_SCRIPT_SHELL_MEMORY = 2 * 1024 * 1024,
 };
 
 typedef struct {

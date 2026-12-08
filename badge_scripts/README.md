@@ -60,11 +60,17 @@ The kernel counts clicks less than 400 ms apart. A hold of 250 ms or longer canc
 While Jarvis listens, thinks or speaks, a soft activity ring marks the screen edge.
 The current app keeps drawing and receiving touches. Voice does not replace it with the face.
 Status that lasts never covers a running app. While Jarvis is unreachable, a small
-"Connecting" pill sits at the top of the screen instead of the ring. The ring reaches 30 px in from the edge:
-it would cover a square app's corners and a full-screen app's edges. A timer or
+"Connecting" pill sits at the top of the screen instead of the ring. The ring's band
+would cover a square app's corners and a full-screen app's edges. A timer or
 counter line sits just above a square app, or in that pill over a full-screen app.
-Shell text over an app has a solid backing. A full-screen app should keep its top
-30 px (y < 30) clear for the pill.
+Shell text over an app has a solid backing. A full-screen app keeps the status band
+at its top clear for the pill.
+
+The screen's zones are defined once, as `d.zones` in `lib/display.lua`: the
+status band (`status`, y < 30), the pull strips (`strip`, the top and bottom 60 px),
+the square app's offset (`square`), the ring's band (`ring`) and the safe radius.
+The shell routes touches and places status by it (`lib/gestures.lua`), and the
+Jarvis app guide quotes it. Change a zone there, never a copy.
 
 ## By hand
 
@@ -284,7 +290,8 @@ far outside `area`, moved onto its border before snapping. Leave a side without
 `edge` so sliding off the board there still cancels. On a 360 canvas the shell
 also passes presses that start in the top and bottom gesture strips to a touch
 app. If the press becomes a pull, the shell opens its panel and cancels the
-app's press. Controls (`d.screen_target`) still belong in y=60..299.
+app's press. Controls (`d.screen_target`) still belong between the strips
+(`d.zones.strip` from the top and bottom).
 
 ### Native shapes and rendering budgets
 

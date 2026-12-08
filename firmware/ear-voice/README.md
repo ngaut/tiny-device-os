@@ -82,7 +82,7 @@ the current app visible and touchable while listening, thinking or speaking.
 Jarvis server with fake speech and LLM services.
 
 - **Lua**: the sandbox (`../common/badge_script`) has no files, network or keys, loads source only,
-  and limits memory (256 KB for the app, 512 KB for the shell, in PSRAM), VM instructions (200 000 a
+  and limits memory (256 KB for the app, 2 MB for the shell, in PSRAM, taken as used), VM instructions (200 000 a
   call, 60 000 a frame) and nested C calls (40). A refused new app leaves the kept one running; one
   that was running when the badge crashed stays in Kept with automatic launch paused. The shell uses one verified twelve-module UI package. App-library sync leaves it running; custom
   face changes wait until voice, playback, panels and input are idle.
