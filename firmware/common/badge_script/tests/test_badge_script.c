@@ -180,7 +180,7 @@ static char *lb(const char *name, size_t *len, void *u)
             *len = strlen(L[i].src);
             return strdup(L[i].src);
         }
-    static const char *const OURS[] = {"apps","settings","widgets","keyboard","chrome","display", "core", "motion", "gestures", "shell", "ui", "sfx", "facekit", "wifi", NULL};
+    static const char *const OURS[] = {"apps","settings","widgets","keyboard","chrome","display", "core", "motion", "picker", "gestures", "shell", "ui", "sfx", "facekit", "wifi", NULL};
     bool ours = false;
     for (int i = 0; OURS[i]; i++) ours = ours || !strcmp(name, OURS[i]);
     if (ours) {                                                  /* badge_scripts/lib */

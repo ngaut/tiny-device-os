@@ -506,10 +506,10 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     hr, south, serrh = await script_run(12, home_run, env=dict(fenv, JV_TAPS="9000"))
     tc = hr.get("turn", {})
     msgs = [l for l in south if l.startswith("SHELL message")]
-    check("the badge gets the libraries (core, facekit, gestures, motion, sfx, shell, ui); the shell starts "
+    check("the badge gets the libraries (core, facekit, gestures, motion, picker, sfx, shell, ui); the shell starts "
           "(it draws the face) and the program runs beside it",
-          hr.get("files") == ["apps", "chrome", "core", "display", "facekit", "gestures", "keyboard", "motion", "settings", "sfx", "shell", "ui", "widgets", "wifi"] and hr.get("hash_ok") and hr.get("shell")
-          and sorted(p.name for p in files_dir.iterdir()) == ["core", "motion"]
+          hr.get("files") == ["apps", "chrome", "core", "display", "facekit", "gestures", "keyboard", "motion", "picker", "settings", "sfx", "shell", "ui", "widgets", "wifi"] and hr.get("hash_ok") and hr.get("shell")
+          and sorted(p.name for p in files_dir.iterdir()) == ["core", "motion", "picker"]
           and any(l.startswith("SCREEN shell") for l in south) and "script shell running" in serrh,
           (hr.get("files"), hr.get("hash_ok"), sorted(p.name for p in files_dir.iterdir()) if files_dir.exists() else None))
     check("badge_show: Jarvis's LLM puts a countdown on the screen (large digits in a ring); it rings, "
@@ -562,7 +562,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and sum("script badge running" in l for l in err3.splitlines()) == 0
           and sum("script shell running" in l for l in err3.splitlines()) == 1
           and "extra" in r3.get("files", {}) and "extra" in r4.get("files", {})
-          and sorted(p.name for p in files_dir.iterdir()) == ["core", "extra", "motion"],
+          and sorted(p.name for p in files_dir.iterdir()) == ["core", "extra", "motion", "picker"],
           (sent_files(err2), sent_files(err3), sent_files(err4),
            [l for l in err3.splitlines() if "running" in l]))
     shutil.rmtree(sdir / "lib")

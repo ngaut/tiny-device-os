@@ -227,6 +227,8 @@ For a custom board painted on `gfx.canvas(360)`, use `d.screen_target(x,y,w,h,id
 
 Use a picker for nearby stops, pieces or markers. Supply eligible centers in 240 × 240 app coordinates and a stable string or number ID for each one. Labels can include a name and grid reference to distinguish similar choices.
 
+The picker is its own library, `picker.lua`, outside the system UI package. `d.picker{...}` loads it on the first call, so apps keep calling `d.picker` and the system shell, which never picks points, does not carry it. Jarvis syncs it like `core` and `motion`, and the firmware bundles it for offline use. Jarvis offers `d.picker` to the app writer only when the badge keeps that library.
+
 ```lua
 local d=use 'display'
 local stops={{id='west',x=32,y=80,label='West'},
@@ -282,7 +284,12 @@ lifting there cancels. Set `label=false` to draw the preview yourself: `paint`
 receives `(full,item,message)`, the previewed item and the reason being shown,
 also while an unavailable item is held. The picker rings the previewed item
 (accent, or warn for a reason) clear of the item's own marks. The finger hides
-the item, so also draw a magnified copy about 54 px above it while held.
+the item: set `preview=function(item,x,y,r)` to draw it magnified, centred on
+`x,y` within radius `r`. The picker draws the backing disc and its ring and
+places it 54 px from the item, where the fingertip is not: straight above, or on
+the top rows (where above would cross the board's top edge and the title) at the
+angle that hides the fewest choices, inside the safe circle. Do not place a
+magnified copy yourself.
 
 A finger aimed at an edge row often lands beyond it: on the badge, touches
 meant for a 360 board's bottom row arrived up to 60 px below it. Set

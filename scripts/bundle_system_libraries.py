@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parents[1] / "badge_scripts" / "lib"
-REQUIRED = set("apps chrome core display facekit gestures keyboard motion settings sfx shell ui widgets wifi".split())
+REQUIRED = set("apps chrome core display facekit gestures keyboard motion picker settings sfx shell ui widgets wifi".split())
 
 
 def literal(data):

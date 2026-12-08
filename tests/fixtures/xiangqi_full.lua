@@ -231,25 +231,17 @@ local function items()
  return out
 end
 
--- While the finger is down, a magnified copy of the square it will choose
--- floats above it (beside it on the top rows), where the finger cannot hide it.
-local function loupe(f)
+-- While the finger is down the picker floats a magnified copy of the square it will choose
+-- where the finger cannot hide it (clear of the board's top edge on the top rows). This draws it.
+local function loupe(f,cx,cy,r)
  local x,y=f.cell[1],f.cell[2]
  local p=board[y][x]
- local cx,cy=f.x,f.y-54
- if cy<62 then cx,cy=f.x+(f.x<180 and 58 or -58),f.y+8 end
- local dx,dy=cx-180,cy-180
- local dist=math.sqrt(dx*dx+dy*dy)
- if dist>150 then cx,cy=180+dx*150/dist,180+dy*150/dist end
- cx,cy=math.floor(cx+0.5),math.floor(cy+0.5)
- local edge=f.reason and d.warn or d.accent
- d.circle(cx,cy,27,d.surface,true);d.circle(cx,cy,27,edge,false,3)
  if p then
   local ink=isred(p) and redink or dark
-  d.circle(cx,cy,22,disc,true);d.circle(cx,cy,22,ink,false,2)
+  d.circle(cx,cy,r,disc,true);d.circle(cx,cy,r,ink,false,2)
   d.label(cx,cy-16,names[p],ink,32,40)
  else
-  d.label(cx,cy-10,sq(x,y),edge,20,48)
+  d.label(cx,cy-10,sq(x,y),f.reason and d.warn or d.accent,20,48)
  end
 end
 
@@ -297,7 +289,6 @@ local function paint(full,focus,message)
   local xx,yy=pos(m[3],m[4])
   if board[m[4]][m[3]] then d.circle(xx,yy,13,teal,false,2) else d.circle(xx,yy,5,teal,true) end
  end
- if focus then loupe(focus) end
  -- The title says what lifting the finger will do: the finger hides the board.
  local title,color=nil,d.ink
  if message then title,color=message,d.warn
@@ -337,7 +328,7 @@ end
 
 screen=d.picker{
  live=true,canvas=360,area={58,66,244,234},points=items,paint=paint,
- snap=34,edge={top=30,bottom=60},label=false,select=choose,
+ snap=34,edge={top=30,bottom=60},label=false,preview=loupe,select=choose,
  -- A touch on an empty point that reaches no choice says why, never naming a neighbour.
  empty=function()
   if winner or turn~=1 then return nil end
