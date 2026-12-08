@@ -4,6 +4,9 @@
 # scripts and the shell's gestures, the badge's stored data, motion: the hand mount and fusion).
 set -eo pipefail                      # (a suite that fails stops the run, even behind | tail)
 cd "$(dirname "$0")/.."
+source scripts/checkout_tmp.sh        # this checkout's own binaries and files: worktrees run suites at once
+T="$CHECKOUT_TMP"
+export JV_FILES_DIR="$T/jv_files" JV_KEY_FILE="$T/jv_key"   # the simulator's defaults, per checkout
 PY=python3                            # Jarvis's own environment when there is one (aiohttp, numpy...)
 [ -x .venv/bin/python ] && PY=.venv/bin/python
 bash firmware/ear-voice/tests/host/build.sh
@@ -32,23 +35,23 @@ $PY -m unittest tests.test_ws_send tests.test_physical_key tests.test_halo_mask 
 $PY -m unittest tests.test_shell_policy      # the shell's pure decisions in plain Lua: milliseconds
 $PY -m unittest tests.test_ui_sleep tests.test_ui_performance tests.test_app_preview_pixels tests.test_chess_app tests.test_xiangqi_touch tests.test_voice_uplink tests.test_tls_usb
 bash firmware/ear-voice/tests/host/build.sh --screen-test
-ASAN_OPTIONS=detect_leaks=0 /tmp/badge_screen_test
+ASAN_OPTIONS=detect_leaks=0 "$T/badge_screen_test"
 bash firmware/ear-voice/tests/host/build.sh --motion-test
-ASAN_OPTIONS=detect_leaks=0 /tmp/badge_motion_test
+ASAN_OPTIONS=detect_leaks=0 "$T/badge_motion_test"
 bash firmware/common/badge_script/tests/run.sh | tail -1
 bash firmware/ear-voice/tests/host/run_app_data_store.sh
-(cd firmware/common/motion/tests && cc -O1 -I.. test_motion_fusion.c ../motion_fusion.c -lm -o /tmp/test_motion_fusion \
-  && /tmp/test_motion_fusion)
+(cd firmware/common/motion/tests && cc -O1 -I.. test_motion_fusion.c ../motion_fusion.c -lm -o "$T/test_motion_fusion" \
+  && "$T/test_motion_fusion")
 FW=firmware/ear-voice
 cc -std=gnu11 -fsanitize=address,undefined -pthread -I"$FW/main" -I"$FW/main/jarvis" \
   -Ifirmware/common/kernel_abi/include "$FW/tests/host/test_app_preview.c" \
-  "$FW/tests/host/jv_port_host.c" "$FW/main/app_preview.c" -o /tmp/helmet_preview
-/tmp/helmet_preview
+  "$FW/tests/host/jv_port_host.c" "$FW/main/app_preview.c" -o "$T/helmet_preview"
+"$T/helmet_preview"
 cc -std=gnu11 -fsanitize=address,undefined -pthread -I"$FW/main" -I"$FW/main/jarvis" -Ifirmware/common/kernel_abi/include \
-  "$FW/tests/host/test_app_state.c" "$FW/main/app_state.c" "$FW/tests/host/jv_port_host.c" -o /tmp/helmet_app_state
-/tmp/helmet_app_state
-cc -std=c11 -fsanitize=address,undefined firmware/ear-voice/tests/host/test_thumbnail.c -o /tmp/helmet_thumbnail && /tmp/helmet_thumbnail
-cc -std=c11 firmware/ear-voice/tests/host/test_touch_irq.c -o /tmp/helmet_touch_irq && /tmp/helmet_touch_irq
-cc -std=c11 firmware/ear-voice/tests/host/test_frame_clock.c -o /tmp/helmet_frame_clock && /tmp/helmet_frame_clock
+  "$FW/tests/host/test_app_state.c" "$FW/main/app_state.c" "$FW/tests/host/jv_port_host.c" -o "$T/helmet_app_state"
+"$T/helmet_app_state"
+cc -std=c11 -fsanitize=address,undefined firmware/ear-voice/tests/host/test_thumbnail.c -o "$T/helmet_thumbnail" && "$T/helmet_thumbnail"
+cc -std=c11 firmware/ear-voice/tests/host/test_touch_irq.c -o "$T/helmet_touch_irq" && "$T/helmet_touch_irq"
+cc -std=c11 firmware/ear-voice/tests/host/test_frame_clock.c -o "$T/helmet_frame_clock" && "$T/helmet_frame_clock"
 $PY tests/test_badge_navigation.py
-cc -std=c11 firmware/ear-voice/tests/host/test_wifi_retry.c -o /tmp/helmet_wifi_retry && /tmp/helmet_wifi_retry
+cc -std=c11 firmware/ear-voice/tests/host/test_wifi_retry.c -o "$T/helmet_wifi_retry" && "$T/helmet_wifi_retry"

@@ -13,7 +13,7 @@ from ..update_badge_ui import package, LIB
 from .driver import Runner, digest, require, unchanged
 from .pixels import ROOT
 
-SIM = Path("/tmp/badge_sim")
+from ..checkout_tmp import SIM  # this checkout's build (firmware/ear-voice/tests/host/build.sh)
 FIXTURE = ROOT / "tests/fixtures/journey.lua"
 PEER = (
     b"local d=use 'display' d.render('peer',function() d.label(120,80,'Peer app',d.ink,22) end)\n"

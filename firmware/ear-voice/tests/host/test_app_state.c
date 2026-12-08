@@ -43,10 +43,14 @@ int main(void)
     drain();
     CHECK(file_has(".state-03", "e2e4"), "the worker wrote slot 3");
 
-    /* The second write within a second waits; the app keeps reading its newest value. */
+    /* The second write within a second waits; the app keeps reading its newest value.
+       (After a full gap the first write goes at once, then the next one waits.) */
+    jv_sleep_ms(1100);
+    app_state_set("move", "d2d4", 4);
+    CHECK(app_state_flush() == 0 && file_has(".state-03", "d2d4"), "after a quiet second: written at once");
     app_state_set("move", "e7e5", 4);
     uint32_t due = app_state_flush();
-    CHECK(due > 0 && due <= 1000 && file_has(".state-03", "e2e4") && !strcmp(get("move"), "e7e5"), "throttled write: %u", due);
+    CHECK(due > 0 && due <= 1000 && file_has(".state-03", "d2d4") && !strcmp(get("move"), "e7e5"), "throttled write: %u", due);
     int before = kicks;
     CHECK(app_state_set("move", "e7e5", 4) == 0 && kicks == before, "an unchanged value is no write");
 

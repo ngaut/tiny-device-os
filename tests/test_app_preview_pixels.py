@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from scripts.update_badge_ui import package, LIB, NAMES
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 
 class PreviewPixels(unittest.TestCase):
@@ -29,7 +30,7 @@ class PreviewPixels(unittest.TestCase):
                      JV_IP_DELAY_MS='6000',JV_PROBE='100,130',JV_HOME_AT='300',
                      JV_FINGERS='600:1:120:270,750:2:120:0,800:0:120:0',
                      ASAN_OPTIONS='detect_leaks=0')
-            run=subprocess.run(['/tmp/badge_sim','127.0.0.1','1','-','3'],env=env,
+            run=subprocess.run([str(SIM),'127.0.0.1','1','-','3'],env=env,
                                text=True,capture_output=True,timeout=8)
             self.assertEqual(run.returncode,0,run.stderr)
             self.assertNotIn('runtime error:',run.stderr)

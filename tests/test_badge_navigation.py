@@ -11,6 +11,8 @@ import tempfile
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "server"))
 from jarvis.scripts import compact, DISPLAY_EXAMPLE, LIVE_PICKER_EXAMPLE, MOTION_DISPLAY_EXAMPLE, _code_of
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 LIB = REPO / "badge_scripts" / "lib"
 
@@ -32,7 +34,7 @@ def display_example(saved, env):
     saved.write_text(_code_of(DISPLAY_EXAMPLE) + "\nafter(2200,function() print('count='..count) end)\n")
     env = dict(env, JV_TAPS="1000@120:180,1250@120:180,1600@90:100", JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT")
-    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "3"],
+    run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],
                          capture_output=True, text=True, check=True, timeout=8, env=env)
     assert "count=2" in run.stderr and "runtime error" not in run.stderr, run.stderr
     print("Jarvis's display example counts taps on the button only.")
@@ -54,7 +56,7 @@ after(4250,function() assert(selected=='east' and d.hit(100,214)==nil) print('pi
                JV_TAPS="900@208:120,1500@44:84,3050@44:80,3900@120:214",
                JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT", None)
-    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "5"],
+    run = simulate([str(SIM), "127.0.0.1", "1", "-", "5"],
                    capture_output=True, text=True, check=True, timeout=10, env=env)
     assert "picker passed" in run.stderr and "runtime error" not in run.stderr, run.stderr
     print("Shared picker selected off-center, resolved a crowded tap and preserved selection on Cancel.")
@@ -81,7 +83,7 @@ after(3400,function() print('live picker passed') end)
                "1650:1:80:115,1800:3:80:115,2150:1:80:157,2350:0:80:157,"
                "2700:1:80:115,3100:0:80:115", JV_TAPS="", JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT", None)
-    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "4"],
+    run = simulate([str(SIM), "127.0.0.1", "1", "-", "4"],
                    capture_output=True, text=True, env=env, check=True, timeout=10)
     assert "live picker passed" in run.stderr and "runtime error" not in run.stderr, run.stderr
 
@@ -94,7 +96,7 @@ after(1900,function() assert(x==120 and y==110) print('centered') end)
 """)
     env = dict(env, JV_FINGERS="", JV_TAPS="1200@120:213", JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT", None)
-    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "3"],
+    run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],
                    capture_output=True, text=True, check=True, timeout=8, env=env)
     assert "centered" in run.stderr and "runtime error" not in run.stderr, run.stderr
     print("Jarvis's motion example renders and recenters on one tap.")
@@ -119,7 +121,7 @@ on('touch',function() print('stray_tap') end)
     env = dict(env, JV_FINGERS=gestures, JV_PROBE="32,180", JV_IP_DELAY_MS="8000")
     env.pop("JV_TAPS")
     env.pop("JV_HOME_AT")
-    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "6"],
+    run = simulate([str(SIM), "127.0.0.1", "1", "-", "6"],
                          capture_output=True, text=True, check=True, timeout=12, env=env)
     pixels, t = {}, 0
     for line in run.stdout.splitlines():
@@ -157,7 +159,7 @@ def slow_display(saved, env):
                JV_FINGERS="620:1:120:110,660:0:120:110,710:1:120:110,750:0:120:110")
     env.pop("JV_TAPS")
     env.pop("JV_HOME_AT")
-    run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "2"],
+    run = simulate([str(SIM), "127.0.0.1", "1", "-", "2"],
                          capture_output=True, text=True, check=True, timeout=6, env=env)
     assert run.stderr.count("contact") == 2, run.stderr
     assert run.stderr.count("tick80") >= 15, run.stderr
@@ -190,7 +192,7 @@ end)
                JV_FINGERS="550:1:120:270,650:0:120:20",
                JV_TAPS="810@40:20,900@40:80,1100@175:237,2250@48:150")
     try:
-        run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "3"],
+        run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],
                              capture_output=True, text=True, check=True, timeout=8, env=env)
         assert "confirmed while preview pending" in run.stderr and "preview ready" in run.stderr, run.stderr
         assert (files/"probe").read_text()=="return 1"
@@ -226,7 +228,7 @@ end)
                JV_TAPS="1600@191:199,1750@191:199,2090@58:115,2600@186:223,2850@180:115")
     env.pop("JV_HOME_AT", None)
     try:
-        run = simulate(["/tmp/badge_sim","127.0.0.1","1","-","4"],
+        run = simulate([str(SIM),"127.0.0.1","1","-","4"],
                              capture_output=True, text=True, check=True, timeout=9, env=env)
         assert "cancel preserved session" in run.stderr and "confirmed stop and move" in run.stderr, run.stderr
         assert "assertion failed" not in run.stderr and "runtime error" not in run.stderr, run.stderr
@@ -259,7 +261,7 @@ after(2200,function()
 end)
 """)
     env=dict(env,JV_HOME_AT="600",JV_TAPS="",JV_IP_DELAY_MS="5000")
-    run=simulate(["/tmp/badge_sim","127.0.0.1","1","-","3"],
+    run=simulate([str(SIM),"127.0.0.1","1","-","3"],
                        capture_output=True,text=True,env=env,check=True,timeout=8)
     assert "verified empty" in run.stderr and "assertion failed" not in run.stderr, run.stderr
     assert not saved.exists()
@@ -271,7 +273,7 @@ def recovery(saved, files, env):
     saved.write_text(code)
     env = dict(env, JV_IP_DELAY_MS="6000", JV_HOME_AT="", JV_TAPS="")
     def boot():
-        run = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "2"],
+        run = simulate([str(SIM), "127.0.0.1", "1", "-", "2"],
                              capture_output=True, text=True, check=True, timeout=8, env=env)
         assert saved.read_text() == code
         return run.stderr
@@ -304,7 +306,7 @@ def main():
                    JV_HOME_AT="1200", JV_FINGERS="1700:1:120:270,1800:0:120:20",
                    JV_TAPS="2300@120:20,2800@40:80",
                    ASAN_OPTIONS="detect_leaks=0")
-        result = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "4"],
+        result = simulate([str(SIM), "127.0.0.1", "1", "-", "4"],
                                 capture_output=True, text=True, env=env, check=True, timeout=12)
         assert saved.read_bytes() == original
         assert "HOME" in result.stdout
@@ -312,7 +314,7 @@ def main():
         assert "runtime error" not in result.stderr
         # DHCP completes during the two-second offline wait. The client
         # should start discovery before this one-second run ends.
-        result = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "1"],
+        result = simulate([str(SIM), "127.0.0.1", "1", "-", "1"],
                                 capture_output=True, text=True, check=True, timeout=8,
                                 env=dict(env, JV_IP_DELAY_MS="300"))
         states = [l.strip() for l in result.stdout.splitlines() if l.startswith("LINK ")]
@@ -332,7 +334,7 @@ def main():
         identity = "0" * 12 + ":" + "1" * 64
         (root / "key").write_text(identity)
         (files / "shell").write_text("after(300,function() assert(sys('retry')) end)")
-        result = simulate(["/tmp/badge_sim", "127.0.0.1", "1", "-", "1"],
+        result = simulate([str(SIM), "127.0.0.1", "1", "-", "1"],
                                 capture_output=True, text=True, check=True, timeout=5,
                                 env=dict(env, JV_IP_DELAY_MS="5000"))
         assert result.stdout.count("LINK OFFLINE no Wi-Fi") == 2, result.stdout

@@ -15,6 +15,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'server')]
 from aiohttp import web, WSMsgType
 from jarvis import auth,pairing
 from scripts.update_badge_ui import package
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 
 class VoiceUplink(unittest.IsolatedAsyncioTestCase):
@@ -60,7 +61,7 @@ class VoiceUplink(unittest.IsolatedAsyncioTestCase):
             discovery=await pairing.start_discovery('127.0.0.1',0,port)
             env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
                      JV_UPLINK_DELAY_MS=str(delay),JV_MARK_AFTER_STOP='1',ASAN_OPTIONS='detect_leaks=0')
-            proc=await asyncio.create_subprocess_exec('/tmp/badge_sim','127.0.0.1',str(discovery.get_extra_info('sockname')[1]),str(root/'speech.wav'),'8',stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,env=env)
+            proc=await asyncio.create_subprocess_exec(str(SIM),'127.0.0.1',str(discovery.get_extra_info('sockname')[1]),str(root/'speech.wav'),'8',stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,env=env)
             async def read(stream):
                 while raw:=await stream.readline():
                     line=raw.decode(errors='replace').strip();lines.append(line)

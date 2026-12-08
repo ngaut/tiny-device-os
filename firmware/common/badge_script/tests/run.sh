@@ -3,7 +3,7 @@
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; LUA="$HERE/../../lua"
 CJSON="${IDF_PATH:-$HOME/esp/esp-idf}/components/json/cJSON"
-O=/tmp/badge_script_test; mkdir -p "$O"
+source "$HERE/../../../../scripts/checkout_tmp.sh"; O="$CHECKOUT_TMP/badge_script_test"; mkdir -p "$O"
 SAN="-fsanitize=address,undefined"
 for f in "$LUA"/*.c; do cc -O1 -g -w $SAN -DLUAI_MAXCCALLS=40 -DLUA_BADGE -I"$LUA" -c "$f" -o "$O/$(basename "$f" .c).o"; done
 cc -O1 -g -w $SAN -I"$CJSON" -c "$CJSON/cJSON.c" -o "$O/cJSON.o"

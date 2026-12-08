@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.update_badge_ui import RECOVER, package
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 
 def check(root):
@@ -24,7 +25,7 @@ def check(root):
         if data is not None:
             (files / ".update").write_bytes(data)
             env["JV_TEST_UI_HASH"] = digest or hashlib.sha256(data).hexdigest()
-        sim = subprocess.run(["/tmp/badge_sim", "127.0.0.1", "1", "-", "1"],
+        sim = subprocess.run([str(SIM), "127.0.0.1", "1", "-", "1"],
                              capture_output=True, text=True, check=True, timeout=10, env=env)
         if result is not None:
             assert f"UI_RESULT {result}\n" in sim.stdout, sim.stderr + sim.stdout

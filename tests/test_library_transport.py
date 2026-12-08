@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'server')]
 from aiohttp import WSMsgType, web
 from jarvis import auth, pairing
 from scripts.update_badge_ui import LIB, NAMES, package
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 
 class StorageTransport(unittest.IsolatedAsyncioTestCase):
@@ -82,7 +83,7 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
                    JV_FILE_DELAY_MS='1400', ASAN_OPTIONS='detect_leaks=0')
         if fail:
             env['JV_FILE_FAIL'] = '1'
-        self.proc = await asyncio.create_subprocess_exec('/tmp/badge_sim', '127.0.0.1', str(self.port), '-', str(seconds),
+        self.proc = await asyncio.create_subprocess_exec(str(SIM), '127.0.0.1', str(self.port), '-', str(seconds),
                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
         async def read(stream):
             while raw := await stream.readline():

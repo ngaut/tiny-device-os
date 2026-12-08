@@ -5,6 +5,7 @@ import asyncio
 import copy
 import json
 import math
+import socket
 import sys
 import tempfile
 import time
@@ -16,6 +17,8 @@ from aiohttp import web
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
+sys.path.insert(0, str(ROOT))
+from scripts.checkout_tmp import TMP, free_port  # noqa: E402 (this checkout's files and ports)
 sys.path.insert(0, str(ROOT / "tests"))
 
 import fake_badge                         # noqa: E402
@@ -26,7 +29,8 @@ from jarvis.gateway import is_local, make_app  # noqa: E402
 from jarvis.tools import execute as tools_execute  # noqa: E402
 from jarvis.turn import Splitter          # noqa: E402
 
-FAKE, JV = 18001, 18765
+FAKE, JV = free_port(), free_port()   # free now: suites in other worktrees may run at once
+DISCOVERY = free_port(socket.SOCK_DGRAM)
 results = []
 
 
@@ -136,9 +140,9 @@ async def e2e():
     fake = fake_services.make_app()
     fr = await start(fake, FAKE)
     base = f"http://127.0.0.1:{FAKE}/v1"
-    Path("/tmp/jarvis_test_devices.sqlite3").unlink(missing_ok=True)
-    over = {"server": {"device_key": "k", "log_dir": "/tmp/jarvis_test_logs",
-                       "devices_file": "/tmp/jarvis_test_devices.sqlite3"},
+    (TMP / "jarvis_test_devices.sqlite3").unlink(missing_ok=True)
+    over = {"server": {"device_key": "k", "log_dir": str(TMP / "jarvis_test_logs"),
+                       "devices_file": str(TMP / "jarvis_test_devices.sqlite3")},
             "llm": {"url": base}, "asr": {"backend": "mlx", "url": base}, "tts": {"backend": "mlx", "url": base}}
     ctx, jr, http = await jarvis(over)
     check("TTS sample rate probed at startup (24000)", ctx["tts"].rate == 24000, ctx["tts"].rate)
@@ -165,7 +169,7 @@ async def e2e():
 
     print("voice input: ASR -> tool -> reply")
     pcm = (0.1 * 32767 * np.sin(2 * math.pi * 200 * np.arange(16000) / 16000)).astype("<i2").tobytes()
-    wav = Path("/tmp/jarvis_test.wav")
+    wav = TMP / "jarvis_test.wav"
     wav.write_bytes(audio.pcm_to_wav(pcm, 16000))
     n0 = len(fake["llm_requests"])
     h = await badge("--wav", str(wav), "--fast").run()
@@ -377,14 +381,14 @@ async def e2e():
 
     print("pairing and discovery")
     from jarvis import pairing
-    tr = await pairing.start_discovery("127.0.0.1", 18766, JV)
+    tr = await pairing.start_discovery("127.0.0.1", DISCOVERY, JV)
     loop = asyncio.get_running_loop()
     got = loop.create_future()
 
     class Probe(asyncio.DatagramProtocol):
         def datagram_received(self, data, addr):
             got.done() or got.set_result(json.loads(data))
-    pt, _ = await loop.create_datagram_endpoint(Probe, remote_addr=("127.0.0.1", 18766))
+    pt, _ = await loop.create_datagram_endpoint(Probe, remote_addr=("127.0.0.1", DISCOVERY))
     pt.sendto(b'{"v":1,"type":"discover","node":"badge"}')
     here = await asyncio.wait_for(got, 3)
     check("discovery: a badge's broadcast gets the WebSocket port back", here == {"v": 1, "type": "here", "port": JV,
@@ -408,7 +412,7 @@ async def e2e():
     import stat
     check("the badge's key is kept in SQLite, readable by the owner only",
           stored.get(paired.get("device"), {}).get("key") == paired.get("key")
-          and stat.S_IMODE(Path("/tmp/jarvis_test_devices.sqlite3").stat().st_mode) == 0o600)
+          and stat.S_IMODE((TMP / "jarvis_test_devices.sqlite3").stat().st_mode) == 0o600)
     h = badge("--text", "x", "--key", paired.get("key", ""), "--device", paired.get("device", ""))
     h.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/badge")
     await h.login()

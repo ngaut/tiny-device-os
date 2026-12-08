@@ -118,10 +118,13 @@ Gestures are scheduled by the kernel, independent of host transfer timing. They 
 
 ## Checks
 
+Host builds and test files go to this checkout's own directory (`scripts/checkout_tmp.sh`: `HELMET_TMP`, else
+`/tmp/helmet-<hash of the checkout path>`), so suites in several worktrees can run at once.
+
 ```sh
 .venv-flash/bin/python -m unittest tests.test_badge_debug
 bash firmware/ear-voice/tests/host/build.sh --screen-test
-ASAN_OPTIONS=detect_leaks=0 /tmp/badge_screen_test
+ASAN_OPTIONS=detect_leaks=0 "$(bash -c 'source scripts/checkout_tmp.sh; echo "$CHECKOUT_TMP"')/badge_screen_test"
 bash firmware/ear-voice/tests/host/build.sh
 .venv/bin/python tests/test_badge_navigation.py
 ```
