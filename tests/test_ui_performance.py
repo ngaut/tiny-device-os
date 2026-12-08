@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from scripts.update_badge_ui import LIB, NAMES, package
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 
 class UiPerformance(unittest.TestCase):
@@ -38,7 +39,7 @@ after(2600,function() assert(not w.active(),'Close missed its first tap') print(
             (root / 'key.lua').write_text(original)
             env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'),
                        JV_IP_DELAY_MS='6000', JV_TAPS='2300@200:270', ASAN_OPTIONS='detect_leaks=0')
-            run = subprocess.run(['/tmp/badge_sim', '127.0.0.1', '1', '-', '3'],
+            run = subprocess.run([str(SIM), '127.0.0.1', '1', '-', '3'],
                                  env=env, capture_output=True, text=True, timeout=8)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertNotIn('runtime error', run.stderr)

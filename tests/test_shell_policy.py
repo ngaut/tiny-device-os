@@ -7,9 +7,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
+sys.path.insert(0, str(ROOT))
+from scripts.checkout_tmp import TMP  # noqa: E402 (this checkout's build)
 LUA = ROOT / "firmware/common/lua"
 RUNNER = ROOT / "firmware/ear-voice/tests/host/lua_run.c"
-BINARY = Path("/tmp/lua_host_plain")
+BINARY = TMP / "lua_host_plain"
 
 
 def lua_host():

@@ -199,6 +199,26 @@ static char *lb(const char *name, size_t *len, void *u)
 }
 
 
+/* store: one key in this fake; the real one is app_state.c (its own host test) */
+static char store_k[40], store_v[64];
+static int store_n = -1;
+static int sg(const char *k, char *out, size_t cap, void *u)
+{
+    (void)u;
+    if (store_n < 0 || strcmp(k, store_k)) return -1;
+    memcpy(out, store_v, (size_t)store_n);
+    return store_n;
+}
+static int ss(const char *k, const char *v, size_t n, void *u)
+{
+    (void)u;
+    if (n > sizeof store_v) return 1;
+    snprintf(store_k, sizeof store_k, "%s", k);
+    store_n = v ? (int)n : -1;
+    if (v) memcpy(store_v, v, n);
+    return 0;
+}
+
 static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; }
 
 static void run(badge_script_t *s, uint32_t ms)
@@ -295,6 +315,26 @@ int main(void)
     CHECK(!e && badge_script_reads_touch(s), "tap-only app owns its buttons");
     e = badge_script_load(s, "picture", "draw({{'fill', 'red'}})");
     CHECK(!e && !badge_script_reads_touch(s), "the next script starts without it");
+
+    /* store: no store without the host's; keys checked here, binary values pass whole */
+    reset();
+    e = badge_script_load(s, "nostore", "local ok, why = store.set('a', 'b') "
+        "assert(store.get('a') == nil and ok == false and why == 'unavailable') print('nostore ok')");
+    CHECK(!e && strstr(logbuf, "nostore ok"), "no store hooks: get nil, set false: %s %s", e ? e : "", errors);
+    {
+        badge_script_host_t hs = h;
+        hs.store_get = sg, hs.store_set = ss;
+        badge_script_t *st = badge_script_new(&hs);
+        reset();
+        e = badge_script_load(st, "store", "assert(store.set('game.v1', 'a\\0b')) assert(store.get('game.v1') == 'a\\0b') "
+            "assert(store.get('other') == nil) assert(store.set('game.v1', nil)) assert(store.get('game.v1') == nil) "
+            "local ok, why = store.set('big', string.rep('x', 100)) assert(not ok and why == 'full') "
+            "for _, k in ipairs({'', string.rep('k', 33), 'a b', 'ü'}) do assert(not pcall(store.get, k)) end "
+            "assert(pcall(store.get, string.rep('k', 32))) "
+            "assert(not pcall(store.set, 'n', 5)) assert(not pcall(store.set, 'n', {})) print('store ok')");
+        CHECK(!e && strstr(logbuf, "store ok"), "store get/set through the host: %s %s", e ? e : "", errors);
+        badge_script_free(st);
+    }
 
     /* sys(): only a runtime whose host has it (the system shell); arguments as JSON, the answer back */
     reset();

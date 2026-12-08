@@ -90,6 +90,9 @@ def main():
     check("the Lua calls badge_script.c registers are the spec's", sorted(have_api) == sorted(lua["calls"]),
           (sorted(set(have_api) ^ set(lua["calls"]))))
     check("the gfx calls are the spec's", sorted(have_gfx) == sorted(lua["gfx"]), sorted(set(have_gfx) ^ set(lua["gfx"])))
+    store = re.search(r"static const luaL_Reg store\[\] = \{(.*?)\{NULL", bs, re.S).group(1)
+    have_store = re.findall(r'\{"([a-z_]+)", l_', store)
+    check("the store calls are the spec's", sorted(have_store) == sorted(lua["store"]), sorted(set(have_store) ^ set(lua["store"])))
 
     # services: the prelude's function name(...) ... call('op' ...) against the spec and Jarvis
     prelude = re.search(r"static const char PRELUDE\[\] =(.*?);\n", bs, re.S).group(1)
@@ -148,6 +151,7 @@ def main():
                               ("badge_scripts/README.md", readme, set())):
         missing = [c for c in public if c not in skip and not re.search(rf"\b{c}\(", text)]
         missing += [f"gfx.{c}" for c in lua["gfx"] if f"gfx.{c}" not in text]
+        missing += [f"store.{c}" for c in lua["store"] if f"store.{c}(" not in text]
         check(f"{where} name every Lua call", not missing, missing)
 
     bad = [n for n, ok in results if not ok]

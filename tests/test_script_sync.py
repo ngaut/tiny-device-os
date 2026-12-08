@@ -123,15 +123,26 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(scripts.grants, "set_program"))
         self.enterContext(patch.object(scripts.grants, "recorded", return_value=set()))
 
-    async def test_local_app_blocks_generation_and_reset_without_model_or_write(self):
+    async def test_local_app_blocks_reset_edit_and_old_firmware_without_model_or_write(self):
         self.sess.script_note = "local app"
-        for reset in (False, True):
-            result = await scripts.program(self.badge, "make chess", reset=reset)
+        for kw in (dict(reset=True), dict(action="edit")):
+            result = await scripts.program(self.badge, "make chess", **kw)
             self.assertEqual(result["error"], scripts.LOCAL_APP_ACTIVE)
             self.assertFalse(result["retryable"])
+        self.sess.abi = scripts.LOCAL_REPLACE_ABI - 1
+        result = await scripts.program(self.badge, "make chess")
+        self.assertEqual(result["error"], scripts.LOCAL_APP_ACTIVE)
         self.llm.stream.assert_not_awaited()
         self.install.assert_not_awaited()
         self.assertEqual(self.file.read_text(), "show('Keep me')")
+
+    async def test_new_app_replaces_a_local_app_naming_it(self):
+        # The badge stops the local app (it stays in Kept) only for a request naming the app it runs.
+        self.sess.script_note, self.sess.script_hash = "local app", "a" * 64
+        result = await scripts.program(self.badge, "make chess")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.install.await_args.kwargs["command"], "new@" + "a" * 64)
+        self.assertEqual(self.install.await_args.kwargs["target"], ("a" * 64, "local app"))
 
     async def test_local_launch_during_generation_never_installs(self):
         async def generate(*args, **kwargs):
@@ -253,7 +264,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.install.side_effect = rejected
         with patch.object(scripts, "GEN_TRIES", 1):
             result = await scripts.program(self.badge, "make chess")
-        self.assertEqual(result["error"], scripts.LOCAL_APP_ACTIVE)
+        self.assertEqual(result["error"], scripts.APP_CHANGED)
         self.assertEqual(self.install.await_count, 1)
         self.assertEqual(self.file.read_text(), "show('Keep me')")
 

@@ -86,6 +86,39 @@ class XiangqiTouch(unittest.TestCase):
                 up(px, py)
                 r.expect("Pawn C4", 20)
 
+    def test_game_survives_a_reboot_as_a_kept_app(self):
+        # As a Kept app the position is in its store; the C4 pawn's advance is still there after a reboot.
+        from scripts.update_badge_ui import package
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".system-ui").write_bytes(package())
+            r = Disposable(SimpleNamespace(screens=False, settings=False), root, tmp)
+            code = "-- jarvis-app " + "c" * 32 + " Xiangqi\n" + APP.read_text()
+            px, py = point(3, 7)
+            dx, dy = point(3, 6)
+            with r.boot():
+                (root / ".candidate").write_text(code)
+                r.c.send("candidate new@")
+                self.assertEqual(r.c.stream.readline(), b"ok\n")
+                r.expect("Red to play", 20)
+                r.c.command(f"pointer 1 {px} {py}")
+                r.c.command(f"pointer 0 {px} {py}")
+                r.expect("Pawn C4", 20)
+                r.c.command(f"pointer 1 {dx} {dy}")
+                r.c.command(f"pointer 0 {dx} {dy}")
+                r.expect("Black is thinking", 20, "dim", timeout=2)
+                r.expect("Red to play", 20)
+                for _ in range(60):
+                    if (root / ".state-01").exists() and b"undo" in (root / ".state-01").read_bytes():
+                        break
+                    time.sleep(.05)
+            with r.boot():
+                r.expect("Red to play", 20)
+                r.expect("Undo", 16, "ink", "surface")
+                r.c.command(f"pointer 1 {dx} {dy}")
+                r.expect("Pawn C5", 20, "accent")
+                r.c.command(f"pointer 0 {dx} {dy}")
+
 
 SNAP_APP = """local d=use 'display'
 local picked='none'
@@ -179,7 +212,7 @@ class PieceOwnsTouch(unittest.TestCase):
 
     def test_in_check_every_touched_piece_answers(self):
         with TemporaryDirectory() as tmp:
-            r = self.boot(tmp, APP.read_text().replace("setup();ready();screen.draw()", CHECK))
+            r = self.boot(tmp, APP.read_text().replace("setup();resume();ready();screen.draw()", CHECK))
             with r.boot():
                 r.expect("Check! Red to play", 20)
                 # On the pawn, 12 px off centre: it owns the touch and says why it cannot move.
@@ -242,7 +275,7 @@ class EdgeRowsAndStrips(unittest.TestCase):
 
     def test_recorded_low_contacts_take_the_checking_cannon(self):
         with TemporaryDirectory() as tmp:
-            r = self.boot(tmp, APP.read_text().replace("setup();ready();screen.draw()", CHECK))
+            r = self.boot(tmp, APP.read_text().replace("setup();resume();ready();screen.draw()", CHECK))
             with r.boot():
                 r.expect("Check! Red to play", 20)
                 rx, ry = point(9, 10)

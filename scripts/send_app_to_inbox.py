@@ -29,7 +29,7 @@ def install(device, title, code):
 
 
 REPLACE_REFUSED = {
-    255: "Badge refused the replacement. Check storage.",
+    255: "Badge refused the new version: it did not start (or compile), or storage failed. The old version is unchanged.",
     254: "The badge app directory is busy. Finish the action on the badge and retry.",
     253: "That app is no longer in Kept.",
     252: "This exact version is already on the badge in Inbox or Trash. Remove it there first.",

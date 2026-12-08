@@ -10,6 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "server"))
 
 from scripts.pack_wake_model import pack
 from scripts.update_badge_ui import package, LIB, NAMES
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +42,7 @@ class WakeWordTests(unittest.TestCase):
             self.assertEqual(offset + size, len(blob))
 
     def test_voice_wake_restores_screen_and_keeps_app(self):
-        self.assertTrue(Path('/tmp/badge_sim').exists(), 'Run firmware/ear-voice/tests/host/build.sh first')
+        self.assertTrue(SIM.exists(), 'Run firmware/ear-voice/tests/host/build.sh first')
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             files = root / 'files'
@@ -60,7 +61,7 @@ class WakeWordTests(unittest.TestCase):
                        ASAN_OPTIONS='detect_leaks=0')
             for name in ('JV_HOME_AT', 'JV_TAPS', 'JV_KEYS', 'JV_FINGERS'):
                 env.pop(name, None)
-            run = subprocess.run(['/tmp/badge_sim', '127.0.0.1', '1', '-', '3'],
+            run = subprocess.run([str(SIM), '127.0.0.1', '1', '-', '3'],
                                  capture_output=True, text=True, check=True, timeout=10, env=env)
             self.assertNotIn('runtime error', run.stderr)
             self.assertIn('BRIGHTNESS 0', run.stdout, run.stdout + run.stderr)
@@ -84,7 +85,7 @@ class WakeWordTests(unittest.TestCase):
             for name in ('JV_HOME_AT','JV_STANDBY_AT','JV_KEYS','JV_FINGERS'):
                 env.pop(name,None)
             for probe in ('180,180','180,5'):
-                run=subprocess.run(['/tmp/badge_sim','127.0.0.1','1','-','4'],
+                run=subprocess.run([str(SIM),'127.0.0.1','1','-','4'],
                     capture_output=True,text=True,check=True,timeout=10,env=dict(env,JV_PROBE=probe))
                 self.assertNotIn('runtime error',run.stderr)
                 self.assertIn('app tapped',run.stderr)

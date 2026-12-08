@@ -10,6 +10,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from scripts.update_badge_ui import LIB,NAMES,package
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 class UiSleep(unittest.TestCase):
     def exercise(self,wake,sleep=True,app=False,update=True):
@@ -28,7 +29,7 @@ class UiSleep(unittest.TestCase):
                      JV_IP_DELAY_MS='6000',ASAN_OPTIONS='detect_leaks=0',**wake)
             if sleep:env['JV_STANDBY_AT']='450'
             if not update:env.pop('JV_UI_UPDATE_AT')
-            run=subprocess.run(['/tmp/badge_sim','127.0.0.1','1','-','3'],env=env,capture_output=True,text=True,timeout=8)
+            run=subprocess.run([str(SIM),'127.0.0.1','1','-','3'],env=env,capture_output=True,text=True,timeout=8)
             self.assertEqual(run.returncode,0,run.stderr)
             self.assertNotIn('runtime error:',run.stderr)
             self.assertNotIn('AddressSanitizer',run.stderr)

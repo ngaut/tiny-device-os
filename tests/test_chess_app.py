@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from scripts.update_badge_ui import package
+from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 
 class ChessApp(unittest.TestCase):
@@ -33,7 +34,7 @@ after(3800,function() assert(pieces[12].row==3 and pieces[28].row==6 and turn==1
                                for dt,state in ((0,1),(40,0)))
             env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'),
                        JV_IP_DELAY_MS='6000', JV_FINGERS=fingers, ASAN_OPTIONS='detect_leaks=0')
-            run = subprocess.run(['/tmp/badge_sim', '127.0.0.1', '1', '-', '4'],
+            run = subprocess.run([str(SIM), '127.0.0.1', '1', '-', '4'],
                                  env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertNotIn('runtime error', run.stderr)

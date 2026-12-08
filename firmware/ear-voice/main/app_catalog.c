@@ -2,6 +2,7 @@
 #include "app_catalog.h"
 #include "app_preview.h"
 #include "app_source_store.h"
+#include "app_state.h"
 #include "thumbnail.h"
 #include "jv_crypto.h"
 #include "cJSON.h"
@@ -35,7 +36,7 @@ bool app_catalog_generated(int slot)
 }
 
 /* Values 0..3 are persistent. Run is only a queued action. */
-enum { INBOX, KEPT, TRASH, DELETED, RUN_APP, RENAME, STOP_TO_TRASH, APPLY_UPDATE, DISCARD_UPDATE, REPLACE, JOB_STRIDE };
+enum { INBOX, KEPT, TRASH, DELETED, RUN_APP, RENAME, STOP_TO_TRASH, UPDATE, DISCARD_UPDATE, JOB_STRIDE };
 #ifdef ESP_PLATFORM
 static const char *const folders[] = {"Inbox", "Kept", "Trash", "Deleted"};
 #endif
@@ -47,9 +48,9 @@ static const char *const folders[] = {"Inbox", "Kept", "Trash", "Deleted"};
 static atomic_int marks[SLOTS], pending_mark;
 static char names[SLOTS][NAME_LIMIT + 1], pending_name[NAME_LIMIT + 1];
 static char remote_id[65], *remote_code;
-#ifdef ESP_PLATFORM
-static char replace_id[65], *replace_code;   /* the owner's staged replacement (switch_lock) */
-#endif
+/* A Kept app's next version for the UPDATE job (switch_lock): the owner's USB
+   version applies directly; NULL takes the version staged from the network. */
+static char *usb_version;
 static unsigned revision, queued_revision;
 
 const char *app_catalog_source(int i)
@@ -312,11 +313,33 @@ int app_catalog_startup_generated(void)
     return slot;
 }
 
-/* Caller holds switch_lock. Publish only after the atomic store succeeds. */
+/* After the record is saved: the slot's new version. Takes src. */
+static void publish_generated(int slot, app_source_t *src, const char *code, bool fresh)
+{
+    char update[16];
+    update_key(slot,update);
+    jv_lock(host.vm_lock);
+    const char *old=catalog[slot].id;
+    catalog[slot]=*src;
+    reserved[slot]=true;
+    generated[slot]=true;
+    jv_sha256_text(code,strlen(code),digests[slot]);
+    updates[slot]=false;           /* a staged version names the old one as its base */
+    if (fresh) { marks[slot]=KEPT; names[slot][0]=0; }
+    if (slot>app_count) app_count=slot;
+    app_preview_forget(slot);
+    revision++;
+    jv_unlock(host.vm_lock);
+    free((void *)old);
+    if (!jv_file_missing(update) && !jv_file_save(update,NULL,0)) jv_log("catalog: stale update %d",slot);
+}
+
+/* Caller holds switch_lock. Publish only after the atomic store succeeds.
+   Jarvis's direct installs: a new app (target 0) or an edit of the running one. */
 int app_catalog_save_generated(int target, const char *code)
 {
     app_source_t src={0};
-    if ((app_catalog_busy() && (!target || pending_mark!=target*JOB_STRIDE+APPLY_UPDATE)) || !generated_source(code,&src)) return 0;
+    if (app_catalog_busy() || !generated_source(code,&src)) return 0;
     int slot=0;
     for (int i=1;i<=APP_LOCAL_LIMIT;i++) {
         if (catalog[i].id && !strcmp(catalog[i].id,src.id)) {
@@ -334,19 +357,8 @@ int app_catalog_save_generated(int target, const char *code)
     char key[16];
     generated_key(slot,key);
     if (!jv_file_save(key,code,strlen(code))) goto done;
-    jv_lock(host.vm_lock);
-    const char *old=catalog[slot].id;
-    catalog[slot]=src;
-    reserved[slot]=true;
-    generated[slot]=true;
-    jv_sha256_text(code,strlen(code),digests[slot]);
-    updates[slot]=false;
-    if (!target) { marks[slot]=KEPT; names[slot][0]=0; }
-    if (slot>app_count) app_count=slot;
-    app_preview_forget(slot);
-    revision++;
-    jv_unlock(host.vm_lock);
-    free((void *)old);
+    publish_generated(slot,&src,code,!target);
+    if (!target) app_state_adopt(slot);   /* the new app's store, never a stale one */
     return slot;
 done:
     free((void *)src.id);
@@ -423,7 +435,7 @@ int app_catalog_import(const char *id, const char *title, const char *code)
     if (!json) goto done;
     app_source_t src = {id, json, code}, file;
     uint8_t inbox = INBOX;
-    if (folder_record(slot, id, &inbox, true) && app_source_import(slot, &src, &file)) {
+    if (app_state_erase(slot) && folder_record(slot, id, &inbox, true) && app_source_import(slot, &src, &file)) {
         jv_lock(host.vm_lock);
         catalog[slot] = file;
         names[slot][0] = 0;
@@ -441,8 +453,9 @@ done:
 }
 
 /* Only the owner's USB channel calls this (it already installs the whole UI).
-   Replace a Kept USB app in its own slot: the same number, title, folder and
-   name, and the new code relaunched if it was running. Takes code. */
+   A new version of a Kept USB app, applied directly by the one UPDATE job that
+   also applies staged versions: the same slot, title, folder, name and store,
+   and the new code running if the old was. Takes code. */
 int app_catalog_replace(const char *old_id, const char *id, char *code)
 {
     char digest[65];
@@ -465,9 +478,8 @@ int app_catalog_replace(const char *old_id, const char *id, char *code)
     }
     if (slot > 0) {
         result = APP_REPLACE_BUSY;
-        if (idle <= 0 && atomic_compare_exchange_strong(&pending_mark, &idle, slot * JOB_STRIDE + REPLACE)) {
-            strcpy(replace_id, id);
-            replace_code = code;
+        if (idle <= 0 && atomic_compare_exchange_strong(&pending_mark, &idle, slot * JOB_STRIDE + UPDATE)) {
+            usb_version = code;
             code = NULL;
             queued_revision = revision;
         } else slot = 0;
@@ -478,13 +490,13 @@ int app_catalog_replace(const char *old_id, const char *id, char *code)
     xTaskNotifyGive(catalog_task);
     /* The worker takes switch_lock for the whole job. Stopping and relaunching
        a large app takes a few seconds; the host waits up to 20. */
-    for (int waited = 0; pending_mark == slot * JOB_STRIDE + REPLACE && waited < 18000; waited += 50)
+    for (int waited = 0; pending_mark == slot * JOB_STRIDE + UPDATE && waited < 18000; waited += 50)
         jv_sleep_ms(50);
     jv_lock(host.switch_lock);
-    result = pending_mark == slot * JOB_STRIDE + REPLACE ? APP_REPLACE_BUSY :
+    result = pending_mark == slot * JOB_STRIDE + UPDATE ? APP_REPLACE_BUSY :
              catalog[slot].id && !strcmp(catalog[slot].id, id) ? slot : APP_REPLACE_FAILED;
-    free(replace_code);
-    replace_code = NULL;
+    free(usb_version);
+    usb_version = NULL;
     jv_unlock(host.switch_lock);
     return result;
 }
@@ -535,6 +547,8 @@ bool app_catalog_keep_saved(void)
 static bool delete_trashed(int i)
 {
     if (marks[i] != TRASH) return false;
+    /* The store goes first: a slot never hands an old app's data to a new one. */
+    if (i != APP_SAVED_SLOT && !app_state_erase(i)) return false;
     if (i == APP_SAVED_SLOT) {
 #ifdef ESP_PLATFORM
         /* Keep automatic sync parked even after deleting the saved source. */
@@ -595,16 +609,16 @@ static bool delete_trashed(int i)
 /* Write the new source over slot i, then move its folder and name to the new
    identity. Records for the new identity are written first: an interruption
    leaves either the old app with its records or the new one with its own. */
-static bool replace_source(int i)
+static bool replace_source(int i, const char *id, const char *code)
 {
     const char *old_id = catalog[i].id;
     char key[65], old_key[65];
     uint8_t kept = KEPT;
-    name_key(replace_id, key);
+    name_key(id, key);
     name_key(old_id, old_key);
-    if (!folder_record(i, replace_id, &kept, true) || (names[i][0] && !persist(key, names[i], strlen(names[i]))))
+    if (!folder_record(i, id, &kept, true) || (names[i][0] && !persist(key, names[i], strlen(names[i]))))
         return false;
-    app_source_t src = {replace_id, catalog[i].title_json, replace_code}, file;
+    app_source_t src = {id, catalog[i].title_json, code}, file;
     if (!app_source_replace(i, &src, &file)) return false;
     if (!folder_record(i, old_id, NULL, true)) jv_log("catalog: stale folder metadata %d", i);
     if (names[i][0] && !app_data_store_missing(old_key) && !app_data_store_delete(old_key))
@@ -616,45 +630,88 @@ static bool replace_source(int i)
     revision++;
     jv_unlock(host.vm_lock);
     app_source_release(&old);
-    jv_log("catalog: replaced %d with %.12s", i, replace_id);
+    jv_log("catalog: replaced %d with %.12s", i, id);
     return true;
 }
 #endif
 
+/* The one way a Kept app gets a new version, from the network (staged, applied
+   from Kept: open) or from the owner over USB (direct). A version that will run
+   (open, or the app is running) starts first, the old one still stored; one that
+   will not is compiled. Only then is it written, records before the swap. Any
+   failure leaves the old version stored and the previous app running. */
+static bool install_version(int i, const char *code, bool open)
+{
+    if (marks[i] != KEPT) return false;
+    char id[65];
+    jv_sha256_text(code, strlen(code), id);
+    app_source_t src = {0};
+    if (generated[i]) {
+        if (!same_app(i, code) || !generated_source(code, &src)) return false;
+    } else {
+        /* Content-addressed: never two slots with one identity. */
+        for (int j = 1; j <= app_count; j++)
+            if (j != i && catalog[j].id && !strcmp(catalog[j].id, id)) return false;
+    }
+    int previous = host.active();
+    bool launch = open || previous == i;
+    const char *err = launch ? host.try_version(i, code) : host.check(code);
+    bool ok = !err;
+    if (ok && generated[i]) {
+        char key[16];
+        generated_key(i, key);
+        ok = jv_file_save(key, code, strlen(code));
+        if (ok) {
+            publish_generated(i, &src, code, false);
+            src.id = NULL;
+        }
+    }
+#ifdef ESP_PLATFORM
+    else if (ok) ok = replace_source(i, id, code);
+#else
+    else if (ok) ok = false;    /* the simulator has no writable USB apps */
+#endif
+    free((void *)src.id);
+    if (err) jv_log("catalog: version for %d refused: %s", i, err);
+    if (!ok && launch) {
+        /* The previous app on its stored code (for i: the old version). */
+        if (previous > 0) host.run(previous);
+        else host.stop();
+    } else if (ok && launch) host.launched(i);
+    jv_log("catalog: app %d new version %s", i, ok ? "installed" : "refused");
+    return ok;
+}
+
 static bool commit_job(int i, int action)
 {
     if (revision != queued_revision || !app_catalog_source(i)) return false;
-    if (action==APPLY_UPDATE || action==DISCARD_UPDATE) {
-        if (marks[i]!=KEPT || !app_catalog_generated(i) || !updates[i]) return false;
-        char key[16];
-        update_key(i,key);
-        if (action==APPLY_UPDATE) {
-            char *record=read_update(i);
-            bool ok=record && host.apply(i,record+65);
-            free(record);
-            if (!ok) return false;
-            /* The new base digest also invalidates an interrupted cleanup. */
-            if (!jv_file_save(key,NULL,0)) jv_log("catalog: stale update %d",i);
-        } else {
-            if (!jv_file_save(key,NULL,0)) return false;
-            jv_lock(host.vm_lock);
-            updates[i]=false;
-            revision++;
-            jv_unlock(host.vm_lock);
+    if (action == UPDATE) {
+        if (usb_version) {
+            /* This job's: never left for a later Kept apply to pick up. */
+            char *version = usb_version;
+            usb_version = NULL;
+            bool ok = !generated[i] && install_version(i, version, false);
+            free(version);
+            return ok;
         }
+        if (marks[i] != KEPT || !updates[i]) return false;
+        char *record = read_update(i);
+        bool ok = record && install_version(i, record + 65, true);
+        free(record);
+        return ok;
+    }
+    if (action == DISCARD_UPDATE) {
+        if (marks[i] != KEPT || !updates[i]) return false;
+        char key[16];
+        update_key(i, key);
+        if (!jv_file_save(key, NULL, 0)) return false;
+        jv_lock(host.vm_lock);
+        updates[i] = false;
+        revision++;
+        jv_unlock(host.vm_lock);
         return true;
     }
     if (action == RUN_APP) return marks[i] == KEPT && host.run(i);
-#ifdef ESP_PLATFORM
-    if (action == REPLACE) {
-        if (marks[i] != KEPT || generated[i] || !replace_code) return false;
-        bool running = host.active() == i;
-        if (running && !host.stop()) return false;
-        bool ok = replace_source(i);
-        if (running) host.run(i);   /* the new source, or the old one if the write failed */
-        return ok;
-    }
-#endif
     if (action == STOP_TO_TRASH) {
         /* Recheck under switch_lock. Never stop a replacement app. */
         if (marks[i] != KEPT || host.active() != i || !host.stop()) return false;
@@ -678,6 +735,9 @@ static bool commit_job(int i, int action)
 
 void app_catalog_flush(void)
 {
+#ifndef ESP_PLATFORM
+    app_state_flush();
+#endif
     int job = pending_mark;
     if (job <= 0) return;
     jv_lock(host.switch_lock);
@@ -692,12 +752,20 @@ static void catalog_worker(void *arg)
 {
     (void)arg;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        /* App stores: written as they change, at most once a second each. */
+        uint32_t due = app_state_flush();
+        ulTaskNotifyTake(pdTRUE, due ? pdMS_TO_TICKS(due) : portMAX_DELAY);
+        if (pending_mark <= 0) continue;
         uint32_t start = jv_now_ms();
         app_catalog_flush();
         jv_log("catalog: job %u ms", (unsigned)(jv_now_ms() - start));
         host.wake();
     }
+}
+
+static void kick_worker(void)
+{
+    if (catalog_task) xTaskNotifyGive(catalog_task);
 }
 #endif
 
@@ -707,8 +775,11 @@ void app_catalog_init(app_catalog_host_t hooks)
     read_directory();
     read_generated();
 #ifdef ESP_PLATFORM
+    app_state_init(kick_worker);
     if (xTaskCreatePinnedToCore(catalog_worker, "catalog", 6144, NULL, 2, &catalog_task, 0) != pdPASS)
         jv_log("catalog: cannot start storage worker");
+#else
+    app_state_init(NULL);
 #endif
 }
 
@@ -735,7 +806,7 @@ static char *queue_job(const char *op, int i, int value, const char *name)
     if (!strcmp(op, "run") && marks[i] == KEPT)
         value = RUN_APP;
     else if ((!strcmp(op,"apply") || !strcmp(op,"discard")) && marks[i]==KEPT && app_catalog_generated(i) && updates[i])
-        value = !strcmp(op,"apply") ? APPLY_UPDATE : DISCARD_UPDATE;
+        value = !strcmp(op,"apply") ? UPDATE : DISCARD_UPDATE;
     else if (!strcmp(op, "stop_trash") && marks[i] == KEPT && host.active() == i)
         value = STOP_TO_TRASH;
     else if (!strcmp(op, "rename") && name && *name && strlen(name) <= NAME_LIMIT) {

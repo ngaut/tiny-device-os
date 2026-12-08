@@ -2,6 +2,7 @@
 #include "lua_runtime.h"
 #include "system_ui.h"
 #include "app_catalog.h"
+#include "app_state.h"
 #include "app_preview.h"
 #include "thumbnail.h"
 #ifdef ESP_PLATFORM
@@ -467,7 +468,9 @@ static atomic_bool remote_active, remote_paused;
 static atomic_uint taps_queued, taps_rejected;
 static jv_mutex_t *app_switch;
 static bool launch_slot(int index);
-static bool apply_update(int slot, const char *code);
+static const char *try_version(int slot, const char *code);
+static const char *check_version(const char *code);
+static void version_launched(int slot);
 static bool stop_app(void);
 static int active_slot(void)
 {
@@ -515,6 +518,14 @@ static void h_brightness(int pct, void *u)
 static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
 static int h_voice_level(void *u) { return s_voice_level; }
 static int h_battery(void *u) { return s_hooks.battery ? s_hooks.battery() : -1; }
+static int h_store_get(const char *key, char *out, size_t cap, void *u)
+{
+    return vm_of(u) == APP ? app_state_get(key, out, cap) : -1;
+}
+static int h_store_set(const char *key, const char *value, size_t len, void *u)
+{
+    return vm_of(u) == APP ? app_state_set(key, value, len) : 2;
+}
 void script_voice_level(int level) { s_voice_level = level; }
 
 /* ------------------------------------------------------------------ the shell's sys() */
@@ -884,6 +895,7 @@ static const char *load_here(int vm, const char *name, const char *code)   /* s_
         if (s_client) jv_client_script_loading(s_client);
         s_app_budget = 0;
         release_motion();
+        app_state_activate();      /* the old app's store is retired before the new one runs */
     }
     badge_script_t *bs = s_vm[vm].bs;
     if (vm == SHELL && s_panel) panel_position(false, 0);
@@ -1135,6 +1147,13 @@ static const char *load(int vm, const char *name, const char *code)
     return request_load(vm, name, code, false);
 }
 
+/* The app VM with slot's store: Kept slots have one, the saved Jarvis app and Home none. */
+static const char *load_app(int slot, const char *name, const char *code)
+{
+    app_state_prepare(slot == APP_STATE_NEW || (slot > 0 && slot <= APP_LOCAL_LIMIT) ? slot : APP_STATE_NONE);
+    return load(APP, name, code);
+}
+
 /* ------------------------------------------------------------------ the app and its store */
 static void hash_of(const char *code, char hex[65])
 {
@@ -1222,6 +1241,7 @@ void script_init(jv_client_t *client)
                                  .call = h_call, .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
                                  .voice_level = h_voice_level, .present = h_present, .text = h_text,
                                  .now_us = h_now_us, .imu = h_imu, .user = &s_vm[i],
+                                 .store_get = i == APP ? h_store_get : NULL, .store_set = i == APP ? h_store_set : NULL,
                                  .sys = i == SHELL ? h_sys : NULL,
                                  .mem_limit = i == SHELL ? BADGE_SCRIPT_SHELL_MEMORY : 256 * 1024,
                                  .step_limit = i == SHELL ? UI_EVENT_STEPS : BADGE_SCRIPT_STEP_LIMIT,
@@ -1232,7 +1252,8 @@ void script_init(jv_client_t *client)
     s_wake = jv_event_new();
     app_catalog_init((app_catalog_host_t){
         .vm_lock = s_mu, .switch_lock = app_switch, .active = active_slot,
-        .paused = saved_paused, .run = launch_slot, .apply = apply_update, .stop = stop_app,
+        .paused = saved_paused, .run = launch_slot, .try_version = try_version, .check = check_version,
+        .launched = version_launched, .stop = stop_app,
         .saved_deleted = saved_deleted, .wake = wake,
     });
 
@@ -1317,7 +1338,29 @@ static void activity(const char *code, const char *note)
     jv_client_script_hash(s_client,hash);  /* release calls after the identity update */
 }
 
-static const char *install_remote(const char *name, const char *code, int apply_slot)
+/* Watch early timers and frames before the durable source changes. Only the
+   caller waits (the storage worker or the network task): input, audio and Lua run on. */
+static const char *watch_startup(void)
+{
+    static char err[256];
+    const uint32_t startup_ms = 1200;
+    badge_script_t *bs = s_vm[APP].bs;
+    jv_lock(s_mu);
+    bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
+    if (watch && !badge_script_error(bs)) {
+        jv_unlock(s_mu);
+        jv_sleep_ms(startup_ms);
+        jv_lock(s_mu);
+    }
+    const char *failure = badge_script_error(bs);
+    if (failure) snprintf(err, sizeof err, "%s", failure);
+    jv_unlock(s_mu);
+    return failure ? err : NULL;
+}
+
+/* Jarvis's direct installs: a new app, an edit of the open one, the saved app.
+   A Kept app's staged version is the catalog's (install_version). */
+static const char *install_remote(const char *name, const char *code)
 {
     if (!s_vm[APP].bs) return "no script runtime";
     bool guarded_reset = !strncmp(name,"reset@",6);
@@ -1339,34 +1382,14 @@ static const char *install_remote(const char *name, const char *code, int apply_
         return NULL;
     }
     static char err[256];
+    /* An explicit Jarvis app replaces a running local app: it stays in Kept, and
+       its store (written as it changed) comes back when it runs again. */
     int previous_local=local_app;
-    if (apply_slot && previous_local) {
-        const char *error=load(APP,"home","");
-        if (error) return error;
-        local_app=0;
-    }
-    const char *e = load(APP, name, code);
-    if (!e && *code) {
-        /* Watch early timers/frames before replacing the durable source.
-           Only the storage worker waits. Input, audio and Lua keep running. */
-        const uint32_t startup_ms = 1200;
-        badge_script_t *bs = s_vm[APP].bs;
-        jv_lock(s_mu);
-        bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
-        if (watch && !badge_script_error(bs)) {
-            jv_unlock(s_mu);
-            jv_sleep_ms(startup_ms);
-            jv_lock(s_mu);
-        }
-        const char *failure = badge_script_error(bs);
-        if (failure) {
-            snprintf(err, sizeof err, "%s", failure);
-            e = err;
-        }
-        jv_unlock(s_mu);
-    }
-    if (!e && (create || edit || apply_slot)) {
-        int slot=app_catalog_save_generated(edit ? previous : apply_slot,code);
+    local_app=0;
+    const char *e = load_app(create ? APP_STATE_NEW : edit ? previous : APP_STATE_NONE, name, code);
+    if (!e && *code) e = watch_startup();
+    if (!e && (create || edit)) {
+        int slot=app_catalog_save_generated(edit ? previous : 0,code);
         if (slot) {
             generated_app=slot;
             remote_active=false;
@@ -1395,16 +1418,18 @@ static const char *install_remote(const char *name, const char *code, int apply_
         activity(code,NULL);
         return NULL;
     }
-    local_app=previous_local;
     if (e != err) snprintf(err,sizeof err,"%s",e);
     const char *remote_code = app_catalog_source(previous);
+    local_app=previous_local;
+    if (local_app) jv_script_running(false);
     if (previous && remote_code) {
-        if (load(APP,"kept",remote_code)) {
+        if (load_app(previous,previous_local ? "local" : "kept",remote_code)) {
             load(APP,"home","");
-            generated_app=0;
+            generated_app=local_app=0;
             if (previous==APP_SAVED_SLOT) pause_saved("Cannot restart app. Retry in Kept.",true);
             else activity("","parked");
-        } else set_hash(remote_code);
+        } else if (previous_local) activity(remote_code,"local app");
+        else set_hash(remote_code);
     } else {
         load(APP,"home","");
         set_hash("");
@@ -1412,11 +1437,30 @@ static const char *install_remote(const char *name, const char *code, int apply_
     return err;
 }
 
-static bool apply_update(int slot, const char *code)
+/* A Kept app's new version (app_catalog install_version, switch_lock held):
+   started as the slot's app before it is stored. On an error the catalog
+   restarts the previous app on its stored code. */
+static const char *try_version(int slot, const char *code)
 {
-    const char *error=install_remote("update",code,slot);
-    if (error) jv_log("catalog: update refused: %s",error);
-    return !error;
+    bool generated = app_catalog_generated(slot);
+    local_app = generated ? 0 : slot;
+    generated_app = generated ? slot : 0;
+    remote_active = false;
+    if (local_app) jv_script_running(false);
+    const char *e = load_app(slot, generated ? "update" : "local", code);
+    return e ? e : watch_startup();
+}
+
+static const char *check_version(const char *code)
+{
+    return request_load(APP, "check", code, true);
+}
+
+static void version_launched(int slot)
+{
+    bool generated = app_catalog_generated(slot);
+    if (generated) app_catalog_remember_launch(slot);
+    activity(app_catalog_source(slot), generated ? "generated" : "local app");
 }
 
 cJSON *script_kept_read(const char *operation, const char **error, void *user)
@@ -1437,7 +1481,9 @@ const char *script_on_script(const char *name, const char *code, void *user)
         err = request_load(APP, "edit", code, true);
         if (!err) err = app_catalog_stage(name+6,code);
     } else {
-        err = local_app ? "Local app active. Go Home on the badge first." : install_remote(name, code,0);
+        /* Only an explicit app request (its @hash names the active app) replaces a local app. */
+        bool request = !strncmp(name,"new@",4) || !strncmp(name,"edit@",5) || !strncmp(name,"save@",5);
+        err = local_app && !request ? "Local app active. Go Home on the badge first." : install_remote(name, code);
     }
     jv_unlock(app_switch);
     return err;
@@ -1456,7 +1502,7 @@ static bool launch_slot(int index)
     local_app = saved || generated ? 0 : index;
     generated_app = generated ? index : 0;
     if (local_app) jv_script_running(false);
-    if (!load(APP, local_app ? "local" : "kept", code) && (local_app || resume_saved())) {
+    if (!load_app(index, local_app ? "local" : "kept", code) && (local_app || resume_saved())) {
         remote_active = saved;
         if (saved || generated) app_catalog_remember_launch(index);
         activity(code, generated ? "generated" : saved ? NULL : "local app");
@@ -1465,7 +1511,7 @@ static bool launch_slot(int index)
     generated_app=app_catalog_generated(previous) ? previous : 0;
     local_app = previous == APP_SAVED_SLOT || generated_app ? 0 : previous;
     const char *old = previous ? app_catalog_source(previous) : "";
-    if (load(APP, "previous", old)) {
+    if (load_app(previous, "previous", old)) {
         load(APP, "home", "");
         local_app = generated_app = 0;
         remote_active = false;

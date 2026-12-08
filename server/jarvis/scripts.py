@@ -808,6 +808,18 @@ magnified copy of the item about 54px above it, where the finger cannot hide it.
 GEN_SYSTEM, LIVE_PICKER_GUIDE = _zoned(GEN_SYSTEM), _zoned(LIVE_PICKER_GUIDE)
 
 
+# The badge's own per-app store (abi/kernel.toml [lua.store]); firmware before it has no store.
+STORE_ABI = 10
+STORE_GUIDE = f"""Saved state: store.get(key) returns a string kept on the badge, or nil.
+store.set(key,value) keeps a string through restarts, reboots and updates of this app
+(value nil removes it; {P.LIMITS['app_store']} bytes per app in all, keys up to {P.LIMITS['app_store_key']} of A-Z a-z 0-9 _ . -).
+It returns false and 'full' or 'unavailable' when it cannot keep it; the app still runs.
+Games and anything the user would miss: save when the state settles (after a move, a score,
+a setting), not every frame, and restore it at startup. Encode compactly (for example one
+character per board square), check what get returns and start fresh when it does not decode.
+remember/recall keep values on the Mac instead."""
+
+
 LIBRARY_GUIDES = {
     "ui": "local ui=use 'ui' supplies shapes for draw() via ui.card{title=t,text=s}, "
           "ui.counter{title=t,value=n}, ui.list{title=t,items=list}, ui.countdown{title=t,left=ms,total=ms}, "
@@ -837,6 +849,8 @@ def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION
     guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
     if display and (abi or 0) >= 9:
         guides.append(LIVE_PICKER_GUIDE)
+    if (abi or 0) >= STORE_ABI:
+        guides.append(STORE_GUIDE)
     steps = P.LIMITS["app_event_steps"] if (abi or 0) >= 7 else 200000
     budget = f"Source limit: {source_limit(abi)} UTF-8 bytes including the app header. Lua instructions per startup/event call: {steps}. Per frame: {P.LIMITS['frame_steps']}."
     return "\n".join([GEN_SYSTEM, budget, *permitted, _perm_note(allowed), *guides, example])
@@ -1000,10 +1014,15 @@ def program_libraries(sess, ctx):
 
 
 LOCAL_APP_ACTIVE = "Local app active. Go Home on the badge first."
+# From this kernel interface a new Jarvis app replaces a running local (USB) app, which stays in
+# Kept with its saved state; the badge still checks the request names the app it runs (@hash).
+LOCAL_REPLACE_ABI = 10
 
 
-def program_blocked(sess):
-    if getattr(sess, "script_note", None) == "local app":
+def program_blocked(sess, create=False):
+    """A local app blocks edits and resets; a new app only on firmware that cannot replace it."""
+    if getattr(sess, "script_note", None) == "local app" and not (
+            create and (getattr(sess, "abi", None) or 0) >= LOCAL_REPLACE_ABI):
         return LOCAL_APP_ACTIVE
     return None
 
@@ -1038,7 +1057,8 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
             return {"ok": False, "error": why + " Open the intended preview in Kept and say “edit this app”."}
         snapshot = (matches[0].get("revision"), "generated")
     stage = action == "edit" and not reset and getattr(sess, "staged_edits", False) and snapshot[1] == "generated"
-    blocked = None if stage else program_blocked(sess)
+    creating = action == "create" and not reset
+    blocked = None if stage else program_blocked(sess, creating)
     if blocked:
         return {"ok": False, "error": blocked, "retryable": False}
     target = (sess.script_hash, getattr(sess, "script_note", None))
@@ -1101,7 +1121,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
     t0 = time.monotonic()
     last_err = None
     for attempt in range(GEN_TRIES):
-        blocked = None if stage else program_blocked(sess)
+        blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
         try:
@@ -1110,7 +1130,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
                                        overrides={"temperature": GEN_TEMPERATURES[attempt]})
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
-        blocked = None if stage else program_blocked(sess)
+        blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
         if not stage and target != (sess.script_hash, sess.script_note):
@@ -1157,9 +1177,11 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
                                                  "across callbacks; do not repeat the same rendering loops."}]
     # Failed launches roll back on the badge. The server copy can be
     # missing, unreadable or older than the app in writable storage.
-    blocked = program_blocked(sess)
+    blocked = program_blocked(sess, creating)
     if blocked:
         return {"ok": False, "error": blocked, "retryable": False}
+    if not stage and target != (sess.script_hash, getattr(sess, "script_note", None)):
+        return {"ok": False, "error": APP_CHANGED, "retryable": False}
     return {"ok": False, "error": f"the app did not work: {last_err}"}
 
 

@@ -102,6 +102,7 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `picture(url)` | a public image from the web, on the screen (needs `internet`) |
 | `tone(freq, ms [, vol])`, `melody(notes)` | beeps and tunes through the speaker (not while Jarvis speaks) |
 | `battery()`, `mic_level()`, `voice_level()`, `brightness(pct)` | the battery, how loud it is around, how loud Jarvis's voice is (0..100, 0 unless speaking), the backlight |
+| `store.get(key)`, `store.set(key, value)` | the app's own strings, kept on the badge: through restarts, reboots and updates of the app (a Jarvis edit, an applied update, a USB replace), erased when it is deleted from Trash. 4 KB in all (each entry its key, value and 3 bytes); keys 1 to 32 of `A-Z a-z 0-9 _ . -`; `set(key, nil)` removes. `set` returns true, or false and `"full"` / `"unavailable"` (an app that is not Kept, or Home) |
 | `say(text)` | Jarvis says it aloud (phase `speaking` meanwhile; the user talking interrupts it) |
 | `ask(prompt, fn)` | an answer from Jarvis's language model (prompt up to 64 KB, answer up to 16 KB, one question at a time) |
 | `jarvis(tool, args, fn)` | one of Jarvis's tools: badge_face, status_get, time_now |
@@ -124,6 +125,12 @@ The requests through Jarvis are rate-limited per badge (`RATES` in `server/jarvi
 
 Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
 `require`, `load` or `debug`: a script cannot touch files, the network, keys or audio.
+
+Saving a game: the badge writes the store a moment after `set` (at once after the app is left, else
+at most once a second), never on the Lua task, so `set` is cheap; save when the state settles (a
+move made, a level reached) rather than every frame. Keep the encoding compact, check it on `get`
+(an update may meet an older format) and start fresh when it does not fit. Example:
+`tests/fixtures/xiangqi_full.lua` keeps the position as 90 characters and resumes it at start.
 
 A new script gets the current `link` and `phase` right after `start` (they are otherwise
 sent only when they change).
@@ -446,12 +453,21 @@ number. While you iterate on an app you already kept, replace it in place:
 ```
 
 `--replace` finds the one Kept USB app whose title or badge name matches the
-file name (or takes `--slot N`) and overwrites it in its own slot. The number,
-title, folder and badge name stay; a running copy restarts on the new code.
-No Inbox duplicate is made and the old version is not kept. Only the enrolled
-Mac's USB channel can do this: it can already replace the whole UI. Apps from
-the network still arrive in Inbox, and Jarvis-generated apps update through
-their own review. There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
+file name (or takes `--slot N`) and gives it the new version in its own slot.
+The number, title, folder, badge name and the app's store stay. A running copy
+switches to the new code once it has started cleanly; a version that does not
+start (or, when the app is not running, does not compile) is refused and the
+old one keeps running. No Inbox duplicate is made and the old version is not
+kept. Only the enrolled Mac's USB channel can do this: it can already replace
+the whole UI.
+
+Every Kept app gets new versions one way: a version from the network (Jarvis
+editing an app that is not open) is staged and waits in Kept for **Apply &
+open** or **Discard update**; a version from the enrolled Mac over USB applies
+at once. Both go through the same badge job: start or compile the version,
+then write it (new records before the swap), relaunch what was running and
+keep the app's store. Apps from the network still arrive in Inbox, and the
+Mac cannot replace a Jarvis-generated app (Jarvis owns its identity). There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
 A separate slot holds the saved Jarvis app. Emptying that slot parks automatic
 app sync until you explicitly install a new app.
 
@@ -478,7 +494,8 @@ touch events run independently of transfers. Use
 `dt_ms` or `now()` for motion and elapsed time because the actual frame rate
 depends on how much drawing the app does. Launching
 a different app ends the previous session. Double-click the button to stop the app. Local apps cannot call
-Jarvis or replace the saved server app. Jarvis creates each new app in its own writable Kept slot. Editing updates the open app in place. Reboot can reopen the selected generated app. The separately installed admin script has its own slot. Scripts
+Jarvis or replace the saved server app. Asking Jarvis for a new app while a local app runs
+replaces it on screen; the local app stays in Kept and finds its store when it runs again. Jarvis creates each new app in its own writable Kept slot. Editing updates the open app in place. Reboot can reopen the selected generated app. The separately installed admin script has its own slot. Scripts
 that wait for input or a timer may have no first-frame preview.
 
 An app that calls `touch()` or registers `on("touch", fn)` owns presses on its

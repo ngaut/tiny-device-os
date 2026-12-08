@@ -582,6 +582,55 @@ static int l_melody(lua_State *L)
     return play_notes(L, 1);
 }
 
+/* store: a storage primitive only. What to keep, and when, is the app's. */
+static const char *store_key(lua_State *L)
+{
+    size_t n;
+    const char *key = luaL_checklstring(L, 1, &n);
+    if (!n || n > KABI_LIMIT_APP_STORE_KEY || strspn(key, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") != n)
+        luaL_error(L, "store key: 1 to %d of A-Z, a-z, 0-9, _ . -", KABI_LIMIT_APP_STORE_KEY);
+    return key;
+}
+
+static int l_store_get(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *key = store_key(L);
+    if (!s->h.store_get) {
+        lua_pushnil(L);
+        return 1;
+    }
+    luaL_Buffer b;
+    char *out = luaL_buffinitsize(L, &b, KABI_LIMIT_APP_STORE);
+    int n = s->h.store_get(key, out, KABI_LIMIT_APP_STORE, s->h.user);
+    if (n < 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    luaL_pushresultsize(&b, (size_t)n);
+    return 1;
+}
+
+static int l_store_set(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *key = store_key(L);
+    size_t n = 0;
+    const char *value = NULL;
+    if (!lua_isnoneornil(L, 2)) {
+        if (lua_type(L, 2) != LUA_TSTRING) return luaL_error(L, "store.set(key, value): value must be a string or nil");
+        value = lua_tolstring(L, 2, &n);
+    }
+    int r = s->h.store_set ? s->h.store_set(key, value, n, s->h.user) : 2;
+    if (!r) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushboolean(L, 0);
+    lua_pushstring(L, r == 1 ? "full" : "unavailable");
+    return 2;
+}
+
 static int l_battery(lua_State *L)
 {
     badge_script_t *s = self(L);
@@ -1491,6 +1540,9 @@ static int open_sandbox(lua_State *L)
     };
     luaL_newlib(L, gfx);
     lua_setfield(L, -2, "gfx");
+    static const luaL_Reg store[] = {{"get", l_store_get}, {"set", l_store_set}, {NULL, NULL}};
+    luaL_newlib(L, store);
+    lua_setfield(L, -2, "store");
     if (s->h.sys) {                                  /* the system shell's runtime only */
         lua_pushcfunction(L, l_sys);
         lua_setfield(L, -2, "sys");

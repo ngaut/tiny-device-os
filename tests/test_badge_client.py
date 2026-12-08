@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,9 +27,11 @@ from aiohttp import WSMsgType, web       # noqa: E402
 
 from jarvis import audio, auth, pairing, tools  # noqa: E402
 from test_e2e import FAKE, JV, check, jarvis, results, start  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.checkout_tmp import SIM, TMP, free_port  # noqa: E402 (this checkout's simulator and ports)
 
-UDP = 18866
-ROGUE_UDP, ROGUE_WS = 18867, 18868
+UDP = free_port(socket.SOCK_DGRAM)
+ROGUE_UDP, ROGUE_WS = free_port(socket.SOCK_DGRAM), free_port()
 
 
 async def main():
@@ -39,7 +42,7 @@ async def main():
     fr = await start(fake, FAKE)
     base = f"http://127.0.0.1:{FAKE}/v1"
     tmp = Path(tempfile.mkdtemp())
-    ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": "/tmp/jarvis_test_logs",
+    ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": str(TMP / "jarvis_test_logs"),
                                              "devices_file": str(tmp / "devices.sqlite3")},
                                   "llm": {"url": base}, "asr": {"backend": "mlx", "url": base},
                                   "tts": {"backend": "mlx", "url": base}})
@@ -51,7 +54,7 @@ async def main():
     fake["asr_calls"].clear()
 
     proc = await asyncio.create_subprocess_exec(
-        "/tmp/badge_sim", "127.0.0.1", str(UDP), str(wav), "14",
+        str(SIM), "127.0.0.1", str(UDP), str(wav), "14",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         env=dict(os.environ, JV_KEY_FILE=str(key_file), ASAN_OPTIONS="detect_leaks=0"))
     lines, t0, faced, battery = [], time.monotonic(), None, []
@@ -113,7 +116,7 @@ async def main():
 
     # second run: the key is already stored, so no pairing
     proc = await asyncio.create_subprocess_exec(
-        "/tmp/badge_sim", "127.0.0.1", str(UDP), "-", "3", stdout=asyncio.subprocess.PIPE,
+        str(SIM), "127.0.0.1", str(UDP), "-", "3", stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, env=dict(os.environ, JV_KEY_FILE=str(key_file), ASAN_OPTIONS="detect_leaks=0"))
     out = (await asyncio.wait_for(proc.communicate(), 20))[0].decode().splitlines()
     check("restart with a stored key: straight online, no pairing",
@@ -121,7 +124,7 @@ async def main():
 
     async def run_badge(seconds, env=None, port=UDP):
         proc = await asyncio.create_subprocess_exec(
-            "/tmp/badge_sim", "127.0.0.1", str(port), "-", str(seconds), stdout=asyncio.subprocess.PIPE,
+            str(SIM), "127.0.0.1", str(port), "-", str(seconds), stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env={**os.environ, "JV_KEY_FILE": str(key_file), "JV_FILES_DIR": str(tmp / "libraries"),
                  "ASAN_OPTIONS": "detect_leaks=0", **(env or {})})
