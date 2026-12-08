@@ -468,7 +468,9 @@ static atomic_bool remote_active, remote_paused;
 static atomic_uint taps_queued, taps_rejected;
 static jv_mutex_t *app_switch;
 static bool launch_slot(int index);
-static bool apply_update(int slot, const char *code);
+static const char *try_version(int slot, const char *code);
+static const char *check_version(const char *code);
+static void version_launched(int slot);
 static bool stop_app(void);
 static int active_slot(void)
 {
@@ -1250,7 +1252,8 @@ void script_init(jv_client_t *client)
     s_wake = jv_event_new();
     app_catalog_init((app_catalog_host_t){
         .vm_lock = s_mu, .switch_lock = app_switch, .active = active_slot,
-        .paused = saved_paused, .run = launch_slot, .apply = apply_update, .stop = stop_app,
+        .paused = saved_paused, .run = launch_slot, .try_version = try_version, .check = check_version,
+        .launched = version_launched, .stop = stop_app,
         .saved_deleted = saved_deleted, .wake = wake,
     });
 
@@ -1335,7 +1338,29 @@ static void activity(const char *code, const char *note)
     jv_client_script_hash(s_client,hash);  /* release calls after the identity update */
 }
 
-static const char *install_remote(const char *name, const char *code, int apply_slot)
+/* Watch early timers and frames before the durable source changes. Only the
+   caller waits (the storage worker or the network task): input, audio and Lua run on. */
+static const char *watch_startup(void)
+{
+    static char err[256];
+    const uint32_t startup_ms = 1200;
+    badge_script_t *bs = s_vm[APP].bs;
+    jv_lock(s_mu);
+    bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
+    if (watch && !badge_script_error(bs)) {
+        jv_unlock(s_mu);
+        jv_sleep_ms(startup_ms);
+        jv_lock(s_mu);
+    }
+    const char *failure = badge_script_error(bs);
+    if (failure) snprintf(err, sizeof err, "%s", failure);
+    jv_unlock(s_mu);
+    return failure ? err : NULL;
+}
+
+/* Jarvis's direct installs: a new app, an edit of the open one, the saved app.
+   A Kept app's staged version is the catalog's (install_version). */
+static const char *install_remote(const char *name, const char *code)
 {
     if (!s_vm[APP].bs) return "no script runtime";
     bool guarded_reset = !strncmp(name,"reset@",6);
@@ -1357,34 +1382,10 @@ static const char *install_remote(const char *name, const char *code, int apply_
         return NULL;
     }
     static char err[256];
-    int previous_local=local_app;
-    if (apply_slot && previous_local) {
-        const char *error=load(APP,"home","");
-        if (error) return error;
-        local_app=0;
-    }
-    const char *e = load_app(create ? APP_STATE_NEW : edit ? previous : apply_slot, name, code);
-    if (!e && *code) {
-        /* Watch early timers/frames before replacing the durable source.
-           Only the storage worker waits. Input, audio and Lua keep running. */
-        const uint32_t startup_ms = 1200;
-        badge_script_t *bs = s_vm[APP].bs;
-        jv_lock(s_mu);
-        bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
-        if (watch && !badge_script_error(bs)) {
-            jv_unlock(s_mu);
-            jv_sleep_ms(startup_ms);
-            jv_lock(s_mu);
-        }
-        const char *failure = badge_script_error(bs);
-        if (failure) {
-            snprintf(err, sizeof err, "%s", failure);
-            e = err;
-        }
-        jv_unlock(s_mu);
-    }
-    if (!e && (create || edit || apply_slot)) {
-        int slot=app_catalog_save_generated(edit ? previous : apply_slot,code);
+    const char *e = load_app(create ? APP_STATE_NEW : edit ? previous : APP_STATE_NONE, name, code);
+    if (!e && *code) e = watch_startup();
+    if (!e && (create || edit)) {
+        int slot=app_catalog_save_generated(edit ? previous : 0,code);
         if (slot) {
             generated_app=slot;
             remote_active=false;
@@ -1413,7 +1414,6 @@ static const char *install_remote(const char *name, const char *code, int apply_
         activity(code,NULL);
         return NULL;
     }
-    local_app=previous_local;
     if (e != err) snprintf(err,sizeof err,"%s",e);
     const char *remote_code = app_catalog_source(previous);
     if (previous && remote_code) {
@@ -1430,11 +1430,30 @@ static const char *install_remote(const char *name, const char *code, int apply_
     return err;
 }
 
-static bool apply_update(int slot, const char *code)
+/* A Kept app's new version (app_catalog install_version, switch_lock held):
+   started as the slot's app before it is stored. On an error the catalog
+   restarts the previous app on its stored code. */
+static const char *try_version(int slot, const char *code)
 {
-    const char *error=install_remote("update",code,slot);
-    if (error) jv_log("catalog: update refused: %s",error);
-    return !error;
+    bool generated = app_catalog_generated(slot);
+    local_app = generated ? 0 : slot;
+    generated_app = generated ? slot : 0;
+    remote_active = false;
+    if (local_app) jv_script_running(false);
+    const char *e = load_app(slot, generated ? "update" : "local", code);
+    return e ? e : watch_startup();
+}
+
+static const char *check_version(const char *code)
+{
+    return request_load(APP, "check", code, true);
+}
+
+static void version_launched(int slot)
+{
+    bool generated = app_catalog_generated(slot);
+    if (generated) app_catalog_remember_launch(slot);
+    activity(app_catalog_source(slot), generated ? "generated" : "local app");
 }
 
 cJSON *script_kept_read(const char *operation, const char **error, void *user)
@@ -1455,7 +1474,7 @@ const char *script_on_script(const char *name, const char *code, void *user)
         err = request_load(APP, "edit", code, true);
         if (!err) err = app_catalog_stage(name+6,code);
     } else {
-        err = local_app ? "Local app active. Go Home on the badge first." : install_remote(name, code,0);
+        err = local_app ? "Local app active. Go Home on the badge first." : install_remote(name, code);
     }
     jv_unlock(app_switch);
     return err;

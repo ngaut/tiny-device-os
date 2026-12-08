@@ -13,7 +13,11 @@ typedef struct {
     int (*active)(void);
     bool (*paused)(void);
     bool (*run)(int slot);
-    bool (*apply)(int slot, const char *candidate);
+    /* A Kept app's new version (switch_lock held): try_version starts it as slot's
+       app (an error: not running); check compiles it; launched: it is stored and running. */
+    const char *(*try_version)(int slot, const char *code);
+    const char *(*check)(const char *code);
+    void (*launched)(int slot);
     bool (*stop)(void);    /* switch_lock held. Leave the manager open. */
     void (*saved_deleted)(void);
     void (*wake)(void);

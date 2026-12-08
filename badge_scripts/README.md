@@ -453,12 +453,21 @@ number. While you iterate on an app you already kept, replace it in place:
 ```
 
 `--replace` finds the one Kept USB app whose title or badge name matches the
-file name (or takes `--slot N`) and overwrites it in its own slot. The number,
-title, folder and badge name stay; a running copy restarts on the new code.
-No Inbox duplicate is made and the old version is not kept. Only the enrolled
-Mac's USB channel can do this: it can already replace the whole UI. Apps from
-the network still arrive in Inbox, and Jarvis-generated apps update through
-their own review. There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
+file name (or takes `--slot N`) and gives it the new version in its own slot.
+The number, title, folder, badge name and the app's store stay. A running copy
+switches to the new code once it has started cleanly; a version that does not
+start (or, when the app is not running, does not compile) is refused and the
+old one keeps running. No Inbox duplicate is made and the old version is not
+kept. Only the enrolled Mac's USB channel can do this: it can already replace
+the whole UI.
+
+Every Kept app gets new versions one way: a version from the network (Jarvis
+editing an app that is not open) is staged and waits in Kept for **Apply &
+open** or **Discard update**; a version from the enrolled Mac over USB applies
+at once. Both go through the same badge job: start or compile the version,
+then write it (new records before the swap), relaunch what was running and
+keep the app's store. Apps from the network still arrive in Inbox, and the
+Mac cannot replace a Jarvis-generated app (Jarvis owns its identity). There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
 A separate slot holds the saved Jarvis app. Emptying that slot parks automatic
 app sync until you explicitly install a new app.
 
