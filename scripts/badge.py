@@ -9,6 +9,7 @@ partition table (the apps it installed stop being reachable; their data partitio
 Backups are private (they can hold Wi-Fi credentials): logs/backups/, never commit them.
 """
 import argparse
+import contextlib
 import datetime
 import glob
 import hashlib
@@ -254,6 +255,29 @@ def flash(port, skip_backup, firmware=FIRMWARE):
     print("\nWritten and verified; the badge restarted.")
 
 
+@contextlib.contextmanager
+def port_released(port):
+    """esptool needs the port itself: the on-demand USB owner lets go until this ends."""
+    if __package__:
+        from .usb_debug_transport import DebugConnection
+    else:
+        from usb_debug_transport import DebugConnection
+    try:
+        owner = DebugConnection(port)
+    except OSError:
+        yield                       # nothing owns it
+        return
+    try:
+        owner.control(b"hold")
+    except (OSError, RuntimeError):
+        owner.close()
+        sys.exit("The USB bridge is using the badge. Close it (27-usb-badge) before flashing. Nothing written.")
+    try:
+        yield
+    finally:
+        owner.close()               # the owner reconnects when the badge is back
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("action", choices=["inspect", "flash"])
@@ -262,10 +286,11 @@ def main():
     ap.add_argument("--firmware", choices=[FIRMWARE], default=FIRMWARE, help="(the only one: kept for old commands)")
     a = ap.parse_args()
     port = pick_port(a.port)
-    if a.action == "inspect":
-        inspect(port)
-    else:
-        flash(port, a.skip_backup, a.firmware)
+    with port_released(port):
+        if a.action == "inspect":
+            inspect(port)
+        else:
+            flash(port, a.skip_backup, a.firmware)
 
 
 if __name__ == "__main__":

@@ -215,7 +215,8 @@ static void gone(const char *why)
 /* USB-only review import. L/0 carries SHA256 (64 hex bytes) and a
    UTF-8 title. Subsequent numbered chunks end with an empty frame.
    U uses the same framing with a binary system UI package and the tag JUI1.
-   R acknowledges L; V acknowledges U. Nonzero status ends a transfer. */
+   W replaces a Kept app in its slot: W/0 carries the new SHA256 and the old one.
+   R acknowledges L and W; V acknowledges U. Nonzero status ends a transfer. */
 static char *upload;
 static int64_t upload_at;
 static void import_frame(uint8_t kind,uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
@@ -225,11 +226,12 @@ static void import_frame(uint8_t kind,uint8_t cid,uint8_t seq,const uint8_t *dat
     size_t limit = system ? UI_BYTES : KABI_LIMIT_SCRIPT_CODE;
     static size_t used;
     static char id[65],title[81];
+    bool replace = kind=='W';
     uint8_t status=255;
     if (!seq) {
         free(upload);
         upload=NULL;
-        if (len>64 && len<=144 && !memchr(data,0,len)) {
+        if (len>64 && len<=144 && !memchr(data,0,len) && (!replace || len==128)) {
             memcpy(id,data,64); id[64]=0;
             memcpy(title,data+64,len-64); title[len-64]=0;
             if (!system || !strcmp(title,"JUI1")) upload=jv_alloc_big(limit + 1);
@@ -240,7 +242,11 @@ static void import_frame(uint8_t kind,uint8_t cid,uint8_t seq,const uint8_t *dat
     } else if (upload && type==kind && transfer==cid && seq==next && seq<255) {
         if (!len && used) {
             upload[used]=0;
-            status=system ? script_install_ui(id,upload,used) : (uint8_t)app_catalog_import(id,title,upload);
+            if (replace) {
+                int r=app_catalog_replace(title,id,upload);   /* title holds the old SHA256; takes upload */
+                upload=NULL;
+                status=(uint8_t)(r>0 ? r : 256+r);           /* failures: 252..255 */
+            } else status=system ? script_install_ui(id,upload,used) : (uint8_t)app_catalog_import(id,title,upload);
         } else if (len && len<=limit-used && (system || !memchr(data,0,len))) {
             memcpy(upload+used,data,len);
             used+=len; next++; status=0;
@@ -266,7 +272,7 @@ static void frame_in(const uint8_t *f, size_t n)
         usb_debug_request(f[2],f[3],f+HEAD,n-HEAD-2);
         return;
     }
-    if (f[1]=='L' || f[1]=='U') {
+    if (f[1]=='L' || f[1]=='U' || f[1]=='W') {
         import_frame(f[1],f[2],f[3],f+HEAD,n-HEAD-2);
         return;
     }

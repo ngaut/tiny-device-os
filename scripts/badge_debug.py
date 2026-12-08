@@ -17,37 +17,40 @@ if __package__:
     from .touch_report import record as record_touches
     from .finger import finger_path, validate as validate_trace
     from .badge_screen import SCREEN_BYTES, decode_screen, png
-    from .send_app_to_inbox import connection as exclusive_connection, target
+    from .send_app_to_inbox import target
     from .usb_bridge import Deframer, crc16, frame
-    from .usb_debug_transport import DebugConnection, claim_reader
+    from .usb_debug_transport import open_channel
 else:
     from touch_report import record as record_touches
     from finger import finger_path, validate as validate_trace
     from badge_screen import SCREEN_BYTES, decode_screen, png
-    from send_app_to_inbox import connection as exclusive_connection, target
+    from send_app_to_inbox import target
     from usb_bridge import Deframer, crc16, frame
-    from usb_debug_transport import DebugConnection, claim_reader
+    from usb_debug_transport import open_channel
 
 
 
 
-# Command-line tools wait their turn behind Studio's mirror or another short request.
-TURN_SECONDS = 20
+# Every tool goes through the one process that owns the badge's USB reader (the Cloud bridge,
+# or usb_broker.py started on demand). Requests wait their turn there instead of failing busy.
+TURN_SECONDS = 45
 
 
 @contextmanager
-def connection(badge, wait=TURN_SECONDS):
-    port = target(badge)
+def connection(badge, wait=15):
+    device = open_channel(target(badge), wait)
     try:
-        device = DebugConnection(port)
-    except (FileNotFoundError, ConnectionRefusedError):
-        with claim_reader(port, wait), exclusive_connection(badge, pause_bridge=False) as device:
-            yield device
-    else:
-        try:
-            yield device
-        finally:
-            device.close()
+        yield device
+    finally:
+        device.close()
+
+
+@contextmanager
+def relay_paused(badge):
+    """Cut the Cloud bridge's Jarvis relay, as unplugging would, while debugging continues."""
+    with connection(badge) as device:
+        device.control(b'relay-off')
+        yield device
 
 
 class DebugBusy(RuntimeError):
@@ -55,8 +58,9 @@ class DebugBusy(RuntimeError):
 
 
 class Client:
-    def __init__(self, device):
+    def __init__(self, device, timeout=TURN_SECONDS):
         self.device = device
+        self.timeout = timeout
         self._completed_at = 0.0
         self.logs = bytearray()
         self.cid = secrets.randbelow(255) + 1
@@ -125,7 +129,7 @@ class Client:
         self.waiting = True
         try:
             self.device.write(frame(b'Q', self.cid, payload))
-            until = time.monotonic() + 15
+            until = time.monotonic() + self.timeout   # including the wait for this request's turn
             while not self.done:
                 if time.monotonic() >= until:
                     raise TimeoutError('No complete debug response. Firmware may need the USB debug update. Command was not retried.')

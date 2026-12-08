@@ -98,6 +98,10 @@ def finger_picker(r):
         require(r.status()["app_taps_queued"] == count + 1, "Cell-edge press must select once")
 
 
+def kept(r):
+    return [a["slot"] for a in r.status()["apps"] if a["state"] == 1]
+
+
 def details(r, col):
     r.gesture(100 + 80 * col, 130, ms=750)
     r.expect("Remove", 22, "danger")
@@ -136,7 +140,7 @@ def lifecycle(r):
         r.tap("Clear", 16, "accent", "surface")
         r.tap("abc", 16, "ink", "surface", band=(122, 180))
         r.tap("b", 16, "ink", "surface", band=(128, 194))
-        r.commit(Change("Save"), 16, "accent", "surface")
+        r.commit(Change("Save", names=((kept(r)[1], "b"),)), 16, "accent", "surface")
         r.expect("Name saved", 18, "warn")
         r.expect("b", 28)
         r.back_to_grid()
@@ -394,7 +398,7 @@ def invalid_name(r):
         r.commit(Change("Save"), 16, "accent", "surface")
         r.expect("Enter a name", 16, "danger")
         character(r, "abc", "b")
-        r.commit(Change("Save"), 16, "accent", "surface")
+        r.commit(Change("Save", names=((kept(r)[0], "b"),)), 16, "accent", "surface")
         r.expect("Name saved", 18, "warn")
         r.expect("b", 28)
         r.back_to_grid()

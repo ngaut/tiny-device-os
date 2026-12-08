@@ -47,8 +47,9 @@ bool app_source_delete(int slot)
 }
 
 /* Only an explicit USB request may import sources.
-   Restarting an interrupted import must never overwrite an existing file. */
-bool app_source_import(int slot, const app_source_t *src, app_source_t *out)
+   Restarting an interrupted import must never overwrite an existing file.
+   The owner's replace overwrites one Kept slot: one atomic rename. */
+static bool store(int slot, const app_source_t *src, app_source_t *out, bool overwrite)
 {
     char key[16], digest[65];
     if (!lua_path(slot, key)) return false;
@@ -58,7 +59,7 @@ bool app_source_import(int slot, const app_source_t *src, app_source_t *out)
         return false;
     jv_sha256_text(src->code, len, digest);
     if (strcmp(src->id, digest)) return false;
-    if (app_data_store_missing(key)) {
+    if (overwrite || app_data_store_missing(key)) {
         size_t n = 65 + t + len;
         char *buf = jv_alloc_big(n);
         if (!buf) return false;
@@ -77,6 +78,16 @@ bool app_source_import(int slot, const app_source_t *src, app_source_t *out)
     else
         app_source_release(&check);
     return same;
+}
+
+bool app_source_import(int slot, const app_source_t *src, app_source_t *out)
+{
+    return store(slot, src, out, false);
+}
+
+bool app_source_replace(int slot, const app_source_t *src, app_source_t *out)
+{
+    return store(slot, src, out, true);
 }
 
 bool app_source_missing(int slot)

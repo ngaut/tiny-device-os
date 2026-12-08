@@ -3,7 +3,7 @@
 For automated workflows, see [Badge journey tests](JOURNEYS.md). Run
 `.venv-flash/bin/python -m scripts.badge_journeys --list` to see the cases.
 
-Connect the badge to the enrolled Mac account and use `scripts/badge_debug.py`. With one badge on USB, no `--badge` is needed; with several, add `--badge A1:B2` (its last hex digits). The same holds for `update_badge_ui.py` and `send_app_to_inbox.py`. It works offline and does not install test Lua, restart the shell, or change the app catalog. Enroll the Mac during the firmware flash. See [USB trust and recovery](#usb-security-design). Later UI updates still use `scripts/update_badge_ui.py`.
+Connect the badge to the enrolled Mac account and use `scripts/badge_debug.py`. With one badge on USB, no `--badge` is needed; with several, add `--badge A1:B2` (its last hex digits). The same holds for `update_badge_ui.py` and `send_app_to_inbox.py` (whose `--replace` overwrites a Kept app in its slot). Status lists each app's slot, folder, title, badge name and source SHA-256. It works offline and does not install test Lua, restart the shell, or change the app catalog. Enroll the Mac during the firmware flash. See [USB trust and recovery](#usb-security-design). Later UI updates still use `scripts/update_badge_ui.py`.
 
 From the repository root, with Python and `pyserial` installed:
 
@@ -34,16 +34,20 @@ For a secured network, add `--password-stdin` and supply the password on standar
 4. Repeat the failing workflow, including refresh during a press or a moving panel. Preserve apps unless the user asked to modify them.
 5. Test physical touch separately when diagnosing the sensor. USB input verifies the kernel-to-Lua path, not the touch controller, wiring or interrupts.
 
-Import `Client` and `connection` from `scripts.badge_debug` to perform several commands inside one context. A running `usb_bridge.py` owns the serial reader and routes debug requests through a private local socket. Cloud frames keep flowing during screen captures, taps and log collection. Debug clients receive only their replies and device logs, never Cloud traffic. A stalled debugger is disconnected without blocking the bridge. Restart an older bridge to enable this channel; debugging refuses to pause it. Without a bridge, the tool opens the serial port directly. Physical power-button injection is not exposed.
+Import `Client` and `connection` from `scripts.badge_debug` to perform several commands inside one context. One process owns the badge's serial reader and every tool goes through it over a private local socket: the running `usb_bridge.py`, or else `scripts/usb_broker.py`, which the first tool (and Badge Studio, while it runs) starts on demand. It stays while the badge is plugged in and exits a minute after it is unplugged. Requests take turns in arrival order: a debug command, or one whole app or UI transfer, gets the badge to itself while the others wait, instead of failing busy. A badge `debug busy` reply (refused before queueing) is sent again by the owner. Cloud frames keep flowing during screen captures, taps, installs and log collection. Clients receive only their replies and device logs, never Cloud traffic. A stalled client is disconnected without blocking the others. Starting the bridge asks an on-demand owner to hand over the port. Flashing (`badge.py`) asks it to release the port until esptool finishes; the bridge never releases it, so close the bridge before flashing. Physical power-button injection is not exposed.
 
-To use the Mac's internet for Jarvis Cloud, run `27-usb-badge.command --cloud`
-with the USB tunnel firmware installed. This leaves the saved Cloud host and
-Wi-Fi networks intact. The badge verifies TLS and authenticates Cloud itself;
-the bridge does not decrypt or inspect voice/application traffic. Monitor
-`logs/badge_usb.log` while it runs. Use `scripts.badge_debug.connection` for live
-debugging: the exclusive connection helper in `send_app_to_inbox` is reserved
-for installers and flashing, which still pause the bridge. The ring and Quick
-Controls identify `Cloud via USB`.
+The USB owner relays Jarvis Cloud through the Mac's internet by default
+(`tiny-device-os.vercel.app`), as `27-usb-badge.command --cloud` does: a
+plugged-in badge with the USB tunnel firmware is online whenever Studio or
+another tool has started it, even with Wi-Fi off. This leaves the saved Cloud
+host and Wi-Fi networks intact. The badge verifies TLS and authenticates Cloud
+itself; the Mac does not decrypt or inspect voice/application traffic. Run the
+bridge command for a local Jarvis or another Cloud host; it takes the port over
+from the owner. `usb_broker.py --no-cloud` serves tools only. Monitor
+`logs/badge_usb.log` (the badge) and `logs/usb_broker.log` (the owner). Installers and debugging share the bridge
+without pausing it. To test a lost USB link, `scripts.badge_debug.relay_paused`
+cuts the Jarvis relay (no hellos, nothing relayed) while debugging continues,
+until that connection closes. The ring and Quick Controls identify `Cloud via USB`.
 
 ## Replaying finger input
 
@@ -205,7 +209,7 @@ key, which is private to the same account. Keep the login and Keychain secure.
    the badge's separate certificate and private key. The owner's private key
    stays on the Mac. The generic build has an empty identity and leaves USB
    locked. Neither a serial number nor a USB command can enroll another key.
-3. Reconnect using `27-usb-badge.command --cloud --badge A1:B2`. No recurring
+3. Reconnect: open Badge Studio (its USB owner relays Cloud), or run `27-usb-badge.command --cloud --badge A1:B2`. No recurring
    badge approval is needed. For a Keychain error, check the account and
    unlock the login Keychain. For a Cloud timeout, check Wi-Fi association
    separately from reachability of the Cloud endpoint.

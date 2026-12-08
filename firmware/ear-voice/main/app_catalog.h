@@ -41,6 +41,9 @@ bool app_catalog_keep_saved(void);
 
 #ifdef ESP_PLATFORM
 int app_catalog_import(const char *id, const char *title, const char *code);
+/* Returns the slot (1..64) or one of these. Takes ownership of code. */
+enum { APP_REPLACE_BUSY = -2, APP_REPLACE_MISSING = -3, APP_REPLACE_ELSEWHERE = -4, APP_REPLACE_FAILED = -1 };
+int app_catalog_replace(const char *old_id, const char *id, char *code);
 #endif
 /* Storage worker only (simulator: kernel loop). */
 void app_catalog_flush(void);

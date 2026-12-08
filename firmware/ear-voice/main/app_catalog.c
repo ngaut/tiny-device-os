@@ -35,7 +35,7 @@ bool app_catalog_generated(int slot)
 }
 
 /* Values 0..3 are persistent. Run is only a queued action. */
-enum { INBOX, KEPT, TRASH, DELETED, RUN_APP, RENAME, STOP_TO_TRASH, APPLY_UPDATE, DISCARD_UPDATE, JOB_STRIDE };
+enum { INBOX, KEPT, TRASH, DELETED, RUN_APP, RENAME, STOP_TO_TRASH, APPLY_UPDATE, DISCARD_UPDATE, REPLACE, JOB_STRIDE };
 #ifdef ESP_PLATFORM
 static const char *const folders[] = {"Inbox", "Kept", "Trash", "Deleted"};
 #endif
@@ -47,6 +47,9 @@ static const char *const folders[] = {"Inbox", "Kept", "Trash", "Deleted"};
 static atomic_int marks[SLOTS], pending_mark;
 static char names[SLOTS][NAME_LIMIT + 1], pending_name[NAME_LIMIT + 1];
 static char remote_id[65], *remote_code;
+#ifdef ESP_PLATFORM
+static char replace_id[65], *replace_code;   /* the owner's staged replacement (switch_lock) */
+#endif
 static unsigned revision, queued_revision;
 
 const char *app_catalog_source(int i)
@@ -436,6 +439,55 @@ done:
     jv_unlock(host.switch_lock);
     return result;
 }
+
+/* Only the owner's USB channel calls this (it already installs the whole UI).
+   Replace a Kept USB app in its own slot: the same number, title, folder and
+   name, and the new code relaunched if it was running. Takes code. */
+int app_catalog_replace(const char *old_id, const char *id, char *code)
+{
+    char digest[65];
+    jv_sha256_text(code, strlen(code), digest);
+    if (!catalog_task || !app_data_store_open() || strcmp(id, digest) || strlen(old_id) != 64) {
+        free(code);
+        return APP_REPLACE_FAILED;
+    }
+    jv_lock(host.switch_lock);
+    int slot = 0, result = APP_REPLACE_MISSING, idle = pending_mark;
+    for (int i = 1; i <= app_count; i++) {
+        if (!catalog[i].id || generated[i]) continue;
+        if (!strcmp(catalog[i].id, id)) {
+            /* A retry after success, or a copy already elsewhere: never two slots with one identity. */
+            result = marks[i] == KEPT ? i : APP_REPLACE_ELSEWHERE;
+            slot = -1;
+            break;
+        }
+        if (!strcmp(catalog[i].id, old_id) && marks[i] == KEPT) slot = i;
+    }
+    if (slot > 0) {
+        result = APP_REPLACE_BUSY;
+        if (idle <= 0 && atomic_compare_exchange_strong(&pending_mark, &idle, slot * JOB_STRIDE + REPLACE)) {
+            strcpy(replace_id, id);
+            replace_code = code;
+            code = NULL;
+            queued_revision = revision;
+        } else slot = 0;
+    }
+    jv_unlock(host.switch_lock);
+    free(code);
+    if (slot <= 0) return result;
+    xTaskNotifyGive(catalog_task);
+    /* The worker takes switch_lock for the whole job. Stopping and relaunching
+       a large app takes a few seconds; the host waits up to 20. */
+    for (int waited = 0; pending_mark == slot * JOB_STRIDE + REPLACE && waited < 18000; waited += 50)
+        jv_sleep_ms(50);
+    jv_lock(host.switch_lock);
+    result = pending_mark == slot * JOB_STRIDE + REPLACE ? APP_REPLACE_BUSY :
+             catalog[slot].id && !strcmp(catalog[slot].id, id) ? slot : APP_REPLACE_FAILED;
+    free(replace_code);
+    replace_code = NULL;
+    jv_unlock(host.switch_lock);
+    return result;
+}
 #endif
 
 /* Read flash before taking the Lua mutex. Publish the complete entry
@@ -539,6 +591,36 @@ static bool delete_trashed(int i)
     return true;
 }
 
+#ifdef ESP_PLATFORM
+/* Write the new source over slot i, then move its folder and name to the new
+   identity. Records for the new identity are written first: an interruption
+   leaves either the old app with its records or the new one with its own. */
+static bool replace_source(int i)
+{
+    const char *old_id = catalog[i].id;
+    char key[65], old_key[65];
+    uint8_t kept = KEPT;
+    name_key(replace_id, key);
+    name_key(old_id, old_key);
+    if (!folder_record(i, replace_id, &kept, true) || (names[i][0] && !persist(key, names[i], strlen(names[i]))))
+        return false;
+    app_source_t src = {replace_id, catalog[i].title_json, replace_code}, file;
+    if (!app_source_replace(i, &src, &file)) return false;
+    if (!folder_record(i, old_id, NULL, true)) jv_log("catalog: stale folder metadata %d", i);
+    if (names[i][0] && !app_data_store_missing(old_key) && !app_data_store_delete(old_key))
+        jv_log("catalog: stale name %d", i);
+    jv_lock(host.vm_lock);
+    app_source_t old = catalog[i];
+    catalog[i] = file;
+    app_preview_forget(i);
+    revision++;
+    jv_unlock(host.vm_lock);
+    app_source_release(&old);
+    jv_log("catalog: replaced %d with %.12s", i, replace_id);
+    return true;
+}
+#endif
+
 static bool commit_job(int i, int action)
 {
     if (revision != queued_revision || !app_catalog_source(i)) return false;
@@ -563,6 +645,16 @@ static bool commit_job(int i, int action)
         return true;
     }
     if (action == RUN_APP) return marks[i] == KEPT && host.run(i);
+#ifdef ESP_PLATFORM
+    if (action == REPLACE) {
+        if (marks[i] != KEPT || generated[i] || !replace_code) return false;
+        bool running = host.active() == i;
+        if (running && !host.stop()) return false;
+        bool ok = replace_source(i);
+        if (running) host.run(i);   /* the new source, or the old one if the write failed */
+        return ok;
+    }
+#endif
     if (action == STOP_TO_TRASH) {
         /* Recheck under switch_lock. Never stop a replacement app. */
         if (marks[i] != KEPT || host.active() != i || !host.stop()) return false;

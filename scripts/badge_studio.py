@@ -8,12 +8,13 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import threading
 import time
 
 from scripts.finger import validate as validate_trace
 from scripts.badge_debug import Client, DebugBusy, connection, decode_screen
-from scripts.send_app_to_inbox import BadgeAbsent
-from scripts.usb_debug_transport import BridgeClosed, ReaderBusy
+from scripts.send_app_to_inbox import BadgeAbsent, target
+from scripts.usb_debug_transport import BridgeClosed, DebugConnection, ReaderBusy, start_owner
 
 from scripts.studio_access import Access, OwnerKey
 
@@ -269,9 +270,9 @@ class Handler(BaseHTTPRequestHandler):
                 a.frames.pop(tab, None)
                 return self.send(status=412)
             try:
-                # Wait briefly for a command-line tool's turn; the page retries after that.
+                # Requests queue at the USB owner; the page retries after a long wait.
                 with connection(self.server.badge, wait=2) as device:
-                    client = Client(device)
+                    client = Client(device, timeout=10)   # behind an install, show "busy" rather than hang
                     s = client.status()
                     a.observe(s)
                     if events:
@@ -318,6 +319,21 @@ def link(key):
     return f"http://{HOST}/#key={key}"
 
 
+def keep_online(badge, every=5):
+    """While Studio runs, the badge has a USB owner, which relays Jarvis Cloud by default."""
+    while True:
+        try:
+            port = target(badge)
+        except ValueError:
+            port = None                       # unplugged, or several badges and no --badge
+        if port:
+            try:
+                DebugConnection(port).close()  # the bridge or an owner already serves it
+            except OSError:
+                start_owner(port)
+        time.sleep(every)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--badge", default="", help="Badge ID or suffix (default: any badge this Mac is enrolled on)")
@@ -354,6 +370,7 @@ def main():
         http.key = key
         http.access = Access(key, args.badge)
         http.sim = Simulator()
+        threading.Thread(target=keep_online, args=(args.badge,), daemon=True).start()
         show()
         http.serve_forever()
 

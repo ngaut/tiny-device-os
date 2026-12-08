@@ -1,6 +1,7 @@
 """Install a matched system UI on one badge over USB. No reboot or Wi-Fi."""
 import argparse
 from pathlib import Path
+import time
 
 LIB = Path(__file__).resolve().parents[1] / "badge_scripts/lib"
 NAMES = "apps chrome display keyboard settings shell widgets wifi facekit gestures sfx ui".split()
@@ -21,13 +22,44 @@ def package(directory=LIB):
     return data
 
 
-def install(device, data):
+WAIT_SECONDS = 120
+REASONS = dict(panel="a panel is open", finger="a finger is on the screen", key="the button is held",
+               voice="a voice turn is running", playback="audio is playing", storage="apps are being saved")
+
+
+def wait_until_idle(device, limit=WAIT_SECONDS, say=print):
+    """Wait, instead of failing, while the badge is in a state that refuses a UI swap."""
+    if __package__:
+        from .badge_debug import Client
+    else:
+        from badge_debug import Client
+    client, told, deadline = Client(device), None, time.monotonic() + limit
+    while True:
+        busy = client.status().get("ui_update_busy") or []
+        if not busy:
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError("The badge stayed busy: " + ", ".join(REASONS.get(b, b) for b in busy) + ".")
+        if busy != told:
+            say("Waiting: " + ", ".join(REASONS.get(b, b) for b in busy) + " on the badge.")
+            told = busy
+        time.sleep(1)
+
+
+def install(device, data, wait=0):
     if __package__:
         from .send_app_to_inbox import transfer
     else:
         from send_app_to_inbox import transfer
-    messages = bytearray()
-    status, digest = transfer(device, b"U", b"V", b"JUI1", data, messages.extend)
+    deadline = time.monotonic() + wait
+    while True:
+        if wait:
+            wait_until_idle(device, max(1, deadline - time.monotonic()))
+        messages = bytearray()
+        status, digest = transfer(device, b"U", b"V", b"JUI1", data, messages.extend)
+        # 252 refused the package before changing anything: wait for the panel or button again.
+        if status != 252 or not wait or time.monotonic() > deadline:
+            break
     for line in messages.decode(errors="replace").splitlines():
         if "system UI:" in line or "the shell does not run" in line:
             print(line)
@@ -52,7 +84,7 @@ def main():
     args = parser.parse_args()
     data = RECOVER if args.recover else package()
     with connection(args.badge) as device:
-        digest = install(device, data)
+        digest = install(device, data, WAIT_SECONDS)
     print("Built-in UI restored." if args.recover else f"Installed and verified UI {digest[:12]}.")
 
 

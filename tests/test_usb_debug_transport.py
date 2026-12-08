@@ -1,16 +1,18 @@
-"""Debug replies, logs and Cloud bytes share one serial reader without losses."""
+"""Every local tool shares the one USB reader in turn; Cloud bytes are never lost or injected."""
 import hashlib
 import json
 from pathlib import Path
 import queue
 import socket
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from scripts.badge_debug import Client, connection
 from scripts.usb_bridge import Bridge, Deframer, crc16, frame
+from scripts.send_app_to_inbox import transfer
 from scripts.usb_debug_transport import DebugConnection, DebugPeer, DebugRelay, ReaderBusy, claim_reader, endpoint
 
 
@@ -28,14 +30,14 @@ class Cloud:
 
 class DebugTransport(unittest.TestCase):
     def test_debugger_never_takes_port_between_bridge_sessions(self):
+        # Nothing serves the socket: the tool starts an owner (which exits while the bridge
+        # holds the reader) and reports busy. It never opens the serial port itself.
         port=self.port+'-reconnecting'
         with claim_reader(port), patch('scripts.badge_debug.target', return_value=port), \
-             patch('scripts.badge_debug.exclusive_connection') as direct:
+             patch('scripts.usb_debug_transport.start_owner') as start:
             with self.assertRaises(ReaderBusy), connection('test', wait=0.2):
-                self.fail("opened a second serial reader")
-            direct.assert_not_called()
-        with claim_reader(port):
-            pass
+                self.fail("connected without an owner")
+            start.assert_called_with(port)
 
     def test_tools_take_turns_instead_of_failing_busy(self):
         # Studio's mirror holds the reader for one short request; a command-line tool waits.
@@ -72,7 +74,7 @@ class DebugTransport(unittest.TestCase):
         self.reply=None
         self.bridge=Bridge(Serial(),('test',443),Log())
         self.cloud=Cloud();self.bridge.sock=self.cloud;self.bridge.cid=7
-        self.relay=DebugRelay(self.port,self.bridge.write,Deframer,frame,crc16)
+        self.relay=DebugRelay(self.port,self.bridge.write,Deframer,frame,crc16,self.bridge)
         self.bridge.debug=self.relay
         self.addCleanup(self.relay.close)
 
@@ -109,23 +111,105 @@ class DebugTransport(unittest.TestCase):
         self.assertEqual(self.bridge.rx_seq,(len(pixels)+1023)//1024)
         self.assertIn(b'debug screen in progress',client.logs)
 
-    def test_sequential_requests_errors_and_stale_replies(self):
-        cids=[]
+    def test_busy_is_retried_by_the_owner_and_stale_replies_are_dropped(self):
+        seen=[]
         def reply(request):
-            cid=request[2];cids.append(cid)
-            if len(cids)==1:
-                self.bridge.on_frame(raw(frame(b'q',cid,b'{"ok":false,"error":"debug busy"}')))
+            cid=request[2];seen.append((cid,request[4:-2]))
+            if len(seen)==1:      # refused before queueing: the badge never ran it
+                threading.Thread(target=self.bridge.on_frame,
+                                 args=(raw(frame(b'q',cid,b'{"ok":false,"error":"debug busy"}')),)).start()
+            elif len(seen)==2:
+                threading.Thread(target=self.response,args=(cid,b'{"released":true}')).start()
             else:
-                self.response(cids[0],b'{"stale":true}')
+                self.response(seen[0][0],b'{"stale":true}')
                 self.response(cid,b'{"panel":false}')
         self.reply=reply
         client=Client(self.client())
-        # Snapshots retry an explicit busy response. A gesture must never replay.
-        with self.assertRaisesRegex(RuntimeError,'debug busy'): client.gesture(1,1,1,1)
-        self.assertEqual(len(cids),1)
+        client.gesture(1,1,1,1)
+        self.assertEqual(seen[0],seen[1])           # the same request, sent again once
         self.assertEqual(client.status(),{'panel':False})
-        self.assertNotEqual(cids[0],cids[1])
+        self.assertNotEqual(seen[0][0],seen[2][0])
         self.assertFalse(self.cloud.closed)
+
+    def test_tools_wait_in_turn_instead_of_failing(self):
+        held=[]
+        self.reply=lambda request: held.append(request)
+        first,second=Client(self.client()),Client(self.client())
+        results={}
+        a=threading.Thread(target=lambda: results.setdefault('a',first.status()))
+        a.start()
+        deadline=time.monotonic()+2
+        while not held and time.monotonic()<deadline: time.sleep(.01)
+        b=threading.Thread(target=lambda: results.setdefault('b',second.request('screen')))
+        b.start()
+        time.sleep(.3)
+        self.assertEqual(len(held),1)                # the second waits; it is not refused
+        self.reply=lambda request: threading.Thread(
+            target=self.response,args=(request[2],b'second')).start()
+        self.response(held[0][2],b'{"first":true}')
+        a.join(3); b.join(3)
+        self.assertEqual(results,{'a':{'first':True},'b':('json',b'second')})
+
+    def test_an_app_transfer_is_one_turn_with_its_own_acknowledgements(self):
+        code=b'return 1\n'*400
+        frames=[]
+        def reply(request):
+            frames.append(request)
+            if request[1:2]==b'L':
+                last=not request[4:-2]
+                self.bridge.on_frame(raw(frame(b'R',request[2],bytes([9 if last else 0]),request[3])))
+            else:
+                self.response(request[2],b'{"after":true}')
+        self.reply=reply
+        installer,debugger=self.client(),Client(self.client())
+        done=[]
+        t=threading.Thread(target=lambda: done.append(transfer(installer,b'L',b'R',b'T',code)))
+        t.start(); t.join(5)
+        self.assertEqual(done[0][0],9)
+        self.assertEqual({f[2] for f in frames},{frames[0][2]})   # one wire id for the whole transfer
+        self.assertEqual(debugger.status(),{'after':True})
+
+    def test_closing_mid_turn_frees_the_badge_for_others(self):
+        self.reply=lambda request: None
+        quitter=self.client()
+        quitter.write(frame(b'Q',1,b'{"op":"status"}'))
+        deadline=time.monotonic()+2
+        while self.requests.empty() and time.monotonic()<deadline: time.sleep(.01)
+        quitter.close()
+        self.reply=lambda request: threading.Thread(target=self.response,args=(request[2],b'{"next":1}')).start()
+        self.assertEqual(Client(self.client()).status(),{'next':1})
+
+    def test_a_request_abandoned_in_the_queue_is_never_sent(self):
+        held=[]
+        self.reply=lambda request: held.append(request)
+        first=Client(self.client())
+        a=threading.Thread(target=lambda: first.status()); a.start()
+        deadline=time.monotonic()+2
+        while not held and time.monotonic()<deadline: time.sleep(.01)
+        quitter=self.client()
+        quitter.write(frame(b'Q',1,b'{"op":"gesture","x0":1,"y0":1,"x1":1,"y1":1,"duration_ms":80}'))
+        time.sleep(.3)
+        quitter.close()                              # gave up while waiting
+        time.sleep(.3)
+        self.response(held[0][2],b'{"done":1}')
+        a.join(3)
+        time.sleep(.3)
+        self.assertEqual(len(held),1)                # the abandoned tap never reached the badge
+
+    def test_relay_pause_lasts_until_the_tool_disconnects(self):
+        device=self.client()
+        device.control(b'relay-off')
+        self.assertTrue(self.bridge.paused.is_set())
+        self.bridge.on_frame(raw(frame(b'D',7,b'held back',0)))
+        self.assertEqual(self.cloud.data,b'')
+        device.close()
+        deadline=time.monotonic()+2
+        while self.bridge.paused.is_set() and time.monotonic()<deadline: time.sleep(.01)
+        self.assertFalse(self.bridge.paused.is_set())
+
+    def test_the_cloud_bridge_never_releases_its_port(self):
+        with self.assertRaises(RuntimeError):
+            self.client().control(b'hold',timeout=2)
 
     def test_debugger_cannot_inject_cloud_frames(self):
         device=self.client()
@@ -155,13 +239,64 @@ class DebugTransport(unittest.TestCase):
         self.relay.close()
         self.assertFalse(Path(endpoint(self.port)).exists())
 
-    def test_debug_connection_uses_relay_without_exclusive_serial_access(self):
+    def test_debug_connection_uses_the_running_owner(self):
         self.reply=lambda request:self.response(request[2],b'{"online":true}')
         with patch('scripts.badge_debug.target',return_value=self.port), \
-             patch('scripts.badge_debug.exclusive_connection') as exclusive:
+             patch('scripts.usb_debug_transport.start_owner') as start:
             with connection('A1:B2') as device:
                 self.assertEqual(Client(device).status(),{'online':True})
-            exclusive.assert_not_called()
+            start.assert_not_called()
 
+
+
+class OwnerRelaysCloud(unittest.TestCase):
+    """usb_broker's owner: Cloud by default, tools in turn, one serial reader."""
+
+    def setUp(self):
+        from scripts.usb_broker import Owner
+        self.directory=tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        port=str(Path(self.directory.name)/'badge')
+        class Log:
+            def write(self,data): pass
+            def flush(self): pass
+        self.wire=queue.Queue()
+        owner=self
+        class Device:
+            def write(self,data): owner.wire.put(raw(data))
+        self.owner=Owner(port,Log(),None)
+        self.addCleanup(self.owner.stop.set)
+        self.owner.tools=DebugRelay(port,self.owner.write,Deframer,frame,crc16,self.owner)
+        self.addCleanup(self.owner.tools.close)
+        self.owner.device=Device()
+
+    def kinds(self,seconds):
+        end,seen=time.monotonic()+seconds,[]
+        while time.monotonic()<end:
+            try: seen.append(self.wire.get(timeout=.05)[1:2])
+            except queue.Empty: pass
+        return seen
+
+    def test_hellos_only_while_the_badge_is_ready_and_the_relay_runs(self):
+        self.assertNotIn(b'H',self.kinds(.7))             # not authenticated yet
+        self.owner.ready.set()
+        self.assertIn(b'H',self.kinds(1.1))
+        self.owner.relay(False)
+        self.kinds(.1)
+        self.assertNotIn(b'H',self.kinds(1.1))
+        self.owner.relay(True)
+        self.assertIn(b'H',self.kinds(1.1))
+        self.assertEqual(self.owner.idle(),0)             # never exits while the badge is online
+
+    def test_cloud_frames_go_to_the_relay_and_tool_replies_to_tools(self):
+        cloud=Cloud(); self.owner.cloud.sock=cloud; self.owner.cloud.cid=7
+        self.owner.on_frame(raw(frame(b'D',7,b'TLS bytes',0)))
+        self.assertEqual(cloud.data,b'TLS bytes')
+        with patch.object(self.owner.tools,'response') as response:
+            self.owner.on_frame(raw(frame(b'q',3,b'{}')))
+        response.assert_called_once()
+        self.assertEqual(cloud.data,b'TLS bytes')
+        self.owner.drop()
+        self.assertTrue(cloud.closed)                      # unplugged: the Cloud stream ends
 
 if __name__=='__main__': unittest.main()

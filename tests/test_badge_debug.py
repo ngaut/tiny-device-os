@@ -11,7 +11,7 @@ import zlib
 from scripts.finger import finger_path, validate
 from scripts.badge_debug import Client, SCREEN_BYTES, decode_screen, png
 from scripts.usb_bridge import Deframer, crc16, frame
-from scripts.send_app_to_inbox import install
+from scripts.send_app_to_inbox import install, kept_app, replace
 from scripts.gen_abi import load as load_abi
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -80,6 +80,57 @@ class InboxCapacity(unittest.TestCase):
         self.assertEqual(packets[-1][4:-2], b"")
         with self.assertRaises(ValueError):
             install(None, "Oversize", code + b"x")
+
+
+    def replace_with(self, final):
+        code = b"return {}\n" * 300
+        packets = []
+
+        class Receiver:
+            response = b""
+
+            def write(self, wire):
+                Deframer(packets.append, lambda line: None).feed(wire)
+                packet, seq = packets[-1], len(packets) - 1
+                if packet[:2] != b"JW" or packet[3] != seq:
+                    raise AssertionError("invalid replace sequence")
+                self.response = frame(b"R", packet[2], bytes([0 if packet[4:-2] else final]), seq)
+
+            @property
+            def in_waiting(self):
+                return len(self.response)
+
+            def read(self, n):
+                data, self.response = self.response[:n], self.response[n:]
+                return data
+
+        old = "a" * 64
+        result = replace(Receiver(), {"slot": 7, "id": old}, code, wait=0)
+        self.assertEqual(packets[0][4:-2], hashlib.sha256(code).hexdigest().encode() + old.encode())
+        self.assertEqual(b"".join(p[4:-2] for p in packets[1:]), code)
+        return result
+
+    def test_replace_names_the_old_identity_and_checks_the_slot(self):
+        self.assertEqual(self.replace_with(7)[0], 7)
+        for status, words in ((253, "no longer in Kept"), (254, "busy"), (252, "Inbox or Trash"), (3, "expected #7")):
+            with self.subTest(status=status), self.assertRaisesRegex(RuntimeError, words):
+                self.replace_with(status)
+
+    def test_replace_picks_one_kept_usb_app(self):
+        apps = [dict(slot=1, state=1, id="1" * 64, title=["Jade"], name=""),
+                dict(slot=2, state=0, id="2" * 64, title=["Jade"], name=""),
+                dict(slot=3, state=1, id="3" * 64, title=["Old"], name="Board"),
+                dict(slot=65, state=1, id="", title=["Saved Jarvis app"], name="")]
+        self.assertEqual(kept_app(apps, "Jade")["slot"], 1)       # Inbox copies never count
+        self.assertEqual(kept_app(apps, "Board")["slot"], 3)      # the name given on the badge
+        self.assertEqual(kept_app(apps, "anything", 3)["slot"], 3)
+        with self.assertRaisesRegex(ValueError, "#1 Jade, #3 Board"):
+            kept_app(apps, "Missing")
+        with self.assertRaisesRegex(ValueError, "not a Kept app"):
+            kept_app(apps, "x", 65)
+        twice = apps + [dict(slot=4, state=1, id="4" * 64, title=["Jade"], name="")]
+        with self.assertRaisesRegex(ValueError, "Several"):
+            kept_app(twice, "Jade")
 
 
 class Device:

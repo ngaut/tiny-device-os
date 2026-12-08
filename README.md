@@ -54,8 +54,9 @@ Mac, on the badge itself: swipe down for Quick Controls, tap Wi-Fi, pick a netwo
 discovery by UDP
 broadcast, port 8766), or the cloud: Jarvis also runs on Vercel (`deploy/vercel/`, OpenAI's models
 for everything), and a configured cloud address takes priority even with USB plugged in.
-Run `27-usb-badge.command --cloud` to explicitly route that Cloud connection through
-the Mac's internet instead. TLS verification remains on the badge; unplugging returns
+Plugged into the Mac, the badge reaches that Cloud through the Mac's internet whenever Badge Studio
+or another USB tool has started the USB owner (`scripts/usb_broker.py`); `27-usb-badge.command
+--cloud` does the same in its own window. TLS verification remains on the badge; unplugging returns
 to direct Wi-Fi. Ordinary USB/local bridges do not override Cloud. Clear the Cloud
 address in setup only when switching to a local Jarvis. The badge registers and then uses the
 protocol in `protocol/PROTOCOL.md`: say “Jarvis” or hold the physical key to talk. Details:

@@ -35,12 +35,13 @@ import time
 import serial
 from serial.tools.list_ports import comports
 if __package__:
-    from .usb_debug_transport import DebugRelay, ReaderBusy, claim_reader
+    from .usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
 else:
-    from usb_debug_transport import DebugRelay, ReaderBusy, claim_reader
+    from usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_MAX = 1024
+CLOUD_HOST = 'tiny-device-os.vercel.app'   # the badge's default Jarvis Cloud
 
 
 def is_bridge_command(command):
@@ -118,6 +119,17 @@ class Bridge:
         self.alive = True
         self.line = bytearray()
         self.debug = None
+        self.paused = threading.Event()        # a test tool cut the Jarvis relay; debugging continues
+
+    # ---- hooks for the local tools' relay
+    def relay(self, on):
+        """Cut or restore the Jarvis relay as an unplugged cable would: no hellos, nothing relayed."""
+        if on:
+            self.paused.clear()
+            self.say("Jarvis relay restored")
+        else:
+            self.paused.set()
+            self.say("Jarvis relay paused by a local test tool")
 
     def write(self, data):
         with self.wlock:
@@ -141,9 +153,11 @@ class Bridge:
         self.log.flush()
 
     def on_frame(self, f):
-        if f[1:2] in (b'q', b'B'):
+        if f[1:2] in (b'q', b'B', b'R', b'V'):
             if self.debug:
                 self.debug.response(f)
+            return
+        if self.paused.is_set():
             return
         if len(f) < 6 or crc16(f[:-2]) != int.from_bytes(f[-2:], "big"):
             if self.sock:
@@ -206,6 +220,8 @@ class Bridge:
             if not data:
                 reason = "TCP peer sent EOF"
                 break
+            while self.paused.is_set() and self.alive:
+                time.sleep(0.05)
             with self.slock:
                 if self.sock is not sock:
                     return
@@ -239,7 +255,8 @@ class Bridge:
     def hello(self):
         while self.alive:
             try:
-                self.write(frame(b"H", 0, self.hello_data))
+                if not self.paused.is_set():
+                    self.write(frame(b"H", 0, self.hello_data))
             except (OSError, serial.SerialException):
                 self.alive = False
                 break
@@ -257,6 +274,20 @@ class Bridge:
                 de.feed(data)
         self.alive = False
         self.close_tcp(tell=False)
+
+
+def yield_owner(port):
+    """Ask an on-demand USB owner (usb_broker.py) to hand this port to the bridge."""
+    try:
+        device = DebugConnection(port)
+    except OSError:
+        return
+    try:
+        device.control(b'yield', timeout=2)
+    except (OSError, RuntimeError):
+        pass
+    finally:
+        device.close()
 
 
 def find_port(given, badge=None):
@@ -314,7 +345,7 @@ def main():
     device.add_argument("--badge", help="Badge MAC or suffix, e.g. A1:B2; survives port changes")
     target = ap.add_mutually_exclusive_group()
     target.add_argument("--jarvis", help="Local Jarvis host:port (default 127.0.0.1 and config.toml's server port)")
-    target.add_argument("--cloud", nargs='?', const='tiny-device-os.vercel.app', metavar='HOST',
+    target.add_argument("--cloud", nargs='?', const=CLOUD_HOST, metavar='HOST',
                         help="Use Mac internet for Cloud; badge verifies TLS end to end")
     a = ap.parse_args()
     if a.badge:
@@ -343,6 +374,7 @@ def serve(a, jarvis, log, reader, open_secure):
                 try:
                     reader.enter_context(claim_reader(port))
                 except ReaderBusy:
+                    yield_owner(port)
                     if not waiting:
                         print('Waiting for the other USB reader to finish.', flush=True)
                     waiting = True
@@ -372,7 +404,7 @@ def serve(a, jarvis, log, reader, open_secure):
         b = Bridge(secure, jarvis, log, a.cloud)
         b.say(f"authenticated badge on {port}")
         try:
-            b.debug = DebugRelay(port, b.write, Deframer, frame, crc16)
+            b.debug = DebugRelay(port, b.write, Deframer, frame, crc16, b)
             b.run()
         finally:
             b.alive = False

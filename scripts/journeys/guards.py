@@ -71,6 +71,7 @@ class Change:
     folders: tuple = ()
     active: int | None = None
     delete: int | None = None
+    names: tuple = ()          # ((slot, new badge name),): a saved rename
 
     def expected(self, s):
         folders = dict(self.folders)
@@ -120,9 +121,12 @@ class Change:
                 and self.delete != s["active_slot"],
                 "Trash must contain just the stopped fixture",
             )
+        names = dict(self.names)
+        require(not names or (self.action == "Save" and set(names) <= entries.keys()), "Undeclared rename")
         active = s["active_slot"] if self.active is None else self.active
         apps = [
-            dict(a, state=folders.get(a["slot"], a["state"]))
+            dict(a, state=folders.get(a["slot"], a["state"]),
+                 **({"name": names[a["slot"]]} if a["slot"] in names else {}))
             for a in s["apps"]
             if a["slot"] != self.delete
         ]

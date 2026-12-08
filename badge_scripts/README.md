@@ -427,10 +427,23 @@ over USB with the badge ID or its last four hex digits.
 .venv-usb/bin/python scripts/send_app_to_inbox.py --badge A1:B2 /path/to/app.lua
 ```
 
-The uploader reads the originals and pauses the local USB bridge during transfer.
+The uploader reads the originals and sends them through the process that owns the
+badge's USB reader (the bridge, or one started on demand), waiting its turn behind other tools.
 The badge checks the SHA-256 digest and reads back the file. Changed versions
 arrive in Inbox for review. An identical file keeps its current folder and
-number. There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
+number. While you iterate on an app you already kept, replace it in place:
+
+```sh
+.venv-usb/bin/python scripts/send_app_to_inbox.py --replace "/path/to/Jade Xiangqi.lua"
+```
+
+`--replace` finds the one Kept USB app whose title or badge name matches the
+file name (or takes `--slot N`) and overwrites it in its own slot. The number,
+title, folder and badge name stay; a running copy restarts on the new code.
+No Inbox duplicate is made and the old version is not kept. Only the enrolled
+Mac's USB channel can do this: it can already replace the whole UI. Apps from
+the network still arrive in Inbox, and Jarvis-generated apps update through
+their own review. There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
 A separate slot holds the saved Jarvis app. Emptying that slot parks automatic
 app sync until you explicitly install a new app.
 

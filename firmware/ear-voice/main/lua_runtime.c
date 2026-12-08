@@ -1746,8 +1746,8 @@ char *script_debug_state(void)
         if (!app_catalog_source(slot)) continue;
         cJSON *app=cJSON_CreateObject();
         cJSON_AddNumberToObject(app,"slot",slot);
-        const char *names[]={"title","state"};
-        for (unsigned i=0;i<2;i++) {
+        const char *names[]={"title","state","id","name"};
+        for (unsigned i=0;i<4;i++) {
             char *json=app_catalog_op(names[i],slot,0,NULL,false);
             cJSON *v=json ? cJSON_Parse(json) : NULL;
             if (v) cJSON_AddItemToObject(app,names[i],v);

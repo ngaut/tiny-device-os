@@ -20,7 +20,7 @@ $PY -m scripts.badge_journeys --isolated --screens
 $PY -m scripts.badge_journeys --host --only host
 ```
 
-- **Standard run** uses the existing authenticated debug relay or an exclusive trusted connection when no bridge is running. Close other live debuggers first. Wi-Fi and Jarvis can be offline. Add `--require-cloud` to require a working Jarvis session.
+- **Standard run** goes through the process that owns the badge's USB reader (the bridge, or an owner started on demand) and takes turns with Studio and other tools. Wi-Fi and Jarvis can be offline. Add `--require-cloud` to require a working Jarvis session.
 - **Settings** temporarily changes brightness, speaker volume, mute and spoken replies. The script checks restoration. If the cable is pulled or the screen changes, inspect the settings before trying again.
 - **Voice** sends a synthesized wake phrase and arithmetic question through the trusted USB debugger. Both speakers stay silent. Enable spoken replies so the test can verify returned audio. Add `--acoustic` to play the fixture through the Mac speaker and listen to the badge in the room. `--gain` controls acoustic playback only. `--wake-file` supplies a recorded wake phrase. Each case makes one attempt.
 - **Interruption** requires an active USB Cloud bridge. It temporarily takes over USB during a test turn and returns the port to the bridge. It includes a fresh voice test after recovery unless `--only` restricts the list.
