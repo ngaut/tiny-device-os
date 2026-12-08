@@ -692,6 +692,9 @@ Use d.row(id,y,label,last) for navigation or d.toggle(id,y,label,on) for a boole
 Both use the full width and 49px of height. Update your state on hit and redraw.
 Use d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
 Every app control must fit x>=0, y>=0, x+w<=240, y+h<=240, including disabled controls.
+A fingertip covers about 60px of this screen: make every control at least 40px wide and tall,
+leave at least 6px between controls, and draw no text over one. For answer choices or lists
+use at most four stacked 44px rows (d.row is 49px); move results and feedback above them.
 For bottom actions and Back, use these same controls inside that area. The shell's
 d.footer and d.back layouts extend into its gesture strips; do not use them for app navigation.
 For text-only actions use d.text_action(id,x,y,w,h,label,color,pad,size), with the same bounds.
@@ -923,6 +926,46 @@ _NEEDS = (
     ("internet", re.compile(r"\bfetch\s*\(|\bpicture\s*\(\s*['\"]https?:"), "fetch() / picture(<url>)"),
 )
 _USE = re.compile(r"\buse\s*\(?\s*['\"]([^'\"]*)['\"]")
+MIN_TAP = 40          # px: the smallest labelled control a finger hits reliably on the badge
+_CONTROL = re.compile(r"\b\w+\s*\.\s*(control|pill|text_action)\s*\(")
+
+
+def _arguments(src, start):
+    """The top-level arguments of the call whose '(' is just before `start`, as source text."""
+    args, depth, quote, cur, i = [], 0, None, [], start
+    while i < len(src):
+        ch = src[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < len(src):
+                cur.append(src[i + 1]); i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch; cur.append(ch)
+        elif ch in "([{":
+            depth += 1; cur.append(ch)
+        elif ch in ")]}":
+            if depth == 0:
+                args.append("".join(cur).strip())
+                return args
+            depth -= 1; cur.append(ch)
+        elif ch == "," and depth == 0:
+            args.append("".join(cur).strip()); cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    return args
+
+
+def _small_control(src):
+    """The first labelled control written smaller than a finger: (kind, id, size) or None."""
+    for m in _CONTROL.finditer(src):
+        args = _arguments(src, m.end())
+        for index, axis in ((3, "wide"), (4, "tall")):          # id, x, y, w, h, ...
+            if len(args) > index and re.fullmatch(r"\d+(\.\d+)?", args[index]) and float(args[index]) < MIN_TAP:
+                return m[1], args[0], f"{args[index]}px {axis}"
+    return None
 
 
 # Calls that put something on the screen; and requests that need none (lights, sounds, the face).
@@ -953,6 +996,12 @@ def lint(code, allowed, libraries, *, needs_screen=True):
                     "speak": " To get words across, put them on the screen: show(text) (no permission needed).",
                     "converse": " To get words across, put them on the screen: show(text) (no permission needed)."}.get(perm, "")
             return f"this script has no permission for {what}: remove those calls.{hint}"
+    small = _small_control(src)
+    if small:
+        kind, ident, size = small
+        return (f"d.{kind}({ident},...) is {size}; a finger misses controls under {MIN_TAP}px. Make every "
+                f"control at least {MIN_TAP}px wide and tall with 6px between them, show fewer choices at once "
+                "if they do not fit, and keep text off them.")
     if re.search(r"\.picker\s*[{(]", src) and "picker" not in libraries:
         return ("d.picker needs the picker library, which this badge does not have yet. Use d.target and "
                 "d.hit for the touch areas instead.")

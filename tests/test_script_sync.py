@@ -342,6 +342,27 @@ class Prompt(unittest.TestCase):
         self.assertIn("d.hit", scripts.DISPLAY_GUIDE)
         self.assertNotIn("covers the app while Jarvis talks", scripts.GEN_SYSTEM)
 
+    def test_controls_smaller_than_a_finger_go_back_to_the_writer(self):
+        lib = ["display"]
+        app = "local d=use 'display'\nd.begin('q')\n%s\nd.render()\n"
+        # The word-practice app that was hard to tap: 24px answer rows 2px apart.
+        why = scripts.lint(app % "for i,w in ipairs(words) do d.pill(i,20,112+(i-1)*26,200,24,w) end", [], lib)
+        self.assertIn("24px tall", why)
+        self.assertIn(f"{scripts.MIN_TAP}px", why)
+        self.assertIn("6px", why)
+        self.assertIn("8px wide", scripts.lint(app % "d.control('x',0,0,8,44,'a, b')", [], lib))
+        self.assertIn("text_action", scripts.lint(app % "d.text_action('more',10,200,90,20,'More')", [], lib))
+        # Labels may hold commas and calls; computed sizes are the writer's to get right.
+        for ok in ("d.control('add',30,156,180,52,'Add, now',d.accent)",
+                   "d.pill(id,x,y,w,h,f('a,b',1),c,bg,{top=4},16)",
+                   "d.control('center',60,192,120,40,'Center',d.accent)",
+                   "d.target(10,10,20,20,'cell')                      -- board cells are the picker's job"):
+            self.assertIsNone(scripts.lint(app % ok, [], lib), ok)
+        self.assertIsNone(scripts.lint(app % "-- d.pill(1,0,0,200,24,'old')", [], lib))
+        self.assertIn(f"at least {scripts.MIN_TAP}px wide and tall", scripts.DISPLAY_GUIDE)
+        for example in (scripts.DISPLAY_EXAMPLE, scripts.LIVE_PICKER_EXAMPLE):
+            self.assertIsNone(scripts._small_control(scripts._code_of(example)))
+
     def test_live_picker_requires_current_firmware_display_and_the_picker_library(self):
         both = {"display", "picker"}
         for abi, libraries, available in ((9, both, True), (8, both, False), (9, {"display"}, False),
