@@ -30,6 +30,12 @@ class ShellPolicy(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertRegex(run.stdout, r"^ok \d{3,}")
 
+    def test_app_controls_are_finger_sized(self):
+        run = subprocess.run([str(lua_host()), str(ROOT / "tests/display_controls.lua"), str(ROOT)],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(run.stdout, r"^ok \d{2,}")
+
     def test_the_app_guide_quotes_the_contract(self):
         from jarvis import scripts
         z = scripts.ZONES
@@ -37,6 +43,9 @@ class ShellPolicy(unittest.TestCase):
         for text in (f"safe radius {z['safe']}", f"y={z['strip']}..{z['size'] - z['strip'] - 1}"):
             self.assertIn(text, scripts.GEN_SYSTEM)
         self.assertIn(f"above y={z['status']}", scripts.LIVE_PICKER_GUIDE)
+        self.assertIn(f"at least {z['tap']}px wide and tall", scripts.DISPLAY_GUIDE)
+        self.assertIn(f"Leave {z['gap']}px between", scripts.DISPLAY_GUIDE)
+        self.assertNotIn("@", scripts.DISPLAY_GUIDE)
 
 
 if __name__ == "__main__":

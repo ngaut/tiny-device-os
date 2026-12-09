@@ -220,6 +220,8 @@ end)
 - `d.control` uses the same rounded renderer as `d.pill`, with compact 16px labels. There is no separate outlined-button renderer.
 - Use `d.text_action(id,x,y,w,h,label,color,pad,size)` for text actions such as Clear, Show/Hide and Remove. It fits the label inside its registered touch area, including outside the central square. Plain `d.label` text is not interactive.
 - Use `d.segments(x,y,w,h,{{id,label},...},selected_index,pad)` for compact grouped choices such as brightness. The full width of each segment responds; selection never moves its targets.
+- An app's labelled controls (`d.pill`, `d.control`, `d.text_action`, each segment) are at least `d.zones.tap` (40) px each way and never overlap; a fingertip covers about 60 px. Smaller or overlapping ones raise an error, so Jarvis lays the app out again before installing it. The shell's own screens are not checked.
+- Use `local below=d.choices(items,top,bottom,size)` for answer choices and short menus. Items are labels (ID = index) or `{id,label,color=,bg=}`; it stacks finger-sized pills in y=top..bottom, returns the y below the last, and raises an error naming how many fit when they do not.
 - After releasing the screen or drawing outside the library, force the next render. Keep raw `gfx` and `on('frame',...)` for games and continuous motion.
 
 The system shell calls `d.capture(x,y)` on finger down and `d.release()` on release or cancellation. While captured, the shared renderer defers repainting that view, keeping its visible labels and hit map stable through status polling or scan reordering. A different view cancels the capture. A small excursion into

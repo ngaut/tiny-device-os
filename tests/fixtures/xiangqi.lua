@@ -102,7 +102,7 @@ local function paint()
   end end
   d.header(message or (winner and (winner==1 and '红方胜' or '黑方胜')) or
     (turn==1 and '红方走棋' or '黑方走棋'))
-  d.pill(#history>0 and 'undo',80,207,80,30,'悔棋',#history>0 and d.ink or d.dim,nil,nil,16)
+  d.pill(#history>0 and 'undo',80,198,80,40,'悔棋',#history>0 and d.ink or d.dim,nil,nil,16)
 end
 local function redraw() d.render('xiangqi',paint,true) end
 local function tap(kind,x,y)

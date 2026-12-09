@@ -15,6 +15,8 @@ C.zones={
   ring=30,      -- the breathing voice ring covers this many px in from the rim
   safe=170,     -- draw within this radius of the centre
   pill_x=133, pill_y=8, pill_w=94, pill_h=19,
+  tap=40,       -- a fingertip covers about 60 px: a labelled app control is at least this each way
+  gap=6,        -- d.choices leaves this between controls (touching ones are allowed, overlapping not)
 }
 
 -- Compose a whole frame before publishing it. Child views may present their
@@ -140,13 +142,14 @@ end
 -- Every interactive view rebuilds its map alongside its pixels. A press keeps
 -- the view generation and control ID, never a row number resolved on release.
 local controls, margins, view, epoch = {}, {}, nil, 0
+local chips = {}            -- this view's labelled app controls, for chip()
 local fields, sampled, partial, unfinished
 local captured
 local system=type(sys)=='function'
 function C.begin(key)
   fields,sampled,partial=nil,nil,false
   if key~=view then epoch=epoch+1 view=key captured=nil end
-  controls,margins={},{}
+  controls,margins,chips={},{},{}
   if gfx._hit_tables then gfx._hit_tables(controls,margins) end
 end
 -- Padding expands only the touch area. Use pixels or a table of side names.
@@ -171,6 +174,23 @@ function C.target(x,y,w,h,id,pad)
       'app control must fit the 240x240 touch area: x>=0, y>=0, x+w<=240, y+h<=240')
   end
   add_target(x,y,w,h,id,pad)
+end
+
+-- Labelled app controls are finger-sized and never overlap. Smaller, a tap lands on the
+-- neighbour; the app fails here instead, so Jarvis lays it out again before installing it.
+-- Neighbours may touch, as segments, keys and chooser cells do.
+local function chip(x,y,w,h,id)
+  if system or partial then return end
+  local Z=C.zones
+  if w<Z.tap or h<Z.tap then
+    error(('control %s is %dx%d px; make labelled controls at least %d px each way (a fingertip covers about 60): show fewer at once'):format(tostring(id),w,h,Z.tap),3)
+  end
+  for _,c in ipairs(chips) do
+    if (c[5]~=id or id==nil) and math.max(c[1]-(x+w),x-(c[1]+c[3]),c[2]-(y+h),y-(c[2]+c[4]))<0 then
+      error(('controls %s and %s overlap; give each its own space and draw no text over them'):format(tostring(c[5]),tostring(id)),3)
+    end
+  end
+  chips[#chips+1]={x,y,w,h,id}
 end
 
 -- Full-canvas boards can use the sides of the round screen. The global top
@@ -234,7 +254,8 @@ end
 
 -- One primary action. Secondary choices use text and separators.
 function C.pill(id,x,y,w,h,text,color,bg,pad,size)
-  C.target(x,y,w,h,id,pad)
+  C.target(x,y,w,h,id,pad)          -- (off the touch area is the first thing to fix)
+  chip(x,y,w,h,id)
   size=size or 20
   if color==C.accent and not bg then color,bg=C.bg,C.accent end
   gfx.canvas(360)
@@ -245,13 +266,15 @@ end
 
 -- Text actions use the same bounds for layout and input, including labels
 -- outside the central square. Keep plain labels noninteractive.
-function C.text_action(id,x,y,w,h,text,color,pad,size)
+local function action(id,x,y,w,h,text,color,pad,size)
   C.target(x,y,w,h,id,pad)
+  chip(x,y,w,h,id)
   size=size or 18
   gfx.canvas(360)
   C.label(x+60+w//2,y+60+(h-size)//2,text,color or C.accent,size,w-6)
   gfx.canvas(240)
 end
+function C.text_action(id,x,y,w,h,text,color,pad,size) action(id,x,y,w,h,text,color,pad,size) end
 
 -- Compact choices keep one continuous track and the full width of each
 -- segment tappable. Selection changes never change their target geometry.
@@ -261,8 +284,28 @@ function C.segments(x,y,w,h,items,selected,pad)
     local left=x+(i-1)*w//#items
     local width=x+i*w//#items-left
     if i==selected then C.box(left+2,y+2,width-4,h-4,C.accent,(h-4)//2) end
-    C.text_action(item[1],left,y,width,h,item[2],i==selected and C.bg or C.ink,pad,18)
+    action(item[1],left,y,width,h,item[2],i==selected and C.bg or C.ink,pad,18)
   end
+end
+
+-- Answer choices and short menus: one finger-sized pill per item, stacked in y=top..bottom of
+-- the square with C.zones.gap between them. An item is a label (its ID is its index) or
+-- {id,label,color=,bg=} (id nil: disabled). Returns the y below the last pill. Fails when they
+-- do not fit: show fewer at once.
+function C.choices(items,top,bottom,size)
+  local Z,n=C.zones,#items
+  local h=n>0 and math.min(52,(bottom-top-(n-1)*Z.gap)//n) or 0
+  if n==0 or h<Z.tap then
+    error(('%d choices need %d px from y=%d; there are %d: show at most %d at once'):format(n,
+      n*Z.tap+(n-1)*Z.gap,top,bottom-top,math.max(1,(bottom-top+Z.gap)//(Z.tap+Z.gap))),2)
+  end
+  local y=top
+  for i,item in ipairs(items) do
+    if type(item)~='table' then item={i,item} end
+    C.pill(item[1],12,y,216,h,item[2],item.color or C.ink,item.bg,nil,size or 20)
+    y=y+h+Z.gap
+  end
+  return y-Z.gap
 end
 
 -- Point pickers for boards and maps live in picker.lua, loaded on the first call: the

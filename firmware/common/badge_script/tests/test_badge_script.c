@@ -359,7 +359,7 @@ int main(void)
         "rejects(function() d.control(nil,10,-1,40,30,'Disabled') end) "
         "rejects(function() d.target(10,10,0,30,'empty') end) "
         "assert(d.hit(239,239)=='edge' and not d.hit(20,250)) "
-        "d.text_action('pause',0,160,110,36,'Pause') assert(d.hit(2,162)=='pause')");
+        "d.text_action('pause',0,160,110,40,'Pause') assert(d.hit(2,162)=='pause')");
     CHECK(!e && !n_errors,"app controls reject unreachable rectangles with repairable layout errors: %s",e?e:errors);
     reset();
     presents=0;
@@ -379,7 +379,7 @@ int main(void)
     e=badge_script_load(s,"crowded picker",
         "local d=use 'display' local pts={} local selected,actions=nil,0 "
         "local s=d.picker{chooser=true,area={0,0,210,200},points=function() return pts end,"
-        "select=function(id) selected=id end,paint=function() d.control('other',210,200,30,40,'A') end,"
+        "select=function(id) selected=id end,paint=function() d.control('other',200,200,40,40,'A') end,"
         "action=function(id) assert(id=='other') actions=actions+1 end} "
         "local tap=function(x,y) s.touch('tap',x,y) end "
         "for i=1,11 do pts[i]={x=35,y=35,id=i,label='Site '..i} end "

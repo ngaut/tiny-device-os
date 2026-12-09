@@ -614,7 +614,8 @@ async def settled(sess, wait=120.0):
 def _zoned(text):
     z = ZONES                                        # badge_scripts/lib/display.lua
     for token, value in (("@SAFE@", z["safe"]), ("@TOP@", z["strip"]),
-                         ("@BOTTOM@", z["size"] - z["strip"] - 1), ("@STATUS@", z["status"])):
+                         ("@BOTTOM@", z["size"] - z["strip"] - 1), ("@STATUS@", z["status"]),
+                         ("@TAP@", z["tap"]), ("@GAP@", z["gap"])):
         text = text.replace(token, str(value))
     return text
 
@@ -692,9 +693,12 @@ Use d.row(id,y,label,last) for navigation or d.toggle(id,y,label,on) for a boole
 Both use the full width and 49px of height. Update your state on hit and redraw.
 Use d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
 Every app control must fit x>=0, y>=0, x+w<=240, y+h<=240, including disabled controls.
-A fingertip covers about 60px of this screen: make every control at least 40px wide and tall,
-leave at least 6px between controls, and draw no text over one. For answer choices or lists
-use at most four stacked 44px rows (d.row is 49px); move results and feedback above them.
+A fingertip covers about 60px of this screen. Labelled controls (control, pill, text_action,
+segments) must be at least @TAP@px wide and tall; smaller or overlapping ones fail on the badge.
+Leave @GAP@px between separate controls and draw no text over one. For answer choices or a short menu use
+local below=d.choices(items,top,bottom,size): items are labels (ID = index) or {id,label,color=,bg=};
+it stacks finger-sized pills in y=top..bottom and fails if they do not fit, so show fewer at once.
+Put results and feedback above the choices or below `below`, never over them.
 For bottom actions and Back, use these same controls inside that area. The shell's
 d.footer and d.back layouts extend into its gesture strips; do not use them for app navigation.
 For text-only actions use d.text_action(id,x,y,w,h,label,color,pad,size), with the same bounds.
@@ -812,7 +816,7 @@ landing below the bottom row or above the top row still reaches it. With label=f
 paint(full,item,message) draws the title itself (under 18 characters). Set preview=function(item,x,y,r)
 to draw the held item magnified, centred at x,y within radius r: the picker draws its backing disc and
 places it clear of the finger and of the board's top edge. Do not position a magnified copy yourself."""
-GEN_SYSTEM, LIVE_PICKER_GUIDE = _zoned(GEN_SYSTEM), _zoned(LIVE_PICKER_GUIDE)
+GEN_SYSTEM, LIVE_PICKER_GUIDE, DISPLAY_GUIDE = _zoned(GEN_SYSTEM), _zoned(LIVE_PICKER_GUIDE), _zoned(DISPLAY_GUIDE)
 
 
 # The badge's own per-app store (abi/kernel.toml [lua.store]); firmware before it has no store.
@@ -926,7 +930,7 @@ _NEEDS = (
     ("internet", re.compile(r"\bfetch\s*\(|\bpicture\s*\(\s*['\"]https?:"), "fetch() / picture(<url>)"),
 )
 _USE = re.compile(r"\buse\s*\(?\s*['\"]([^'\"]*)['\"]")
-MIN_TAP = 40          # px: the smallest labelled control a finger hits reliably on the badge
+MIN_TAP, MIN_GAP = ZONES["tap"], ZONES["gap"]   # display.zones: a finger-sized labelled control
 _CONTROL = re.compile(r"\b\w+\s*\.\s*(control|pill|text_action)\s*\(")
 
 
@@ -1000,7 +1004,7 @@ def lint(code, allowed, libraries, *, needs_screen=True):
     if small:
         kind, ident, size = small
         return (f"d.{kind}({ident},...) is {size}; a finger misses controls under {MIN_TAP}px. Make every "
-                f"control at least {MIN_TAP}px wide and tall with 6px between them, show fewer choices at once "
+                f"control at least {MIN_TAP}px wide and tall with {MIN_GAP}px between them, show fewer choices at once "
                 "if they do not fit, and keep text off them.")
     if re.search(r"\.picker\s*[{(]", src) and "picker" not in libraries:
         return ("d.picker needs the picker library, which this badge does not have yet. Use d.target and "
