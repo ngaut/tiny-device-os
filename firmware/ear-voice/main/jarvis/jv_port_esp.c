@@ -188,13 +188,45 @@ jv_mutex_t *jv_mutex_new(void)
 void jv_lock(jv_mutex_t *m) { xSemaphoreTake(m->s, portMAX_DELAY); }
 void jv_unlock(jv_mutex_t *m) { xSemaphoreGive(m->s); }
 
+/* One key per kind of Jarvis: pairing with a Mac's local Jarvis (Jarvis host "") never replaces
+   the Cloud key, so the Mac can switch the badge back and forth (usb_debug "jarvis.host"). The
+   host comes from NVS ("badge"/"jarvis_host", as wifi.c keeps it), never from a Wi-Fi task that
+   may not have started. A key from before this belongs to the Jarvis the badge used then. */
+static const char *key_slot(void)
+{
+    char host[64];
+    size_t n = sizeof host;
+    nvs_handle_t h;
+    if (nvs_open("badge", NVS_READONLY, &h) != ESP_OK) return "key";
+    bool set = nvs_get_str(h, "jarvis_host", host, &n) == ESP_OK;
+    nvs_close(h);
+    const char *slot = set && !host[0] ? "key_local" : "key";
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return slot;
+    uint8_t done = 0;
+    if (nvs_get_u8(h, "key_kinds", &done) != ESP_OK) {       /* once */
+        char old[128];
+        size_t m = sizeof old;
+        hal_flash_window(150);
+        if (!strcmp(slot, "key_local") && nvs_get_str(h, "key", old, &m) == ESP_OK) {
+            nvs_set_str(h, "key_local", old);
+            nvs_erase_key(h, "key");
+        }
+        nvs_set_u8(h, "key_kinds", 1);
+        nvs_commit(h);
+        hal_flash_window_end();
+    }
+    nvs_close(h);
+    return slot;
+}
+
 bool jv_key_load(char *buf, size_t size)
 {
     hal_nvs_ensure();
+    const char *slot = key_slot();
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
     size_t n = size;
-    bool ok = nvs_get_str(h, "key", buf, &n) == ESP_OK && buf[0];
+    bool ok = nvs_get_str(h, slot, buf, &n) == ESP_OK && buf[0];
     nvs_close(h);
     return ok;
 }
@@ -202,10 +234,11 @@ bool jv_key_load(char *buf, size_t size)
 bool jv_key_save(const char *key)
 {
     hal_nvs_ensure();
+    const char *slot = key_slot();
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return false;
     hal_flash_window(150);               /* a flash write: badge_hal.h */
-    bool ok = nvs_set_str(h, "key", key) == ESP_OK && nvs_commit(h) == ESP_OK;
+    bool ok = nvs_set_str(h, slot, key) == ESP_OK && nvs_commit(h) == ESP_OK;
     hal_flash_window_end();
     nvs_close(h);
     return ok;
@@ -358,10 +391,11 @@ int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)
 
 void jv_key_erase(void)
 {
+    const char *slot = key_slot();       /* (only this kind of Jarvis's key) */
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
         hal_flash_window(150);
-        nvs_erase_key(h, "key");
+        nvs_erase_key(h, slot);
         nvs_commit(h);
         hal_flash_window_end();
         nvs_close(h);

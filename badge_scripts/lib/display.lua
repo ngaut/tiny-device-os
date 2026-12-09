@@ -35,7 +35,13 @@ local function drawing(fn)
   end
 end
 C.box=drawing(assert(gfx.roundrect,'display needs native graphics firmware (ABI 5)'))
-C.circle=drawing(gfx.circle)
+local circle=drawing(gfx.circle)
+local check_ring
+function C.circle(x,y,r,color,fill,width,...)
+  local result=circle(x,y,r,color,fill,width,...)
+  if check_ring then check_ring(x,y,r,fill and 0 or (width or 1)) end   -- (text on a filled disc is inside it)
+  return result
+end
 C.line=drawing(gfx.line)
 C.arc=drawing(gfx.arc)
 
@@ -134,9 +140,60 @@ function C.lines(text,size,width,limit)
   return out
 end
 
+-- This view's app labels, while a view is being built (d.begin to the end of its d.render paint,
+-- on a cleared screen); a control drawing its own label. Text drawn outside a view is not tracked.
+local texts, owned, tracking, rings = {}, false, false, {}
+-- Boxes a and {x,y,w,h} cover each other by more than slack px both ways.
+local function covers(a,x,y,w,h,slack)
+  return math.max(a[1]-(x+w),x-(a[1]+a[3]),a[2]-(y+h),y-(a[2]+a[4]))<-slack
+end
+-- Box {x,y,w,h} lies wholly inside box c (give or take e px).
+local function inside(c,x,y,w,h,e) return x>=c[1]-e and y>=c[2]-e and x+w<=c[1]+c[3]+e and y+h<=c[2]+c[4]+e end
+local check_text, across
+-- Layout rules fail an app only while Jarvis tries it on (loaded as new@, edit@ or save@, or an
+-- update applied from Kept), before its first tap and for its first 10 s: the writer lays it out
+-- again. A flaw anywhere else is logged once and drawing goes on: an error in a running app would
+-- leave a half-drawn screen on every tap, and an app launched from Kept is never refused for one.
+-- Jarvis sets display_lenient when its last try still had a flaw (an app with a flaw beats none);
+-- display_strict makes host tests strict.
+local born, live, told = now(), false, {}
+local TRIED={new=true,edit=true,save=true,update=true}
+local function tried(level)
+  if rawget(_G,'display_strict')==true then return true end
+  if rawget(_G,'display_lenient')==true then return false end
+  for l=level,level+8 do           -- the first frame outside the libraries is the app's chunk
+    local _,where=pcall(error,'',l)
+    local chunk=type(where)=='string' and where:match('^%[string "([^"@]*)')
+    if chunk and not chunk:find('^lib:') then return TRIED[chunk]==true end
+  end
+  return false
+end
+local function whole(v) return type(v)=='number' and math.floor(v+0.5) or v end
+local layout_so_far
+local function flaw(level,msg,...)
+  local args=table.pack(...)
+  for i=1,args.n do args[i]=whole(args[i]) end
+  msg='layout: '..msg:format(table.unpack(args,1,args.n))
+  -- The writer re-plans the whole column better from everything already placed than from one clash.
+  if not live and now()-born<10000 and tried(level+2) then error(msg..layout_so_far(),level+1) end
+  if not told[msg] then told[msg]=true print('display: '..msg:sub(9)) end
+end
+local function span(r) return ('(x %d..%d, y %d..%d)'):format(whole(r[1]),whole(r[1]+r[3]),whole(r[2]),whole(r[2]+r[4])) end
 function C.label(x,y,s,color,size,width,align)
-  gfx.text(x,y,C.fit(s,size,width),color or C.ink,size or 16,align or 'center')
+  size,align=size or 16,align or 'center'
+  local t=C.fit(s,size,width)
+  local w=gfx.text(x,y,t,color or C.ink,size,align)
   dirty=true
+  -- The full 360 canvas is for boards and their overlays (a lifted piece, a magnifier), which overlap
+  -- on purpose: only a control's own label there is tracked.
+  local wide=gfx.canvas()==360
+  if check_text and tracking and type(w)=='number' and w>0 and (owned or not wide) then
+    local left=align=='left' and x or align=='right' and x-w or x-w//2
+    if wide then left,y=left-60,y-60 end
+    -- Ink runs from about size/8 below y to y+size (measured: kana, digits, descenders).
+    check_text(left,y+size//8,w,size-size//8,t)
+  end
+  return w
 end
 
 -- Every interactive view rebuilds its map alongside its pixels. A press keeps
@@ -149,7 +206,7 @@ local system=type(sys)=='function'
 function C.begin(key)
   fields,sampled,partial=nil,nil,false
   if key~=view then epoch=epoch+1 view=key captured=nil end
-  controls,margins,chips={},{},{}
+  controls,margins,chips,texts,tracking,rings={},{},{},{},true,{}
   if gfx._hit_tables then gfx._hit_tables(controls,margins) end
 end
 -- Padding expands only the touch area. Use pixels or a table of side names.
@@ -169,28 +226,98 @@ function C.target(x,y,w,h,id,pad)
   if partial then return end
   -- The shell owns the outer strips. An app control there can be painted but
   -- never tapped. Fail during generation instead of installing a dead button.
-  if not system then
-    assert(x>=0 and y>=0 and w>0 and h>0 and x+w<=240 and y+h<=240,
-      'app control must fit the 240x240 touch area: x>=0, y>=0, x+w<=240, y+h<=240')
+  if not system and not (x>=0 and y>=0 and w>0 and h>0 and x+w<=240 and y+h<=240) then
+    error(('app control %s at %s must fit the 240x240 touch area: x>=0, y>=0, x+w<=240, y+h<=240'):format(
+      tostring(id),span{x,y,w,h}),2)
   end
   add_target(x,y,w,h,id,pad)
 end
 
+layout_so_far=function()
+  local out={}
+  for _,c in ipairs(chips) do out[#out+1]={c[2],('control %s y %d..%d x %d..%d'):format(tostring(c[5]),whole(c[2]),whole(c[2]+c[4]),whole(c[1]),whole(c[1]+c[3]))} end
+  for _,t in ipairs(texts) do out[#out+1]={t[2],('text %q y %d..%d'):format(t[5],whole(t[2]),whole(t[2]+t[4]))} end
+  if #out==0 then return '' end
+  table.sort(out,function(a,b) return a[1]<b[1] end)
+  local lines={}
+  for i=1,math.min(#out,14) do lines[i]=out[i][2] end
+  return '. Placed so far, top to bottom: '..table.concat(lines,'; ')
+end
 -- Labelled app controls are finger-sized and never overlap. Smaller, a tap lands on the
 -- neighbour; the app fails here instead, so Jarvis lays it out again before installing it.
 -- Neighbours may touch, as segments, keys and chooser cells do.
-local function chip(x,y,w,h,id)
+local function chip(x,y,w,h,id,labelled)
   if system or partial then return end
   local Z=C.zones
   if w<Z.tap or h<Z.tap then
-    error(('control %s is %dx%d px; make labelled controls at least %d px each way (a fingertip covers about 60): show fewer at once'):format(tostring(id),w,h,Z.tap),3)
+    flaw(3,'control %s at %s is %dx%d px; make labelled controls at least %d px each way (a fingertip covers about 60): show fewer at once',
+      tostring(id),span{x,y,w,h},w,h,Z.tap)
   end
   for _,c in ipairs(chips) do
-    if (c[5]~=id or id==nil) and math.max(c[1]-(x+w),x-(c[1]+c[3]),c[2]-(y+h),y-(c[2]+c[4]))<0 then
-      error(('controls %s and %s overlap; give each its own space and draw no text over them'):format(tostring(c[5]),tostring(id)),3)
+    if (c[5]~=id or id==nil) and covers(c,x,y,w,h,0) then
+      flaw(3,'controls %s %s and %s %s overlap; give each its own space and draw no text over them',
+        tostring(c[5]),span(c),tostring(id),span{x,y,w,h})
     end
   end
-  chips[#chips+1]={x,y,w,h,id}
+  for _,t in ipairs(texts) do      -- (a control paints over text drawn before it)
+    if covers(t,x,y,w,h,3) then
+      flaw(3,'control %s %s covers the text %q %s; move one of them',tostring(id),span{x,y,w,h},t[5],span(t))
+    end
+  end
+  chips[#chips+1]={x,y,w,h,id,labelled}
+end
+-- App text never lands on a control or on other text: both happen when a layout runs out of
+-- room, and both read as broken on the badge. Lines may touch; a label drawn again at the same
+-- place with the same text is the same label.
+check_text=not system and function(x,y,w,h,t)
+  if partial then return end
+  for _,c in ipairs(chips) do
+    -- A mark wholly inside a control (a tick in a row) belongs to it; one across its edge does not. A
+    -- control with its own label has no slack: a question sitting on an answer's top edge is not a tick.
+    if not owned and covers(c,x,y,w,h,3) and not inside(c,x,y,w,h,c[6] and 0 or 3) then
+      flaw(3,'text %q %s is drawn over control %s %s; move it off the control or show less',
+        t,span{x,y,w,h},tostring(c[5]),span(c))
+    end
+  end
+  for _,o in ipairs(texts) do
+    if covers(o,x,y,w,h,1) and not (o[1]==x and o[2]==y and o[5]==t) then
+      flaw(3,'texts %q %s and %q %s overlap; give each its own line or show less',o[5],span(o),t,span{x,y,w,h})
+    end
+  end
+  -- The square's corners reach past the round glass (and under the breathing rim).
+  local ix,iy=w//5,h//5
+  local dx,dy=math.max(math.abs(x+ix-120),math.abs(x+w-ix-120)),math.max(math.abs(y+iy-120),math.abs(y+h-iy-120))
+  if dx*dx+dy*dy>158*158 then
+    flaw(3,'text %q %s runs past the round screen; keep text within %d px of the centre (120,120)',t,span{x,y,w,h},158)
+  end
+  for _,c in ipairs(rings) do
+    if across(c,x,y,w,h) then
+      flaw(3,'text %q %s crosses the edge of the circle at (%d,%d) r=%d; put it wholly inside or outside',t,span{x,y,w,h},c[1],c[2],c[3])
+    end
+  end
+  texts[#texts+1]={x,y,w,h,t}
+end
+-- A label sits wholly inside a circle (a value in a ring) or wholly outside it; across the stroke it
+-- is unreadable. Glyph boxes have empty corners: test them inset by a fifth.
+across=function(c,x,y,w,h)
+  local cx,cy,r,band=c[1],c[2],c[3],c[4]
+  local ix,iy=w//5,h//5
+  local x0,y0,x1,y1=x+ix,y+iy,x+w-ix,y+h-iy
+  local nx,ny=math.max(x0,math.min(cx,x1)),math.max(y0,math.min(cy,y1))
+  local near=math.sqrt((nx-cx)^2+(ny-cy)^2)
+  local fx,fy=math.max(math.abs(x0-cx),math.abs(x1-cx)),math.max(math.abs(y0-cy),math.abs(y1-cy))
+  local far=math.sqrt(fx*fx+fy*fy)
+  return not (far<=r-band+2 or near>=r-2)
+end
+check_ring=not system and function(x,y,r,band)
+  if partial or not tracking or gfx.canvas()==360 then return end
+  local c={x,y,r,math.min(band,r)}
+  for _,t in ipairs(texts) do
+    if across(c,t[1],t[2],t[3],t[4]) then
+      flaw(3,'the circle at (%d,%d) r=%d crosses the text %q %s; put the text wholly inside or outside',x,y,r,t[5],span(t))
+    end
+  end
+  rings[#rings+1]=c
 end
 
 -- Full-canvas boards can use the sides of the round screen. The global top
@@ -201,6 +328,7 @@ function C.screen_target(x,y,w,h,id,pad)
   add_target(x-60,y-60,w,h,id,pad)
 end
 function C.hit(x,y)
+  live=true
   -- Visible targets win even if another button's margin was drawn later.
   for i=#controls,1,-1 do
     local r=controls[i]
@@ -252,15 +380,39 @@ function C.retains(id,generation,x,y)
   return false
 end
 
+-- A control's label fits it: smaller down to 16 px, never cut ("Make..." for "Make the bed").
+local function sized(id,text,size,room)
+  if system or partial or text==nil or text=='' then return size end
+  text=tostring(text)
+  local w=gfx.text(0,-400,text,0,size)
+  if w>room and size>16 then
+    size=math.max(16,size*room//w)
+    w=gfx.text(0,-400,text,0,size)
+  end
+  if w>room then
+    flaw(3,'the label %q needs %d px; control %s has room for %d: use fewer columns, shorter words or a wider control',
+      text,w,tostring(id),room)
+  end
+  return size
+end
+
+local function bright(c)
+  return math.type(c)=='integer' and ((c>>16&255)*299+(c>>8&255)*587+(c&255)*114)//1000>140
+end
 -- One primary action. Secondary choices use text and separators.
 function C.pill(id,x,y,w,h,text,color,bg,pad,size)
   C.target(x,y,w,h,id,pad)          -- (off the touch area is the first thing to fix)
-  chip(x,y,w,h,id)
-  size=size or 20
+  chip(x,y,w,h,id,text~=nil and text~='')
+  size=sized(id,text,size or 20,w-8)
   if color==C.accent and not bg then color,bg=C.bg,C.accent end
+  bg=bg or (color==C.danger and C.rose or C.surface)
+  -- Light text on a light pill (ink on accent, dim or danger) is unreadable: use the dark ink.
+  if bright(bg) and bright(color or C.ink) then color=C.bg end
   gfx.canvas(360)
-  C.box(x+60,y+60,w,h,bg or (color==C.danger and C.rose or C.surface),h//2)
+  C.box(x+60,y+60,w,h,bg,h//2)
+  owned=true
   C.label(x+60+w//2,y+60+(h-size)//2,text,color,size,w-8)
+  owned=false
   gfx.canvas(240)
 end
 
@@ -268,10 +420,12 @@ end
 -- outside the central square. Keep plain labels noninteractive.
 local function action(id,x,y,w,h,text,color,pad,size)
   C.target(x,y,w,h,id,pad)
-  chip(x,y,w,h,id)
-  size=size or 18
+  chip(x,y,w,h,id,text~=nil and text~='')
+  size=sized(id,text,size or 18,w-6)
   gfx.canvas(360)
+  owned=true
   C.label(x+60+w//2,y+60+(h-size)//2,text,color or C.accent,size,w-6)
+  owned=false
   gfx.canvas(240)
 end
 function C.text_action(id,x,y,w,h,text,color,pad,size) action(id,x,y,w,h,text,color,pad,size) end
@@ -288,25 +442,67 @@ function C.segments(x,y,w,h,items,selected,pad)
   end
 end
 
--- Answer choices and short menus: one finger-sized pill per item, stacked in y=top..bottom of
--- the square with C.zones.gap between them. An item is a label (its ID is its index) or
--- {id,label,color=,bg=} (id nil: disabled). Returns the y below the last pill. Fails when they
--- do not fit: show fewer at once.
-function C.choices(items,top,bottom,size)
+-- Answer choices, menus, lists and number pads: finger-sized pills in `cols` columns (default 1)
+-- filling y=top..bottom of the square, C.zones.gap apart. An item is a label (its ID is its index)
+-- or {id,label,color=,bg=} / {id=,label=,...}. With `page` (from 1) a list longer than the space
+-- shows one page and a last control 'more' labelled "2/3 ›"; add 1 to page on it (pages wrap).
+-- Returns the y below the last row and the number of pages. Without `page` it fails when they
+-- do not fit: show fewer at once, or start higher. left and width (12, 216) place the column.
+function C.choices(items,top,bottom,size,cols,page,left,width)
   local Z,n=C.zones,#items
-  local h=n>0 and math.min(52,(bottom-top-(n-1)*Z.gap)//n) or 0
-  if n==0 or h<Z.tap then
-    error(('%d choices need %d px from y=%d; there are %d: show at most %d at once'):format(n,
-      n*Z.tap+(n-1)*Z.gap,top,bottom-top,math.max(1,(bottom-top+Z.gap)//(Z.tap+Z.gap))),2)
+  if n==0 then return top,1 end          -- an empty list (nothing to do yet) draws nothing
+  left,width=left or 12,width or 216
+  cols=math.max(1,math.min(cols or 1,math.max(n,1)))
+  local w=(width-(cols-1)*Z.gap)//cols
+  if w<Z.tap then
+    flaw(2,'%d columns leave %d px per choice; use at most %d columns',cols,w,(width+Z.gap)//(Z.tap+Z.gap))
   end
-  local y=top
-  for i,item in ipairs(items) do
+  local fit=math.max(0,(bottom-top+Z.gap)//(Z.tap+Z.gap))*cols
+  local first,last,pages=1,n,1
+  if page and n>fit and fit>1 then
+    local per=fit-1
+    pages=(n+per-1)//per
+    page=(page-1)%pages+1
+    first,last=(page-1)*per+1,math.min(n,page*per)
+  end
+  local shown=last-first+1+(pages>1 and 1 or 0)
+  local rows=(shown+cols-1)//cols
+  local h=shown>0 and math.min(52,(bottom-top-(rows-1)*Z.gap)//rows) or 0
+  if shown==0 or h<Z.tap then
+    local need=rows*Z.tap+(rows-1)*Z.gap
+    flaw(2,'%d rows of choices need %d px; y=%d..%d has %d: start at y<=%d, show at most %d rows at once or pass page',rows,
+      need,top,bottom,bottom-top,bottom-need,math.max(1,(bottom-top+Z.gap)//(Z.tap+Z.gap)))
+    if h<1 then return top,pages end
+  end
+  local slot=0
+  local function place(id,label,color,bg)
+    local r,c=slot//cols,slot%cols
+    C.pill(id,left+c*(w+Z.gap),top+r*(h+Z.gap),w,h,label,color,bg,nil,size or 20)
+    slot=slot+1
+  end
+  for i=first,last do
+    local item=items[i]
     if type(item)~='table' then item={i,item} end
-    C.pill(item[1],12,y,216,h,item[2],item.color or C.ink,item.bg,nil,size or 20)
-    y=y+h+Z.gap
+    -- {id,label} and {id=,label=} both work: a model writes either.
+    local id,label=item.id,item.label
+    if id==nil then id=item[1] end
+    if id==nil then id=i end
+    if label==nil then label=item[2] end
+    if label==nil then error(('choice %d has no label: give {id,label} or {id=,label=}'):format(i),2) end
+    place(id,label,item.color or C.ink,item.bg)
   end
-  return y-Z.gap
+  if pages>1 then place('more',('%d/%d ›'):format(page,pages),C.dim,nil) end
+  return top+rows*(h+Z.gap)-Z.gap,pages
 end
+
+-- A whole screen as rows, top to bottom (title, text, big value, actions, choices, ring...): ui.lua
+-- measures and places them. Loaded on the first call; the shell's own screens do not need it.
+function C.stack(rows,top,bottom)
+  local pages,below=use 'ui'.stack(rows,top,bottom)
+  return pages,below
+end
+-- A layout flaw found by a library that lays out for the app (ui.stack): failing or logged as here.
+function C.flaw(level,msg,...) flaw(level+1,msg,...) end
 
 -- Point pickers for boards and maps live in picker.lua, loaded on the first call: the
 -- system shell never picks points and does not carry them.
@@ -388,6 +584,7 @@ end
 
 -- Compare scalar inputs, including nil. Reuse the saved tuple across frames.
 function C.changed(id,...)
+  fields=fields or {}          -- (called before the first view: everything has changed)
   local old,n=fields[id],select('#',...)
   local same=old and old.n==n
   if same then
@@ -436,7 +633,7 @@ function C.render(key,paint,force,interval,...)
   dirty=false
   if full or not interval then rebuild(key) else partial=true end
   paint(not partial,...)
-  partial=false
+  partial,tracking=false,false
   if dirty then gfx.present() end
   sampled,unfinished=t,false
   return dirty

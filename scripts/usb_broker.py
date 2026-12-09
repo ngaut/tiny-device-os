@@ -29,6 +29,7 @@ else:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IDLE_SECONDS = 60
+REST_MS = 30_000                  # shell.lua rests the screen after this much idle time
 
 
 class Owner:
@@ -73,7 +74,10 @@ class Owner:
                         return Client(conn, timeout=20).status()
                     finally:
                         conn.close()
-            if ask().get('backlight') == 0:
+            status = ask()
+            # A booting badge's screen is dark too, and it logs no "screen on" when the shell
+            # lights it: only a badge up longer than the shell's rest delay can be resting.
+            if status.get('backlight') == 0 and status.get('uptime_ms', REST_MS) >= REST_MS:
                 self.cloud.rest.resting(already=True)
         except Exception as err:          # older firmware, or the badge left: relay as before
             self.cloud.say(f"could not ask whether the badge rests ({err})")

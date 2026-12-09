@@ -69,6 +69,7 @@ struct jv_client {
     bool replaced;                   /* Jarvis said another connection of this node took over */
     /* network task only */
     char device[DEVICE_LEN + 1];     /* from pairing; "" = not paired */
+    bool key_local;                   /* the key above is the local Jarvis's (jv_key_*: one per kind) */
     char key[SECRET_LEN + 1];
     char *resume_token; /* Encrypted by the Cloud, held only in RAM. */
     char resume_host[64], resume_device[32];
@@ -1167,7 +1168,11 @@ static void step(jv_client_t *c)
         return;
     }
     c->waiting_ip = false;
-    if (!c->device[0]) load_key(c);
+    if (c->device[0] && c->key_local != !cloud[0]) c->device[0] = c->key[0] = 0;   /* switched Jarvis */
+    if (!c->device[0]) {
+        load_key(c);
+        c->key_local = !cloud[0];
+    }
     if (usb) {                                      /* the bridge leads to Jarvis: no discovery */
         c->nhosts = 1;
         snprintf(c->hosts[0], sizeof c->hosts[0], "%s", JV_WS_USB);

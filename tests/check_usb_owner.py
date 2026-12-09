@@ -29,8 +29,10 @@ def check(suffix):
                 assert not dev.read(dev.in_waiting or 1), "Unexpected unlocked output"
 
         def legacy():
-            for op in ['status','screen','gesture','motion.tilt','wifi.scan','wifi.join','network.probe']:
+            for op in ['status','screen','gesture','motion.tilt','wifi.scan','wifi.join','network.probe','jarvis.host']:
                 payload=dict(op=op)
+                if op=='jarvis.host':
+                    payload.update(host='')
                 if op=='gesture':
                     payload.update(x0=180,y0=8,x1=180,y1=185,duration_ms=200)
                 if op=='motion.tilt':

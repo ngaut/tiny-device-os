@@ -328,6 +328,18 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.owner.on_log(b'standby: screen on\n')
         self.assertIn(b'H',self.kinds(1.1))
 
+    def test_a_booting_badge_is_not_resting(self):
+        self.owner.checked.clear()
+        self.owner.ready.set()
+        self.owner.check_rest(lambda:{'backlight':0,'uptime_ms':2878})   # dark while it boots
+        self.assertIn(b'H',self.kinds(1.1))
+        self.owner.checked.clear()
+        self.owner.check_rest(lambda:{'backlight':0,'uptime_ms':60000})  # dark after a rest
+        self.assertNotIn(b'H',self.kinds(1.1))
+        from scripts import usb_broker
+        shell = (Path(__file__).resolve().parents[1] / 'badge_scripts/lib/shell.lua').read_text()
+        self.assertIn(f'local REST_MS, last_use, resting = {usb_broker.REST_MS},', shell)
+
     def test_an_unknown_screen_relays_as_before(self):
         self.owner.checked.clear()
         self.owner.ready.set()

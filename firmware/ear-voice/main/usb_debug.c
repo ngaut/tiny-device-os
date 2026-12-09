@@ -278,6 +278,12 @@ static void execute(uint8_t cid,cJSON *o)
         if (strlen(password)>64 || (password[0] && strlen(password)<8)) { error(cid,"invalid password length"); return; }
         if (wifi_set(ssid->valuestring,password)) reply(cid,"json","{\"queued\":true}",15);
         else error(cid,"Wi-Fi queue busy");
+    } else if (!strcmp(op->valuestring,"jarvis.host")) {
+        cJSON *host=cJSON_GetObjectItemCaseSensitive(o,"host");
+        if (!cJSON_IsString(host) || !wifi_set_jarvis(host->valuestring)) {
+            error(cid,"a host name only (letters, digits, . and -), or \"\" for a local Jarvis"); return;
+        }
+        reply(cid,"json","{\"queued\":true}",15);
     } else error(cid,"unknown op");
 }
 

@@ -839,9 +839,10 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and hp["attempts"] == 1 and "happy face and arcs" in (hp.get("file") or "")
           and 'SHELL app_face ["happy"]' in soutp and any(l.startswith('SHELL app_show ["arcs 99') for l in soutp)
           and hp["hash"] == hashlib.sha256(hp["file"].encode()).hexdigest(), (hp, soutp[-6:]))
-    check("a syntax error goes back to the writer; the repaired edit waits in Kept and the installed app stays active",
-          br.get("attempts") == 2 and any("love while speaking" in code for code in br["staged"])
-          and br["file"] == hp["file"] and br["hash"] == hp["hash"]
+    check("a syntax error goes back to the writer; the repaired edit of the app on screen replaces it in place",
+          br.get("attempts") == 2 and not br["staged"] and "love while speaking" in (br.get("file") or "")
+          and br["file"].partition("\n")[0] == hp["file"].partition("\n")[0]          # the same app
+          and br["hash"] == hashlib.sha256(br["file"].encode()).hexdigest()
           and "syntax error" in fake["program_requests"][2]["last"]
           and "happy face and arcs" not in fake["program_requests"][1]["system"]
           and any("happy face and arcs" in m["content"] for m in fake["program_requests"][1]["input"] if m["role"] == "user"), (br, [r["attempt"] for r in fake["program_requests"]]))

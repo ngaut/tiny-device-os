@@ -27,9 +27,10 @@ after(3200,function() assert(pieces[12].row==4 and selected==12 and turn==1 and 
 after(3800,function() assert(pieces[12].row==3 and pieces[28].row==6 and turn==1 and #history==0) print('fresh board') end)
 '''
             (root / 'key.lua').write_text(code)
-            taps = [(700,18,79), (1000,18,98), (1300,18,137), (1600,18,118),
-                    (1900,18,98), (2200,18,118), (2500,120,222), (2800,18,98),
-                    (3100,18,79), (3400,120,222), (3700,120,222)]
+            row = lambda r: round(20 + r * 160 / 9)                  # the fixture's y0 + row * dy
+            taps = [(700,18,row(3)), (1000,18,row(4)), (1300,18,row(6)), (1600,18,row(5)),
+                    (1900,18,row(4)), (2200,18,row(5)), (2500,120,222), (2800,18,row(4)),
+                    (3100,18,row(3)), (3400,120,222), (3700,120,222)]
             fingers = ','.join(f'{t+dt}:{state}:{x}:{y}' for t,x,y in taps
                                for dt,state in ((0,1),(40,0)))
             env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'),

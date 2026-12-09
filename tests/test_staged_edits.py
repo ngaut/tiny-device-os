@@ -100,6 +100,19 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(scripts.grants.recorded(space, original), {"speak"})
                     self.assertFalse((root / ".update-01").exists())
                     self.assertEqual(sess.script_hash, scripts.sha(original))
+                    # Editing the app on screen replaces it in place: no update waits in Kept.
+                    ctx["llm"].stream.return_value = (peer.replace("0xff0000", "0x0000ff"), [])
+                    await select(2)
+                    await wait_for(lambda: sess.script_hash == scripts.sha(other))
+                    edited = await scripts.program(Badge(space, sess), "Make it blue", action="edit")
+                    self.assertTrue(edited["ok"], edited)
+                    self.assertNotIn("Kept", edited["done"])
+                    other = (root / ".jarvis-02").read_text()
+                    self.assertIn("0x0000ff", other)
+                    self.assertEqual(sess.script_hash, scripts.sha(other))
+                    self.assertFalse((root / ".update-02").exists())
+                    await select(1)                       # (the journey continues from the first app)
+                    await wait_for(lambda: sess.script_hash == scripts.sha(original))
 
             # This worker has the device registration and no app or grant files.
             with ExitStack() as badge_lifetime:

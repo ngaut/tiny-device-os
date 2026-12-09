@@ -18,6 +18,8 @@ From the repository root, with Python and `pyserial` installed:
 .venv-flash/bin/python scripts/badge_debug.py swipe 180 10 180 300 --ms 600 --screen /tmp/controls.png
 .venv-flash/bin/python scripts/badge_debug.py logs --seconds 10
 .venv-flash/bin/python scripts/badge_debug.py wifi join 'Guest WiFi'
+.venv-flash/bin/python scripts/badge_debug.py jarvis-host ''                          # use this Mac's Jarvis (run usb_bridge.py)
+.venv-flash/bin/python scripts/badge_debug.py jarvis-host tiny-device-os.vercel.app   # back to Cloud
 ```
 
 Coordinates use the full **360×360 screen**, with `(0,0)` at the top left. The PNG makes the area outside the round display transparent. Lua apps using the central 240×240 canvas have an offset of `(60,60)` relative to these coordinates. A tap on a destructive control has the same effect as a physical tap; inspect the image first.
@@ -119,7 +121,7 @@ sensor telemetry remain physical. Replay cannot verify physical axis alignment.
 
 ### Transport
 
-`Q` requests use this inner frame inside the authenticated channel, `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `touch.trace`, `motion.tilt`, `voice.test`, `wifi.scan`, `wifi.join`, `network.probe`. Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
+`Q` requests use this inner frame inside the authenticated channel, `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `touch.trace`, `motion.tilt`, `voice.test`, `wifi.scan`, `wifi.join`, `network.probe`, `jarvis.host` (`host`: a Cloud host name, or `""` for a local Jarvis; used from the next connection). Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
 
 A successful `q` header contains `ok`, `protocol:1`, `format`, `bytes` and the body's SHA-256. Numbered `B` frames carry at most 1,024 bytes each, starting at sequence 0; an empty final frame completes the response. The body is bounded to 259,200 bytes. Errors are a single `q` frame with `ok:false,error`. CRC, sequence, total length and SHA-256 must all match. No mutation is retried automatically. A timeout may mean an action happened but its reply was lost: inspect state before trying again.
 

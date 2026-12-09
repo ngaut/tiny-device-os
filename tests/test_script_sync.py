@@ -178,6 +178,25 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.install.assert_awaited_once()
         self.assertIn("Complete", self.file.read_text())
 
+    async def test_three_crowded_layouts_install_the_last_relaxed(self):
+        # A layout flaw (not a crash) on every try: the last one installs with the rules relaxed.
+        flaw = 'load: [string "kept"]:3: layout: texts "a" and "b" overlap'
+        self.install.side_effect = [flaw] * scripts.GEN_TRIES + [None]
+        result = await scripts.program(self.badge, "make a quiz")
+        self.assertTrue(result["ok"])
+        self.assertIn("crowded", result["done"])
+        self.assertEqual(self.install.await_count, scripts.GEN_TRIES + 1)
+        relaxed = self.install.await_args.args[2]
+        self.assertIn(scripts.LENIENT, relaxed)
+        self.assertTrue(relaxed.startswith("-- jarvis-app "))          # the header stays first
+        self.assertIn(scripts.LENIENT, self.file.read_text())
+
+    async def test_a_crash_is_never_relaxed(self):
+        self.install.side_effect = ["on touch: attempt to index a nil value"] * scripts.GEN_TRIES
+        result = await scripts.program(self.badge, "make a quiz")
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
+
     async def test_failed_generation_never_resends_an_unverified_server_copy(self):
         self.sess.script_hash = scripts.sha("show('On badge')")
         self.install.return_value = "first frame failed"
@@ -209,7 +228,9 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertIn(self.badge.turn_messages[0], messages)
         self.assertIn("Both sides", str(messages[1:]))
         self.assertNotIn("private response", str(messages))
-        self.assertEqual(messages[-1]["content"], "Make a selectable board")
+        request, note = messages[-1]["content"].split("\n\n")
+        self.assertEqual(request, "Make a selectable board")
+        self.assertIn("«Make those pieces selectable»", note)      # the wearer's words, not a badge answer
 
     async def test_switch_during_conversational_model_keeps_new_app(self):
         self.badge.app_at_request = (scripts.sha("original"), None)
@@ -241,6 +262,54 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.llm.stream.side_effect = switch
         result = await scripts.program(self.badge, "change the color", action="edit")
         self.assertEqual(result["error"], scripts.APP_CHANGED)
+        self.install.assert_not_awaited()
+
+    def generated_app_on_screen(self):
+        """A Kept-capable badge running a generated app whose source only the badge has."""
+        code = "-- jarvis-app " + "a" * 32 + " Song\nshow('Song')\n"
+        self.sess.staged_edits = True
+        self.sess.script_hash, self.sess.script_note = scripts.sha(code), "generated"
+        async def badge(sess, ctx, operation, digest="", code_=""):
+            if operation == "source":
+                return {"ok": True, "source": code}
+            return {"ok": True, "staged": scripts.sha(code_)}
+        requests = self.enterContext(patch.object(scripts, "revision_request", new=AsyncMock(side_effect=badge)))
+        self.llm.stream.return_value = ("```lua\nshow('A longer song')\n```", [])
+        return code, requests
+
+    async def test_editing_the_app_on_screen_replaces_it_in_place(self):
+        code, requests = self.generated_app_on_screen()
+        result = await scripts.program(self.badge, "make the song longer", action="edit")
+        self.assertTrue(result["ok"], result)
+        self.assertNotIn("Kept", result["done"])
+        self.assertEqual(self.install.await_args.kwargs["command"], "edit@" + scripts.sha(code))
+        self.assertTrue(self.install.await_args.args[2].startswith("-- jarvis-app " + "a" * 32))  # same app
+        self.assertNotIn("stage", [c.args[2] for c in requests.await_args_list])
+
+    async def test_an_edit_waits_in_kept_when_the_wearer_switched_apps(self):
+        code, requests = self.generated_app_on_screen()
+        async def switch(*args, **kwargs):
+            self.sess.script_hash = scripts.sha("another app")
+            return "```lua\nshow('A longer song')\n```", []
+        self.llm.stream.side_effect = switch
+        result = await scripts.program(self.badge, "make the song longer", action="edit")
+        self.assertTrue(result["ok"], result)
+        self.assertIn("Apply & open", result["done"])
+        self.install.assert_not_awaited()
+        self.assertIn("stage", [c.args[2] for c in requests.await_args_list])
+
+    async def test_editing_a_kept_app_that_is_not_open_waits_in_kept(self):
+        code, requests = self.generated_app_on_screen()
+        kept = code.replace("show('Song')", "show('Kept')")
+        self.badge.app_at_request = (scripts.sha(kept), "generated")    # its Kept preview, not the running app
+        async def badge(sess, ctx, operation, digest="", code_=""):
+            if operation == "source":
+                return {"ok": True, "source": kept}
+            return {"ok": True, "staged": scripts.sha(code_)}
+        requests.side_effect = badge
+        result = await scripts.program(self.badge, "make it blue", action="edit")
+        self.assertTrue(result["ok"], result)
+        self.assertIn("Apply & open", result["done"])
         self.install.assert_not_awaited()
 
     async def test_all_lint_failures_leave_device_untouched(self):
@@ -432,6 +501,19 @@ class Prompt(unittest.TestCase):
             self.assertIsNone(scripts.lint(code, [], ["display", "motion", "picker"]))
             self.assertIsNotNone(scripts.lint(code+"say('test')", [], ["display", "motion", "picker"]))
         self.assertIn(scripts.PERMISSION_API["speak"], scripts.gen_system({"speak"}))
+
+    def test_ordinary_screens_are_laid_out_by_rows(self):
+        """With ui beside display the writer names rows (d.stack) and its example does; without ui
+        (an older badge) it keeps the coordinate guide and the counter example."""
+        rows = scripts.gen_system(set(), libraries={"display", "ui"})
+        self.assertIn(scripts.STACK_GUIDE, rows)
+        self.assertIn(scripts.STACK_EXAMPLE, rows)
+        self.assertLess(rows.index(scripts.STACK_GUIDE), rows.index(scripts.DISPLAY_GUIDE))
+        self.assertEqual(rows.count("```lua"), 1)
+        self.assertIsNone(scripts.lint(scripts._code_of(scripts.STACK_EXAMPLE), [], ["display", "ui"]))
+        plain = scripts.gen_system(set(), libraries={"display"})
+        self.assertNotIn(scripts.STACK_GUIDE, plain)
+        self.assertIn(scripts.DISPLAY_EXAMPLE, plain)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ bool wifi_forget(const char *ssid);                  /* one kept network */
 void wifi_setup(bool on);                            /* the setup hotspot */
 void wifi_scan(void);                                /* listen for networks now ("nearby" in the state, for the shell) */
 void wifi_jarvis(char *host, size_t n);              /* the cloud Jarvis's host name ("" none: this network's) */
+bool wifi_set_jarvis(const char *host);              /* set it (the enrolled Mac over USB): a host name, or "" for this network's */
 /* {"status": "off" | "searching" | "joining" | "connected" | "not here", "ssid", "ip", "networks": [..],
    "jarvis": the cloud Jarvis, "setup": {"name", "password", "url"}; when secret (the shell's, not Jarvis's):
    the setup password, "scanning" and "nearby": [{"ssid", "rssi", "open"}], strongest first} */

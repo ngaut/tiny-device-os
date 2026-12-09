@@ -919,6 +919,21 @@ static bool jarvis_set(const char *host)          /* (from the page) */
     return xQueueSend(s_q, &c, pdMS_TO_TICKS(100)) == pdTRUE;
 }
 
+/* The same rule as the setup page: a host name only. The enrolled Mac's USB channel can
+   already replace the whole UI, so it may also point the badge at a local Jarvis and back. */
+bool wifi_set_jarvis(const char *host)
+{
+    char h[64];
+    size_t i = 0;
+    if (!s_q || !host || strlen(host) >= sizeof h) return false;
+    for (; host[i]; i++) {
+        h[i] = (char)tolower((unsigned char)host[i]);
+        if (!isalnum((unsigned char)h[i]) && h[i] != '.' && h[i] != '-') return false;
+    }
+    h[i] = 0;
+    return jarvis_set(h);
+}
+
 void wifi_scan(void)
 {
     if (!s_q) return;

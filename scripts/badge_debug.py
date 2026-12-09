@@ -70,6 +70,9 @@ def main():
     w = p.add_subparsers(dest='wifi_command', required=True)
     w.add_parser('scan')
     p = w.add_parser('join'); p.add_argument('ssid'); p.add_argument('--password-stdin', action='store_true')
+    p = sub.add_parser('jarvis-host', help='Point the badge at a Cloud Jarvis host, or "" for the local one '
+                       '(this Mac over usb_bridge.py, or its network); used from its next connection')
+    p.add_argument('host')
     args = parser.parse_args()
     with connection(args.badge) as device:
         client = Client(device)
@@ -137,6 +140,9 @@ def main():
                 if args.password_stdin:
                     fields['password'] = sys.stdin.readline().rstrip('\r\n')
             _, data = client.request('wifi.'+args.wifi_command, **fields)
+            print(data.decode())
+        elif args.command == 'jarvis-host':
+            _, data = client.request('jarvis.host', host=args.host)
             print(data.decode())
 
 

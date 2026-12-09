@@ -613,7 +613,7 @@ async def settled(sess, wait=120.0):
 
 def _zoned(text):
     z = ZONES                                        # badge_scripts/lib/display.lua
-    for token, value in (("@SAFE@", z["safe"]), ("@TOP@", z["strip"]),
+    for token, value in (("@SAFE@", z["safe"]), ("@TOP@", z["strip"]), ("@PAD@", 240 - 4 * z["tap"] - 3 * z["gap"]),
                          ("@BOTTOM@", z["size"] - z["strip"] - 1), ("@STATUS@", z["status"]),
                          ("@TAP@", z["tap"]), ("@GAP@", z["gap"])):
         text = text.replace(token, str(value))
@@ -623,7 +623,8 @@ def _zoned(text):
 GEN_MARK = "You write Lua scripts for a badge"        # (tests/fake_services.py knows this line)
 MOODS = ", ".join(P.MOODS)           # abi/kernel.toml
 GEN_SYSTEM = GEN_MARK + """. Return one complete Lua 5.4 code block. Start with a short comment
-naming the app in the user's language. Preserve existing behavior unless asked to change it.
+naming the app in the user's language. Write every word on the screen in the language the request
+is written in, or the language it asks for. Preserve existing behavior unless asked to change it.
 Keep it short. Show the result at startup unless only sound, light or a face was requested.
 Implement the requested interactions and state changes, not just their appearance.
 
@@ -695,9 +696,23 @@ Use d.pill(id,x,y,w,h,label,color,bg,pad,size) for rounded actions.
 Every app control must fit x>=0, y>=0, x+w<=240, y+h<=240, including disabled controls.
 A fingertip covers about 60px of this screen. Labelled controls (control, pill, text_action,
 segments) must be at least @TAP@px wide and tall; smaller or overlapping ones fail on the badge.
-Leave @GAP@px between separate controls and draw no text over one. For answer choices or a short menu use
-local below=d.choices(items,top,bottom,size): items are labels (ID = index) or {id,label,color=,bg=};
-it stacks finger-sized pills in y=top..bottom and fails if they do not fit, so show fewer at once.
+Leave @GAP@px between separate controls. Text that overlaps a control or other text fails too.
+Before writing, plan the 240px column top to bottom and add it up, for example: title y=4..28 (size 20),
+main value y=34..94, one row of controls y=100..140, then a second row 146..186 or a list below.
+A line of size s takes s px; rows of n finger-sized controls take n*46-6 px; a ring of radius r takes 2r.
+If it does not add up to 240, show less: fewer lines, a smaller value, a page of the list.
+Never drop a requested part to make room: when the parts do not fit one screen (a number pad, categories
+and totals), use screens in sequence (enter the amount, then pick the category, then show the totals).
+A progress ring is the screen's centrepiece: radius 50-70, its value inside and clear of the stroke;
+text sits wholly inside a circle or wholly outside it. Use size 16 or more for anything to be read.
+Game boards (tic-tac-toe, a grid of days) are not lists: draw square cells of at least @TAP@px and register
+each with d.target(x,y,w,h,id); never page a board.
+Lay out every group of answer buttons, keys or list rows with d.choices, never with pills placed by
+hand: local below,pages=d.choices(items,top,bottom,size,cols,page). Plain labels get the IDs 1,2,3... in
+order, not their text; to hit by name give {id,label,color=,bg=} or {id=,label=,color=,bg=}. It lays out finger-sized pills in cols columns (default 1,
+at most 4) filling y=top..bottom. For a list that may not fit, pass page (from 1): it shows one page and adds
+the last control, ID 'more', itself (draw no other); on d.hit=='more' add 1 to page (pages wrap) and redraw. Without page it fails
+when they do not fit. A 3-column pad of 12 keys needs y=@PAD@..240.
 Put results and feedback above the choices or below `below`, never over them.
 For bottom actions and Back, use these same controls inside that area. The shell's
 d.footer and d.back layouts extend into its gesture strips; do not use them for app navigation.
@@ -717,7 +732,8 @@ d.render(view,paint,true) after selection, a move, or an asynchronous reply.
 For incremental updates call d.render(view,paint,false,0) when data changes.
 Shared drawing calls mark the frame changed. Erase previous marks before drawing moved or
 resized content; use a full static redraw when that is simpler than tracking old regions.
-Inside paint(full), draw fixed controls on full. Call d.layout(enabled,...) first if targets
+Inside paint(full), draw fixed controls on full. Draw only the controls the current state shows;
+when a state shows different controls (an answer replaced by Next), call d.render(view,paint,true). Call d.layout(enabled,...) first if targets
 can change and use its result as full. d.region(id,x,y,w,h,value,...) clears just that area
 when its scalar values change. d.render presents automatically. No gfx.present or frame loop
 is needed. For a clock use every(1000,update) and compare the displayed second or minute.
@@ -727,6 +743,59 @@ and gfx.present() inside d.compose(function() ... end). The painter preserves to
 For status colors, reuse that painter: glow(now(),colors), with a predefined color table;
 omit colors to restore its original palette. Do not create painters or color tables each frame.
 """
+
+# d.stack lays a screen out from rows (badge_scripts/lib/ui.lua, loaded on its first call): offered
+# when the badge keeps ui and display. Generated apps that placed every pixel themselves failed most
+# tries on arithmetic (rows that do not add up, text on buttons, 38 px controls).
+STACK_GUIDE = """Lay out every ordinary screen (titles, text, values, buttons, answers, lists, keypads, progress)
+with d.stack: name its rows top to bottom and the library sizes, centres and spaces them, keeps buttons
+finger-sized and inside the round glass. Add up no pixels and place no button or label by hand.
+d.stack{row,row,...} inside paint; a nil or false row is skipped (cond and {...}). Rows:
+{'title',text}; {'text',text,lines=3}; {'note',text} (small, dim); {'big',value} (a large number or word);
+{'stat',label,value} (label left, value right); {'actions',{{id,label},...}} (one row of up to 3 buttons,
+the first is the main one unless an item sets bg=); {'choices',items,cols=,page=} (answers, menus, lists,
+keypads: as d.choices, in the space left over; short answers go two a row by themselves);
+{'ring',fraction,text,note=} (a progress ring with its value inside); {'box',h=,id=,draw=function(x,y,w,h) ... end}
+(your own drawing in the box it is given, all of it tappable as id; no h: the space left over); {'gap',px}.
+Text rows take color= and size=; buttons and choices take {id,label,color=,bg=} items. It returns the
+choices' page count. Pass page= to any list that can grow; d.hit=='more' then adds 1 to page.
+A button's whole label must fit it: cols=3 or 4 only for keys of a few characters (digits, X and O);
+words go one or two a row. A keypad (a 3-column pad) never pages: give it a screen with at most a title
+and its value, and make its action a key (OK).
+Too much for one screen fails with what took the room: show less, or use screens in sequence.
+Keep the same rows from one state to the next (change a label, a colour or a value, not the row set) so the
+screen does not jump; for feedback colour the answers (bg=d.accent right, bg=d.rose wrong) and show the
+next action in a row that was there before. Repaint with d.render(view,paint,true) after every change;
+for a running clock, every(100,fn) and repaint only when the shown text changes.
+Use coordinates (the rules below) only for boards, games and drawings, inside a 'box' row or on their own."""
+
+STACK_EXAMPLE = """Example for a quiz
+```lua
+-- Capitals quiz
+local d=use 'display'
+local Q={{'France','Paris',{'Paris','Rome','Madrid','Lisbon'}},{'Japan','Tokyo',{'Seoul','Tokyo','Osaka','Kyoto'}}}
+local i,score,picked=1,0,nil
+local function paint()
+  local q,items=Q[i],{}
+  for n,a in ipairs(q[3]) do
+    items[n]={id=n,label=a,bg=picked and (a==q[2] and d.accent or n==picked and d.rose) or nil}
+  end
+  d.stack{{'title','Capitals'},{'note',('Question %d of %d · Score %d'):format(i,#Q,score)},
+    {'text','Capital of '..q[1]..'?'},{'choices',items},
+    {'actions',{{'next',picked and 'Next' or 'Skip'}}}}
+end
+local function update() d.render('quiz',paint,true) end
+update()
+on('touch',function(kind,x,y)
+  local id=d.hit(x,y)
+  if id=='next' then i,picked=i%#Q+1,nil update()
+  elseif type(id)=='number' and not picked then
+    picked=id
+    if Q[i][3][id]==Q[i][2] then score=score+1 end
+    update()
+  end
+end)
+```"""
 
 # d.picker loads the picker library on its first call: offer it only where the badge keeps that library.
 PICKER_GUIDE = """For tap-only point selection use s=d.picker{area={x,y,w,h},points=eligible,paint=paint,select=select}.
@@ -846,6 +915,7 @@ LIBRARY_GUIDES = {
 def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION):
     """Use the caller's interaction design and the badge's effective display API."""
     display = "display" in libraries
+    stack = display and "ui" in libraries
     picker = display and "picker" in libraries
     if interaction == "picker" and picker and (abi or 0) >= 9:
         example = LIVE_PICKER_EXAMPLE
@@ -856,9 +926,11 @@ def gen_system(allowed, *, libraries=(), interaction="static", abi=P.ABI_VERSION
     elif interaction == "background":
         example = "Leave the screen available. Use the requested event or timer."
     else:
-        example = DISPLAY_EXAMPLE if display else CARD_EXAMPLE
+        example = (STACK_EXAMPLE if stack else DISPLAY_EXAMPLE) if display else CARD_EXAMPLE
     permitted = [api for perm, api in PERMISSION_API.items() if perm in allowed]
     guides = [guide for name, guide in LIBRARY_GUIDES.items() if name in libraries]
+    if stack:
+        guides.insert(guides.index(DISPLAY_GUIDE), STACK_GUIDE)
     if picker:
         guides.append(PICKER_GUIDE)
     if picker and (abi or 0) >= 9:
@@ -988,6 +1060,8 @@ def lint(code, allowed, libraries, *, needs_screen=True):
             return (f"gfx.{name} does not exist. Use only the documented gfx API; "
                     "use gfx.circle, gfx.line or gfx.arc for native shapes.")
     for name in _USE.findall(src):
+        if name == "store":
+            return "store is built in, not a library: remove use 'store' and call store.get and store.set directly."
         if name in SYSTEM_LIBS:
             return f"use '{name}' is not allowed: it is the badge's system shell's own. Remove that line."
         if name not in libraries:
@@ -1000,10 +1074,21 @@ def lint(code, allowed, libraries, *, needs_screen=True):
                     "speak": " To get words across, put them on the screen: show(text) (no permission needed).",
                     "converse": " To get words across, put them on the screen: show(text) (no permission needed)."}.get(perm, "")
             return f"this script has no permission for {what}: remove those calls.{hint}"
+    handlers = re.findall(r"^on\s*\(\s*['\"](\w+)['\"]", src, re.M)   # top level only: a swap inside a function is fine
+    twice = sorted({h for h in handlers if handlers.count(h) > 1})
+    if twice:
+        return (f"on('{twice[0]}',fn) is registered more than once; each call replaces the last, so only the "
+                "final one runs. Handle every case in one function.")
+    sounds = libraries.get("sfx") if isinstance(libraries, dict) else None
+    if sounds and "sfx" in _USE.findall(src):
+        known = re.findall(r"^\s*(\w+)\s*=\s*\{\{", sounds.decode() if isinstance(sounds, bytes) else sounds, re.M)
+        for name in re.findall(r"\.play\s*\(\s*['\"](\w+)['\"]", src):
+            if known and name not in known:
+                return f"sfx has no sound {name!r}; use one of {', '.join(known)}."
     small = _small_control(src)
     if small:
         kind, ident, size = small
-        return (f"d.{kind}({ident},...) is {size}; a finger misses controls under {MIN_TAP}px. Make every "
+        return (f"{LAYOUT}d.{kind}({ident},...) is {size}; a finger misses controls under {MIN_TAP}px. Make every "
                 f"control at least {MIN_TAP}px wide and tall with {MIN_GAP}px between them, show fewer choices at once "
                 "if they do not fit, and keep text off them.")
     if re.search(r"\.picker\s*[{(]", src) and "picker" not in libraries:
@@ -1017,6 +1102,8 @@ def lint(code, allowed, libraries, *, needs_screen=True):
 
 _LUA = re.compile(r"```(?:lua)?\s*\n(.*?)```", re.S)
 GEN_TRIES = 3
+LAYOUT = "layout: "         # display.lua's (and the size lint's) mark on a layout flaw, not a crash
+LENIENT = "display_lenient=true -- Jarvis: its last try still had a layout flaw\n"
 GEN_TEMPERATURES = (0.2, 0.6, 0.9)   # one per try
 
 
@@ -1090,6 +1177,31 @@ def program_blocked(sess, create=False):
     return None
 
 
+def language_note(request, dialogue=(), editing=False):
+    """Which language the app's screen uses. Left to itself the writer picked Spanish for English
+    requests (2026-12-09), so name it: the wearer's own last words, or the request's."""
+    if editing:
+        return "Keep the app's on-screen language unless this request asks for another."
+    said = next((m["content"] for m in reversed(list(dialogue)) if m.get("role") == "user"
+                 and isinstance(m.get("content"), str) and m["content"].strip()
+                 and not m["content"].startswith("Badge answer")), "") or str(request)
+    said = said.strip()[:200]
+    return f"Write every word on the app's screen in {spoken_language(said)}. (The wearer said: «{said}»)"
+
+
+def spoken_language(text):
+    """The language to name for `text`, by its script: quoting the words alone still got Spanish."""
+    if re.search(r"[\uac00-\ud7af]", text):
+        return "Korean"
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "Japanese"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "Chinese, in the same characters (traditional or simplified) as the wearer's words"
+    if re.fullmatch(r"[\x00-\x7f\u2018\u2019\u201c\u201d\u2013\u2014]*", text):
+        return "English"
+    return "the language of the wearer's words"
+
+
 def program_dialogue(hv):
     """Pass recent spoken context and answered badge questions at conversation privilege."""
     messages = [*getattr(hv.sess, "history", []), *getattr(hv, "turn_messages", [])]
@@ -1119,7 +1231,12 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
             why = "Several apps have that title." if matches else "No editable app has that title."
             return {"ok": False, "error": why + " Open the intended preview in Kept and say “edit this app”."}
         snapshot = (matches[0].get("revision"), "generated")
-    stage = action == "edit" and not reset and getattr(sess, "staged_edits", False) and snapshot[1] == "generated"
+    running = (sess.script_hash, getattr(sess, "script_note", None))
+    # An edit of the app on screen replaces it in place (tried on, retried, rolled back by the badge
+    # on failure). An edit of another Kept app, or one switched away from meanwhile, waits in Kept.
+    live = action == "edit" and not reset and snapshot == running and running[1] == "generated" and bool(running[0])
+    stage = (action == "edit" and not reset and getattr(sess, "staged_edits", False) and snapshot[1] == "generated"
+             and not live)
     creating = action == "create" and not reset
     blocked = None if stage else program_blocked(sess, creating)
     if blocked:
@@ -1141,7 +1258,7 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
     if action not in ("create", "edit"):
         return {"ok": False, "error": "Choose create or edit."}
     current = revision_source(ctx, sess, target[0]) if action == "edit" else ""
-    if stage and not current:
+    if (stage or live) and not current and getattr(sess, "staged_edits", False):
         reply = await revision_request(sess, ctx, "source", target[0])
         source = reply.get("source")
         if reply.get("ok") and isinstance(source, str) and sha(source) == target[0] and APP_HEADER.match(source):
@@ -1180,9 +1297,11 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
     if current:
         source = current[header.end():] if header else current
         messages.append({"role": "user", "content": "Source of the requested app revision:\n" + source})
-    messages.append({"role": "user", "content": str(request)[:8000]})
+    messages.append({"role": "user", "content": str(request)[:8000] + "\n\n"
+                     + language_note(request, program_dialogue(hv), editing=bool(current))})
     t0 = time.monotonic()
     last_err = None
+    flawed = None           # the last code whose only fault was its layout
     for attempt in range(GEN_TRIES):
         blocked = None if stage else program_blocked(sess, creating)
         if blocked:
@@ -1196,6 +1315,8 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
         blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
+        if live and target != (sess.script_hash, sess.script_note) and getattr(sess, "staged_edits", False):
+            live, stage = False, True          # the wearer switched apps meanwhile: wait in Kept instead
         if not stage and target != (sess.script_hash, sess.script_note):
             return {"ok": False, "error": APP_CHANGED, "retryable": False}
         code = _code_of(text)
@@ -1206,10 +1327,11 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
             code = f"-- jarvis-app {app_id} {title}\n" + code
         last_err = (check(code, sess.abi) or lint(code, allowed, libraries, needs_screen=interaction != "background")) if code else "Return one complete Lua script and close its code block."
         if not last_err:
+            if (stage or live) and code == current:
+                # The installed bytes back: nothing to install, and no newly asked permission.
+                return {"ok": True, "done": "The generated revision is identical to the installed app.",
+                        "permissions": grants.clean(grants.recorded(ctx, current) or ())}
             if stage:
-                if code == current:
-                    return {"ok": True, "done": "The generated revision is identical to the installed app.",
-                            "permissions": grants.clean(grants.recorded(ctx, current) or ())}
                 reply = await revision_request(sess, ctx, "stage", target[0], code)
                 if not reply.get("ok") and str(reply.get("error", "")).startswith("Lua syntax error:"):
                     last_err = reply["error"]
@@ -1233,6 +1355,8 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
                     "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
         if last_err in (LOCAL_APP_ACTIVE, APP_CHANGED):
             return {"ok": False, "error": last_err, "retryable": False}
+        if code and LAYOUT in last_err:
+            flawed = code
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"The badge could not run it: {last_err}\n"
                                                  "Fix the cause and return the whole script. For an instruction or graphics work limit, "
@@ -1245,6 +1369,22 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
         return {"ok": False, "error": blocked, "retryable": False}
     if not stage and target != (sess.script_hash, getattr(sess, "script_note", None)):
         return {"ok": False, "error": APP_CHANGED, "retryable": False}
+    if flawed and not stage and LAYOUT in (last_err or ""):
+        # Three layouts with a flaw: install the last one with the rules relaxed (logged, not fatal).
+        # A crowded screen helps the wearer more than "the app did not work".
+        head, _, body = flawed.partition("\n")
+        code = head + "\n" + LENIENT + body if APP_HEADER.match(flawed) else LENIENT + flawed
+        if not check(code, sess.abi):
+            if managed:
+                remember_revision(ctx, code)
+            grants.set_program(ctx, code, allowed, "badge")
+            err = await try_on(sess, ctx, code, settle=1.2, target=target, command=command)
+            if not err:
+                _write(ctx, code, history=True)
+                return {"ok": True, "done": (_what(flawed) or "the app is running on the badge")
+                        + ". Some of its screen is crowded; ask to tidy its layout.",
+                        "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
+            last_err = err
     return {"ok": False, "error": f"the app did not work: {last_err}"}
 
 

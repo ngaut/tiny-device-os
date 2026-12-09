@@ -1,6 +1,6 @@
 -- 中国象棋：双人对弈。点棋子，再点落点；底部可悔棋。
 local d=use 'display'
-local x0,y0,dx,dy=18,20,25.5,176/9
+local x0,y0,dx,dy=18,20,25.5,160/9   -- the bottom row clears the 40 px Undo at y=196
 local pieces,selected,turn,history={},nil,1,{}
 local message,winner=nil,nil
 local function add(label,col,row,side,kind)
@@ -102,7 +102,7 @@ local function paint()
   end end
   d.header(message or (winner and (winner==1 and '红方胜' or '黑方胜')) or
     (turn==1 and '红方走棋' or '黑方走棋'))
-  d.pill(#history>0 and 'undo',80,198,80,40,'悔棋',#history>0 and d.ink or d.dim,nil,nil,16)
+  d.pill(#history>0 and 'undo',80,196,80,40,'悔棋',#history>0 and d.ink or d.dim,nil,nil,16)
 end
 local function redraw() d.render('xiangqi',paint,true) end
 local function tap(kind,x,y)
