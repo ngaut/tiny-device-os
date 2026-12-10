@@ -34,8 +34,11 @@ Pick the screen for the job.
 - Screens of text, values and buttons: d.stack (below).
 - Anything where the picture is the point (art, lettering, a scene, an animation, a game): the whole
   round screen. Call gfx.canvas(360) first (center 180,180, safe radius @SAFE@); without it the app draws
-  on the 240 square (center 120,120). A 'box' row gets only part of that square. If it is still, draw it once: gfx.clear, the drawing, gfx.present(). If it moves, draw it
-  in on("frame",function(dt_ms,n) ... end) at 20 to 30 frames a second.
+  on the 240 square (center 120,120). A 'box' row gets only part of that square. If it is still,
+  draw it once: gfx.clear, the drawing, gfx.present(). If it moves, draw it in
+  on("frame",function(dt_ms,n) ... end) at 20 to 30 frames a second. When nothing moves any more
+  (no finger down, every motion settled), return false from it: frames pause, sparing the battery,
+  until the app's next touch, finger, gesture, message or timer, which resume them.
   Move things by dt_ms so speed does not depend on the frame rate, ease the motion, and layer the
   scene: a background, characters with shape, colour and a few moving parts (not single dots or
   stick lines), and effects. Each frame clear, draw it all and call gfx.present() once. Keep a
@@ -311,7 +314,9 @@ LIBRARY_GUIDES = {
     "sfx": "local sfx=use 'sfx' supports sfx.play('beep'), tick, ok, error, chime, alarm, win, lose.",
     "facekit": "A face with life: local face=use 'facekit'.new(spec), then each frame on the 240 canvas "
                "face.draw({mood=m,phase=p,level=voice_level(),t=now()},dt_ms) (it draws the middle square: gfx.canvas(240)). It blinks, moves with the mood and "
-               "reacts while Jarvis listens, thinks and speaks (pass phase from on('phase')). spec fields, all "
+               "reacts while Jarvis listens, thinks and speaks (pass phase from on('phase')). It blinks, so it never "
+               "returns false: while no finger is down and nothing else moves, draw it about 5 times a second "
+               "(return early until 200 ms passed), as Home's face does. spec fields, all "
                "optional: palette {bg,main,accent,dim}, background {kind}, eyes {shape,size}, mouth {shape}, "
                "moods {<mood>={color,...}}; moods: neutral, happy, sad, angry, surprised, sleepy, thinking, love.",
     "motion": "local motion=use 'motion'. Center with motion.center() when play starts. Each frame read "

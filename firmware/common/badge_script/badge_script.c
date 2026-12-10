@@ -58,6 +58,7 @@ struct badge_script {
     uint32_t steps;             /* VM instructions in the current call */
     bool over_steps, over_draw;
     bool quiet, frame_failing;  /* a frame that failed before: its next failures are not reported */
+    bool frames_paused;         /* its on('frame') returned false: none until its next other callback */
     int handlers;               /* registry ref of the event -> function table */
     timer_t_ timers[MAX_TIMERS];
     int next_timer;
@@ -198,7 +199,7 @@ static int traceback(lua_State *L)
 
 /* Call the function on top of the stack (below it: nargs arguments) with the limits; errors are
    logged and reported. Returns true when it ran without error. */
-static bool call(badge_script_t *s, int nargs, const char *what)
+static bool call_n(badge_script_t *s, int nargs, int nres, const char *what)
 {
     lua_State *L = s->L;
     int base = lua_gettop(L) - nargs;
@@ -208,7 +209,7 @@ static bool call(badge_script_t *s, int nargs, const char *what)
     s->draw_pixels = 0;
     s->over_steps = s->over_draw = false;
     if (!s->limit) s->limit = s->h.step_limit;
-    int r = lua_pcall(L, nargs, 0, base);
+    int r = lua_pcall(L, nargs, nres, base);
     s->limit = s->h.step_limit;
     if (r != LUA_OK) {
         const char *m = lua_tostring(L, -1);
@@ -222,6 +223,12 @@ static bool call(badge_script_t *s, int nargs, const char *what)
     }
     lua_remove(L, base);
     return r == LUA_OK;
+}
+/* A callback other than a frame: something may have changed, so paused frames resume. */
+static bool call(badge_script_t *s, int nargs, const char *what)
+{
+    s->frames_paused = false;
+    return call_n(s, nargs, 0, what);
 }
 
 /* ------------------------------------------------------------------ JSON <-> Lua */
@@ -1618,7 +1625,7 @@ static void unload(badge_script_t *s)
     memset(s->timers, 0, sizeof s->timers);
     memset(s->calls, 0, sizeof s->calls);          /* their functions went with the state */
     memset(&s->perf, 0, sizeof s->perf);
-    s->frame_failing = false;
+    s->frame_failing = s->frames_paused = false;
     s->compose_depth=0;
     s->compose_pending=false;
     s->co = SQ_AT, s->cs = SQ;
@@ -2010,7 +2017,9 @@ bool badge_script_wants_frames(badge_script_t *s)
 #define FRAME_GAP_MS 500
 void badge_script_frame(badge_script_t *s)
 {
-    if (!s->L) return;
+    /* Nothing to animate (its last frame returned false): no Lua at all until a touch, finger,
+       gesture, message or timer runs one of its callbacks. */
+    if (!s->L || s->frames_paused) return;
     lua_pushcfunction(s->L, push_handler_p);
     if (lua_pcall(s->L, 0, 1, 0) != LUA_OK || !lua_isfunction(s->L, -1)) {
         lua_pop(s->L, 1);
@@ -2024,7 +2033,11 @@ void badge_script_frame(badge_script_t *s)
     lua_pushinteger(s->L, s->perf.frames + 1);
     s->limit = s->h.frame_step_limit ? s->h.frame_step_limit : s->h.step_limit;
     s->quiet = s->frame_failing;
-    bool ok = call(s, 2, KABI_EVENT_FRAME);
+    bool ok = call_n(s, 2, 1, KABI_EVENT_FRAME);
+    if (ok) {
+        s->frames_paused = lua_isboolean(s->L, -1) && !lua_toboolean(s->L, -1);
+        lua_pop(s->L, 1);
+    }
     s->quiet = false;
     s->frame_failing = !ok;
     float ms = (float)(now_us(s) - t0) / 1000.0f;

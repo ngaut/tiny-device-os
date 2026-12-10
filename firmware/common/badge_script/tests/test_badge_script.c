@@ -1591,6 +1591,19 @@ int main(void)
           "message: %s", sent);
     CHECK(strstr(sent, "text=\"reply:hello\""), "text: %s", sent);
 
+    /* An app with nothing left to animate returns false from on('frame'): no Lua runs until its next
+       other callback (a touch, finger, gesture, message or timer); then frames resume. */
+    reset();
+    e = badge_script_load(s, "idle", "n=0 on('frame',function() n=n+1 if n>=3 then return false end end) "
+                                    "on('message',function() print('frames', n) end)");
+    CHECK(!e, "idle frames load: %s", e ? e : "");
+    for (int i = 0; i < 6; i++) badge_script_frame(s);      /* the third returns false: the rest are skipped */
+    badge_script_event(s, "message", "[1]"); badge_script_tick(s);
+    for (int i = 0; i < 4; i++) badge_script_frame(s);      /* resumed: one runs, returns false again */
+    badge_script_event(s, "message", "[2]"); badge_script_tick(s);
+    CHECK(strstr(logbuf, "frames\t3\n") && strstr(logbuf, "frames\t4\n"),
+          "frames pause after one returns false and resume on the next callback: %s", logbuf);
+
     /* the script's line is taken back when it goes; there is no light() (no side lighting) and no face():
        a face is something an app draws, like any picture */
     reset();

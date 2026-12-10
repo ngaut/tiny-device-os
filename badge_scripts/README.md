@@ -111,7 +111,7 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `clock(fn)`, `remember(key, value)`, `recall(key, fn)` | the local time; values kept on the Mac |
 | `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); 16 KB of JSON, 20 at once then 10 a second; false when not sent |
 
-| `on("frame", fn(dt_ms, n))` | every display frame (up to 60 a second) while the program has it: realtime programs, games |
+| `on("frame", fn(dt_ms, n))` | every display frame (up to 60 a second) while the program has it: realtime programs, games. Return `false` when nothing moves: no frames (and no battery spent on them) until the program's next touch, finger, gesture, message or timer |
 | `touch()` | the finger now: down, x, y on the canvas (a press on it is the program's while it holds the screen; screen holds stay with the interface. The top and bottom edges are reserved for navigation: on a 360 canvas a press there reaches the program until it becomes a pull, which cancels it) |
 | `gfx.canvas`, `gfx.clear`, `gfx.rect`, `gfx.text`, `gfx.pixels`, `gfx.present`, `gfx.release` | the round screen, 360 x 360: a script draws on the 240 x 240 square in the middle (the default; `gfx.clear` and `draw`'s fill colour the ring around it too) or, after `gfx.canvas(360)`, the whole circle (centre 180, 180); `present()` shows what changed; text of any size from 8 to 200 px (the 16 and 32 px fonts, scaled smoothly) |
 | `imu()` | the badge now, held upright with the screen toward you: pitch (tip, + = the top edge away), roll (tilt, + = the right side down), yaw (turn, + = right; drifts slowly), in degrees; rates (deg/s), acceleration (g), still; nil without an IMU. Easier: the `motion` library |
