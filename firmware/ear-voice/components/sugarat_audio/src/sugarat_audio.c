@@ -45,6 +45,8 @@ static const char *TAG = "sugarat_audio";
 #define STREAM_ACTIVE_US  120000
 #define STREAM_PREBUFFER_MS 200            /* queued audio before a reply starts playing */
 #define STREAM_REBUFFER_MS  120            /* queued audio before playback resumes after running dry */
+#define STREAM_REBUFFER_MAX_MS 960         /* each dropout in a reply doubles it, up to this: a slow link
+                                              pauses a few times instead of stuttering */
 #define STREAM_START_WAIT_MS 250           /* a short reply that never fills the prebuffer starts anyway */
 #define STREAM_NEW_REPLY_MS 600            /* silence after which the next audio counts as a new reply */
 #define STREAM_FADE         64             /* samples faded at a gap, 4 ms */
@@ -552,6 +554,17 @@ static esp_err_t mic_go(void)
     return err;
 }
 
+/* Playback ran dry inside a reply: resume once `rebuffer` samples are queued, and double that for
+   the next dropout (to STREAM_REBUFFER_MAX_MS), so a link slower than speech pauses a few times
+   rather than stuttering every few blocks. */
+static void ran_dry(size_t *threshold, size_t *rebuffer, bool *rebuffering)
+{
+    const size_t max = (size_t)RATE * STREAM_REBUFFER_MAX_MS / 1000u;
+    *threshold = *rebuffer;
+    *rebuffer = *rebuffer * 2 > max ? max : *rebuffer * 2;
+    *rebuffering = true;
+}
+
 static esp_err_t run_stream(void)
 {
     const sugarat_audio_state_t op = SUGARAT_AUDIO_STATE_STREAMING;
@@ -573,6 +586,8 @@ static esp_err_t run_stream(void)
     bool playing = false;
     bool fade_in = true;
     size_t threshold = (size_t)RATE * STREAM_PREBUFFER_MS / 1000u;
+    size_t rebuffer = (size_t)RATE * STREAM_REBUFFER_MS / 1000u;   /* grows with each dropout in a reply */
+    bool rebuffering = false;
     int64_t last_audio_us = 0;
     int64_t wait_since_us = 0;
     unsigned underruns = 0;
@@ -622,6 +637,8 @@ static esp_err_t run_stream(void)
             fade_in = true;
             wait_since_us = 0;
             threshold = (size_t)RATE * STREAM_PREBUFFER_MS / 1000u;
+            rebuffer = (size_t)RATE * STREAM_REBUFFER_MS / 1000u;
+            rebuffering = false;
         }
         const int64_t now = esp_timer_get_time();
         const size_t queued = xStreamBufferBytesAvailable(s_play_queue) / sizeof(int16_t);
@@ -629,10 +646,16 @@ static esp_err_t run_stream(void)
             if (wait_since_us == 0) {
                 wait_since_us = now;
             }
-            if (queued >= threshold || now - wait_since_us > (int64_t)STREAM_START_WAIT_MS * 1000) {
-                if (threshold < (size_t)RATE * STREAM_PREBUFFER_MS / 1000u) {
+            /* A reply's tail may never fill the threshold: start anyway after a while, as long as
+               filling it would take (a rebuffer) or STREAM_START_WAIT_MS (a short reply). */
+            const int64_t fill_us = (int64_t)threshold * 1000000 / RATE;
+            const int64_t wait_us = rebuffering && fill_us > (int64_t)STREAM_START_WAIT_MS * 1000
+                                        ? fill_us : (int64_t)STREAM_START_WAIT_MS * 1000;
+            if (queued >= threshold || now - wait_since_us > wait_us) {
+                if (rebuffering) {
                     underruns++; /* resumed after running dry inside a reply */
                 }
+                rebuffering = false;
                 playing = true;
                 wait_since_us = 0;
             }
@@ -665,7 +688,7 @@ static esp_err_t run_stream(void)
                 memset(s_play + n, 0, (BLOCK - n) * sizeof(int16_t));
                 playing = false;
                 fade_in = true;
-                threshold = (size_t)RATE * STREAM_REBUFFER_MS / 1000u;
+                ran_dry(&threshold, &rebuffer, &rebuffering);
             }
             if (err == ESP_OK) {
                 err = spk_play_block(s_play, BLOCK);
@@ -679,10 +702,12 @@ static esp_err_t run_stream(void)
             if (playing) {
                 playing = false; /* the queue ended exactly on a block boundary */
                 fade_in = true;
-                threshold = (size_t)RATE * STREAM_REBUFFER_MS / 1000u;
+                ran_dry(&threshold, &rebuffer, &rebuffering);
             }
             if (last_audio_us != 0 && now - last_audio_us > (int64_t)STREAM_NEW_REPLY_MS * 1000) {
-                threshold = (size_t)RATE * STREAM_PREBUFFER_MS / 1000u;
+                threshold = (size_t)RATE * STREAM_PREBUFFER_MS / 1000u;   /* the next audio is a new reply */
+                rebuffer = (size_t)RATE * STREAM_REBUFFER_MS / 1000u;
+                rebuffering = false;
             }
             if (pa_on && now - last_audio_us > (int64_t)STREAM_PA_IDLE_MS * 1000) {
                 pa_set(false);
