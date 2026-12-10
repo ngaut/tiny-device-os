@@ -424,26 +424,26 @@ def widget_readability(r):
             )
 
         show("card", title="Today", text="Listen first\n再试一次")
-        r.expect("Today", 22, "accent")
+        r.expect("Today", 20, "accent")
         r.expect("Listen first", 18)
         r.expect("再试一次", 18)
         show("counter", title="Total", value="1234567890")
         r.expect("Total", 20, "accent")
-        r.expect("1234567890", tuple(range(54, 15, -1)))
+        r.expect("1234567890", tuple(range(56, 15, -1)))
         show("progress", title="Reading", value=19, max=30)
-        r.expect("19 / 30", 32)
+        r.expect("19 / 30", tuple(range(56, 15, -1)))
         show("countdown", title="Break", seconds=3665, total=4200)
-        r.expect("Break", 18, "dim")
+        r.expect("Break", 20, "accent")
         require(
             any(
                 r.labels.find(r.frame, word, size)
                 for word in ("1:01:05", "1:01:04", "1:01:03")
-                for size in range(40, 25, -1)
+                for size in range(48, 15, -1)
             ),
             "Missing full timer value",
         )
         show("list", title="Plan", items=[f"Item {i}" for i in range(1, 8)])
-        r.expect("Item 6", 18)
+        r.expect("• Item 6", 18)
         r.expect("+1 more", 16, "dim")
         r.status()
 

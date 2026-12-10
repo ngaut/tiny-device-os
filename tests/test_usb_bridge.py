@@ -90,24 +90,24 @@ def main():
         def write(self, s): logs.append(s)
         def flush(self): pass
 
-    bridge = ub.Bridge(ser, ("127.0.0.1", jport), Log())
+    bridge = ub.Bridge(ser, Log(), local=("127.0.0.1", jport), cloud="tiny-device-os.vercel.app")
     threading.Thread(target=bridge.run, daemon=True).start()
     badge = Badge(master)
 
-    check("the bridge says hello", badge.wait(b"H") is not None)
-    bridge.hello_data=b'TLS tiny-device-os.vercel.app'
-    hello=badge.wait(b'H')
-    check("Cloud tunnel advertises the exact TLS host", hello and hello[4:-2]==bridge.hello_data,hello)
-    bridge.hello_data=b''
-    check("debug tools recognize explicit Cloud bridge mode",
-          ub.is_bridge_command('.venv-usb/bin/python -u scripts/usb_bridge.py --cloud') and
+    hello = badge.wait(b"H")
+    check("the bridge offers both Jarvises: this Mac's and Cloud's exact TLS host",
+          hello and hello[4:-2] == b"local tls:tiny-device-os.vercel.app", hello)
+    check("debug tools recognize the bridge command",
+          ub.is_bridge_command('.venv-usb/bin/python -u scripts/usb_bridge.py --cloud example.com') and
           not ub.is_bridge_command('python -c scripts/usb_bridge.py') and
           not ub.is_bridge_command('sleep scripts/usb_bridge.py'))
     badge.send(ub.frame(b"D", 6, b"stream from before bridge restart", 47))
     check("restart closes the badge's orphaned stream so it can reconnect", badge.wait(b"C", 6) is not None)
     badge.send(b"I (123) main: hello from the log\n")
-    badge.send(ub.frame(b"O", 7))
-    check("open: the bridge reaches Jarvis and answers 'A'", badge.wait(b"A", 7) is not None)
+    badge.send(ub.frame(b"O", 6, b"tls:elsewhere.example"))
+    check("a route the bridge does not offer is closed at once", badge.wait(b"C", 6) is not None)
+    badge.send(ub.frame(b"O", 7, b"local"))
+    check("open: the bridge reaches this Mac's Jarvis and answers 'A'", badge.wait(b"A", 7) is not None)
     badge.send(b"W (124) half a log li")
     badge.send(ub.frame(b"D", 7, b"hello \xc0\xdb jarvis", 0))
     badge.send(b"ne\n")
@@ -136,18 +136,18 @@ def main():
     bad[6] ^= 0x01
     badge.send(bytes(bad))
     check("a damaged frame closes the connection ('C' to the badge)", badge.wait(b"C", 7) is not None)
-    badge.send(ub.frame(b"O", 8))
+    badge.send(ub.frame(b"O", 8, b"local"))
     check("the next connection opens again", badge.wait(b"A", 8) is not None)
     badge.send(ub.frame(b"D", 8, b"one", 0))
     check("its numbers start again at 0", (badge.wait(b"D", 8) or b"")[4:-2] == b"ONE")
     badge.send(ub.frame(b"D", 8, b"three", 2))
     check("a missing frame (1 skipped) closes the connection", badge.wait(b"C", 8) is not None)
-    badge.send(ub.frame(b"O", 9))
+    badge.send(ub.frame(b"O", 9, b"local"))
     badge.wait(b"A", 9)
     badge.send(ub.frame(b"C", 9))
     time.sleep(0.2)
     check("the badge closes it: the bridge drops its Jarvis connection", bridge.sock is None)
-    badge.send(ub.frame(b"O", 10))
+    badge.send(ub.frame(b"O", 10, b"local"))
     badge.wait(b"A", 10)
     bridge.close_tcp(tell=True, reason="stale reader", expected=object())
     badge.send(ub.frame(b"D", 10, b"eof", 0))

@@ -24,7 +24,7 @@ bool jv_usb_cloud_up(const char *h) { (void)h;return false; }
 void *jv_tls_open(const char *h,uint16_t p,uint32_t ms,bool usb) { (void)h;(void)p;(void)ms;(void)usb;return NULL; }
 int jv_tls_recv(void *t,void *b,size_t n,uint32_t ms) { (void)t;(void)b;(void)n;(void)ms;return -1; }
 void jv_tls_close(void *t) { (void)t; }
-int jv_usb_open(uint32_t ms) { (void)ms;return -1; }
+int jv_usb_open(const char *route,uint32_t ms) { (void)route;(void)ms;return -1; }
 int jv_usb_recv(void *b,size_t n,uint32_t ms) {
     (void)ms;
     if (n > read_end - read_at) n = read_end - read_at;

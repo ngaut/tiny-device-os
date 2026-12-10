@@ -125,7 +125,7 @@ local function place(p,points,size,ax,ay)
   return math.floor(x+0.5),math.floor(y+0.5)
 end
 
--- Direct manipulation uses the shell-routed contact stream (kernel ABI 9).
+-- Direct manipulation uses the shell-routed contact stream.
 -- The same rectangles drive selection, preview and Studio's USB hit map.
 local function live_picker(options)
   local screen={}

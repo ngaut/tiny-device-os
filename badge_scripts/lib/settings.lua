@@ -104,7 +104,7 @@ local function quick()
   end
   if C.changed('status',link,status,route) then
     gfx.rect(0,0,240,45,C.bg)
-    local via=route=='Cloud via USB' and 'USB' or route=='Cloud' and 'Wi-Fi' or route
+    local via=(route=='Cloud via USB' or route=='Mac via USB') and 'USB' or 'Wi-Fi'
     C.circle(12,22,5,online and CYAN or link=='offline' and RED or AMBER,true)
     C.label(26,12,status,WHITE,20,online and 138 or 190,'left')
     if online then C.label(211,14,via,DIM,16,48,'right') end
@@ -135,7 +135,7 @@ end
 -- The shell's link status changed (and once when this panel loads).
 function S.link(status)
   L=status
-  if screen=='quick' or screen=='connection' then C.refresh(screen) end
+  if screen=='quick' or screen=='connection' or screen=='jarvis' then C.refresh(screen) end
 end
 function S.active() return screen~=nil end
 local function root(view)
@@ -149,15 +149,14 @@ function S.close() root(nil) end
 
 local menus={
   settings={{'network','Wi-Fi & Jarvis'},{'sound','Sound & voice'},{'apps','Apps'},{'help','Controls & Help'}},
-  network={{'connection','Jarvis connection'},{'wifi','Nearby Wi-Fi'},{'saved','Saved networks'},{'advanced','Advanced'}}
+  network={{'jarvis','Jarvis'},{'wifi','Nearby Wi-Fi'},{'saved','Saved networks'}}
 }
 local function back()
   C.footer('back',60,199,120,41,'Back')
 end
 local function speaker()
   C.ring('Sound & voice')
-  local v=volume()
-  if not v then text_line('Update badge firmware',90,AMBER) back() return end
+  local v=volume() or 0
   local replies=sys('voice_replies')
   if type(replies)=='boolean' then
     C.toggle('replies',-2,'Voice replies',replies)
@@ -188,6 +187,16 @@ local function menu()
     if sys('wake_word') then text_line('Or hold the button',114,DIM) end
     text_line('Swipe up for Kept',138,DIM)
     text_line('Down for controls',164,DIM)
+    back()
+  elseif screen=='jarvis' then          -- which Jarvis: this Mac's (USB, else the network) or Cloud
+    local net=sys('wifi') or {}
+    C.ring('Jarvis','Swipe up to close')
+    C.label(120,2,'Talk to Jarvis on',DIM,16,220)
+    C.segments(8,26,224,48,{{'jarvis_mac','This Mac'},{'jarvis_cloud','Cloud'}},(net.jarvis or '')=='' and 1 or 2)
+    local status=notice and now()<notice_end and notice or (L.link=='online' and L.route..' online' or L.stage)
+    C.label(120,84,status,L.link=='online' and CYAN or AMBER,16,224)
+    C.row('connection',108,'Connection')
+    C.row('advanced',157,'Advanced',true)
     back()
   elseif screen=='advanced' then
     C.ring('Advanced')
@@ -231,8 +240,15 @@ function S.tap(id)
     local net=sys('wifi') or {}
     if L.detail=='no Wi-Fi' and #(net.networks or {})==0 and net.status~='connected' then return 'wifi' end
     local ok=sys('retry')
-    notice=ok and 'Retry requested' or (ok==false and 'Busy. Try again.' or 'Update badge firmware')
+    notice=ok and 'Retry requested' or 'Busy. Try again.'
     notice_end=now()+1800
+  elseif id=='jarvis_mac' or id=='jarvis_cloud' then
+    local net=sys('wifi') or {}
+    local host=id=='jarvis_cloud' and (net.cloud or '') or ''
+    if host==(net.jarvis or '') then return end
+    local ok=sys('jarvis_host',host)
+    notice=ok and (host=='' and 'Switching to this Mac' or 'Switching to Cloud') or 'Could not switch'
+    notice_end=now()+4000
   elseif id=='wifi' or id=='saved' then return id
   elseif id=='back' then screen=table.remove(parents) notice=nil
   elseif id=='apps' or id=='close' then S.close() return id

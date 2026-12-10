@@ -191,7 +191,7 @@ end
 
 -- ------------------------------------------------------------------ the Jarvis link
 -- A status: link and detail (the kernel's 'link' event), endpoint (where Jarvis is), route (Cloud,
--- Cloud via USB, USB, LAN), stage (one line for the wearer), failure (the last error worth keeping
+-- Cloud via USB, Mac via USB, Mac on Wi-Fi), stage (one line for the wearer), failure (the last error worth keeping
 -- through automatic retries), since (ms, when link last changed) and requests (pairing requests).
 -- The shell keeps one; the settings panel only shows it. net is sys('wifi').
 function G.unlinked(at)
@@ -212,8 +212,8 @@ function G.link(old, state, why, net, at)
   if state == 'connecting' or state == 'online' or state == 'finding' then s.endpoint = detail end
   if s.endpoint == '' then s.endpoint = net.jarvis or '' end
   local e = s.endpoint
-  s.route = e:sub(1, 4) == 'usb:' and 'Cloud via USB' or e == 'usb' and 'USB' or
-    (net.jarvis and net.jarvis ~= '' and e == net.jarvis and 'Cloud' or 'LAN')
+  s.route = e:sub(1, 4) == 'usb:' and 'Cloud via USB' or e == 'usb' and 'Mac via USB' or
+    (net.jarvis and net.jarvis ~= '' and e == net.jarvis and 'Cloud' or 'Mac on Wi-Fi')
   if state == 'pairing' then
     if old.link ~= state then s.requests = s.requests + 1 end
     s.stage = detail == 'approval' and (s.route .. ' wants approval') or (s.route .. ': waiting for key')
@@ -222,11 +222,11 @@ function G.link(old, state, why, net, at)
       or detail:find('does not know', 1, true) and 'Badge not registered'
       or detail:find('pretends', 1, true) and 'Server key mismatch'
       or detail:find('took over', 1, true) and 'Session replaced'
-      or detail == 'Jarvis not found on this network' and 'No LAN server found'
+      or detail == 'Jarvis not found on this network' and 'No Mac Jarvis on Wi-Fi'
       or detail ~= '' and detail or 'Offline'
     if detail ~= 'no Wi-Fi' then s.failure = s.stage else s.failure = net.problem end
   elseif state == 'online' then s.stage, s.failure = s.route .. ' online', nil
-  elseif state == 'finding' and s.route == 'LAN' then s.stage = 'Searching LAN'
+  elseif state == 'finding' and s.route == 'Mac on Wi-Fi' then s.stage = 'Looking for the Mac'
   else s.stage = 'Connecting to ' .. s.route end
   return s
 end

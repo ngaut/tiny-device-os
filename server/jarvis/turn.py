@@ -1,7 +1,9 @@
 """One conversation turn: ASR -> LLM (possibly several tool rounds) -> sentence-by-sentence TTS -> badge."""
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import re
 import time
 
@@ -164,7 +166,7 @@ async def _speak(queue, tts, sess, delivered, mark):
 
 
 async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
-    """origin: who started the turn: "wearer" (the user, in the code's older word), "standing" (an
+    """origin: who started the turn: "wearer" (the user), "standing" (an
     instruction the user gave earlier) or "program" (a badge script's tell(): its tools are what
     `allowed` permits, grants.py)."""
     allowed = frozenset(grants.PERMS if allowed is None else allowed)
@@ -397,6 +399,19 @@ def zh_time(hour, minute):
     return f"{part}{hs}点{ms}"
 
 
+def zone():
+    """The wearer's time zone as "UTC+08:00 (Asia/Shanghai)": without it the model took local time
+    for New York's and answered "what time is it in Tokyo?" wrongly (2026-12-10)."""
+    offset = time.strftime("%z")
+    name = ""
+    with contextlib.suppress(OSError):
+        target = os.readlink("/etc/localtime")
+        if "zoneinfo/" in target:
+            name = target.split("zoneinfo/", 1)[1]
+    text = f"UTC{offset[:3]}:{offset[3:]}"
+    return f"{text} ({name})" if name else text
+
+
 def live_status(hv, caps):
     """A short note sent just before the user's words: the badge's state and the time. Sent as a
     system message at the end, not in the system prompt, so the cached prompt prefix survives."""
@@ -406,7 +421,7 @@ def live_status(hv, caps):
     now = time.localtime()
     h12 = now.tm_hour % 12 or 12
     spoken = f"{h12}:{now.tm_min:02d} {'am' if now.tm_hour < 12 else 'pm'}; {zh_time(now.tm_hour, now.tm_min)}"
-    bits.append(f"local time {now.tm_hour:02d}:{now.tm_min:02d} ({spoken}), " + time.strftime("%A %d %B %Y", now))
+    bits.append(f"local time {now.tm_hour:02d}:{now.tm_min:02d} ({spoken}) {zone()}, " + time.strftime("%A %d %B %Y", now))
     s = hv.sess
     if getattr(s, "script_status", None):      # what the badge's script reports (status())
         bits.append(f"badge script: {s.script_status}")

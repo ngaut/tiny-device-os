@@ -64,8 +64,8 @@ class Clarification(unittest.IsolatedAsyncioTestCase):
                'log_turn': lambda s, m: metrics.append(m)}
         with patch.object(turn, 'live_status', return_value='status'), \
              patch.object(turn.grants, 'confirm', return_value=None), \
-             patch.object(scripts, 'command_schemas', return_value=[]), \
-             patch.object(scripts, '_shell_ready', new_callable=AsyncMock), \
+             patch.object(scripts.runtime, 'command_schemas', return_value=[]), \
+             patch.object(scripts.widgets, '_shell_ready', new_callable=AsyncMock), \
              patch.object(turn.tools, 'execute', side_effect=execute):
             task = asyncio.create_task(turn.run_turn(sess, ctx, text='Make a countdown'))
             try:

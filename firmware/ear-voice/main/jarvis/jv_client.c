@@ -692,13 +692,9 @@ static int on_file(jv_client_t *c, const cJSON *j)
     } else if (!valid_file_name(name)) err = "bad file name";
     else if (!signed_by_jarvis(c, what, hash, sig)) err = "bad signature";
     else if (!c->c.on_file) err = "this badge keeps no files";
-    else if (c->c.managed_file && c->c.managed_file(name,hash,c->c.user)) {
-        free(bytes);
-        cJSON *reply=storage_result(c,false,name,hash,hash[0] ? NULL : "UI manifest unavailable");
-        cJSON_AddBoolToObject(reply,"managed",true);
-        jv_log("library %s: protected UI package; sync skipped",name);
-        return send_json(c,reply);
-    } else if (!bytes && !cJSON_IsString(d)) err = "missing file body";
+    else if (c->c.managed_file && c->c.managed_file(name,NULL,c->c.user))
+        err = "a system UI library: it installs over USB";
+    else if (!bytes && !cJSON_IsString(d)) err = "missing file body";
     else err = queue_storage(c,false,name,bytes ? &bytes : &d->valuestring,len,hash);
     free(bytes);
     if (!err) return 0;
@@ -864,10 +860,6 @@ static bool pair(jv_client_t *c)
                 failure = "key storage failed";
             }
             done = true;
-        } else if (cJSON_IsString(t) && strcmp(t->valuestring, KABI_MSG_PAIRING) == 0) {
-            const cJSON *state = cJSON_GetObjectItem(m, "state");
-            if (cJSON_IsString(state) && !strcmp(state->valuestring, "waiting"))
-                report(c, JV_PAIRING, "approval");
         } else if (cJSON_IsString(t) && strcmp(t->valuestring, KABI_MSG_ERROR) == 0) {
             const cJSON *s = cJSON_GetObjectItem(m, "message");
             const char *msg = cJSON_IsString(s) ? s->valuestring : "";
@@ -921,14 +913,6 @@ static void add_files(jv_client_t *c, cJSON *h)
         cJSON *f = c->files ? cJSON_Parse(c->files) : NULL;
         jv_unlock(c->mu);
         cJSON_AddItemToObject(h, "files", f ? f : cJSON_CreateObject());
-        cJSON *managed=cJSON_CreateArray();
-        if (f && c->c.managed_file) {
-            for (cJSON *file=f->child; file; file=file->next) {
-                if (file->string && c->c.managed_file(file->string,NULL,c->c.user))
-                    cJSON_AddItemToArray(managed,cJSON_CreateString(file->string));
-            }
-        }
-        cJSON_AddItemToObject(h,"managed_files",managed);
     }
 }
 
@@ -949,8 +933,6 @@ static session_end_t handshake(jv_client_t *c)
     cJSON_AddStringToObject(h, "codec", "pcm16");
     if (c->c.on_script) {                          /* a node that runs scripts names the one it keeps */
         jv_lock(c->mu);
-        cJSON_AddBoolToObject(h, "kept_apps", true);
-        if (c->c.kept_read) cJSON_AddBoolToObject(h,"staged_edits",true);
         cJSON_AddStringToObject(h, "script", c->script_hash);
         if (c->script_note[0]) cJSON_AddStringToObject(h, "script_note", c->script_note);
         jv_unlock(c->mu);
@@ -1055,6 +1037,14 @@ static session_end_t session(jv_client_t *c)
             jv_log("switching Cloud transport to %s",c->ws.usb ? "Wi-Fi" : "USB");
             break;
         }
+        if (!c->talking && !c->voice_active && c->c.server) {   /* the wearer chose another Jarvis */
+            char want[64]="";
+            c->c.server(want,sizeof want,c->c.user);
+            if (!want[0]!=c->key_local || (want[0] && strcmp(want,c->host))) {
+                jv_log("switching to Jarvis %s",want[0] ? want : "on this Mac");
+                break;
+            }
+        }
         if (forget) {
             free(c->resume_token); c->resume_token=NULL;
             jv_key_erase();
@@ -1130,7 +1120,7 @@ static void nap(jv_client_t *c, uint32_t ms, bool waiting_ip, const char *new_ro
         jv_lock(c->mu);
         bool wake = c->forget || c->retry;
         jv_unlock(c->mu);
-        if (new_route && (*new_route ? jv_usb_cloud_up(new_route) : jv_usb_up())) {
+        if (new_route && (*new_route ? jv_usb_cloud_up(new_route) : jv_usb_local_up())) {
             c->backoff_ms = 0;
             jv_log("USB route available; retrying now");
             return;
@@ -1157,9 +1147,9 @@ static void step(jv_client_t *c)
     uint32_t wait = 0;
     char cloud[64] = "";
     if (c->c.server) c->c.server(cloud, sizeof cloud, c->c.user);
-    /* Only an explicit, matching Cloud tunnel may override Wi-Fi. An ordinary
-       local bridge still cannot redirect a configured Cloud badge. */
-    bool usb = !cloud[0] && jv_usb_up();
+    /* The badge's choice picks the route: this Mac's Jarvis through the USB relay when it offers
+       one, else on the network; a Cloud host through the relay's matching tunnel, else Wi-Fi. */
+    bool usb = !cloud[0] && jv_usb_local_up();
     bool cloud_usb=cloud[0] && jv_usb_cloud_up(cloud);
     if (!usb && !cloud_usb && !jv_net_up()) {        /* the USB tunnel needs no badge Wi-Fi */
         if (!c->waiting_ip) report(c, JV_OFFLINE, "no Wi-Fi");

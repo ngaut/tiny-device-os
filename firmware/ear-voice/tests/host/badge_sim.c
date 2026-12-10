@@ -125,10 +125,19 @@ static bool sim_on_wifi(const char *ssid, const char *password, const char *forg
     return true;
 }
 static bool sim_scanned;
+static char sim_jarvis[64];          /* the simulator talks to the local test Jarvis */
+static bool sim_jarvis_host(const char *host)
+{
+    printf("JARVIS host [%s]\n", host);
+    fflush(stdout);
+    snprintf(sim_jarvis, sizeof sim_jarvis, "%s", host);
+    return true;
+}
 static size_t sim_wifi_state(char *out, size_t n)
 {
-    return (size_t)snprintf(out, n, "{\"status\":\"%s\",%s%s%s\"networks\":[%s%s%s],\"scanning\":false,\"nearby\":%s%s}",
-                            sim_net[0] ? "connected" : "off", sim_net[0] ? "\"ssid\":\"" : "", sim_net, sim_net[0] ? "\"," : "",
+    return (size_t)snprintf(out, n, "{\"status\":\"%s\",\"jarvis\":\"%s\",\"cloud\":\"tiny-device-os.vercel.app\",%s%s%s"
+                            "\"networks\":[%s%s%s],\"scanning\":false,\"nearby\":%s%s}",
+                            sim_net[0] ? "connected" : "off", sim_jarvis, sim_net[0] ? "\"ssid\":\"" : "", sim_net, sim_net[0] ? "\"," : "",
                             sim_net[0] ? "\"" : "", sim_net, sim_net[0] ? "\"" : "",
                             sim_scanned ? "[{\"ssid\":\"Home net\",\"rssi\":-48,\"open\":false},"
                                           "{\"ssid\":\"Cafe\",\"rssi\":-70,\"open\":true}]" : "[]",
@@ -375,7 +384,8 @@ int main(int argc, char **argv)
     script_hooks_t hooks = {.sound = sim_sound, .battery = sim_battery, .brightness = sim_brightness,
                             .mic_level = sim_mic, .talk = sim_talk, .wake_ready = sim_wake_ready, .gesture = sim_gesture, .forget = sim_forget,
                             .shell_event = sim_shell_event, .wifi_state = sim_wifi_state, .wifi_setup = sim_wifi_setup,
-                            .wifi_scan = sim_wifi_scan, .wifi_join = sim_wifi_join, .wifi_forget = sim_wifi_forget};
+                            .wifi_scan = sim_wifi_scan, .wifi_join = sim_wifi_join, .wifi_forget = sim_wifi_forget,
+                            .jarvis_host = sim_jarvis_host};
     script_set_hooks(&hooks);
     script_set_text(text_square);
     pose_init();

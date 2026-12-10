@@ -14,6 +14,9 @@ gfx = setmetatable({
 }, {__index = function() return function() return 0 end end})
 now = function() return 0 end
 local function app() return assert(load(source, 'display.lua'))() end
+-- The libraries display.lua loads on demand (layout.lua while an app is tried on).
+use = function(name) return assert(loadfile(root .. '/badge_scripts/lib/' .. name .. '.lua'))() end
+local lib_use = use
 -- As Jarvis's try-on: layout flaws are errors (display_strict; on the badge, the app's load name).
 display_strict = true
 
@@ -173,14 +176,19 @@ d.circle(12, 20, 11, d.surface, true)
 d.label(12, 13, 'X', d.ink, 16)
 check(true, 'a letter on a filled piece is inside it')
 
--- Launched from Kept (no try-on), the same flaw is only logged: it never refuses an app.
+-- Launched from Kept (no try-on), an app is never refused and never pays for the rules: layout.lua
+-- is not even loaded.
 display_strict = nil
-local said2 = {}
+local said2, wanted = {}, {}
 print = function(m) said2[#said2 + 1] = m end
+local before = use
+use = function(name) wanted[#wanted + 1] = name return before(name) end
 d = app()
 d.begin('kept')
 d.pill(1, 20, 112, 200, 24, 'teacher')
-check(#said2 == 1 and said2[1]:find('200x24', 1, true), 'a launched app logs the flaw', tostring(said2[1]))
+d.label(120, 120, 'over it', d.ink, 16)
+check(#said2 == 0 and #wanted == 0, 'a launched app skips the layout rules', tostring(said2[1]), tostring(wanted[1]))
+use = before
 display_strict = true
 
 
@@ -193,13 +201,13 @@ fails(function() d.label(120, 44, 'Capital of France?', d.ink, 18, 230) end, 'dr
 d.begin('corner')
 fails(function() d.label(2, 2, 'Score', d.ink, 16, 80, 'left') end, 'runs past the round screen', 'a corner label')
 
--- d.stack: the app names its rows, the library places them.
-local ui_source = assert(io.open(root .. '/badge_scripts/lib/ui.lua', 'rb')):read('a')
+-- d.stack: the app names its rows, the library places them (stack.lua, loaded through use).
+local stack_source = assert(io.open(root .. '/badge_scripts/lib/stack.lua', 'rb')):read('a')
 local loaded
 use = function(name)
   if name == 'display' then return d end
-  assert(name == 'ui', name)
-  if not loaded or loaded[1] ~= d then loaded = {d, assert(load(ui_source, 'lib:ui'))()} end
+  if name ~= 'stack' then return lib_use(name) end
+  if not loaded or loaded[1] ~= d then loaded = {d, assert(load(stack_source, 'lib:stack'))()} end
   return loaded[2]
 end
 local function stack(key, rows)
@@ -238,7 +246,7 @@ stack('water', {{'title', 'Water'}, {'ring', 3 / 8, '3/8', note = 'cups'},
   {'actions', {{'add', 'Drink'}, {'undo', 'Undo'}}}})
 check(d.hit(90, 215) == 'add', 'the ring leaves the actions their row')
 local box
-stack('stats', {{'title', 'Spending'}, {'stat', 'Today', '12.50'}, {'stat', 'Month', '340.00'},
+stack('stats', {{'title', 'Spending'}, {'stat', 'Today', '12.50'}, {'stat', 'Month', '340.00'}, {'bar', 0.4},
   {'box', h = 60, id = 'chart', draw = function(x, y, w, h) box = {x, y, w, h} end}})
 check(box and box[3] >= 180 and d.hit(120, box[2] + 30) == 'chart', 'a box is drawn by the app and tappable')
 -- A label too long for its control shrinks to 16 px, and fails rather than lose its words.
@@ -277,4 +285,24 @@ stack('relaxed', {{'title', 'A'}, {'big', 1}, {'note', 'x'}, {'choices', {'a', '
   {'actions', {'p'}}, {'actions', {'q'}}, {'actions', {'r'}}, {'actions', {'s'}}})
 check(true, 'a relaxed overfull stack draws without leaving the touch area')
 display_strict, display_lenient = true, nil
+-- A checklist ticks rows, a segmented switch picks one mode, dots mark days, a disabled action
+-- shows without a target.
+stack('chores', {{'title', 'Today'}, {'checks', {{id = 'bed', label = 'Make the bed', done = true},
+  {id = 'teeth', label = 'Brush teeth'}}}, {'segments', {{'km', 'km'}, {'mi', 'mi'}}, 1},
+  {'dots', {true, false, true, true, false, false, true}},
+  {'actions', {{'pause', 'Pause', disabled = true}, {'start', 'Start'}}}})
+local hits = {}
+for y = 0, 239, 4 do
+  for _, x in ipairs({40, 120, 200}) do local id = d.hit(x, y) if id then hits[id] = true end end
+end
+check(hits.bed and hits.teeth and hits.km and hits.mi and hits.start and not hits.pause,
+  'checks, segments and an enabled action respond; a disabled one does not')
+print('ok ' .. count)
+-- A switch whose words do not fit becomes a list; a stack outside a render never shows: it says so.
+stack('modes', {{'title', 'Convert'}, {'segments', {{'len', 'Length'}, {'mass', 'Weight'}, {'temp', 'Temperature'}}, 3}})
+local stepped
+for y = 0, 239, 4 do stepped = stepped or d.hit(120, y) end
+check(stepped == 'len', 'three long modes become one button that steps to the next', tostring(stepped))
+d = app()
+fails(function() d.stack({{'title', 'Not shown'}}) end, 'd.render(view,paint,true)', 'a stack outside a render')
 print('ok ' .. count)

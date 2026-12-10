@@ -65,6 +65,7 @@ typedef struct {
     void (*wifi_scan)(void);                 /* listen for networks ("nearby" in wifi_state) */
     bool (*wifi_join)(const char *ssid, const char *password);   /* keep and join ("": a kept one's own) */
     bool (*wifi_forget)(const char *ssid);
+    bool (*jarvis_host)(const char *host);   /* which Jarvis: "" this Mac (USB or the network), else a Cloud host */
     void (*sensors)(int who, bool imu, bool mic);   /* who 0: the shell (sys('sensors')), 1: the app (its imu) */
     void (*shell_event)(const char *event, const char *args_json);   /* JSON events for the shell (the PC test badge prints them) */
 } script_hooks_t;

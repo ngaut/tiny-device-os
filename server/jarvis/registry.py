@@ -61,7 +61,7 @@ class LocalSQLiteRegistry(SQLiteRegistry):
     def __init__(self, path):
         super().__init__()
         path = Path(path)
-        self.path = path.with_suffix(".sqlite3") if path.suffix == ".json" else path
+        self.path = path
 
     def execute(self, sql, args=()):
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -41,7 +41,7 @@ def check(suffix):
             # Valid upload headers only. Never send a payload or a commit.
             for kind,title in [(b'L',b'test'),(b'U',b'JUI1')]:
                 dev.write(frame(kind,17,b'0'*64+title))
-            dev.write(frame(b'H',0,b'TLS tiny-device-os.vercel.app'))
+            dev.write(frame(b'H',0,b'local tls:tiny-device-os.vercel.app'))
 
         client=trusted()
         before=client.status()

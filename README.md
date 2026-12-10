@@ -53,12 +53,11 @@ USB cable (`27-usb-badge.command`) or Wi-Fi (up to 5 networks, set on the admin 
 Mac, on the badge itself: swipe down for Quick Controls, tap Wi-Fi, pick a network, type its password;
 discovery by UDP
 broadcast, port 8766), or the cloud: Jarvis also runs on Vercel (`deploy/vercel/`, OpenAI's models
-for everything), and a configured cloud address takes priority even with USB plugged in.
-Plugged into the Mac, the badge reaches that Cloud through the Mac's internet whenever Badge Studio
-or another USB tool has started the USB owner (`scripts/usb_broker.py`); `27-usb-badge.command
---cloud` does the same in its own window. TLS verification remains on the badge; unplugging returns
-to direct Wi-Fi. Ordinary USB/local bridges do not override Cloud. Clear the Cloud
-address in setup only when switching to a local Jarvis. The badge registers and then uses the
+for everything). Which one is the badge's choice: Settings → Wi-Fi & Jarvis → Jarvis → **This Mac**
+or **Cloud** (it keeps a key for each). Plugged into the Mac, the USB owner (`scripts/usb_broker.py`,
+started by Badge Studio, any USB tool or at login) relays both: this Mac's Jarvis, and Cloud through
+the Mac's internet with TLS verified on the badge. Unplugged, the badge reaches Cloud on Wi-Fi, or
+finds this Mac's Jarvis on the network. The badge registers and then uses the
 protocol in `protocol/PROTOCOL.md`: say “Jarvis” or hold the physical key to talk. Details:
 `firmware/ear-voice/README.md`.
 
@@ -197,7 +196,6 @@ Covers:
 - wrong device key; junk messages; history across reconnects; a newer connection replacing an older one;
 - reasoning / Markdown removal; sentence splitting; TTS sample-rate probing; continuous chunked resampling;
 - admin guards (cross-site POST, bad JSON, DNS rebinding);
-- the files from before one badge (standing.json, badge_scripts/main) migrated;
 - the badge's firmware built for the PC against the server (`tests/test_badge_client.py`): pairing,
   scripts, libraries, permissions, the IMU and a shake running a standing instruction;
 - standing instructions (`tests/test_standing.py`), script permissions (`tests/test_grants.py`),

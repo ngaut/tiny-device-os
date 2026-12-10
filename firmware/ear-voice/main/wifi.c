@@ -75,16 +75,7 @@ static void load(void)
     nvs_handle_t h;
     if (nvs_open("badge", NVS_READONLY, &h) != ESP_OK) return;
     size_t len = sizeof s_nets;
-    if (nvs_get_blob(h, "wifi_nets", s_nets, &len) == ESP_OK) {
-        s_n = (int)(len / sizeof(net_t));
-    } else {                                       /* the one network of earlier firmware */
-        size_t n = sizeof s_nets[0].ssid;
-        if (nvs_get_str(h, "wifi_ssid", s_nets[0].ssid, &n) == ESP_OK && s_nets[0].ssid[0]) {
-            n = sizeof s_nets[0].pass;
-            if (nvs_get_str(h, "wifi_pass", s_nets[0].pass, &n) != ESP_OK) s_nets[0].pass[0] = 0;
-            s_n = 1;
-        }
-    }
+    if (nvs_get_blob(h, "wifi_nets", s_nets, &len) == ESP_OK) s_n = (int)(len / sizeof(net_t));
     size_t jn = sizeof s_jarvis;
     if (nvs_get_str(h, "jarvis_host", s_jarvis, &jn) != ESP_OK) snprintf(s_jarvis, sizeof s_jarvis, "%s", WIFI_JARVIS_DEFAULT);
     nvs_close(h);
@@ -100,11 +91,7 @@ static bool save_nets(const net_t *nets, int count)
     hal_flash_window(200);
     esp_err_t err = count ? nvs_set_blob(h, "wifi_nets", nets, count * sizeof(net_t))
                         : nvs_erase_key(h, "wifi_nets");
-    if (err == ESP_OK || (!count && err == ESP_ERR_NVS_NOT_FOUND)) {
-        nvs_erase_key(h, "wifi_ssid");
-        nvs_erase_key(h, "wifi_pass");
-        err = nvs_commit(h);
-    }
+    if (err == ESP_OK || (!count && err == ESP_ERR_NVS_NOT_FOUND)) err = nvs_commit(h);
     hal_flash_window_end();
     nvs_close(h);
     return err == ESP_OK;
@@ -964,6 +951,7 @@ static size_t state_json(char *out, size_t n, bool details, bool secret)
     cJSON *nets = cJSON_AddArrayToObject(j, "networks");
     for (int i = 0; i < s_n; i++) cJSON_AddItemToArray(nets, cJSON_CreateString(s_nets[i].ssid));
     cJSON_AddStringToObject(j, "jarvis", s_jarvis);
+    cJSON_AddStringToObject(j, "cloud", WIFI_JARVIS_DEFAULT);
     if (details) {                                 /* scan/retry diagnostics contain no credentials */
         wifi_ap_record_t ap;
         if ((s_associated || s_connected) && esp_wifi_sta_get_ap_info(&ap)==ESP_OK) {

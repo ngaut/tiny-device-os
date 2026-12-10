@@ -7,7 +7,7 @@ import time
 
 from ..finger import validate as validate_trace
 from ..badge_screen import decode_screen, png
-from ..update_badge_ui import NAMES, LIB
+from ..update_badge_ui import NAMES, LIB, compact
 from .pixels import Labels
 from .guards import FOOTER_DIALOGS, QUICK, TABS, READ_ACTIONS, PREFERENCES, require, checked_input
 
@@ -50,7 +50,7 @@ def validate(s):
     )
     for name in NAMES:
         require(
-            s["ui_hashes"].get(name) == digest((LIB / (name + ".lua")).read_bytes()),
+            s["ui_hashes"].get(name) == digest(compact((LIB / (name + ".lua")).read_bytes())),
             "UI mismatch: " + name + ". No gestures sent.",
         )
 

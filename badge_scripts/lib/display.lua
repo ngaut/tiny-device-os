@@ -5,7 +5,7 @@ local C = {
 }
 
 -- The screen contract, defined once, in full-screen pixels. The shell routes touches and
--- places its status by it; server/jarvis/scripts.py quotes it in the app guide; tests check
+-- places its status by it; server/jarvis/scripts/prompts.py quotes it in the app guide; tests check
 -- against it. Keep it a flat table of whole numbers: those tools read this literal.
 C.zones={
   size=360,     -- the round display
@@ -34,14 +34,8 @@ local function drawing(fn)
     return result
   end
 end
-C.box=drawing(assert(gfx.roundrect,'display needs native graphics firmware (ABI 5)'))
+C.box=drawing(gfx.roundrect)
 local circle=drawing(gfx.circle)
-local check_ring
-function C.circle(x,y,r,color,fill,width,...)
-  local result=circle(x,y,r,color,fill,width,...)
-  if check_ring then check_ring(x,y,r,fill and 0 or (width or 1)) end   -- (text on a filled disc is inside it)
-  return result
-end
 C.line=drawing(gfx.line)
 C.arc=drawing(gfx.arc)
 
@@ -140,45 +134,52 @@ function C.lines(text,size,width,limit)
   return out
 end
 
--- This view's app labels, while a view is being built (d.begin to the end of its d.render paint,
--- on a cleared screen); a control drawing its own label. Text drawn outside a view is not tracked.
-local texts, owned, tracking, rings = {}, false, false, {}
--- Boxes a and {x,y,w,h} cover each other by more than slack px both ways.
-local function covers(a,x,y,w,h,slack)
-  return math.max(a[1]-(x+w),x-(a[1]+a[3]),a[2]-(y+h),y-(a[2]+a[4]))<-slack
-end
--- Box {x,y,w,h} lies wholly inside box c (give or take e px).
-local function inside(c,x,y,w,h,e) return x>=c[1]-e and y>=c[2]-e and x+w<=c[1]+c[3]+e and y+h<=c[2]+c[4]+e end
-local check_text, across
+-- While a view is being built (d.begin to the end of its d.render paint, on a cleared screen): a
+-- control drawing its own label is `owned`. Text drawn outside a view is not checked.
+local owned, tracking = false, false
+local system=type(sys)=='function'   -- the shell's VM: its own screens are not checked
+local fields, sampled, partial, unfinished
 -- Layout rules fail an app only while Jarvis tries it on (loaded as new@, edit@ or save@, or an
 -- update applied from Kept), before its first tap and for its first 10 s: the writer lays it out
--- again. A flaw anywhere else is logged once and drawing goes on: an error in a running app would
--- leave a half-drawn screen on every tap, and an app launched from Kept is never refused for one.
--- Jarvis sets display_lenient when its last try still had a flaw (an app with a flaw beats none);
--- display_strict makes host tests strict.
-local born, live, told = now(), false, {}
+-- again. layout.lua holds the rules and is loaded only then; anywhere else nothing is checked (an
+-- error in a running app would leave a half-drawn screen on every tap, and the checks cost every app
+-- memory and time); after the first tap a try-on logs its flaws once. Jarvis sets display_lenient
+-- when its last try still had a flaw (an app with a flaw beats none); display_strict makes host
+-- tests and the app lab strict.
+local born, live, chunk_tried, checker = now(), false, nil, nil
 local TRIED={new=true,edit=true,save=true,update=true}
-local function tried(level)
-  if rawget(_G,'display_strict')==true then return true end
-  if rawget(_G,'display_lenient')==true then return false end
-  for l=level,level+8 do           -- the first frame outside the libraries is the app's chunk
+local function app_tried(level)    -- the first frame outside the libraries is the app's chunk
+  for l=level,level+12 do
     local _,where=pcall(error,'',l)
     local chunk=type(where)=='string' and where:match('^%[string "([^"@]*)')
     if chunk and not chunk:find('^lib:') then return TRIED[chunk]==true end
   end
   return false
 end
-local function whole(v) return type(v)=='number' and math.floor(v+0.5) or v end
-local layout_so_far
-local function flaw(level,msg,...)
-  local args=table.pack(...)
-  for i=1,args.n do args[i]=whole(args[i]) end
-  msg='layout: '..msg:format(table.unpack(args,1,args.n))
-  -- The writer re-plans the whole column better from everything already placed than from one clash.
-  if not live and now()-born<10000 and tried(level+2) then error(msg..layout_so_far(),level+1) end
-  if not told[msg] then told[msg]=true print('display: '..msg:sub(9)) end
+-- The checker while this app's layout is checked, else nil.
+local function checking(level)
+  if system then return nil end
+  if rawget(_G,'display_strict')~=true then
+    if rawget(_G,'display_lenient')==true then return nil end
+    if chunk_tried==nil then chunk_tried=app_tried(level+2) end
+    if not chunk_tried then return nil end
+  end
+  checker=checker or use 'layout'(C.zones)
+  checker.raise=not live and now()-born<10000
+  return checker
 end
-local function span(r) return ('(x %d..%d, y %d..%d)'):format(whole(r[1]),whole(r[1]+r[3]),whole(r[2]),whole(r[2]+r[4])) end
+local function flaw(level,msg,...)
+  local k=checking(level+1)
+  if k then k.flaw(level+1,msg,...) end
+end
+function C.circle(x,y,r,color,fill,width,...)
+  local result=circle(x,y,r,color,fill,width,...)
+  if tracking and not partial and gfx.canvas()~=360 then
+    local k=checking(2)                   -- (text on a filled disc is inside it: no band)
+    if k then k.ring(x,y,r,fill and 0 or (width or 1)) end
+  end
+  return result
+end
 function C.label(x,y,s,color,size,width,align)
   size,align=size or 16,align or 'center'
   local t=C.fit(s,size,width)
@@ -187,11 +188,14 @@ function C.label(x,y,s,color,size,width,align)
   -- The full 360 canvas is for boards and their overlays (a lifted piece, a magnifier), which overlap
   -- on purpose: only a control's own label there is tracked.
   local wide=gfx.canvas()==360
-  if check_text and tracking and type(w)=='number' and w>0 and (owned or not wide) then
-    local left=align=='left' and x or align=='right' and x-w or x-w//2
-    if wide then left,y=left-60,y-60 end
-    -- Ink runs from about size/8 below y to y+size (measured: kana, digits, descenders).
-    check_text(left,y+size//8,w,size-size//8,t)
+  if tracking and not partial and type(w)=='number' and w>0 and (owned or not wide) then
+    local k=checking(2)
+    if k then
+      local left=align=='left' and x or align=='right' and x-w or x-w//2
+      if wide then left,y=left-60,y-60 end
+      -- Ink runs from about size/8 below y to y+size (measured: kana, digits, descenders).
+      k.label(left,y+size//8,w,size-size//8,t,owned)
+    end
   end
   return w
 end
@@ -199,14 +203,13 @@ end
 -- Every interactive view rebuilds its map alongside its pixels. A press keeps
 -- the view generation and control ID, never a row number resolved on release.
 local controls, margins, view, epoch = {}, {}, nil, 0
-local chips = {}            -- this view's labelled app controls, for chip()
-local fields, sampled, partial, unfinished
 local captured
-local system=type(sys)=='function'
 function C.begin(key)
   fields,sampled,partial=nil,nil,false
   if key~=view then epoch=epoch+1 view=key captured=nil end
-  controls,margins,chips,texts,tracking,rings={},{},{},{},true,{}
+  controls,margins,tracking={},{},true
+  local k=checking(2)
+  if k then k.reset() end
   if gfx._hit_tables then gfx._hit_tables(controls,margins) end
 end
 -- Padding expands only the touch area. Use pixels or a table of side names.
@@ -222,6 +225,10 @@ local function add_target(x,y,w,h,id,pad)
   assert(l>=0 and t>=0 and r>=0 and b>=0,'negative touch padding')
   margins[#margins+1]={x-l,y-t,x+w+r,y+h+b,id}
 end
+local function span(r)
+  local f=function(v) return type(v)=='number' and math.floor(v+0.5) or v end
+  return ('(x %d..%d, y %d..%d)'):format(f(r[1]),f(r[1]+r[3]),f(r[2]),f(r[2]+r[4]))
+end
 function C.target(x,y,w,h,id,pad)
   if partial then return end
   -- The shell owns the outer strips. An app control there can be painted but
@@ -233,91 +240,11 @@ function C.target(x,y,w,h,id,pad)
   add_target(x,y,w,h,id,pad)
 end
 
-layout_so_far=function()
-  local out={}
-  for _,c in ipairs(chips) do out[#out+1]={c[2],('control %s y %d..%d x %d..%d'):format(tostring(c[5]),whole(c[2]),whole(c[2]+c[4]),whole(c[1]),whole(c[1]+c[3]))} end
-  for _,t in ipairs(texts) do out[#out+1]={t[2],('text %q y %d..%d'):format(t[5],whole(t[2]),whole(t[2]+t[4]))} end
-  if #out==0 then return '' end
-  table.sort(out,function(a,b) return a[1]<b[1] end)
-  local lines={}
-  for i=1,math.min(#out,14) do lines[i]=out[i][2] end
-  return '. Placed so far, top to bottom: '..table.concat(lines,'; ')
-end
--- Labelled app controls are finger-sized and never overlap. Smaller, a tap lands on the
--- neighbour; the app fails here instead, so Jarvis lays it out again before installing it.
--- Neighbours may touch, as segments, keys and chooser cells do.
+-- Labelled app controls are finger-sized and never overlap (layout.lua, while tried on).
 local function chip(x,y,w,h,id,labelled)
   if system or partial then return end
-  local Z=C.zones
-  if w<Z.tap or h<Z.tap then
-    flaw(3,'control %s at %s is %dx%d px; make labelled controls at least %d px each way (a fingertip covers about 60): show fewer at once',
-      tostring(id),span{x,y,w,h},w,h,Z.tap)
-  end
-  for _,c in ipairs(chips) do
-    if (c[5]~=id or id==nil) and covers(c,x,y,w,h,0) then
-      flaw(3,'controls %s %s and %s %s overlap; give each its own space and draw no text over them',
-        tostring(c[5]),span(c),tostring(id),span{x,y,w,h})
-    end
-  end
-  for _,t in ipairs(texts) do      -- (a control paints over text drawn before it)
-    if covers(t,x,y,w,h,3) then
-      flaw(3,'control %s %s covers the text %q %s; move one of them',tostring(id),span{x,y,w,h},t[5],span(t))
-    end
-  end
-  chips[#chips+1]={x,y,w,h,id,labelled}
-end
--- App text never lands on a control or on other text: both happen when a layout runs out of
--- room, and both read as broken on the badge. Lines may touch; a label drawn again at the same
--- place with the same text is the same label.
-check_text=not system and function(x,y,w,h,t)
-  if partial then return end
-  for _,c in ipairs(chips) do
-    -- A mark wholly inside a control (a tick in a row) belongs to it; one across its edge does not. A
-    -- control with its own label has no slack: a question sitting on an answer's top edge is not a tick.
-    if not owned and covers(c,x,y,w,h,3) and not inside(c,x,y,w,h,c[6] and 0 or 3) then
-      flaw(3,'text %q %s is drawn over control %s %s; move it off the control or show less',
-        t,span{x,y,w,h},tostring(c[5]),span(c))
-    end
-  end
-  for _,o in ipairs(texts) do
-    if covers(o,x,y,w,h,1) and not (o[1]==x and o[2]==y and o[5]==t) then
-      flaw(3,'texts %q %s and %q %s overlap; give each its own line or show less',o[5],span(o),t,span{x,y,w,h})
-    end
-  end
-  -- The square's corners reach past the round glass (and under the breathing rim).
-  local ix,iy=w//5,h//5
-  local dx,dy=math.max(math.abs(x+ix-120),math.abs(x+w-ix-120)),math.max(math.abs(y+iy-120),math.abs(y+h-iy-120))
-  if dx*dx+dy*dy>158*158 then
-    flaw(3,'text %q %s runs past the round screen; keep text within %d px of the centre (120,120)',t,span{x,y,w,h},158)
-  end
-  for _,c in ipairs(rings) do
-    if across(c,x,y,w,h) then
-      flaw(3,'text %q %s crosses the edge of the circle at (%d,%d) r=%d; put it wholly inside or outside',t,span{x,y,w,h},c[1],c[2],c[3])
-    end
-  end
-  texts[#texts+1]={x,y,w,h,t}
-end
--- A label sits wholly inside a circle (a value in a ring) or wholly outside it; across the stroke it
--- is unreadable. Glyph boxes have empty corners: test them inset by a fifth.
-across=function(c,x,y,w,h)
-  local cx,cy,r,band=c[1],c[2],c[3],c[4]
-  local ix,iy=w//5,h//5
-  local x0,y0,x1,y1=x+ix,y+iy,x+w-ix,y+h-iy
-  local nx,ny=math.max(x0,math.min(cx,x1)),math.max(y0,math.min(cy,y1))
-  local near=math.sqrt((nx-cx)^2+(ny-cy)^2)
-  local fx,fy=math.max(math.abs(x0-cx),math.abs(x1-cx)),math.max(math.abs(y0-cy),math.abs(y1-cy))
-  local far=math.sqrt(fx*fx+fy*fy)
-  return not (far<=r-band+2 or near>=r-2)
-end
-check_ring=not system and function(x,y,r,band)
-  if partial or not tracking or gfx.canvas()==360 then return end
-  local c={x,y,r,math.min(band,r)}
-  for _,t in ipairs(texts) do
-    if across(c,t[1],t[2],t[3],t[4]) then
-      flaw(3,'the circle at (%d,%d) r=%d crosses the text %q %s; put the text wholly inside or outside',x,y,r,t[5],span(t))
-    end
-  end
-  rings[#rings+1]=c
+  local k=checking(3)
+  if k then k.control(x,y,w,h,id,labelled) end
 end
 
 -- Full-canvas boards can use the sides of the round screen. The global top
@@ -495,14 +422,16 @@ function C.choices(items,top,bottom,size,cols,page,left,width)
   return top+rows*(h+Z.gap)-Z.gap,pages
 end
 
--- A whole screen as rows, top to bottom (title, text, big value, actions, choices, ring...): ui.lua
--- measures and places them. Loaded on the first call; the shell's own screens do not need it.
+-- A whole screen as rows (title, text, big value, buttons, answers, ring...): stack.lua lays them out,
+-- loaded on the first call, so an app that draws its own screen does not carry it.
 function C.stack(rows,top,bottom)
-  local pages,below=use 'ui'.stack(rows,top,bottom)
+  local pages,below=use 'stack'(rows,top,bottom)
   return pages,below
 end
--- A layout flaw found by a library that lays out for the app (ui.stack): failing or logged as here.
+-- For libraries that lay out for the app (stack.lua): a layout flaw, failing or logged as here, and
+-- whether a view is being built (outside one, drawing never shows).
 function C.flaw(level,msg,...) flaw(level+1,msg,...) end
+function C.building() return tracking or system end
 
 -- Point pickers for boards and maps live in picker.lua, loaded on the first call: the
 -- system shell never picks points and does not carry them.
@@ -512,14 +441,6 @@ function C.showing(key) return key~=nil and view==key end
 function C.chevron(x,y,dir,color)
   C.line(x-6*dir,y-6,x,y,color or C.dim,2)
   C.line(x,y,x-6*dir,y+6,color or C.dim,2)
-end
-
-function C.back(id,text)
-  local title=C.fit(text,20,176)
-  local w=gfx.text(0,-400,title,0,20)
-  C.target(0,-33,240,58,id)
-  C.chevron(110-w//2,9,-1,C.accent)
-  C.label(130,0,title,C.accent,20)
 end
 
 function C.row(id,y,text,last)
@@ -539,32 +460,6 @@ function C.toggle(id,y,text,on)
   C.box(156,y+7,78,35,track,17)
   C.circle(on and 216 or 174,y+24,11,ink,true)
   C.label(on and 182 or 208,y+16,on and 'On' or 'Off',ink,16)
-end
-
--- Bottom navigation has free space toward the rim. Keep a small top
--- margin and leave neighboring actions and swipe gestures independent.
-function C.footer(id,x,y,w,h,label,color,left,right,rim,style)
-  style=style or {}
-  C.pill(id,x,y,w,h,label,color or C.ink,style.bg or C.surface,
-    {top=5,bottom=(rim or 273)-y-h,left=left or 12,right=right or 12},style.size or (w<76 and 16 or 18))
-end
-
-function C.header(top)
-  gfx.canvas(360)
-  gfx.rect(82,25,196,26,C.bg)
-  C.label(180,28,top,C.dim,16,184)
-  gfx.canvas(240)
-end
-
-function C.ring(top,bottom,gripTop)
-  if top then C.header(top) end
-  gfx.canvas(360)
-  if bottom then
-    gfx.rect(82,309,196,25,C.bg)
-    C.label(180,311,bottom,C.dim,16,184)
-  end
-  C.box(157,gripTop and 17 or 338,46,4,C.edge,2)
-  gfx.canvas(240)
 end
 
 
@@ -639,293 +534,7 @@ function C.render(key,paint,force,interval,...)
   return dirty
 end
 
--- BEGIN GENERATED HALO MASK
-local function halo_mask()
-  return {
-    {150,[[cddefhikmooqqrqrqpnmkjhgedcc]]},
-    {150,[[ccdeghjkmnpqrrrqqpomljhffddc]]},
-    {150,[[cddefhilmopqqrrrppnmkjhgedcc]]},
-    {150,[[QceeUhjk\npqbrrrapomZihfSddc]]},
-    {150,[[cddefhikmooqqrqrppnmkjgfedcc]]},
-    {150,[[cceeghjknopqrrrqqpomlihffddc]]},
-    {150,[[cddffhjlmopqqrrrppnmkjhgedcc]]},
-    {150,[[QceeUhjl^opqbrrqaoomYihfSddc]]},
-    {150,[[cddfgijlmopqqrqqppnmkigfedcc]]},
-    {150,[[ddSeghXlno`qrrbqqo^lkiVfedRc]]},
-    {150,[[cddfgijlmopqqrrrponmjigfddcc]]},
-    {150,[[RdSfUiYl^oaqbrbqao^lYiVfSdRc]]},
-    {149,[[ccddfgijlmopqqrqqpomljigfddcc]]},
-    {149,[[cRdSfViYlnoaqrrbqqo^lkiUfedQ]]},
-    {149,[[ccdefgikmnoprqrqqpomljigfddc]]},
-    {149,[[cRdSfViYm^oaqbrbq`o^lYhUfScR]]},
-    {149,[[ccdefgjkmnpprrrqqpomljifeddc]]},
-    {149,[[cRdSfVjZm_paqbrbq`o\kXhUeScQ]]},
-    {149,[[ccdeghjkmnpqrrrqqoomlihfeddc]]},
-    {149,[[cRdTgWjZm_parbrbq`n\kXhUeRcR]]},
-    {149,[[ccSeghXkno`qrrbqqo^lkiVfedQc]]},
-    {148,[[QcReTgWjZm`parbrbp`n\kWgTeRcQ]]},
-    {148,[[cQcefVikl^oqqbrrqaonlkhgfeccc]]},
-    {148,[[QcReUhXk\n`pbrbrbp_mZjWgTeRc]]},
-    {148,[[cQdSfhiYlnoaqrrbqpn\kjhUedcQ]]},
-    {148,[[QcSeUhXk\n`qbrbqap_mZjWgTdRc]]},
-    {148,[[cRdfgWjlm_pqqbrrp`nmkXhgeRcc]]},
-    {147,[[cRdSfViYl^oaqbrbqao^lYiVfSdRc]]},
-    {147,[[QcRdTgWjZm_paqbqap_nZjWgTdRcQ]]},
-    {147,[[cRdSfViYm^oaqbrbqao^lYiVfSdRc]]},
-    {147,[[QcReUhXk\n`pbrbqap_mljWgfdRc]]},
-    {147,[[QRdTgWjZm_paqbrbq`o\kXhUeScQ]]},
-    {146,[[cQcSeUhXl^n`qbrbqao^lYiVfSdQc]]},
-    {146,[[QcReTgWj\n`pbrbrbp`n\kWgUeRcQ]]},
-    {146,[[cRdSfViYl^oaqbrbq`o^lYiVeSdQc]]},
-    {146,[[QQSeUVXk\^`qbbbra`_mZXWgTdRc]]},
-    {145,[[QcRdTgWjZm_paqbqbp`n\kXhUeRcQ]]},
-    {145,[[QRdSTViYZ^oaabrbqao^lYiVfTdRc]]},
-    {145,[[QcReUgWk\n`pbqbrap_n\jWgTdRcQ]]},
-    {145,[[QRRTUWXZm_`aqbbbq`_^lYWVfSRRc]]},
-    {144,[[cQcSeUhXk\n`qbrbqao_mZjVfTdRc]]},
-    {144,[[QQReTUWk\^`pabbrb``n\YXhUSScQ]]},
-    {144,[[cRdSfViYl^oaqbrbqao^lYiVfSdQc]]},
-    {144,[[RRSSUVXY^_`abbbba`_\ZjWUTeRQQ]]},
-    {143,[[QcRdTgWjZm_paqbrbp`n\kXhUeRcQ]]},
-    {143,[[QRRSTVWYZ^_aabbbqa__mYWVfSRRc]]},
-    {143,[[QcSeUhXk\n`pbrbqap_mZjWgTeRcQ]]},
-    {142,[[QQRSTUWXZ\_`aabbba`_^ZYWUTSRRQ]]},
-    {142,[[QRdSTViYZ^o`qbrbqao^mYiVfSdRc]]},
-    {142,[[RRSSUVXY\^``bbbbb``^\YWUUSRQQ]]},
-    {141,[[QcRRTgWjZm_paqbrbq`o^kXhUeSdQc]]},
-    {141,[[QRRTTVWYZ^_aabbbaa`_\ZXWUTRRQ]]},
-    {141,[[QQSeUVXk\^`pabbqa`_mZYWgTeRcQ]]},
-    {140,[[QQRSTUWXZ\_`aabbba`_^ZYWVTSRRQ]]},
-    {140,[[QRdSTViYZ^o`abrbaao_mZiVgTdRc]]},
-    {139,[[QRRSSUVXY\^`abbbbb``^\YXVUSRQR]]},
-    {139,[[QQRSTUWXZ\_`aqbbbp`^^kXVUeSRQc]]},
-    {139,[[QRRTUVWZ\^_aabbbaa__\ZXWUTRRQ]]},
-    {138,[[QQRSSUVXk\^`pbbbqa`_mZYWgTSRcQ]]},
-    {138,[[AQSSUVXY\^``abbbba`_^ZYWVTSRRQ]]},
-    {137,[[QQRRTUWWY\__aabbbaa_^ZYWVTTdRQ]]},
-    {137,[[QRRSTVWYZ^_`abbbaa`_\\XWUUSRQQ]]},
-    {136,[[QQQSSUVXY\^``babbb``^\kXVUeSQQc]]},
-    {136,[[RQBSUUGXZ\M`abbbbaa_^ZYWVTTRRQ]]},
-    {135,[[QQRRTTVWYZ^_aabbbaa`_\ZXWUTRRQQ]]},
-    {135,[[QBRSTFVYZ\^`abbbbb``^\YXVUSSRQQ]]},
-    {134,[[QQQSSUVXY\^_`aabbba`^^ZYWVTSRRQ]]},
-    {134,[[AQBSDUWXJ\_`OabbPaa`M\ZXWUTSRQQ]]},
-    {133,[[QQRRSTVWYZ^_`ababaa`_\ZXWUUSRQQ]]},
-    {133,[[QRRCTVVHY\^N`bbPbba`^^ZXVVTSRRQ]]},
-    {132,[[QQQRSUUWY\\_`aabbba`_^ZYWVTSRRQ]]},
-    {132,[[BQBSDUGXJ\M_OaPbbaO`_\JXWUDSRQA]]},
-    {131,[[AQRRTTVWYZ^_`abbbaa`_^\YXVUSSQQQ]]},
-    {131,[[QBRCTFVIZK^`aPbbbPa`_LZYWFTSRRQ]]},
-    {130,[[QQQSSUVXY\^_`aabbbaa_^ZYWVTTRRQQ]]},
-    {130,[[AQCSDUGXJ\M`OaPbPaO`M\JXGUUSBQR]]},
-    {129,[[QQBRTUFWYZ^_`ababaa`_^\YXVUSSQQQ]]},
-    {128,[[AQBRCTFWIZL_N`PbPbPaN^^ZIWVTCRRQ]]},
-    {128,[[QBRSTEVXY\^_`aabbba`_^ZYWVTTRRQQ]]},
-    {127,[[QBRCSEVHYK\M`OaPbPaO`M\JXGUDSCQA]]},
-    {127,[[AQBSDUWXJZ^_OabbPaa`_\\YXVUSSQQQ]]},
-    {126,[[AQBRDUFWIZL_NaPbPbP`N^KZIWFTCRBQ]]},
-    {125,[[AQRRCTVWIY\^N`abPbba`_^ZYWVTTRRQQ]]},
-    {125,[[QBRCTEVHYK^N`OaPbPaO_M\JXGUDSBQB]]},
-    {124,[[QAQCSEVGXJ\M_aaPbbaO__\JXWVESRQQQ]]},
-    {123,[[QAQCSEUGXJ\M_OaPbPaP`N^KYHVFTCRBQ]]},
-    {123,[[AQBRDUGWIZL_`aPabbP``^LZYWVTSRRQQ]]},
-    {122,[[AABSDEFWIZL_NaPbPbPaN_LZIXGUDSBQA]]},
-    {121,[[AQBRCTFVHYK^M`OaPbPaO_M\ZXGUTSBQQ]]},
-    {120,[[AABRCTFVHYK^M`OaPbPaO`M\JYHVESCRBQ]]},
-    {120,[[QBRCSEVHYJ\M_OaPbPaa`M^\YHVUTCRRQ]]},
-    {119,[[ABRCCEVGHJ\MMOaPbPbP`N^LZIWFTDRBQA]]},
-    {118,[[QAQBSDUGXJZL_N`PbPaO`N^LZIWFUDRBQA]]},
-    {117,[[ABQBCDUGGIZL_NaPbPbPaO_L\JXGUESBQB]]},
-    {116,[[QAQBRDTFWIZK^N`OaPbPaO_M\JXGUESSQAQ]]},
-    {116,[[BABBDEFGIJKLN`OOPbPOO`M^KYHVETCRBQ]]},
-    {115,[[AQBRCTFVHYK^M`OaPbPaO`M^KYHVFTCRBQA]]},
-    {114,[[AABBDDFFHYKKM`OOPbPOP`N^LZIWFTDRBQA]]},
-    {113,[[AQBRCTEVHXJ\M_OaPbPaP`N^LZIWFTDRBQA]]},
-    {112,[[AABBCDEFHIJKMMOOPPPPPaNML\JHGUDCCRAQ]]},
-    {111,[[AQBBCSEEGXJ\L_NaPaPbPaN_LZJXGUDSCQAQ]]},
-    {110,[[AABBCCEEGHJJLMNOPbPPPaOMM\JHHVESCRBQ]]},
-    {110,[[QABCSDUGXIZL^N`PaPbPaO_M\JYHVETCRBQA]]},
-    {109,[[ABBCCEEGHIJLMNNPPPPPOONMLKIHWFDDRBAA]]},
-    {108,[[AAACSDEGWIJL^NNOaPbPaO`M^KYHWFTDRBQA]]},
-    {107,[[ABBCCDEGGIJLLNNOOPPPOONNLKJIWFEDSBAA]]},
-    {106,[[AAACSDEFWIJK^M`OaPbPaO`N^LZIWFUDSBQAQ]]},
-    {105,[[ABBCCDEGGIJKLNNOOPPPPPNNMLJJHGEECCBBQ]]},
-    {104,[[AAACCDEFGIIKLMNOaPPPaONN^LZJXGUESCQAQ]]},
-    {103,[[ABBCCDEGGIIKLMNOOPPPPPONMLKJHGFECCBBQ]]},
-    {101,[[AAABCCDEFGIIK^MNOaPPPaPON_L\JXGVESCRBQA]]},
-    {100,[[AA2BCC4EGGIIKLMNOOPPPPPOOMMKJIHFEDCBBAA]]},
-    {99,[[AAABCCDEFGIIKKMMOOPPPOPON_LKJXHFETCRBQA]]},
-    {98,[[AA2BCC4EGGIIKLMNOOPPPPPOOMMKKIHFFDDBBAA]]},
-    {97,[[AABBCCDEGGIIKLMNOOPPPaPOO_MKKYHFFTCRBQA]]},
-    {96,[[2A2B3C5EGH9JKL=NOOPPPPPOONMKKIHGFDDBBAA]]},
-    {94,[[AAABBCCEEGGIJKLMNOOPPPOPOOMMKKIHGFTDBBQAA]]},
-    {93,[[A2A2B3D5EGH9JLL=NOOPPPPPOONMLKIHGFEDCBAAA]]},
-    {92,[[AAABBCDEFGHIJKLMNOOPPPOPOOMMKKYHGFTDCBQAA]]},
-    {91,[[A2B2B4D5F8H:J<L>NOO@PPP@OONMLKIIGFEDCCBBA]]},
-    {89,[[AA1ABB4DEFGHIJLLMNOOPPPOPOOMMKKIHGFDDCBAAA]]},
-    {88,[[1A2B3C4D6F8H:JLM>NOO@PPP@OONMLKIIGFEDCCBBA]]},
-    {87,[[AA2BCCDDFFHHJKLLNNOOPPPOPOOMMKKIHGFDDCBQAA]]},
-    {85,[[A1A2B3C5E6G9I:K=M>N@P@P@P@OOM=KKI9GFEDCCBBA]]},
-    {84,[[A1A2B3C5EFG9IJK<MNNOOPPPOOONMMKKIHGFDDCBAAA]]},
-    {82,[[1A2A2C4D5F7G9J;K=M>O@P@PPP@OOM=KKI8GFEDCCBBA]]},
-    {81,[[1A2B3BDD5FGH9JKLMMNOPOPPPOONNMLKJIHGFDDCBAAA]]},
-    {79,[[12A2B3C4E6F8H:J<L>N?O@P@P@P@N>M=K;I8GFE4CCB2A]]},
-    {77,[[1A1A2B3C4E6F8H:JLL=NOO@OPPPOONNLLKJHHFFDDCBAAA]]},
-    {76,[[112B2B4D5E7G9I;K<M>N?O@P@P@O?N>M<KJI8FFD4CCBBA]]},
-    {74,[[A1A2B3C4D5F7G9I;KLM>NOO@PPPPOONNLLJJHHFFDDBBAAA]]},
-    {72,[[11212B335E668H:J;L=M?O@O@P@P@O?N>L<J:H8F6D4BBA2A]]},
-    {70,[[A1A1A2B3C5E6G8H:J<L=M?N?O@PPO@ONM=LKJIHGFEDCBBAAA]]},
-    {68,[[1121223C445F779I:K<M>N?O@P@P@O@O?M=L;J9H7F5D3BBA1A]]},
-    {66,[[A1A2A2B3C4E6F7H9I;K=M>N?O@P@PPO?NNM=KKIIGGEECCBBAAA]]},
-    {64,[[1121223344557789:J<<=M>?@O@P@P@O?N>M=K;I9G7E5D3B2A1]]},
-    {62,[[11A112B334D5F7G8I:J<L=M>O@O@P@O@O?N>L<JJI8GFE4CCBBAA]]},
-    {60,[[11212233445566889:;K==>N?O@P@P@P@O?N=L<K:H8G6E4C3B2A1]]},
-    {58,[[1112A223C4D5E7G8I:J<L=M>N?O@O@P@O?O>MML;JIH8FEDDCBBBAA]]},
-    {55,[[121212233445567889:;;<=>>?O@?@P@@@O?N>M=L;J9H7F5D4C2B2A1]]},
-    {53,[[11112222334D567G88:J;K=M>N?O@O@P@O@O?N>L<K;I9G7E5D3BBA1A]]},
-    {50,[[11!12222334455668899;;<<=>>>@O@@@P@?@O?N>L<K:I8G7E5C3B2A2A]]},
-    {47,[[111121223343456F778I::;K<M>N?O@O@P@P@O?N>M=L;J:H8F6DDC3BBA1A]]},
-    {44,[[!1!1"2"233$355667788::;;<<==????@@@@@@@??N>==L;:9H7F6D4C3B2A2]]},
-    {40,[[11111112222334455667799::;<=M>>?O??@O@P@O?O?M=L<K:I9G7E5D3B2A1A1]]},
-    {36,[[!1!1!1"2"233#344%5667799::;;<<>>>>??@@@@@@@??>>M=<<J:98G6E5D3B2A2A1]]},
-    {32,[[1!111!121223233445566778899:;<<==>N??@O@P@P@O@O?N>M<K;J9H8F6E4C3B2A1A]]},
-    {27,[[1!1!1"1"1"2"2#3$3$4%5&6'788)9;;,<==>>????@@@@@@@?@??>><<;;9987F644C322A1A]]},
-    {21,[[!1!1!1!1!1"1"2"233$3445566778899::;;<<==>>????@O@@@O???N>M=K;J:H8G6E5D3B2A2A1]]},
-    {12,[[!!!!!!!1!!"1"1"2"2#2#3$3$4%5%5&6'7(8)9::+;<<==>>??@?@@@@@@@????>><<;;:9H866E433B2A2A1]]},
-    {0,[[!!1!!!1!!!1!1!1!1"1"1"1"2#2#3#3$4$455&566778899::;;<<==>>?>??@?@@@P@?@O?>>M=L<J:I8G7F5D4C3B2A1A]]},
-    {0,[["!"!"!"!""""""""#"#"#3##$3$$%4%5&5&6'7(8)9)9*:+;,<-=>>/???0@@@@@@@@?@??>>=<;;:98876554433B212]]},
-    {0,[[""""""""2""#2#2#3#3$3$4$4%5%5&6'6'7(899*9::+;<<==>>>>??@?@@@@@@@????>>==L;::I877F5D4C3B2A1A1]]},
-    {0,[[##$#$#$#$#$$$$$$%$%5%%&6&6'7'7(8)8)9*:+;,<-<-=.>/>??0?@@0@@@@?@??>>==<<;;::887755443322A11]]},
-    {0,[[$%4%$%4%%%5%5&5&6&6&6'7'7(8(8)9*:+:;;,<====>>?>??@?@@@@@@@?@??>>>>L<;;J:99G7F6D4C3B2A2A1]]},
-    {0,[[&&&&'&'&'&''''''(((()8))*9**+;+;,<-<-=.>.>/?0?0?0@0@0@0@@?/??>>==<<;;:98876554433221211]]},
-    {0,[['('('(((8(()8)8)9)9*9*:+:+;,;,<-<-=.>>>/???0?@@@@@@@?@??>?>>==<<;;::8877F544C322A1A1A]]},
-    {0,[[*)*)*)********++++,;,+,<-<-=.=.>.>/?/?0?0@0@0@0@0@@?0??>.=>=<;;::998866554433221211]]},
-    {0,[[++;+++;++,;,;,<,<-<-=-=.=.>.>/>/?/?@?0?@@0@@@@?@????>>====;;::99887655D433B212A1A]]},
-    {0,[[-,-,--------.-.-..../././?//0?0?0@0@0@0@0@0@0?/?/>.>.=-<<;+::9(7766554433221211]]},
-    {0,[[-.-.-...>...>.>/>/?/?/?0?0?0?0@0@0@0?0?0???/>?>>==<=;<;;99887766554433221111A]]},
-    {0,[[//////////0/0/0/0/0@000@000@0@0@0@0@0?0?/>/>.=.=-<,;+::9)887655443332221111]]},
-    {0,[[/0?0/0?0/0?0@0?0@0@0@0@0@0@0@0?0?0???/>>>.==<<;;;;99997766554433332212A11]]},
-    {0,[[0000000000000000000000000@0/0?/?/>/>.=.=-<,;,;+:*9)8(7'665%443#2222121]]},
-    {0,[[/000/000?000?0?0?0?0?/?/?/>/>.>.=-=-<,;,;;:*998(77665545343322121111]]},
-    {0,[[0/0/0/0/0/0/0/0////?/./>...=.=-<-<,;+:+:*9)8(7'6&5&5%443#232"12111]]},
-    {0,[[//>///>/./>/>/>.>.=.=.=-<-<,<,;+:+::9)888(776655443433222211111]]},
-    {0,[[.......-.-.-.------,-,,+,;+*+:*9*9)8(7'7'6&5%4$4$3#2#2"1"1!1]]},
-    {0,[[,-,-,,,,<,,,;,+,;+;+:*:*9*9)8(8(7'6'6&5%444$333#221211111]]},
-    {0,[[+++++++++*+*+****)*9)))8(((7'7'6&5&5%4$4$3#3#2"2"1"1!1]]},
-    {0,[[)*9)))9)))8)8)8(8(7(7'6'6&6&5%5%4$3$3#232"221211111]]},
-    {0,[[((('('('(''''''&'&&&&%&%%5%$$4$#$3#2#2"2"1"1"1!1]]},
-    {0,[[&&&&%&%&5&%&5%%%4%4%4$4$3#3#2#2"2"1"1!1!111!]]},
-    {0,[[%$%$%$%$$$$$$$$#$#$3###2#"#2"2"1"1"1!1!1]]},
-    {0,[[##3###3###2#2#2#2"2"2"1"1"1!1!1!1!1]]},
-    {0,[[#"""#""""""""""!"!"!"!"!"1!!!1]]},
-    {0,[[!!!"!!!!1!!!1!!!1!1!1!1]]},
-    {0,[[!!!!!!!!!!!!!]]},
-  }
-end
--- END GENERATED HALO MASK
-
--- A reusable 28px glow on the round display. The returned painter only draws;
--- compose it with app content, then present the complete frame once.
--- The source mask is shared by instances; colour palettes belong to each.
-local halo_rows,halo_keys
-function C.halo(options)
-  assert(gfx.indexed,'halo needs indexed-pixel firmware')
-  options=options or {}
-  local period=options.period or 10000
-  assert(type(period)=='number' and period>=4000 and period<math.huge,
-    'halo period must be finite and at least 4000ms')
-  local stops=options.colors or {0xa399f5,0xf396c1,0xfabb90,0x7cdcbe,0x64cbed}
-  local function validate(colors)
-    assert(type(colors)=='table' and #colors>=2 and #colors<=8,'halo needs 2 to 8 colours')
-    for _,color in ipairs(colors) do
-      assert(type(color)=='number' and color>=0 and color<=0xffffff and color%1==0,
-        'halo colours must be RGB integers')
-    end
-  end
-  validate(stops)
-  if not halo_rows then
-    halo_rows=halo_mask()
-    for _,row in ipairs(halo_rows) do row[3]=row[2]:reverse() end
-    halo_keys={}
-    for c=33,126 do
-      if c~=91 and c~=93 and #halo_keys<80 then halo_keys[#halo_keys+1]=c+1 end
-    end
-  end
-  local tones,palettes,packed={},{},{}
-  for q=1,4 do
-    palettes[q]={}
-    for i=1,128 do palettes[q][i]='\0\0' end
-  end
-  local function recolor(colors)
-    local slot=1
-    for q=1,4 do
-      for hue=0,4 do
-        local index=q==1 and hue or q==2 and 8-hue or q==3 and 8+hue or 16-hue
-        local at=(index%16)/16*#colors
-        local n=math.floor(at)
-        local f=at-n
-        f=f*f*(3-2*f)
-        local a,b=colors[n+1],colors[(n+1)%#colors+1]
-        local r=((a>>16)&255)*(1-f)+((b>>16)&255)*f
-        local g=((a>>8)&255)*(1-f)+((b>>8)&255)*f
-        local blue=(a&255)*(1-f)+(b&255)*f
-        for shade=0,15 do
-          tones[slot]=r*shade/15
-          tones[slot+1]=g*shade/15
-          tones[slot+2]=blue*shade/15
-          slot=slot+3
-        end
-      end
-    end
-  end
-  recolor(stops)
-  local current=stops
-  local last,start,cached
-  local falloff={}
-  return function(t,colors)
-    t=t or now()
-    colors=colors or stops
-    if colors~=current then
-      validate(colors)
-      recolor(colors)
-      current=colors
-      cached=nil
-    end
-    if not last or t-last>1000 then start=t end
-    last=t
-    -- Start visible immediately, then exhale and inhale over the full period.
-    -- Inhale: brighten and spread the soft falloff. Exhale: dim and draw it in.
-    -- Geometry stays fixed; reshaping the palette avoids moving or jagged edges.
-    local level=math.floor((1+math.cos((t-start)*2*math.pi/period))*64+.5)
-    if level~=cached then
-      local breath,at=level/128,1
-      for shade=0,15 do
-        falloff[shade+1]=(0.30+0.65*breath)*(shade/15)^(1.6*(1-breath))
-      end
-      local floor,pack=math.floor,string.pack
-      for q=1,4 do
-        local palette=palettes[q]
-        for k=1,80 do
-          local gain=falloff[(k-1)%16+1]
-          palette[halo_keys[k]]=pack('<I2',(floor(tones[at]*gain/8)<<11)|
-            (floor(tones[at+1]*gain/4)<<5)|floor(tones[at+2]*gain/8))
-          at=at+3
-        end
-        packed[q]=table.concat(palette)
-      end
-      cached=level
-    end
-    local pixels,canvas=gfx.indexed,gfx.canvas()
-    gfx.canvas(360)
-    for i,row in ipairs(halo_rows) do
-      local x,w=row[1],#row[2]
-      pixels(180+x,180-i,w,1,row[2],packed[1])
-      pixels(180+x,179+i,w,1,row[2],packed[2])
-      pixels(180-x-w,179+i,w,1,row[3],packed[3])
-      pixels(180-x-w,180-i,w,1,row[3],packed[4])
-    end
-    gfx.canvas(canvas)
-  end
-end
+-- A breathing glow on the round display: halo.lua, loaded on the first call.
+function C.halo(options) return use 'halo'(options) end
 
 return C

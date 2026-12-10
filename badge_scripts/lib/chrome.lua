@@ -3,6 +3,42 @@ assert(gfx.compose,'System UI needs transactional rendering firmware')
 local C={}
 for k,v in pairs(use 'display') do C[k]=v end
 
+-- The shell's navigation and rim labels: they reach into the gesture strips and the 360 canvas,
+-- which apps leave to the shell.
+function C.back(id,text)
+  local title=C.fit(text,20,176)
+  local w=gfx.text(0,-400,title,0,20)
+  C.target(0,-33,240,58,id)
+  C.chevron(110-w//2,9,-1,C.accent)
+  C.label(130,0,title,C.accent,20)
+end
+
+-- Bottom navigation has free space toward the rim. Keep a small top
+-- margin and leave neighboring actions and swipe gestures independent.
+function C.footer(id,x,y,w,h,label,color,left,right,rim,style)
+  style=style or {}
+  C.pill(id,x,y,w,h,label,color or C.ink,style.bg or C.surface,
+    {top=5,bottom=(rim or 273)-y-h,left=left or 12,right=right or 12},style.size or (w<76 and 16 or 18))
+end
+
+function C.header(top)
+  gfx.canvas(360)
+  gfx.rect(82,25,196,26,C.bg)
+  C.label(180,28,top,C.dim,16,184)
+  gfx.canvas(240)
+end
+
+function C.ring(top,bottom,gripTop)
+  if top then C.header(top) end
+  gfx.canvas(360)
+  if bottom then
+    gfx.rect(82,309,196,25,C.bg)
+    C.label(180,311,bottom,C.dim,16,184)
+  end
+  C.box(157,gripTop and 17 or 338,46,4,C.edge,2)
+  gfx.canvas(240)
+end
+
 -- The status pill: the top of the round display (zones.status) is the shell's.
 function C.indicator(text,color)
   local Z=C.zones
@@ -14,17 +50,23 @@ function C.indicator(text,color)
 end
 
 -- The system uses the same smooth glow available to every Lua app.
+-- Each voice state has its own colour and pace, so a glance tells hearing from thinking from
+-- answering: cool and steady while listening, violet and quick while thinking, warm while speaking.
 local colors={
+  listening={0x64cbed,0x68e3ce,0x7fb8f5},
+  thinking={0xa399f5,0xc79cf2,0x8a8ff0},
+  speaking={0x7cdcbe,0xfabb90,0xf396c1},
   reconnecting={0xf2bc75,0xe9a65f,0xf6d5a0},
   error={0xee8f92,0xe77d88,0xf5b0a1},
 }
+local pace={listening=1,thinking=3,speaking=2}
 local halo
 function C.prepare_voice()
-  if not halo then halo=C.halo() end
+  if not halo then halo=C.halo{floor=0.45} end   -- never so dim that Jarvis looks idle, still breathing
 end
 function C.voice_ring(state,t)
   if not halo then C.prepare_voice() end
-  halo(t,colors[state])
+  halo(t*(pace[state] or 1),colors[state])
   gfx.present()
 end
 

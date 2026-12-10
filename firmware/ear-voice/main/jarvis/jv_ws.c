@@ -196,7 +196,7 @@ int jv_ws_connect(jv_ws_t *ws, const char *host, uint16_t port, const char *path
         return -1;
     }
     if (strcmp(host, JV_WS_USB) == 0) {
-        if (jv_usb_open(timeout_ms) < 0) {
+        if (jv_usb_open("local", timeout_ms) < 0) {
             jv_ws_close(ws);
             return -1;
         }

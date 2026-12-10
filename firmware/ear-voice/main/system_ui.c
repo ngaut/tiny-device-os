@@ -1,5 +1,6 @@
 /* Trusted USB releases use a private record outside library and app sync. */
 #include "system_ui.h"
+#include "kernel_abi.h"
 #include "jv_crypto.h"
 #include "jv_port.h"
 #include <stdlib.h>
@@ -8,10 +9,7 @@
 #include "app_data_store.h"
 #endif
 
-static const char *const ui_names[] = {
-    "apps", "chrome", "display", "keyboard", "settings", "shell", "widgets", "wifi",
-    "facekit", "gestures", "sfx", "ui"
-};
+static const char *const ui_names[] = KABI_SYSTEM_UI;     /* abi/kernel.toml [names] system_ui */
 _Static_assert(sizeof ui_names / sizeof *ui_names == UI_COUNT, "update UI schema");
 
 int ui_index(const char *name)
@@ -34,7 +32,7 @@ static bool ui_parse(system_ui_t *result, char *data, size_t len)
         if ((size_t)(end-p) <= n || memcmp(p, ui_names[i], n)) return false;
         p += n;
         const char *next = memchr(p, 0, end-p);
-        if (!next || next == p || next-p > 65536 || *p == 27) return false;
+        if (!next || next == p || next-p > KABI_LIMIT_FILE_BYTES || *p == 27) return false;
         ui.code[i] = p;
         p = next + 1;
     }

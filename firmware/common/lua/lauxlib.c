@@ -222,6 +222,11 @@ LUALIB_API void luaL_where (lua_State *L, int level) {
       lua_pushfstring(L, "%s:%d: ", ar.short_src, ar.currentline);
       return;
     }
+    /* badge: a library is loaded without line numbers (badge_script.c strip_debug); still name it */
+    if (ar.what[0] != 'C' && ar.short_src[0] != '?') {
+      lua_pushfstring(L, "%s:?: ", ar.short_src);
+      return;
+    }
   }
   lua_pushfstring(L, "");  /* else, no information available... */
 }

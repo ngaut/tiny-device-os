@@ -160,19 +160,6 @@ class RegistryPersistence(unittest.TestCase):
             self.assertTrue(changed)
             self.assertEqual(admin.credential(device)["state"], "pending")
 
-    def test_old_json_never_grants_access(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "devices.json"
-            device = "abcdef123456"
-            path.write_text(json.dumps({"devices": {device: {"key": "fixture"}}}))
-            first = auth.DeviceStore(path, "")
-            self.assertIsNone(first.key_for(device))
-            self.assertTrue(first.decide(device, False))
-            reopened = auth.DeviceStore(path.with_suffix(".sqlite3"), "")
-            self.assertIsNone(reopened.key_for(device))
-            self.assertEqual(reopened.credential(device), {"state": "revoked"})
-            self.assertEqual(path.with_suffix(".sqlite3").stat().st_mode & 0o777, 0o600)
-
     def test_corrupt_registry_cannot_reset_manual_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "devices.sqlite3"

@@ -201,8 +201,9 @@ def verify_dist(dist):
             sys.exit(f"{name} does not match SHA256SUMS (changed or damaged). Nothing written.")
 
 
-def flash(port, skip_backup, firmware=FIRMWARE):
+def flash(port, skip_backup):
     os.umask(0o077)
+    firmware = FIRMWARE
     dist = os.path.join(ROOT, "firmware", firmware, "dist")
     args = os.path.join(dist, "flash_args")
     if not os.path.exists(args):
@@ -283,14 +284,13 @@ def main():
     ap.add_argument("action", choices=["inspect", "flash"])
     ap.add_argument("--port")
     ap.add_argument("--skip-backup", action="store_true", help="do not save a full flash backup first")
-    ap.add_argument("--firmware", choices=[FIRMWARE], default=FIRMWARE, help="(the only one: kept for old commands)")
     a = ap.parse_args()
     port = pick_port(a.port)
     with port_released(port):
         if a.action == "inspect":
             inspect(port)
         else:
-            flash(port, a.skip_backup, a.firmware)
+            flash(port, a.skip_backup)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ READ_ACTIONS = frozenset(
         "Resume",
         "Settings",
         "Wi-Fi & Jarvis",
+        "Jarvis",
         "Controls & Help",
         "Speaker",
         "Sound & voice",

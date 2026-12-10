@@ -158,12 +158,19 @@ local function pose(mood, phase, side, mouth)
   return p
 end
 
--- one frame of a spring (stiff enough to follow in ~0.3 s, a little bouncy) toward a pose
+-- one frame of a spring (stiff enough to follow in ~0.3 s, a little bouncy) toward a pose. A spring at
+-- rest on its target costs nothing: Lua's doubles are software floats on the badge, and these loops were
+-- most of the face's 40 ms frame (2026-12-10).
 local function spring(st, target, dt, stiff)
   local v = st.v
+  local moving = false
+  for _, key in ipairs(POSE_KEYS) do
+    if abs(target[key] - st[key]) > 0.002 or abs(v[key]) > 0.002 then moving = true break end
+  end
+  if not moving then return end
   local k, c = stiff and 600 or 170, stiff and 40 or 13
   while dt > 0 do
-    local h = min(dt, 0.02)
+    local h = min(dt, stiff and 0.02 or 0.033)
     for _, key in ipairs(POSE_KEYS) do
       local x = st[key]
       local a = (target[key] - x) * k - v[key] * c
@@ -478,6 +485,7 @@ function K.new(spec)
       end
     end
     P.seed = (P.seed * 31 + 17) % 9973
+    P.rest = false
   end
   local function swarm(id, glyph, cx, cy, h, color, w, dt, fx, t)
     local rows = FONT[glyph:upper()] or FONT[glyph] or FONT['?']
@@ -495,8 +503,8 @@ function K.new(spec)
             local u = (c - 2) / 2
             local open = 1
             if eq > 0 then open = 1 + eq * (0.35 + 0.65 * abs(sin(t / 70 + c * 1.7))) end
-            TX[n] = ox + (c - 2) * bw - w.shear * p * v / 3
-            TY[n] = oy + v * bh * open + (w.bend * u * u + w.lean * u) * p + ripple * 2 * sin(t / 110 - c * 1.1)
+            TX[n] = (c - 2) * bw - w.shear * p * v / 3     -- (relative to the letter: a bob moves
+            TY[n] = v * bh * open + (w.bend * u * u + w.lean * u) * p + ripple * 2 * sin(t / 110 - c * 1.1)   -- it, not its springs)
           end
         end
       end
@@ -505,7 +513,7 @@ function K.new(spec)
     local sw, sh = max(1, floor(bw + 0.999)), max(1, floor(bh + 0.999))
     local P = swarms[id]
     if trial then                                 -- (home's trial: drawn in place, nothing kept)
-      for i = 1, n do gfx.rect(floor(TX[i] - sw / 2), floor(TY[i] - sh / 2), sw, sh, color) end
+      for i = 1, n do gfx.rect(floor(ox + TX[i] - sw / 2), floor(oy + TY[i] - sh / 2), sw, sh, color) end
       return
     end
     if not P then
@@ -516,30 +524,55 @@ function K.new(spec)
       local i = P.n + 1
       local src = P.n > 0 and ((i - 1) % P.n + 1) or nil
       P.x[i], P.y[i] = src and P.x[src] or TX[i], src and P.y[src] or TY[i]
+      P.rest = false
       P.vx[i], P.vy[i] = 0, 0
       P.n = i
     end
     if P.glyph ~= glyph then                      -- a new shape: a little burst to set them off
       P.glyph = glyph
-      kick(P, 120, true, ox, oy)
+      kick(P, 120, true, 0, 0)
+      P.rest = false
     end
-    for i = 1, P.n do                             -- springs, each a little different: a cascade
-      local j = (i - 1) % n + 1
-      local k, c = 230 + (i * 37) % 120, 19
-      local x, y, vx, vy = P.x[i], P.y[i], P.vx[i], P.vy[i]
-      local left = dt
-      while left > 0 do
-        local hh = min(left, 0.02)
-        vx = vx + ((TX[j] - x) * k - vx * c) * hh
-        vy = vy + ((TY[j] - y) * k - vy * c) * hh
-        x, y = x + vx * hh, y + vy * hh
-        left = left - hh
+    if P.rest then                                -- at rest it follows the letter's gentle sway as is;
+      for i = 1, P.n do                           -- only a real move sets the springs going again
+        local j = (i - 1) % n + 1
+        if abs(P.x[i] - TX[j]) + abs(P.y[i] - TY[j]) > 1.5 then P.rest = false break end
       end
-      P.x[i], P.y[i], P.vx[i], P.vy[i] = x, y, vx, vy
+      if P.rest then
+        for i = 1, P.n do
+          local j = (i - 1) % n + 1
+          P.x[i], P.y[i] = TX[j], TY[j]
+        end
+      end
+    end
+    if not P.rest then
+      local still = true
+      for i = 1, P.n do                           -- springs, each a little different: a cascade
+        local j = (i - 1) % n + 1
+        local k, c = 230 + (i * 37) % 120, 19
+        local x, y, vx, vy = P.x[i], P.y[i], P.vx[i], P.vy[i]
+        local left = dt
+        while left > 0 do
+          local hh = min(left, 0.033)
+          vx = vx + ((TX[j] - x) * k - vx * c) * hh
+          vy = vy + ((TY[j] - y) * k - vy * c) * hh
+          x, y = x + vx * hh, y + vy * hh
+          left = left - hh
+        end
+        if abs(TX[j] - x) + abs(TY[j] - y) > 0.3 or abs(vx) + abs(vy) > 2 then still = false end
+        P.x[i], P.y[i], P.vx[i], P.vy[i] = x, y, vx, vy
+      end
+      if still then                               -- settled: snap home and stop integrating
+        for i = 1, P.n do
+          local j = (i - 1) % n + 1
+          P.x[i], P.y[i], P.vx[i], P.vy[i] = TX[j], TY[j], 0, 0
+        end
+        P.rest = true
+      end
     end
     local spin = fx and fx.spin and (t // 70) % P.n + 1 or 0
     for i = 1, P.n do
-      gfx.rect(floor(P.x[i] - sw / 2), floor(P.y[i] - sh / 2), sw, sh,
+      gfx.rect(floor(ox + P.x[i] - sw / 2), floor(oy + P.y[i] - sh / 2), sw, sh,
         (i == spin or i == spin - 1) and fx.accent or color)
     end
     return P

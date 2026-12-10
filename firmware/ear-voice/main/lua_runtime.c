@@ -645,6 +645,9 @@ static char *h_sys(const char *op, const char *args_json, void *u)
     } else if (!strcmp(op, "wifi_forget") && cJSON_IsString(a0)) {
         bool ok = s_hooks.wifi_forget && s_hooks.wifi_forget(a0->valuestring);
         out = json_dup(ok ? "true" : "false");
+    } else if (!strcmp(op, "jarvis_host") && cJSON_IsString(a0)) {
+        bool ok = s_hooks.jarvis_host && s_hooks.jarvis_host(a0->valuestring);
+        out = json_dup(ok ? "true" : "false");
     } else if (!strcmp(op, "frame_rate") && cJSON_IsNumber(a0)) {
         int fps = a0->valueint;
         s_shell_fps = fps < 0 ? 0 : fps > 60 ? 60 : fps;
@@ -695,7 +698,7 @@ static struct {
     char hash[65];
 } s_files[MAX_FILES];
 
-static void tell_files(void)        /* hello describes effective code, not ignored legacy copies */
+static void tell_files(void)        /* the effective code: the UI release, then synced libraries */
 {
     if (!s_client) return;
     cJSON *files=cJSON_CreateObject();
@@ -864,7 +867,7 @@ static void paint_icon(const uint16_t *pixels, int slot, bool marked)
 const char *script_on_file(const char *name, const char *data, size_t len, void *user)
 {
     if (ui_index(name)>=0) return NULL;
-    if (len > MAX_FILE) return "a file is at most 32 KB";
+    if (len > MAX_FILE) return "the library is larger than the badge keeps";
     if (!hold_file(name,data,len,true)) return "Could not save library. Check badge storage.";
     tell_files();
     /* Managed UI dependencies update only through the package installer.
@@ -1325,8 +1328,7 @@ void script_init(jv_client_t *client)
     }
 }
 
-/* Publish activity separately from storage. Only the kernel writes this state.
-   Older servers see an unknown script note and leave the saved app alone. */
+/* Publish activity separately from storage. Only the kernel writes this state. */
 static void activity(const char *code, const char *note)
 {
     if (!s_client) return;

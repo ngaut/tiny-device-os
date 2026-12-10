@@ -18,8 +18,8 @@ From the repository root, with Python and `pyserial` installed:
 .venv-flash/bin/python scripts/badge_debug.py swipe 180 10 180 300 --ms 600 --screen /tmp/controls.png
 .venv-flash/bin/python scripts/badge_debug.py logs --seconds 10
 .venv-flash/bin/python scripts/badge_debug.py wifi join 'Guest WiFi'
-.venv-flash/bin/python scripts/badge_debug.py jarvis-host ''                          # use this Mac's Jarvis (run usb_bridge.py)
-.venv-flash/bin/python scripts/badge_debug.py jarvis-host tiny-device-os.vercel.app   # back to Cloud
+.venv-flash/bin/python scripts/badge_debug.py jarvis-host ''                          # this Mac's Jarvis (as Settings → Jarvis → This Mac)
+.venv-flash/bin/python scripts/badge_debug.py jarvis-host tiny-device-os.vercel.app   # Cloud (as Settings → Jarvis → Cloud)
 ```
 
 Coordinates use the full **360×360 screen**, with `(0,0)` at the top left. The PNG makes the area outside the round display transparent. Lua apps using the central 240×240 canvas have an offset of `(60,60)` relative to these coordinates. A tap on a destructive control has the same effect as a physical tap; inspect the image first.
@@ -38,14 +38,16 @@ For a secured network, add `--password-stdin` and supply the password on standar
 
 Import `Client` and `connection` from `scripts.badge_usb` to perform several commands inside one context. One process owns the badge's serial reader and every tool goes through it over a private local socket: the running `usb_bridge.py`, or else `scripts/usb_broker.py`, which the first tool (and Badge Studio, while it runs) starts on demand. It stays while the badge is plugged in and exits a minute after it is unplugged. Requests take turns in arrival order: a debug command, or one whole app or UI transfer, gets the badge to itself while the others wait, instead of failing busy. A badge `debug busy` reply (refused before queueing) is sent again by the owner. Cloud frames keep flowing during screen captures, taps, installs and log collection. Clients receive only their replies and device logs, never Cloud traffic. A stalled client is disconnected without blocking the others. Starting the bridge asks an on-demand owner to hand over the port. Flashing (`badge.py`) asks it to release the port until esptool finishes; the bridge never releases it, so close the bridge before flashing. Physical power-button injection is not exposed.
 
-The USB owner relays Jarvis Cloud through the Mac's internet by default
-(`tiny-device-os.vercel.app`), as `27-usb-badge.command --cloud` does: a
-plugged-in badge with the USB tunnel firmware is online whenever Studio or
-another tool has started it, even with Wi-Fi off. This leaves the saved Cloud
-host and Wi-Fi networks intact. The badge verifies TLS and authenticates Cloud
-itself; the Mac does not decrypt or inspect voice/application traffic. Run the
-bridge command for a local Jarvis or another Cloud host; it takes the port over
-from the owner. `usb_broker.py --no-cloud` serves tools only. To start it at login, so a plugged-in badge is online without Studio open, run `.venv-usb/bin/python scripts/usb_login.py install` (a LaunchAgent for your user; `uninstall` removes it, `status` shows it). Monitor
+The USB owner relays Jarvis both ways and the badge chooses: its hello offers
+`local` (this Mac's Jarvis, `127.0.0.1` and `config.toml`'s port) and
+`tls:tiny-device-os.vercel.app` (Cloud through the Mac's internet), and each
+connection the badge opens names the one set in Settings → Jarvis. A
+plugged-in badge is online whenever Studio or another tool has started the
+owner, even with Wi-Fi off. The badge verifies TLS and authenticates Cloud
+itself; the Mac does not decrypt or inspect voice/application traffic.
+`27-usb-badge.command` runs the same relay in a terminal (it takes the port
+over from the owner; `--jarvis` and `--cloud` change its addresses).
+`usb_broker.py --no-relay` serves tools only. To start it at login, so a plugged-in badge is online without Studio open, run `.venv-usb/bin/python scripts/usb_login.py install` (a LaunchAgent for your user; `uninstall` removes it, `status` shows it). Monitor
 `logs/badge_usb.log` (the badge) and `logs/usb_broker.log` (the owner). Installers and debugging share the bridge
 without pausing it. To test a lost USB link, `scripts.badge_debug.relay_paused`
 cuts the Jarvis relay (no hellos, nothing relayed) while debugging continues,
@@ -227,7 +229,7 @@ key, which is private to the same account. Keep the login and Keychain secure.
    the badge's separate certificate and private key. The owner's private key
    stays on the Mac. The generic build has an empty identity and leaves USB
    locked. Neither a serial number nor a USB command can enroll another key.
-3. Reconnect: open Badge Studio (its USB owner relays Cloud), or run `27-usb-badge.command --cloud --badge A1:B2`. No recurring
+3. Reconnect: open Badge Studio (its USB owner relays Jarvis), or run `27-usb-badge.command --badge A1:B2`. No recurring
    badge approval is needed. For a Keychain error, check the account and
    unlock the login Keychain. For a Cloud timeout, check Wi-Fi association
    separately from reachability of the Cloud endpoint.

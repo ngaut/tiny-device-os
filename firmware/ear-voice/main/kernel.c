@@ -453,7 +453,7 @@ void kernel_run(void)
             script_frame_report();
             wake_word_report();
             uint32_t waits, timeouts;
-            hal_lcd_te_stats(NULL, NULL, &waits, &timeouts, NULL, NULL, NULL, NULL);
+            hal_lcd_te_stats(&waits, &timeouts);
             ESP_LOGI(TAG, "display sync: %u waits, %u timeouts", (unsigned)waits, (unsigned)timeouts);
         }
         voice_audio_pump();                            /* a script's melody */

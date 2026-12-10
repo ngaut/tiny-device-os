@@ -73,7 +73,7 @@ class DebugTransport(unittest.TestCase):
             def write(self,data): pass
             def flush(self): pass
         self.reply=None
-        self.bridge=Bridge(Serial(),('test',443),Log())
+        self.bridge=Bridge(Serial(),Log(),cloud='test')
         self.cloud=Cloud();self.bridge.sock=self.cloud;self.bridge.cid=7
         self.relay=DebugRelay(self.port,self.bridge.write,Deframer,frame,crc16,self.bridge)
         self.bridge.debug=self.relay
@@ -291,7 +291,7 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.assertEqual(self.owner.idle(),0)             # never exits while the badge is online
 
     def test_cloud_frames_go_to_the_relay_and_tool_replies_to_tools(self):
-        cloud=Cloud(); self.owner.cloud.sock=cloud; self.owner.cloud.cid=7
+        cloud=Cloud(); self.owner.bridge.sock=cloud; self.owner.bridge.cid=7
         self.owner.on_frame(raw(frame(b'D',7,b'TLS bytes',0)))
         self.assertEqual(cloud.data,b'TLS bytes')
         with patch.object(self.owner.tools,'response') as response:
@@ -304,8 +304,8 @@ class OwnerRelaysCloud(unittest.TestCase):
 
     def test_the_relay_sleeps_while_the_badge_rests_and_wakes_with_it(self):
         clock=[100.0]
-        self.owner.cloud.rest=RestGate(grace=120,clock=lambda:clock[0])
-        cloud=Cloud(); self.owner.cloud.sock=cloud; self.owner.cloud.cid=7
+        self.owner.bridge.rest=RestGate(grace=120,clock=lambda:clock[0])
+        cloud=Cloud(); self.owner.bridge.sock=cloud; self.owner.bridge.cid=7
         self.owner.ready.set()
         self.owner.on_log(b'I (5) jarvis: [shell] standby: scr')
         self.owner.on_log(b'een off\r\nI (6) kernel: cpu: busy 3% / 1%\r\n')   # a line split across reads
@@ -315,7 +315,7 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.assertNotIn(b'H',self.kinds(1.1))             # long at rest: as if unplugged
         self.assertTrue(cloud.closed)                      # nothing keeps Jarvis Cloud running
         self.owner.on_frame(raw(frame(b'O',8)))            # a stale open is not relayed
-        self.assertIsNone(self.owner.cloud.sock)
+        self.assertIsNone(self.owner.bridge.sock)
         self.owner.on_log(b'I (7) jarvis: [shell] standby: screen on\n')
         self.assertIn(b'H',self.kinds(1.1))                # touched: back at the next hello
 
@@ -343,7 +343,7 @@ class OwnerRelaysCloud(unittest.TestCase):
     def test_an_unknown_screen_relays_as_before(self):
         self.owner.checked.clear()
         self.owner.ready.set()
-        def ask(): raise TimeoutError('older firmware')
+        def ask(): raise TimeoutError('no answer')
         self.owner.check_rest(ask)
         self.assertIn(b'H',self.kinds(1.1))
         self.owner.drop()                                  # a replugged badge is asked again

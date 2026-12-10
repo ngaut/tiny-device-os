@@ -350,8 +350,8 @@ async def e2e():
             return msgs
 
         msgs = await hello_and({"type": "hello", "key": "k", "caps": []})
-        check("an old hello with the key in clear is refused, even with the right key",
-              msgs and msgs[-1]["type"] == "error" and "in clear" in msgs[-1]["message"], msgs)
+        check("a hello without the challenge-response fields is refused, even carrying the right key",
+              msgs and msgs[-1]["type"] == "error" and msgs[-1]["message"] == "bad hello", msgs)
         cn = auth.new_nonce()
         msgs = await hello_and({"type": "hello", "device": "shared", "cnonce": cn, "caps": []},
                                lambda ch: {"type": "auth", "mac": auth.client_mac("wrong", ch["snonce"], cn)})

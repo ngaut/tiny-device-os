@@ -32,12 +32,14 @@ SPECS = {
     "badge_program": {
         "cap": "script",
         "description": "Create or update a badge app for drawings, animations, games, clocks or reactions "
-                       "to touch, tilt or shaking. Takes a few seconds. Use reset to return to the normal face.",
+                       "to touch, tilt or shaking. Takes 10 to 30 seconds. Use reset to return to the normal face.",
         "parameters": {"type": "object", "properties": {
-            "request": {"type": "string", "description": "Include the app and requirements the user referred to in this conversation. Call "
-                                                         "yourself 'Jarvis' and the user 'the user'"},
-            "action": {"type": "string", "enum": ["create", "edit"],
-                       "description": "Create a separate app or edit the app open when the wearer started speaking."},
+            "request": {"type": "string", "description": "Describe the app fully in the user's terms: what it shows, how things "
+                                                         "look and move, what taps do, and every detail the user gave in this "
+                                                         "conversation. Call yourself 'Jarvis' and the user 'the user'"},
+            "action": {"type": "string", "enum": ["create", "edit", "undo"],
+                       "description": "Create a separate app, edit the app open when the wearer started speaking, "
+                                      "or undo: put that app back as it was before its last change."},
             "app_title": {"type": "string", "description": "For an edit to a named app, use its Kept title. Omit for this app."},
             "reset": {"type": "boolean", "description": "True only to stop the app and return Home."},
             "interaction": {"type": "string", "enum": ["static", "picker", "animated", "motion", "background"],
@@ -208,7 +210,8 @@ async def execute(session, name, arguments):
     if name == "status_get":
         return {"ok": True, **session.state, "parts_online": sorted(session.caps)}
     if name == "time_now":
-        return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A")}
+        from .turn import zone
+        return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A"), "zone": zone()}
     if name in JARVIS_SIDE:
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}

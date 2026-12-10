@@ -84,13 +84,15 @@ static bool persist(const char *key, const void *bytes, size_t n)
 }
 #endif
 
-static int read_metadata(const char *id, char *name, int folder)
+/* A slot's name; the saved Jarvis app also keeps its folder as one byte under its id (writable
+   slots keep theirs in NVS: folder_record). */
+static int read_metadata(const char *id, char *name, int folder, bool saved)
 {
     name[0] = 0;
 #ifdef ESP_PLATFORM
     char *data = NULL, key[65];
     size_t len;
-    if (app_data_store_load(id, &data, &len)) {
+    if (saved && app_data_store_load(id, &data, &len)) {
         if (len == 1 && (unsigned char)data[0] <= DELETED) folder = data[0];
         free(data);
     }
@@ -104,6 +106,7 @@ static int read_metadata(const char *id, char *name, int folder)
     }
 #else
     (void)id;
+    (void)saved;
 #endif
     return folder;
 }
@@ -280,7 +283,7 @@ static void read_generated(void)
             updates[i]=update!=NULL;
             free(update);
             if (i>app_count) app_count=i;
-            marks[i]=read_metadata(identity(i),names[i],KEPT);
+            marks[i]=read_metadata(identity(i),names[i],KEPT,false);
 #ifdef ESP_PLATFORM
             uint8_t state;
             if (folder_record(i,identity(i),&state,false)) marks[i]=state;
@@ -381,7 +384,7 @@ static void read_directory(void)
             continue;
         }
         app_count = i;
-        marks[i] = read_metadata(identity(i), names[i], INBOX);
+        marks[i] = read_metadata(identity(i), names[i], INBOX, false);
         uint8_t state;
         if (folder_record(i, identity(i), &state, false)) marks[i] = state;
         count++;
@@ -512,7 +515,7 @@ void app_catalog_set_saved(char *copy, const char *digest)
         char key[80];
         snprintf(key, sizeof key, "saved:%s", digest);
         jv_sha256_text(key, strlen(key), id);
-        folder = read_metadata(id, name, KEPT);
+        folder = read_metadata(id, name, KEPT, true);
     }
     jv_lock(host.vm_lock);
     char *previous = remote_code;
@@ -579,8 +582,8 @@ static bool delete_trashed(int i)
     char key[65];
     name_key(identity(i), key);
     if (!app_data_store_missing(key) && !app_data_store_delete(key)) jv_log("catalog: stale name %d", i);
-    if (!app_data_store_missing(identity(i)) && !app_data_store_delete(identity(i)))
-        jv_log("catalog: stale legacy folder %d", i);
+    if (i == APP_SAVED_SLOT && !app_data_store_missing(identity(i)) && !app_data_store_delete(identity(i)))
+        jv_log("catalog: stale saved-app folder");
 #endif
     jv_lock(host.vm_lock);
     names[i][0] = 0;

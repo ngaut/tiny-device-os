@@ -139,7 +139,7 @@ async def main():
         await proc.wait()
         return out, err
 
-    # Lua scripts (server/jarvis/scripts.py, firmware/common/badge_script): a readable nonblank file selects the app
+    # Lua scripts (server/jarvis/scripts/, firmware/common/badge_script): a readable nonblank file selects the app
     sdir = tmp / "badge_scripts"
     ctx["cfg"]["server"]["scripts_dir"] = str(sdir)
     demo = ('on("start", function() face("happy"); send("hello", {n = 1}) end)\n'
@@ -352,7 +352,7 @@ say('Hello from the badge')
     # LAN), a whole turn started by the script, the backlight and the microphone level
     from jarvis import scripts as jscripts
     real_ok = jscripts._address_ok
-    jscripts._address_ok = lambda h, ip: h == "localhost" or real_ok(h, ip)     # the fake "web" on this machine
+    jscripts.runtime._address_ok = lambda h, ip: h == "localhost" or real_ok(h, ip)     # the fake "web" on this machine
     web_url = f"http://localhost:{FAKE}/web"
     power = f"""
 command('pomodoro', 'Start a focus timer', function(d) show('focus ' .. tostring(d), 0) return {{started = true, note = d}} end)
@@ -399,13 +399,13 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         # a name that passes the first check but resolves to this Mac when connecting (DNS
         # rebinding) is refused by the connection's own resolver
         saved = jscripts._public, jscripts._address_ok
-        jscripts._public, jscripts._address_ok = (lambda h: True), real_ok
+        jscripts._public, jscripts.runtime._address_ok = (lambda h: True), real_ok
         try:
             await jscripts.fetch(ctx, f"http://localhost:{JV}/api/status")
             rebound = "fetched"
         except ValueError as e:
             rebound = str(e)
-        jscripts._public, jscripts._address_ok = saved
+        jscripts._public, jscripts.runtime._address_ok = saved
         # removing the program takes its commands and status line from Jarvis too
         sess.script_commands = [{"name": "stale", "description": "x"}]
         sess.script_status = "stale"
@@ -419,7 +419,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         return {"rebound": rebound, "removed": removed, "status": st, "cmds": cmds, "turn": turn_cmd, "events": evs, "told": told, "note": note,
                 "cmds_after": list(sess.script_commands)}
     pw, soutw, serrw = await script_run(14, power_run)
-    jscripts._address_ok = real_ok
+    jscripts.runtime._address_ok = real_ok
     ev = pw.get("events", {})
     tc = pw.get("turn", {})
     check("a script teaches Jarvis a command: its LLM gets the tool, calls it, the badge runs it and answers",
@@ -467,12 +467,12 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
 
     async def home_run(sess):
         for _ in range(100):
-            if sess.script_hash == js.sha(prog) and js.shell_on(sess):
+            if sess.script_hash == js.sha(prog) and "shell" in (sess.files or {}):
                 break
             await asyncio.sleep(0.05)
         await asyncio.sleep(0.8)                                    # (the shell starts, says so)
         out = {"files": sorted(sess.files or {}), "hash_ok": sess.script_hash == js.sha(prog),
-               "shell": js.shell_on(sess)}
+               "shell": "shell" in (sess.files or {})}
         seq = ctx["turn_seq"]
         async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": "show a countdown"}):
             pass
@@ -509,9 +509,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     hr, south, serrh = await script_run(12, home_run, env=dict(fenv, JV_TAPS="9000"))
     tc = hr.get("turn", {})
     msgs = [l for l in south if l.startswith("SHELL message")]
-    check("the badge gets the libraries (core, facekit, gestures, motion, picker, sfx, shell, ui); the shell starts "
+    check("the badge gets the libraries (core, facekit, gestures, halo, motion, picker, sfx, shell); the shell starts "
           "(it draws the face) and the program runs beside it",
-          hr.get("files") == ["apps", "chrome", "core", "display", "facekit", "gestures", "keyboard", "motion", "picker", "settings", "sfx", "shell", "ui", "widgets", "wifi"] and hr.get("hash_ok") and hr.get("shell")
+          hr.get("files") == ["apps", "captions", "chrome", "core", "display", "facekit", "gestures", "halo", "keyboard", "layout", "motion", "picker", "settings", "sfx", "shell", "stack", "widgets", "wifi"] and hr.get("hash_ok") and hr.get("shell")
           and sorted(p.name for p in files_dir.iterdir()) == ["core", "motion", "picker"]
           and any(l.startswith("SCREEN shell") for l in south) and "script shell running" in serrh,
           (hr.get("files"), hr.get("hash_ok"), sorted(p.name for p in files_dir.iterdir()) if files_dir.exists() else None))
@@ -539,9 +539,10 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and "additional font coverage" in hr.get("unsupported", {}).get("error", "")
           and "needs seconds" in str(hr.get("bad")), (hr.get("zh_ok"), hr.get("zh"), hr.get("bad")))
     screens = [l.split()[1] for l in south if l.startswith("SCREEN")]
-    check("while the program holds the screen a widget is a line over it; when it lets go, the card is drawn",
-          hr.get("card", {}).get("ok") and "app+shell" in screens
-          and "shell" in screens[screens.index("app+shell"):], (hr.get("card"), screens[-12:]))
+    held = screens[screens.index("app+shell"):] if "app+shell" in screens else []
+    check("a program taking the screen takes it from an answer shown before (a line over it); a card "
+          "that arrives while it holds the screen covers it until tapped, not a line whose words never show",
+          hr.get("card", {}).get("ok") and "shell" in held, (hr.get("card"), screens[-12:]))
     check("a tap closes the widget, and Jarvis knows", hr.get("after_tap") is None and "TAP 120 120" in south
           and any(c.get("why") == "tap" for c in hr.get("closed") or []), (hr.get("after_tap"), hr.get("closed")))
 

@@ -1,20 +1,19 @@
 """The USB bridge: the badge talks to Jarvis over its USB cable instead of Wi-Fi.
 
-  python scripts/usb_bridge.py [--port /dev/cu.usbmodem101] [--jarvis 127.0.0.1:8765]
+  python scripts/usb_bridge.py [--port /dev/cu.usbmodem101] [--jarvis 127.0.0.1:8765] [--cloud HOST]
 
-For Jarvis Cloud through the Mac's internet:
-  python scripts/usb_bridge.py --cloud
-
-The explicit Cloud mode advertises its host twice a second and carries raw TLS bytes.
-The badge verifies the server certificate and Cloud identity end to end. It selects the
-tunnel only when its configured Cloud host matches. A normal local bridge does not
-override a configured Cloud endpoint. Unplugging restores direct Wi-Fi access.
+It offers the badge both Jarvises twice a second: this Mac's own (`local`) and Jarvis Cloud
+through the Mac's internet (`tls:<host>`, raw TLS bytes: the badge verifies the certificate and
+Cloud identity end to end). The badge picks one by its own setting (Settings → Jarvis) when it
+opens a connection. Unplugging restores direct Wi-Fi access. The USB owner (usb_broker.py) runs
+this same relay; run this script only to watch the relay in a terminal.
 For local screenshots, gestures and status without a server, use scripts/badge_debug.py.
 
 Frames both ways are SLIP (0xC0 ... 0xC0, 0xDB escapes). A frame, unescaped:
     'J', type, connection id, number, data..., CRC-16/CCITT-FALSE (big-endian) of all before it
-  Mac -> badge: 'H' hello (empty for local, 'TLS <host>' for Cloud), 'A' connected, 'D' data, 'C' closed
-  badge -> Mac: 'O' open a connection to Jarvis, 'D' data, 'C' close
+  Mac -> badge: 'H' hello (the routes offered, space-separated: "local tls:<host>"), 'A' connected,
+                'D' data, 'C' closed
+  badge -> Mac: 'O' open a connection on a route ("local" or "tls:<host>"), 'D' data, 'C' close
 Data frames are numbered 0, 1, ... 255, 0 ... each way from each connection's start; a missing one
 closes the connection rather than leave a gap in Jarvis's byte stream.
 Everything the badge sends between frames is its log (logs/badge_usb.log).
@@ -42,11 +41,11 @@ else:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_MAX = 1024
 CLOUD_HOST = 'tiny-device-os.vercel.app'   # the badge's default Jarvis Cloud
-REST_GRACE = 120          # seconds a badge rests before the Cloud relay sleeps
+REST_GRACE = 120          # seconds a badge rests before the relay sleeps
 
 
 class RestGate:
-    """The Cloud relay sleeps while the badge does. An open Cloud connection keeps the Jarvis
+    """The relay sleeps while the badge does. An open Cloud connection keeps the Jarvis
     instance (and its bill) running though nobody uses the badge. The shell logs
     'standby: screen off' when it rests and 'standby: screen on' when anything wakes it; after
     REST_GRACE seconds of rest the relay stops its hellos and closes the stream, as an unplugged
@@ -146,10 +145,12 @@ class Deframer:
 
 
 class Bridge:
-    def __init__(self, ser, jarvis, log, cloud_host=None):
-        self.ser, self.jarvis, self.log = ser, jarvis, log
-        # Carry encrypted bytes only: TLS and Cloud authentication stay on the badge.
-        self.hello_data = b'TLS ' + cloud_host.encode('ascii') if cloud_host else b''
+    def __init__(self, ser, log, local=None, cloud=None):
+        """local: this Mac's Jarvis (host, port); cloud: Jarvis Cloud's host. Cloud bytes are carried
+        encrypted only: TLS and Cloud authentication stay on the badge."""
+        self.ser, self.log = ser, log
+        self.routes = {**({"local": local} if local else {}), **({f"tls:{cloud}": (cloud, 443)} if cloud else {})}
+        self.hello_data = " ".join(self.routes).encode("ascii")
         self.wlock = threading.Lock()
         self.sock, self.cid = None, None
         self.tx_seq = self.rx_seq = 0          # the next data frame's number, each way
@@ -158,7 +159,7 @@ class Bridge:
         self.line = bytearray()
         self.debug = None
         self.paused = threading.Event()        # a test tool cut the Jarvis relay; debugging continues
-        self.rest = RestGate() if cloud_host else None   # Cloud only: a local Jarvis costs nothing
+        self.rest = RestGate()                 # the relay sleeps with the badge (Cloud costs per use)
         self.asleep = False                    # the relay sleeps with the badge (RestGate)
 
     # ---- hooks for the local tools' relay
@@ -177,10 +178,10 @@ class Bridge:
         if asleep != self.asleep:
             self.asleep = asleep
             if asleep:
-                self.say(f"badge resting {self.rest.grace} s: Cloud relay sleeps until it wakes")
+                self.say(f"badge resting {self.rest.grace} s: the relay sleeps until it wakes")
                 self.close_tcp(tell=False, reason="badge resting")
             else:
-                self.say("badge awake: Cloud relay resumes")
+                self.say("badge awake: the relay resumes")
         return not asleep and not self.paused.is_set()
 
     def write(self, data):
@@ -220,7 +221,7 @@ class Bridge:
         type_, cid, seq, data = f[1:2], f[2], f[3], f[4:-2]
         if type_ == b"O":
             self.close_tcp(tell=False, reason="badge opened a new connection")
-            self.open_tcp(cid)
+            self.open_tcp(cid, data.decode("ascii", "replace"))
         elif type_ == b"D":
             with self.slock:
                 sock = self.sock if cid == self.cid else None
@@ -246,20 +247,26 @@ class Bridge:
                 self.close_tcp(tell=False, reason="badge requested close")
 
     # ---- to Jarvis
-    def open_tcp(self, cid):
+    def open_tcp(self, cid, route):
+        target = self.routes.get(route)
+        if not target:
+            self.say(f"the badge asked for {route!r}; this relay offers {' and '.join(self.routes) or 'nothing'}")
+            self.write(frame(b"C", cid))
+            return
         try:
-            sock = socket.create_connection(self.jarvis, timeout=3)
+            sock = socket.create_connection(target, timeout=3)
             sock.settimeout(3)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except OSError as e:
-            self.say(f"cannot reach Jarvis at {self.jarvis[0]}:{self.jarvis[1]} ({e}): is 3-jarvis-server running?")
+            hint = ": is 3-jarvis-server running?" if route == "local" else ""
+            self.say(f"cannot reach Jarvis at {target[0]}:{target[1]} ({e}){hint}")
             self.write(frame(b"C", cid))
             return
         with self.slock:
             self.sock, self.cid = sock, cid
             self.tx_seq = self.rx_seq = 0
         self.write(frame(b"A", cid))
-        self.say(f"badge connected to Jarvis (#{cid})")
+        self.say(f"badge connected to Jarvis {'Cloud' if route != 'local' else 'on this Mac'} (#{cid})")
         threading.Thread(target=self.pump_tcp, args=(sock, cid), daemon=True).start()
 
     def pump_tcp(self, sock, cid):
@@ -397,10 +404,8 @@ def main():
     device = ap.add_mutually_exclusive_group()
     device.add_argument("--port", help="the badge's USB serial port (default: the first /dev/cu.usbmodem*)")
     device.add_argument("--badge", help="Badge MAC or suffix, e.g. A1:B2; survives port changes")
-    target = ap.add_mutually_exclusive_group()
-    target.add_argument("--jarvis", help="Local Jarvis host:port (default 127.0.0.1 and config.toml's server port)")
-    target.add_argument("--cloud", nargs='?', const=CLOUD_HOST, metavar='HOST',
-                        help="Use Mac internet for Cloud; badge verifies TLS end to end")
+    ap.add_argument("--jarvis", help="this Mac's Jarvis, host:port (default 127.0.0.1 and config.toml's server port)")
+    ap.add_argument("--cloud", default=CLOUD_HOST, metavar="HOST", help=f"Jarvis Cloud's host (default {CLOUD_HOST})")
     a = ap.parse_args()
     if a.badge:
         a.badge=a.badge.replace(':','').lower()
@@ -408,15 +413,16 @@ def main():
             ap.error('--badge needs 4 to 12 hex digits from the badge MAC')
     if a.cloud and (len(a.cloud)>63 or not all(c.isascii() and (c.isalnum() or c in '.-') for c in a.cloud)):
         ap.error('--cloud must be a host name, without a URL or port')
-    jarvis = (a.cloud,443) if a.cloud else jarvis_addr(a.jarvis)
+    local = jarvis_addr(a.jarvis)
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
     log = RollingLog(os.path.join(ROOT, "logs", "badge_usb.log"), 4 * 1024 * 1024)   # (and one older copy)
-    print(f"USB bridge to Jarvis at {jarvis[0]}:{jarvis[1]}; the badge's log: logs/badge_usb.log. Ctrl-C stops it.")
+    print(f"USB bridge to Jarvis on this Mac ({local[0]}:{local[1]}) and Jarvis Cloud ({a.cloud}); "
+          "the badge's log: logs/badge_usb.log. Ctrl-C stops it.")
     with ExitStack() as reader:
-        serve(a, jarvis, log, reader, open_secure)
+        serve(a, local, log, reader, open_secure)
 
 
-def serve(a, jarvis, log, reader, open_secure):
+def serve(a, local, log, reader, open_secure):
     waiting = False
     reserved = None
     while True:
@@ -455,7 +461,7 @@ def serve(a, jarvis, log, reader, open_secure):
             print(f"USB locked: {err}",flush=True)
             time.sleep(3)
             continue
-        b = Bridge(secure, jarvis, log, a.cloud)
+        b = Bridge(secure, log, local=local, cloud=a.cloud)
         b.say(f"authenticated badge on {port}")
         try:
             b.debug = DebugRelay(port, b.write, Deframer, frame, crc16, b)

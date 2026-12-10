@@ -10,9 +10,11 @@ import tempfile
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "server"))
-from jarvis.scripts import compact, DISPLAY_EXAMPLE, LIVE_PICKER_EXAMPLE, MOTION_DISPLAY_EXAMPLE, _code_of
+from jarvis.lua_source import compact
+from jarvis.scripts import LIVE_PICKER_EXAMPLE, MOTION_DISPLAY_EXAMPLE, _code_of
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
+from scripts.update_badge_ui import NAMES  # noqa: E402
 
 LIB = REPO / "badge_scripts" / "lib"
 
@@ -20,18 +22,31 @@ LIB = REPO / "badge_scripts" / "lib"
 def simulate(args, **kwargs):
     # Exercise the same verified package used on hardware, including test hooks.
     files = Path(kwargs["env"]["JV_FILES_DIR"])
-    names = "apps chrome display keyboard settings shell widgets wifi facekit gestures sfx ui".split()
     fields = [b"JUI1"]
-    for name in names:
+    for name in NAMES:
         fields.extend((name.encode(), (files / name).read_bytes()))
     (files / ".system-ui").write_bytes(b"\0".join(fields) + b"\0")
     return subprocess.run(args, **kwargs)
 
 
+COUNTER = """local d=use 'display'
+local count=0
+local function paint(full)
+  if full then d.control('add',30,156,180,52,'Add',d.accent) end
+  if d.region('count',0,40,240,76,count) then d.label(120,44,count,d.ink,60,230) end
+end
+local function update() d.render('counter',paint,false,0) end
+update()
+on('touch',function(kind,x,y)
+  if d.hit(x,y)=='add' then count=count+1 update() end
+end)
+"""
+
+
 def display_example(saved, env):
-    # Run Jarvis's actual worked example through the system shell. The second
-    # short tap may be a double_tap and must still add exactly one.
-    saved.write_text(_code_of(DISPLAY_EXAMPLE) + "\nafter(2200,function() print('count='..count) end)\n")
+    # A button app through the system shell. The second short tap may be a
+    # double_tap and must still add exactly one.
+    saved.write_text(COUNTER + "after(2200,function() print('count='..count) end)\n")
     env = dict(env, JV_TAPS="1000@120:180,1250@120:180,1600@90:100", JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT")
     run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],

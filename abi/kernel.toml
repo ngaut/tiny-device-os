@@ -22,23 +22,22 @@ audio_up = 1                    # badge -> Jarvis: the microphone
 audio_down = 2                  # Jarvis -> badge: Jarvis's voice
 
 [wire.up]                       # badge -> Jarvis: type = its fields
-hello = "{node, fw, abi, caps:[...], device, cnonce, codec, script, files, managed_files?:[names], script_note?}"
+hello = "{node, fw, abi, caps:[...], device, cnonce, codec, script, files, script_note?, conversation_resume?}"
 auth = "{mac}  the answer to challenge"
 pair = "{node, code}  instead of hello, from a badge without a key"
-state = "{battery, wifi, ..., files?: {name: SHA-256}, managed_files?: [name]}  state and effective library manifest updates"
+state = "{battery, wifi, ..., files?: {name: SHA-256}}  state and effective library manifest updates"
 turn = "{action: start | end | cancel}"
 text = "{text}  typed input, no speech recognition"
 ack = "{id, ok, result | error}"
-gesture = "{name}  a gesture (names.gestures) or a system one (names.system_gestures)"
+gesture = "{name}  a gesture (names.gestures)"
 script_status = "{name, ok, error?, hash, startup_checked?}  the answer to script"
 script_event = "{name, data}  the script's send(); name script_error: it failed"
 script_call = "{id, op, args, hash?}  app calls identify the committed program"
-file_status = "{name, ok, error?, hash, managed?}  after storage commit; managed returns effective UI hash without a write; hash '' = removed"
+file_status = "{name, ok, error?, hash}  after storage commit; a system UI library is refused (it installs over USB); hash '' = removed"
 
 [wire.down]                     # Jarvis -> badge
 challenge = "{snonce, proof}  Jarvis proves it knows the key"
 welcome = "{session, tools:[...]}"
-pairing = "{state: waiting}  the request is on the admin page"
 paired = "{device, key}"
 error = "{message}"
 status = "{phase}  names.phases"
@@ -99,7 +98,7 @@ arc = "(x, y, radius, start_deg, end_deg, color [, width])  clockwise, equal ang
 roundrect = "(x, y, w, h, color [, radius])  filled rounded rectangle"
 rect = "(x, y, w, h, color)"
 pixels = "(x, y, w, h, rgb565_le)"
-indexed = "(x, y, w, h, byte_indices, rgb565_le_palette)  1 to 256 colours"
+indexed = "(x, y, w, h, byte_indices, rgb565_le_palette [, mirrored])  1 to 256 colours; mirrored: rows right to left"
 text = "(x, y, text, color [, size [, align]]) -> width  size: pixels, 8 to 200"
 present = "()"
 compose = "(draw, ...)  defer presents until draw succeeds; nested scopes publish once"
@@ -133,16 +132,17 @@ app = "() -> {running, screen, touch, frames, canvas, name}"
 input = "() -> {finger, key}  down now (a timer that ran late must not take a press that ended)"
 frame_rate = "(fps)  the shell's target frame rate, 0 to 60 (30 at startup, 0 at rest). Apps target 60 when visible and 15 behind a fully open system panel."
 sensors = "(imu, mic)  what the shell uses now: the motion sensor (its gestures) and microphone capture; a running wake detector or physical press keeps the microphone active, and app imu() keeps motion active"
-wifi = "() -> {status, ssid, ip, networks, jarvis, scanning, nearby: [{ssid, rssi, open}], setup: {name, password, url}}  status: off | searching | joining | connected | not here"
+wifi = "() -> {status, ssid, ip, networks, jarvis, cloud, scanning, nearby: [{ssid, rssi, open}], setup: {name, password, url}}  status: off | searching | joining | connected | not here; jarvis: the Jarvis in use ('' this Mac), cloud: the Cloud one"
 wifi_scan = "()  listen for networks: nearby fills in (scanning while it does)"
 wifi_join = "(ssid, password) -> ok  keep it and join it ('' password: an open one, or a kept one's own)"
 wifi_forget = "(ssid) -> ok"
+jarvis_host = "(host) -> ok  which Jarvis: '' this Mac (over USB, else found on the network), or a Cloud host; kept, with a key for each"
 wifi_setup = "(on)  the setup hotspot: a phone joins it (name, password) and picks a network on its page"
 app_touch = "(down, x, y)  the finger on the app's square, for its touch()"
 app_tap = "(kind, x, y)  a tap for the app's on('touch')"
 
 # Services: Lua functions the prelude builds on _call; each is a script_call op Jarvis answers
-# (server/jarvis/scripts.py). function = op.
+# (server/jarvis/scripts/runtime.py). function = op.
 [lua.services]
 say = "say"
 ask = "ask"
@@ -166,7 +166,7 @@ mood = "(mood)"
 touch = "(kind, x, y)"
 gesture = "(name)"
 frame = "(dt_ms, n)"
-finger = "(state, x, y, sampled_ms?)  down | move | up | cancel; shell: square-relative; ABI 9 apps: shell-routed contacts in canvas coordinates"
+finger = "(state, x, y, sampled_ms)  down | move | up | cancel; shell: square-relative; apps: shell-routed contacts in canvas coordinates"
 key = "(state, ms)  the shell: the power key down | up, held ms"
 app = "(state)  the shell: {running, screen, touch, frames, canvas} when it changes"
 standby = "()  the shell: turn the screen off while local voice recognition stays active"
@@ -183,9 +183,13 @@ links = ["finding", "pairing", "connecting", "online", "offline"]
 text_kinds = ["transcript", "reply"]
 touch_kinds = ["tap", "double_tap"]
 gestures = ["shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down"]
-system_gestures = ["home"]      # the wearer's, never a script's (power key, swipe up)
 # (policy, not kernel: they move to the Lua shell with the face; listed so every copy agrees)
 moods = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"]
+# The system UI: one trusted release installed over USB (system_ui.c, scripts/update_badge_ui.py), in
+# this order. Jarvis never syncs these; the shell-only ones are not for apps (app_libraries are).
+system_ui = ["apps", "chrome", "display", "keyboard", "settings", "shell", "widgets", "wifi",
+             "facekit", "gestures", "sfx", "halo", "captions", "stack", "layout"]
+shell_only = ["apps", "chrome", "keyboard", "settings", "shell", "widgets", "wifi", "gestures", "halo", "captions", "stack", "layout"]
 
 # ---------------------------------------------------------------- limits
 [limits]
@@ -196,8 +200,9 @@ rx_frame = 790528               # 6 bytes per source byte in escaped JSON, plus 
 send_json = 16384               # bytes of JSON in one send() or script_msg
 json_depth = 8                  # deeper JSON becomes null
 timers = 16
-files = 16                      # libraries kept on the badge
-file_bytes = 32768
+files = 32                      # libraries Jarvis syncs to the badge (the face style among them)
+file_bytes = 65536              # one library, synced or in the system UI release
+ui_bytes = 262144               # the whole system UI release (scripts/update_badge_ui.py)
 file_name = 24                  # a library's name: a-z, 0-9, _
 commands = 8                    # command() at most
 app_store = 4096                # bytes in one app's store: each entry is its key, its value and 3 bytes

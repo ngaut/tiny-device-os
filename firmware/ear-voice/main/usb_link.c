@@ -61,7 +61,8 @@ static TaskHandle_t s_log_task;
 static StreamBufferHandle_t s_rx;
 static volatile int64_t s_hello_us = -HELLO_FRESH_US;
 static portMUX_TYPE s_route_lock = portMUX_INITIALIZER_UNLOCKED;
-static char s_cloud_host[64];
+static char s_cloud_host[64];          /* the Mac relays to this Cloud host (hello "tls:<host>") */
+static bool s_local;                   /* and to its own Jarvis (hello "local") */
 static volatile int s_state = ST_CLOSED;
 static volatile uint8_t s_cid;       /* the current connection's id (1..255) */
 static const char *volatile s_why;   /* why the connection ended (logged once by the network task) */
@@ -281,13 +282,22 @@ static void frame_in(const uint8_t *f, size_t n)
     uint8_t type = f[1], cid = f[2], seq = f[3];
     const uint8_t *data = f + HEAD;
     size_t len = n - HEAD - 2;
-    if (type == 'H') {
-        taskENTER_CRITICAL(&s_route_lock);
-        s_cloud_host[0]=0;
-        if (len>4 && len<sizeof s_cloud_host+4 && !memcmp(data,"TLS ",4) && !memchr(data+4,0,len-4)) {
-            memcpy(s_cloud_host,data+4,len-4);
-            s_cloud_host[len-4]=0;
+    if (type == 'H') {                     /* the routes the Mac offers, space-separated */
+        char host[sizeof s_cloud_host]="";
+        bool local=false;
+        for (size_t i=0;i<len;) {
+            size_t j=i;
+            while (j<len && data[j]!=' ') j++;
+            if (j-i==5 && !memcmp(data+i,"local",5)) local=true;
+            else if (j-i>4 && j-i-4<sizeof host && !memcmp(data+i,"tls:",4)) {
+                memcpy(host,data+i+4,j-i-4);
+                host[j-i-4]=0;
+            }
+            i=j+1;
         }
+        taskENTER_CRITICAL(&s_route_lock);
+        memcpy(s_cloud_host,host,sizeof host);
+        s_local=local;
         taskEXIT_CRITICAL(&s_route_lock);
         return;
     }
@@ -331,6 +341,7 @@ static void owner_changed(void)
     upload=NULL;
     taskENTER_CRITICAL(&s_route_lock);
     s_cloud_host[0]=0;
+    s_local=false;
     taskEXIT_CRITICAL(&s_route_lock);
 }
 
@@ -433,6 +444,14 @@ bool jv_usb_up(void)
     return usb_owner_generation() && s_rx && esp_timer_get_time() - s_hello_us < HELLO_FRESH_US;
 }
 
+bool jv_usb_local_up(void)
+{
+    taskENTER_CRITICAL(&s_route_lock);
+    bool local=s_local;
+    taskEXIT_CRITICAL(&s_route_lock);
+    return local && jv_usb_up();
+}
+
 bool jv_usb_cloud_up(const char *host)
 {
     taskENTER_CRITICAL(&s_route_lock);
@@ -441,7 +460,7 @@ bool jv_usb_cloud_up(const char *host)
     return match && jv_usb_up();
 }
 
-int jv_usb_open(uint32_t timeout_ms)
+int jv_usb_open(const char *route, uint32_t timeout_ms)
 {
     if (!jv_usb_up()) {
         return -1;
@@ -454,7 +473,7 @@ int jv_usb_open(uint32_t timeout_ms)
     s_why = NULL;
     s_tx_seq = s_rx_seq = 0;
     s_state = ST_OPENING;
-    if (!send_frame('O', s_cid, 0, NULL, 0)) {
+    if (!send_frame('O', s_cid, 0, (const uint8_t *)route, strlen(route))) {
         s_state = ST_CLOSED;
         return -1;
     }

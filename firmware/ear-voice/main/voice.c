@@ -372,7 +372,8 @@ esp_err_t voice_start(void)
                              .sound = voice_play_notes, .battery = voice_battery_percent, .brightness = set_brightness,
                              .mic_level = mic_level, .talk = voice_talk, .wake_ready = wake_word_ready, .voice_replies = voice_replies, .playback_busy = playback_busy, .gesture = on_gesture, .forget = voice_forget,
                              .wifi_state = wifi_for_shell, .wifi_setup = wifi_setup, .wifi_scan = wifi_scan,
-                             .wifi_join = wifi_set, .wifi_forget = wifi_forget, .sensors = sensors};
+                             .wifi_join = wifi_set, .wifi_forget = wifi_forget, .jarvis_host = wifi_set_jarvis,
+                             .sensors = sensors};
     script_set_hooks(&hooks2);
     script_init(s_client);
     if (!wake_word_start(wake_allowed,wake_trigger)) ESP_LOGE(TAG,"wake detector could not start");

@@ -191,7 +191,7 @@ void jv_unlock(jv_mutex_t *m) { xSemaphoreGive(m->s); }
 /* One key per kind of Jarvis: pairing with a Mac's local Jarvis (Jarvis host "") never replaces
    the Cloud key, so the Mac can switch the badge back and forth (usb_debug "jarvis.host"). The
    host comes from NVS ("badge"/"jarvis_host", as wifi.c keeps it), never from a Wi-Fi task that
-   may not have started. A key from before this belongs to the Jarvis the badge used then. */
+   may not have started. */
 static const char *key_slot(void)
 {
     char host[64];
@@ -200,23 +200,7 @@ static const char *key_slot(void)
     if (nvs_open("badge", NVS_READONLY, &h) != ESP_OK) return "key";
     bool set = nvs_get_str(h, "jarvis_host", host, &n) == ESP_OK;
     nvs_close(h);
-    const char *slot = set && !host[0] ? "key_local" : "key";
-    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return slot;
-    uint8_t done = 0;
-    if (nvs_get_u8(h, "key_kinds", &done) != ESP_OK) {       /* once */
-        char old[128];
-        size_t m = sizeof old;
-        hal_flash_window(150);
-        if (!strcmp(slot, "key_local") && nvs_get_str(h, "key", old, &m) == ESP_OK) {
-            nvs_set_str(h, "key_local", old);
-            nvs_erase_key(h, "key");
-        }
-        nvs_set_u8(h, "key_kinds", 1);
-        nvs_commit(h);
-        hal_flash_window_end();
-    }
-    nvs_close(h);
-    return slot;
+    return set && !host[0] ? "key_local" : "key";
 }
 
 bool jv_key_load(char *buf, size_t size)
@@ -244,59 +228,9 @@ bool jv_key_save(const char *key)
     return ok;
 }
 
-/* The script: a file in the app's appdata directory (app_data_store: atomic and CRC-checked), else an NVS blob (the 24 KB NVS partition: at most 8 KB; a larger script runs but is not
-   kept, and Jarvis sends it again after a restart). One kept in NVS by an earlier firmware moves
-   to the file. Flash writes happen inside the HAL's flash window (badge_hal.h). */
+/* The script: a file in the app's appdata directory (app_data_store: atomic and CRC-checked).
+   Without appdata it is not kept, and Jarvis sends it again after a restart. */
 #define SCRIPT_FILE "script.lua"
-#define SCRIPT_NVS_MAX (8 * 1024)
-
-static bool nvs_script_load(char **code)
-{
-    hal_nvs_ensure();
-    nvs_handle_t h;
-    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
-    size_t n = 0;
-    bool ok = nvs_get_blob(h, "script", NULL, &n) == ESP_OK && n > 0 && n <= SCRIPT_NVS_MAX;
-    if (ok) {
-        *code = jv_alloc_big(n + 1);
-        ok = *code && nvs_get_blob(h, "script", *code, &n) == ESP_OK;
-        if (ok) {
-            (*code)[n] = 0;
-        } else {
-            free(*code);
-            *code = NULL;
-        }
-    }
-    nvs_close(h);
-    return ok;
-}
-
-static bool nvs_script_save(const char *code)     /* "" removes it */
-{
-    hal_nvs_ensure();
-    nvs_handle_t h;
-    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return false;
-    size_t n = code ? strlen(code) : 0, old = 0;
-    esp_err_t probe = nvs_get_blob(h, "script", NULL, &old);
-    if (probe != ESP_OK && probe != ESP_ERR_NVS_NOT_FOUND) { nvs_close(h); return false; }
-    bool had = probe == ESP_OK;
-    if (!n && !had) {                              /* nothing to remove: no flash write */
-        nvs_close(h);
-        return true;
-    }
-    hal_flash_window(n ? 400 : 150);
-    bool ok;
-    if (!n) {
-        ok = nvs_erase_key(h, "script") == ESP_OK;
-    } else {
-        ok = n <= SCRIPT_NVS_MAX && nvs_set_blob(h, "script", code, n) == ESP_OK;
-        if (!ok && had) nvs_erase_key(h, "script");     /* not an older script either */
-    }
-    ok = nvs_commit(h) == ESP_OK && ok;
-    hal_flash_window_end();
-    nvs_close(h);
-    return ok;
-}
 
 bool jv_script_pause(char digest[65], bool write)
 {
@@ -321,30 +255,16 @@ bool jv_script_pause(char digest[65], bool write)
 
 bool jv_script_store_load(char **code)
 {
-    *code = NULL;
     size_t n;
-    if (app_data_store_open()) {
-        if (app_data_store_load(SCRIPT_FILE, code, &n)) return true;
-        if (app_data_store_missing(SCRIPT_FILE) && nvs_script_load(code)) {               /* kept by an earlier firmware: move it */
-            if (app_data_store_save(SCRIPT_FILE, *code, strlen(*code))) nvs_script_save("");
-            return true;
-        }
-        return false;
-    }
-    return !app_data_store_unavailable() && nvs_script_load(code);
+    *code = NULL;
+    return app_data_store_open() && app_data_store_load(SCRIPT_FILE, code, &n);
 }
 
 bool jv_script_store_save(const char *code)
 {
     size_t n = code ? strlen(code) : 0;
-    if (app_data_store_open()) {
-        /* Remove the legacy copy first so load cannot resurrect it after a restart. */
-        if (!n) return nvs_script_save("") && app_data_store_delete(SCRIPT_FILE);
-        if (!app_data_store_save(SCRIPT_FILE, code, n)) return false;
-        nvs_script_save("");                       /* no second copy (a no-op when there is none) */
-        return true;
-    }
-    return !app_data_store_unavailable() && nvs_script_save(code);
+    if (!app_data_store_open()) return false;
+    return n ? app_data_store_save(SCRIPT_FILE, code, n) : app_data_store_delete(SCRIPT_FILE);
 }
 
 /* The files: "lib-<name>" in the app's appdata directory (app_data_store: header, CRC, atomic

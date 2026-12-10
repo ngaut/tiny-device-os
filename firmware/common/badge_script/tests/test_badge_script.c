@@ -181,7 +181,7 @@ static char *lb(const char *name, size_t *len, void *u)
             *len = strlen(L[i].src);
             return strdup(L[i].src);
         }
-    static const char *const OURS[] = {"apps","settings","widgets","keyboard","chrome","display", "core", "motion", "picker", "gestures", "shell", "ui", "sfx", "facekit", "wifi", NULL};
+    static const char *const OURS[] = {"apps","settings","widgets","keyboard","chrome","display", "core", "motion", "picker", "gestures", "shell", "halo", "captions", "stack", "sfx", "facekit", "wifi", NULL};
     bool ours = false;
     for (int i = 0; OURS[i]; i++) ours = ours || !strcmp(name, OURS[i]);
     if (ours) {                                                  /* badge_scripts/lib */
@@ -223,6 +223,15 @@ static int ss(const char *k, const char *v, size_t n, void *u)
 }
 
 static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; }
+
+/* A contact as the kernel sends it: (state, x, y, sampled_ms), sampled now. */
+static void finger(badge_script_t *s, const char *state_xy)
+{
+    char ev[96];
+    size_t n = strlen(state_xy);
+    snprintf(ev, sizeof ev, "%.*s,%u]", (int)(n - 1), state_xy, (unsigned)clock_ms);
+    badge_script_event(s, "finger", ev);
+}
 
 static void run(badge_script_t *s, uint32_t ms)
 {
@@ -397,23 +406,20 @@ int main(void)
     CHECK(!e && !n_errors,"picker preserves identity, cancellation and paged choices: %s",e?e:errors);
     reset();
     e=badge_script_load(s,"shared typography",
-        "local d,ui=use 'display',use 'ui' "
+        "local d=use 'display' "
         "local lines=d.lines('alpha beta gamma',16,80,3) assert(lines[1]=='alpha beta' and lines[2]=='gamma') "
         "lines=d.lines('a'..string.char(13,10)..'b',16,60,2) assert(lines[1]=='a' and lines[2]=='b') "
         "assert(d.fit('abc',16,3)=='') "
         "lines=d.lines(string.rep('中国',120),16,96,3) assert(#lines==3 and lines[3]:sub(-3)=='...') "
         "for _,v in ipairs(lines) do assert(utf8.len(v) and gfx.text(0,-400,v,0,16)<=96) end "
         "local n,px=d.readout(123456789,54,180) assert(n=='123456789' and px<54 and px>=16) "
-        "local t={title=string.rep('W',50),left=120000000,total=120000000,value=123456789,text=string.rep('long ',150),items={'a','b','c','d','e','f','g'}} "
-        "for _,make in ipairs({ui.card,ui.list,ui.countdown,ui.counter,ui.progress}) do "
-        "for _,sh in ipairs(make(t)) do if sh[1]=='text' then "
-        "local w=gfx.text(0,-400,sh[4],0,sh[6]) local x=sh[2]-(sh[7]=='center' and w//2 or 0) "
-        "assert(x>=0 and x+w<=240 and sh[3]>=0 and sh[3]+sh[6]<=240) end end end");
-    CHECK(!e && !n_errors,"shared widgets fit long numbers, words and Unicode safely: %s",e?e:errors);
+        "d.render('long',function() d.stack{{'title',string.rep('W',50)},{'text',string.rep('long ',150)},"
+        "{'big',123456789},{'ring',1,'33:20:00',note=string.rep('中',20)},{'bar',1}} end)");
+    CHECK(!e && !n_errors,"stacked rows fit long numbers, words and Unicode safely: %s",e?e:errors);
     reset();
     e=badge_script_load(s,"unreachable footer",
-        "local d=use 'display' d.render('app',function() d.footer('reset',120,240,100,36,'Reset') end)");
-    CHECK(e && strstr(e,"240x240 touch area"),"unreachable app footer fails startup instead of installing a dead button: %s",e?e:"");
+        "local d=use 'display' d.render('app',function() d.pill('reset',120,240,100,36,'Reset') end)");
+    CHECK(e && strstr(e,"240x240 touch area"),"an unreachable app control fails startup instead of installing a dead button: %s",e?e:"");
     {
         badge_script_host_t hs = h;
         hs.sys = sy;
@@ -683,16 +689,16 @@ int main(void)
         badge_script_t *clock=badge_script_new(&hs);
         reset();
         e=badge_script_load(clock,"countdown with voice",
-            "local d=use 'display' local ui=use 'ui' local glow=d.halo() local left=1000 "
+            "local d=use 'display' local glow=d.halo() local left=1000 "
             "on('frame',function() d.compose(function() "
-            "draw(ui.countdown{left=left,total=1000,title='Tea'}) glow(now()) gfx.present() "
-            "end) left=left==1000 and 999 or left//2 end)");
+            "d.render('tea',function() d.stack{{'title','Tea'},{'ring',left/1000,tostring(left)}} end,true) "
+            "glow(now()) gfx.present() end) left=left==1000 and 999 or left//2 end)");
         for(int i=0;i<12;i++) { clock_ms+=125; badge_script_frame(clock); }
         CHECK(!e && !n_errors,"countdown and voice glow fit 60000 instructions: %s",e?e:errors);
         badge_script_free(clock);
     }
 
-    /* A stable offline condition on an older kernel cannot keep the shell awake. */
+    /* A stable offline condition cannot keep the shell awake, even with a small step budget. */
     {
         badge_script_host_t hs = h;
         hs.sys = sy;
@@ -1067,7 +1073,7 @@ int main(void)
         badge_script_event(sh_, "link", "[\"pairing\",\"approval\"]"); run(sh_,1100);
         badge_script_frame(sh_);
         CHECK(strstr(panel_text,"Cloud wants approval") && strstr(panel_text,"Request 1 / 1s") &&
-              strstr(panel_text,"Test Net"), "legacy wait and timer: %s",panel_text);
+              strstr(panel_text,"Test Net"), "approval wait and timer: %s",panel_text);
         panel_text[0]=0;
         badge_script_event(sh_, "link", "[\"offline\",\"pairing timed out\"]"); run(sh_,40);
         badge_script_event(sh_, "link", "[\"connecting\",\"tiny-device-os.vercel.app\"]"); run(sh_,40);
@@ -1106,7 +1112,7 @@ int main(void)
             for (int up = 0; up <= 1; ++up) {
                 char ev[64];
                 snprintf(ev, sizeof ev, "[\"%s\",%d,%d]", up ? "up" : "down", taps[t][0], taps[t][1]);
-                badge_script_event(sh_, "finger", ev);
+                finger(sh_, ev);
                 run(sh_, t==1 && !up ? 550 : 40);
                 badge_script_frame(sh_);
             }
@@ -1118,10 +1124,10 @@ int main(void)
         /* The enlarged footer must not steal the bottom-edge dismiss gesture. */
         logbuf[0]=0;
         open_inbox(sh_);
-        badge_script_event(sh_, "finger", "[\"down\",40,80]"); run(sh_,40);
-        badge_script_event(sh_, "finger", "[\"up\",40,80]"); run(sh_,40);
-        badge_script_event(sh_, "finger", "[\"down\",144,265]"); run(sh_,40);
-        badge_script_event(sh_, "finger", "[\"up\",144,140]"); run(sh_,40);
+        finger(sh_, "[\"down\",40,80]"); run(sh_,40);
+        finger(sh_, "[\"up\",40,80]"); run(sh_,40);
+        finger(sh_, "[\"down\",144,265]"); run(sh_,40);
+        finger(sh_, "[\"up\",144,140]"); run(sh_,40);
         CHECK(!strstr(logbuf,"awaiting Trash confirmation") && !marks_test[1], "swipe dismisses safely");
         fail_once=7;
         /* Select across pages, confirm Trash, retry just the failed item. */
@@ -1133,7 +1139,7 @@ int main(void)
             for(int up=0;up<=1;up++) {
                 char ev[64];
                 snprintf(ev,sizeof ev,"[\"%s\",%d,%d]",up?"up":"down",batch[t][up?2:0],batch[t][1]);
-                badge_script_event(sh_,"finger",ev); run(sh_,40);
+                finger(sh_, ev); run(sh_,40);
                 for(int n=0;n<4;n++) badge_script_frame(sh_);
             }
             if(t==3) {
@@ -1146,13 +1152,13 @@ int main(void)
                     char ev[64];
                     logbuf[0]=0;
                     snprintf(ev,sizeof ev,"[\"down\",%d,%d]",misses[m][0],misses[m][1]);
-                    badge_script_event(sh_,"finger",ev); run(sh_,40);
+                    finger(sh_, ev); run(sh_,40);
                     snprintf(ev,sizeof ev,"[\"up\",%d,%d]",misses[m][2],misses[m][3]);
-                    badge_script_event(sh_,"finger",ev); run(sh_,40);
+                    finger(sh_, ev); run(sh_,40);
                     CHECK(strstr(logbuf,"awaiting Trash confirmation") && !marks_test[1],
                           "lower ring tap %d opens confirmation only",m);
-                    badge_script_event(sh_,"finger","[\"down\",50,160]"); run(sh_,40);
-                    badge_script_event(sh_,"finger","[\"up\",50,160]"); run(sh_,40);
+                    finger(sh_, "[\"down\",50,160]"); run(sh_,40);
+                    finger(sh_, "[\"up\",50,160]"); run(sh_,40);
                 }
             }
             if(t==4) CHECK(!marks_test[1] && !marks_test[7], "batch removal needs confirmation");
@@ -1187,7 +1193,7 @@ int main(void)
             for(int up=0;up<=1;up++) {
                 char ev[64];
                 snprintf(ev,sizeof ev,"[\"%s\",%d,%d]",up?"up":"down",empty[t][0],empty[t][1]);
-                badge_script_event(sh_,"finger",ev); run(sh_,40);
+                finger(sh_, ev); run(sh_,40);
                 for(int n=0;n<4;n++) badge_script_frame(sh_);
             }
             if(t==5) CHECK(marks_test[1]==2 && marks_test[7]==2, "double tap and cancel preserve Trash");
@@ -1202,42 +1208,42 @@ int main(void)
         finger_event(sh_,"down",120,270,350);
         finger_event(sh_,"move",120,125,20);
         finger_event(sh_,"up",120,125,180);
-        badge_script_event(sh_, "finger", "[\"down\",40,80]"); run(sh_, 550);
-        badge_script_event(sh_, "finger", "[\"up\",40,80]"); run(sh_, 20);
+        finger(sh_, "[\"down\",40,80]"); run(sh_, 550);
+        finger(sh_, "[\"up\",40,80]"); run(sh_, 20);
         badge_script_frame(sh_);
         CHECK(strstr(logbuf,"Apps: details") && !strstr(sysbuf,"\"run\""), "hold opens details");
-        badge_script_event(sh_, "finger", "[\"down\",120,10]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"up\",120,10]"); run(sh_, 20);
+        finger(sh_, "[\"down\",120,10]"); run(sh_, 20);
+        finger(sh_, "[\"up\",120,10]"); run(sh_, 20);
         badge_script_frame(sh_);
         sysbuf[0]=0;
-        badge_script_event(sh_, "finger", "[\"down\",216,220]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"up\",216,220]"); run(sh_, 20);
+        finger(sh_, "[\"down\",216,220]"); run(sh_, 20);
+        finger(sh_, "[\"up\",216,220]"); run(sh_, 20);
         CHECK(strstr(sysbuf,"catalog[\"icon_async\",7,0]") && !strstr(sysbuf,"\"run\""), "next button pages without launch");
         sysbuf[0]=0;
-        badge_script_event(sh_, "finger", "[\"down\",24,220]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"up\",24,220]"); run(sh_, 20);
+        finger(sh_, "[\"down\",24,220]"); run(sh_, 20);
+        finger(sh_, "[\"up\",24,220]"); run(sh_, 20);
         CHECK(strstr(sysbuf,"catalog[\"icon_async\",1,0]"), "previous button returns to first page");
-        badge_script_event(sh_, "finger", "[\"down\",200,80]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"up\",40,80]"); run(sh_, 20);
+        finger(sh_, "[\"down\",200,80]"); run(sh_, 20);
+        finger(sh_, "[\"up\",40,80]"); run(sh_, 20);
         CHECK(strstr(sysbuf,"catalog[\"icon_async\",7,0]") && !strstr(sysbuf,"\"run\""), "swipe pages without launch");
-        badge_script_event(sh_, "finger", "[\"down\",40,80]"); run(sh_, 40);
-        badge_script_event(sh_, "finger", "[\"up\",40,80]"); run(sh_, 40);
+        finger(sh_, "[\"down\",40,80]"); run(sh_, 40);
+        finger(sh_, "[\"up\",40,80]"); run(sh_, 40);
         badge_script_frame(sh_);
         CHECK(strstr(sysbuf,"catalog[\"run\",7]") && !strstr(sysbuf,"talk") &&
               !strstr(sysbuf,"app_touch"), "edge swipe and launch: %s", sysbuf);
         /* Holding the screen never starts voice input. */
         sysbuf[0] = 0;
-        badge_script_event(sh_, "finger", "[\"down\",120,120]");
+        finger(sh_, "[\"down\",120,120]");
         run(sh_, 300);
-        badge_script_event(sh_, "finger", "[\"up\",120,120]");
+        finger(sh_, "[\"up\",120,120]");
         run(sh_, 20);
         CHECK(!strstr(sysbuf, "talk["), "screen hold leaves microphone alone: %s", sysbuf);
         /* a tap whose release came late (the timer ran first) is not talk: the shell asks the kernel */
         sysbuf[0] = 0;
         snprintf(input_now, sizeof input_now, "{\"finger\":false,\"key\":false}");
-        badge_script_event(sh_, "finger", "[\"down\",120,120]");
+        finger(sh_, "[\"down\",120,120]");
         run(sh_, 300);
-        badge_script_event(sh_, "finger", "[\"up\",120,120]");
+        finger(sh_, "[\"up\",120,120]");
         run(sh_, 20);
         snprintf(input_now, sizeof input_now, "{\"finger\":true,\"key\":true}");
         CHECK(!strstr(sysbuf, "talk"), "a late timer does not take a lifted finger for a hold: %s", sysbuf);
@@ -1266,10 +1272,10 @@ int main(void)
         CHECK(!strstr(sysbuf, "power"), "the key once: sleep: %s", sysbuf);
         /* A bottom pull moves the panel in pixels. It never stops the app. */
         sysbuf[0] = 0;
-        badge_script_event(sh_, "finger", "[\"down\",120,270]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"move\",120,230]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"move\",121,200]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"up\",121,200]"); run(sh_, 300);
+        finger(sh_, "[\"down\",120,270]"); run(sh_, 20);
+        finger(sh_, "[\"move\",120,230]"); run(sh_, 20);
+        finger(sh_, "[\"move\",121,200]"); run(sh_, 20);
+        finger(sh_, "[\"up\",121,200]"); run(sh_, 300);
         badge_script_frame(sh_);
         CHECK(strstr(sysbuf,"panel[320]") && strstr(sysbuf,"panel[290]") && strstr(sysbuf,"panel[0]") &&
               !strstr(sysbuf,"home[") && !strstr(sysbuf,"talk"),"Kept tracks a bottom drag");
@@ -1278,15 +1284,15 @@ int main(void)
         sysbuf[0] = 0;
         badge_script_event(sh_, "app", "[{\"running\":true,\"screen\":true,\"touch\":true,\"frames\":true}]");
         for (int i = 0; i < 3; i++) { clock_ms += 33; badge_script_tick(sh_); badge_script_frame(sh_); }
-        badge_script_event(sh_, "finger", "[\"down\",50,60]"); run(sh_, 20);
-        badge_script_event(sh_, "finger", "[\"move\",55,60]"); run(sh_, 400);
-        badge_script_event(sh_, "finger", "[\"up\",55,60]"); run(sh_, 20);
+        finger(sh_, "[\"down\",50,60]"); run(sh_, 20);
+        finger(sh_, "[\"move\",55,60]"); run(sh_, 400);
+        finger(sh_, "[\"up\",55,60]"); run(sh_, 20);
         CHECK(strstr(sysbuf, "layers[\"app") && strstr(sysbuf, "app_touch[true,50,60]") && strstr(sysbuf, "app_touch[true,55,60]")
               && strstr(sysbuf, "app_touch[false,55,60]") && !strstr(sysbuf, "talk"),
               "the app's layer; a press on its square is its own (no talking): %s", sysbuf);
         sysbuf[0] = 0;
-        badge_script_event(sh_, "finger", "[\"down\",120,-30]"); run(sh_, 300);   /* the ring above the square */
-        badge_script_event(sh_, "finger", "[\"up\",120,-30]"); run(sh_, 20);
+        finger(sh_, "[\"down\",120,-30]"); run(sh_, 300);   /* the ring above the square */
+        finger(sh_, "[\"up\",120,-30]"); run(sh_, 20);
         CHECK(!strstr(sysbuf,"talk") && !strstr(sysbuf,"app_touch"), "top tap stays inert; swipe opens quick controls");
         sysbuf[0] = 0;
         badge_script_event(sh_, "phase", "[\"speaking\"]");
@@ -1295,8 +1301,8 @@ int main(void)
         for (int i = 0; i < 3; i++) { clock_ms += 33; badge_script_tick(sh_); badge_script_frame(sh_); }
         CHECK(!strstr(sysbuf, "layers[\"shell\"]") && strstr(sysbuf, "layers[\"app+shell\"]") && strstr(sysbuf,"layers[\"app\"]"), "Jarvis speaking: ring over app, then clear: %s", sysbuf);
         sysbuf[0] = 0;
-        badge_script_event(sh_, "finger", "[\"down\",30,40]"); run(sh_, 50);
-        badge_script_event(sh_, "finger", "[\"up\",30,40]"); run(sh_, 20);
+        finger(sh_, "[\"down\",30,40]"); run(sh_, 50);
+        finger(sh_, "[\"up\",30,40]"); run(sh_, 20);
         CHECK(strstr(sysbuf, "app_tap[\"tap\",30,40]"), "a tap goes to the app's on(\"touch\"): %s", sysbuf);
         sysbuf[0]=0;
         press_at(sh_,180,40,40);
@@ -1414,8 +1420,8 @@ int main(void)
         reset();
         badge_script_event(sh_, "message", "[{\"widget\":{\"kind\":\"card\",\"id\":7,\"title\":\"Tea\",\"text\":\"ready\"}}]");
         for (int i = 0; i < 3; i++) { clock_ms += 33; badge_script_tick(sh_); badge_script_frame(sh_); }
-        badge_script_event(sh_, "finger", "[\"down\",120,120]"); run(sh_, 50);
-        badge_script_event(sh_, "finger", "[\"up\",120,120]"); run(sh_, 20);
+        finger(sh_, "[\"down\",120,120]"); run(sh_, 50);
+        finger(sh_, "[\"up\",120,120]"); run(sh_, 20);
         CHECK(strstr(sent, "widget_closed={\"id\":7,\"why\":\"tap\"}") || strstr(sent, "widget_closed={\"why\":\"tap\",\"id\":7}"),
               "a card, closed by a tap: %s", sent);
         /* A countdown keeps running behind the grid without covering its live targets. */
@@ -1441,7 +1447,8 @@ int main(void)
         finger_event(sh_,"up",120,160,180);
         press_at(sh_,40,218,40);   /* Settings */
         press_at(sh_,120,20,40);   /* Wi-Fi & Jarvis */
-        press_at(sh_,120,166,40);  /* Advanced */
+        press_at(sh_,120,20,40);   /* Jarvis */
+        press_at(sh_,120,182,40);  /* Advanced */
         press_at(sh_,175,177,40);  /* Reset pairing */
         press_at(sh_,175,177,40);  /* Repeat the same press on the new screen. */
         CHECK(!strstr(sysbuf,"forget"),"repeating Reset pairing cannot erase the key");
@@ -1961,7 +1968,7 @@ int main(void)
     e = badge_script_load(s, "broken", "use 'broken'");
     CHECK(e && strstr(e, "lib:broken:1"), "a library's syntax error names it: %s", e ? e : "");
     e = badge_script_load(s, "fails", "local ok, err = pcall(use, 'fails') print(ok, err) use 'fails'");
-    CHECK(e && strstr(e, "lib:fails:1: lib failed") && strstr(logbuf, "false"), "a library's error, caught or not: %s", e ? e : "");
+    CHECK(e && strstr(e, "lib:fails:?: lib failed") && strstr(logbuf, "false"), "a library's error, caught or not (libraries load without line numbers): %s", e ? e : "");
     e = badge_script_load(s, "spin", "pcall(use, 'spin')");
     CHECK(e && strstr(e, "too long"), "a library that loops cannot be caught and resumed: %s", e ? e : "");
     reset();
@@ -2000,6 +2007,10 @@ int main(void)
         "gfx.indexed(-1,0,3,2,string.char(0,1,0,1,0,1),p) gfx.present()");
     CHECK(!e && shown_px[0]==0x07e0 && shown_px[1]==0xf800 && shown_px[240]==0xf800 && shown_px[241]==0x07e0,
           "indexed sprites preserve row stride when clipped: %s",e ? e : "");
+    e=badge_script_load(s,"indexed mirrored","gfx.clear(0) local p=string.pack('<I2I2',0xf800,0x07e0) "
+        "gfx.indexed(-1,0,3,2,string.char(0,1,1,1,0,0),p,true) gfx.present()");
+    CHECK(!e && shown_px[0]==0x07e0 && shown_px[1]==0xf800 && shown_px[240]==0xf800 && shown_px[241]==0x07e0,
+          "a mirrored sprite draws each row right to left, clipped as the plain one (the halo's left half): %s",e ? e : "");
     e=badge_script_load(s,"indexed validation","local p=string.pack('<I2I2',0xf800,0x07e0) "
         "gfx.clear(0) assert(not pcall(gfx.indexed,0,0,2,1,string.char(1,2),p)) "
         "assert(not pcall(gfx.indexed,0,0,2,1,'x',p)) "

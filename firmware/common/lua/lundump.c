@@ -327,7 +327,11 @@ LClosure *luaU_undump(lua_State *L, ZIO *Z, const char *name) {
   luaD_inctop(L);
   cl->p = luaF_newproto(L);
   luaC_objbarrier(L, cl, cl->p);
-  loadFunction(&S, cl->p, NULL);
+  {  /* badge: a stripped chunk keeps the name it is loaded under, so errors still name the library */
+    TString *src = (*name == '=' || *name == '@') ? luaS_new(L, name) : NULL;
+    if (src) { cl->p->source = src; luaC_objbarrier(L, cl->p, src); }
+    loadFunction(&S, cl->p, src);
+  }
   lua_assert(cl->nupvalues == cl->p->sizeupvalues);
   luai_verifycode(L, cl->p);
   return cl;

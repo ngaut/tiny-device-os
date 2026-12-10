@@ -19,7 +19,7 @@ struct cJSON;
 
 typedef enum {
     JV_FINDING = 0,    /* looking for Jarvis on the LAN */
-    JV_PAIRING,        /* detail = request code, then "approval" if the server confirms a wait */
+    JV_PAIRING,        /* detail = request code, then "approval" while the request waits on the admin page */
     JV_CONNECTING,
     JV_ONLINE,
     JV_OFFLINE,        /* detail = why; it retries by itself */

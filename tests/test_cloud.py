@@ -172,6 +172,7 @@ def test_deploy_config():
           cfg["asr"]["backend"] == cfg["tts"]["backend"] == "openai" and cfg["server"]["discovery_port"] == 0
           and cfg["server"]["devices_file"].startswith("/tmp/") and "api_key" not in text and "sk-" not in text
           and {"Dockerfile", "requirements.txt", "abi/kernel.toml", "server/jarvis/__main__.py",
+               "server/jarvis/scripts/__init__.py", "server/jarvis/scripts/writer.py",
                "badge_scripts/lib/shell.lua", "deploy/vercel/start.sh", "deploy/vercel/cloud.toml"} <= set(sent)
           and not any(k.startswith(("devices", "config.toml", "logs/", "standing", "grants")) for k in sent),
           sorted(sent)[:8])

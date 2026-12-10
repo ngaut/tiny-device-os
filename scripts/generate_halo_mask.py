@@ -30,7 +30,7 @@ def source():
 
 
 if __name__ == '__main__':
-    path = ROOT / 'badge_scripts/lib/display.lua'
+    path = ROOT / 'badge_scripts/lib/halo.lua'
     text = path.read_text()
     a, b = text.index(START), text.index(END) + len(END)
     path.write_text(text[:a] + source() + text[b:])

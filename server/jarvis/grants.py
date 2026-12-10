@@ -69,7 +69,6 @@ def _load(ctx):
     if g is None:
         g = {"programs": {}}
     g.setdefault("programs", {})
-    g.pop("apps", None)                              # (apps are gone: an older file's section with them)
     ctx["grants"] = g
     return g
 

@@ -1,9 +1,14 @@
 """Generate the offline Lua library include during the firmware build."""
 import argparse
+import re
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parents[1] / "badge_scripts" / "lib"
-REQUIRED = set("apps chrome core display facekit gestures keyboard motion picker settings sfx shell ui widgets wifi".split())
+# The system UI and the app libraries Jarvis syncs, as the firmware's offline copy. The list and limit
+# come from kernel_abi.h (abi/kernel.toml, generated): the ESP-IDF build's Python has no tomllib.
+_ABI = (LIB.parents[1] / "firmware/common/kernel_abi/include/kernel_abi.h").read_text()
+FILE_BYTES = int(re.search(r"#define KABI_LIMIT_FILE_BYTES (\d+)", _ABI)[1])
+REQUIRED = set(re.findall(r'"([a-z]+)"', re.search(r"#define KABI_SYSTEM_UI (\{.*\})", _ABI)[1])) | {"core", "motion", "picker"}
 
 
 def literal(data):
@@ -18,7 +23,7 @@ def bundle(files):
         if p.resolve() != LIB / (p.stem + ".lua"):
             raise ValueError(f"Not a shared library: {p}")
         data = p.read_bytes()
-        if not data.strip() or b"\0" in data or len(data) > 65536:
+        if not data.strip() or b"\0" in data or len(data) > FILE_BYTES:
             raise ValueError(f"Invalid Lua source: {p}")
         rows.append('{%s,%s},\n' % (literal(p.stem.encode()), literal(data)))
     return ''.join(rows)

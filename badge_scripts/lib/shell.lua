@@ -1,6 +1,6 @@
 -- Trusted system shell. App drawing and touch stay on their own layer.
 -- Bottom opens Kept. Top opens quick controls. Only the key can stop the app.
-local ui, G = use 'ui', use 'gestures'
+local G = use 'gestures'
 local C = use 'chrome'
 
 -- Panels load on first use: the shell carries only what was opened since it started. Until then a
@@ -18,15 +18,15 @@ local function lazy(name, idle, ready)
   return panel
 end
 local connection = G.unlinked(now())             -- the Jarvis link as the wearer is told it (G.link)
-local say_caption
 local apps = lazy('apps', {active = no, close = no})
 local settings = lazy('settings', {active = no, close = no, link = no}, function(m) m.link(connection) end)
-local widgets = lazy('widgets', {current = no, asking = no, alert = no, cancel = no, idle = no})
-local wifi = lazy('wifi', {active = no, close = no}, function(m) m.setup(say_caption) end)
+local widgets = lazy('widgets', {current = no, asking = no, alert = no, cancel = no, idle = no, covers = no, under = no})
+local captions = use 'captions'                  -- the lines of text over Home and over an app
+local wifi = lazy('wifi', {active = no, close = no})
 -- This UI's Kept (apps.lua, loaded on first open) reviews app updates: say so at start, not on open.
 sys('catalog', 'supports_updates')
 C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
-local DIM, RED, AMBER, CYAN, WHITE, KEY = C.dim, C.danger, C.warn, C.accent, C.ink, 0xff00ff
+local DIM, RED, AMBER, CYAN = C.dim, C.danger, C.warn, C.accent
 local TALK_MS = 250
 local Z = C.zones                                -- the screen contract (display.lua)
 local TOP, BOTTOM = G.strips(Z)                  -- square y: the system strips begin above/below these
@@ -34,14 +34,9 @@ local TOP, BOTTOM = G.strips(Z)                  -- square y: the system strips 
 local link, detail, phase, heard = 'finding', '', 'idle', ''
 local jarvis_mood, app_mood, flash_mood, flash_until, mood_told = 'neutral', nil, nil, 0, nil
 local app = {running = false, screen = false, touch = false, frames = false}
-local app_line                                   -- the app's show(): {text, rgb, until}
-local caption                                    -- {text, rgb, until | nil}
 local talking, layers = false, nil
 local retry_until, interrupted
 local owner, indicator, press, redraw
-local overlay_drawn                              -- what the overlay shows now (redrawn when it changes)
-
-function say_caption(text, rgb, ms) caption = {text = text, rgb = rgb or DIM, ['until'] = ms and now() + ms} end
 
 -- The kernel's frame rate (sys('frame_rate')): 5 a second while nothing happens (the face library takes
 -- about 60 ms a frame: at 30 a second, both CPUs were 80% busy and the badge warm).
@@ -132,53 +127,12 @@ local function mood()
 end
 
 -- ------------------------------------------------------------------ what this layer draws
-local function text_line(text, y, rgb, size)
-  C.label(120,y,text,rgb,size,238)
-end
-
 local stage,route='Finding Jarvis','Cloud'
-local function lines_over_face()
-  if caption and caption['until'] and now() > caption['until'] then caption = nil end
-  if caption and caption.status then
-    C.box(4,165,232,48,C.bg)
-    C.label(120,170,stage,caption.rgb,16,224)
-    C.label(120,191,'Swipe down for controls',DIM,16,224)
-  elseif caption then C.label(120,192,caption.text,caption.rgb,16,236) end
-  if app_line then text_line(app_line.text, 136, app_line.rgb, 32) end
-end
 
 -- A timer or counter line over a full-screen app: it has no free rim, so the
 -- line takes the status pill. A square app shows it in the rim above the square.
 local function full_line(v)
   return v=='app' and app.canvas==360 and widgets.current() or nil
-end
-
--- Text over an app sits on a solid backing. Drawn straight onto the shell
--- layer's key colour, its anti-aliased edges would show as a magenta fringe,
--- and an app's own colours could hide it.
-local function over_line(cx,y,text,rgb,size,width)
-  size=size or 16
-  local s=C.fit(text,size,width)
-  local w=math.min(width,gfx.text(0,-400,s,0,size))
-  C.box(cx-w//2-8,y-3,w+16,size+6,C.bg,(size+6)//2)
-  C.label(cx,y,s,rgb,size,width)
-end
-
-local function overlay()                         -- over the app: only the lines it needs
-  local w=app.canvas~=360 and widgets.current()
-  local note=caption and not caption.voice and caption
-  local key = (app_line and app_line.text or '') .. '|' .. (w and ui.line(w) or '') .. '|' .. (note and note.text or '')
-  if key == overlay_drawn then return end
-  overlay_drawn = key
-  gfx.clear(KEY)
-  if app_line then over_line(120, 136, app_line.text, app_line.rgb, 32, 222) end
-  if w then                                      -- above the square, below the status pill
-    gfx.canvas(360)
-    over_line(180, Z.status + 2, ui.line(w), w.color or CYAN, 16, 176)
-    gfx.canvas(240)
-  end
-  if note then over_line(120, 192, note.text, note.rgb, 16, 222) end
-  gfx.present()
 end
 
 -- Offset is in physical display pixels. Lua arbitrates gestures and the
@@ -218,13 +172,17 @@ local function surface()
   if wifi.active() then return 'wifi' end
   if settings.active() then return 'settings' end
   if apps.active() then return 'apps' end
-  if app.screen then return 'app' end
+  if app.screen and not widgets.covers() then return 'app' end
   if widgets.current() then return 'widget' end
   return 'face'
 end
 
 on('message',function(d)
   used(true)
+  if type(d)=='table' and type(d.caption)=='string' then   -- Jarvis at work (writing an app): "" ends it
+    if d.caption=='' then captions.drop() else captions.say(d.caption,CYAN,60000) end
+    redraw()
+  end
   if type(d)=='table' and type(d.widget)=='table' then
     if d.widget.kind=='ask' or widgets.asking() then cancel_press() end
     widgets.open(d.widget,phase=='idle')
@@ -238,7 +196,7 @@ on('navigation',function()
   apps.close()
   settings.close()
   wifi.close()
-  say_caption('Home',DIM,1500)
+  captions.say('Home',DIM,1500)
   redraw()
 end)
 
@@ -260,12 +218,11 @@ on('link', function(state, why)
   stage, route = connection.stage, connection.route
   settings.link(connection)
   if state~='online' and widgets.asking() then widgets.cancel('offline') end
-  if (sys('catalog','active') or 0)>0 then caption=nil
+  if (sys('catalog','active') or 0)>0 then captions.drop()
   elseif state == 'online' then
-    say_caption(sys('wake_word') and 'Say "Jarvis"' or route..' connected', CYAN, 4000)
+    captions.say(sys('wake_word') and 'Say "Jarvis"' or route..' connected', CYAN, 4000)
   else
-    say_caption(stage,state=='offline' and RED or AMBER)
-    caption.status=true
+    captions.say(stage,state=='offline' and RED or AMBER,nil,true)
   end
   if state ~= 'online' then phase='idle' talk(false) end
 end)
@@ -280,8 +237,7 @@ on('voice_wake',function(online)
   heard,retry_until='',nil
   if online then
     phase='listening' frame_rate(FPS_VOICE)
-    say_caption('Listening',DIM,3000)
-    caption.voice=true
+    captions.say('Listening',DIM,3000)
   else
     interrupted,retry_until=false,now()+7000
   end
@@ -295,26 +251,35 @@ on('phase', function(p)
   if p ~= 'idle' then frame_rate(FPS_LIVE) end
   phase = p
   if link ~= 'online' then return end
-  if p == 'listening' then heard,retry_until='',nil say_caption('Listening', DIM)
-  elseif p == 'thinking' then say_caption(heard ~= '' and heard or 'Thinking', DIM, 6000)
+  if p == 'listening' then heard,retry_until='',nil captions.say('Listening', DIM)
+  elseif p == 'thinking' then captions.say(heard ~= '' and heard or 'Thinking', DIM, 6000)
   elseif p == 'idle' then
-    if caption then caption['until'] = now() + 1500 end
+    captions.fade(1500)
     widgets.idle()
   end
-  if caption and p~='idle' then caption.voice=true end
 end)
 
-on('text', function(kind, text) if kind == 'transcript' then heard = text or '' end end)
+on('text', function(kind, text)
+  if kind == 'transcript' then
+    heard = text or ''
+    -- It can land after 'thinking' began: show what was heard, not "Thinking".
+    if phase == 'thinking' and heard ~= '' then captions.say(heard, DIM, 6000) end
+  elseif kind == 'reply' and phase ~= 'idle' and text and text ~= '' then
+    captions.say(text, C.ink, 8000)           -- what Jarvis says, readable with the sound off
+  end
+end)
 on('jarvis_face', function(m) used() jarvis_mood = m or 'neutral' end)
 on('app_face', function(m) used() app_mood = m end)
 on('app_show', function(text, ms, rgb)
   used()
-  app_line = text and {text = text, rgb = rgb or WHITE, ['until'] = ms and ms > 0 and now() + ms or nil} or nil
+  captions.show(text, ms, rgb)
 end)
 on('app', function(st)
   if restoring_sleep then restoring_sleep=false else used() end
+  -- An app taking the screen takes it from an answer shown before it (that answer becomes a line).
+  if st.screen and not app.screen then widgets.under() end
   app = st
-  if not st.screen then overlay_drawn = nil end
+  if not st.screen then captions.redraw() end
 end)
 
 -- ------------------------------------------------------------------ a finger on the screen
@@ -417,7 +382,6 @@ end
 
 on('finger',function(state,x,y,at)
   used(true)
-  at=at or now() -- older kernels supplied only coordinates
   if state=='down' then capture(x,y,at) return end
   local p=press
   if not p then return end
@@ -532,15 +496,14 @@ local function face_frame(dt,m)
     style = builtin()
     return
   end
-  lines_over_face()
+  captions.face(stage)
   gfx.present()
 end
 
 local function draw_frame(dt)
   if manual_standby or resting then return end
   animate()
-  if caption and caption['until'] and now()>caption['until'] then caption=nil end
-  if app_line and app_line['until'] and now()>app_line['until'] then app_line=nil end
+  captions.tick()
   local v=surface()
   local voice_state=talking and 'listening' or phase~='idle' and phase or nil
   local retry=retry_until and now()<retry_until and not voice_state and
@@ -548,7 +511,7 @@ local function draw_frame(dt)
   local line=full_line(v)
   local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=G.signal(connection),
     why=link=='offline' and detail=='no Wi-Fi' and 'No Wi-Fi' or nil,
-    alert=widgets.alert(),line=line and ui.line(line)}
+    alert=widgets.alert(),line=line and widgets.line(line)}
   -- A changed flag repaints the overlay, so a ticking or finished timer pill never goes stale.
   local flag=(status.ring or status.pill) and (status.ring or '')..'|'..(status.pill or '') or nil
   local changed=v~=owner
@@ -568,12 +531,12 @@ local function draw_frame(dt)
     if not offset then shift(0) end
   elseif offset and v~='question' then shift(nil) end
   indicator=flag
-  if force then overlay_drawn=nil end
+  if force then captions.redraw() end
   local want='shell'
-  if v=='app' then want=(app_line or widgets.current() or caption or flag) and 'app+shell' or 'app' end
-  if want~=layers then layers=want sys('layers',want) overlay_drawn=nil end
+  if v=='app' then want=(captions.any() or widgets.current() or flag) and 'app+shell' or 'app' end
+  if want~=layers then layers=want sys('layers',want) captions.redraw() end
   if lively() then used() end
-  if not system_view(v) and not widgets.current() and (not caption or caption.status) and not app_line and now()-last_use>REST_MS then
+  if not system_view(v) and not widgets.current() and captions.idle() and now()-last_use>REST_MS then
     rest(true)
     return
   end
@@ -586,13 +549,15 @@ local function draw_frame(dt)
     apps.draw(force,settle or press and press.sliding)
     if not apps.active() then
       wifi.close()
-      app_line,caption=nil,nil
+      captions.clear()
       return draw_frame(dt)
     end
   elseif v=='settings' then settings.draw(force)
   elseif v=='wifi' then wifi.draw(force)
   elseif v=='question' or v=='widget' then widgets.draw(force)
-  elseif v=='app' then overlay()
+  elseif v=='app' then
+    local w=app.canvas~=360 and widgets.current()
+    captions.overlay(w and widgets.line(w),w and w.color,voice_state)
   else face_frame(dt,m) end
   -- What shows where is gestures.lua's G.status (host-tested): lasting status never covers an app.
   if status.ring then C.voice_ring(status.ring,now()) end

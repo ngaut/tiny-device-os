@@ -12,11 +12,15 @@ from scripts.bundle_system_libraries import LIB, REQUIRED, bundle
 
 class ReleaseInputs(unittest.TestCase):
     def test_installer_matches_firmware_parser(self):
+        """One list (abi/kernel.toml system_ui) orders the release for the installer, the firmware's
+        parser (via kernel_abi.h) and the libraries on disk."""
         import re
         from scripts.update_badge_ui import NAMES
         source = (ROOT / "firmware/ear-voice/main/system_ui.c").read_text()
-        names = source.split("ui_names[] = {", 1)[1].split("};", 1)[0]
-        self.assertEqual(NAMES, re.findall(r'"([a-z]+)"', names))
+        self.assertIn("ui_names[] = KABI_SYSTEM_UI;", source)
+        header = (ROOT / "firmware/common/kernel_abi/include/kernel_abi.h").read_text()
+        self.assertEqual(NAMES, re.findall(r'"([a-z]+)"', header.split("#define KABI_SYSTEM_UI ", 1)[1].split("\n", 1)[0]))
+        self.assertTrue(all((LIB / f"{n}.lua").is_file() for n in NAMES))
 
     def test_cloud(self):
         inputs = set(files())

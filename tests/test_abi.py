@@ -26,7 +26,10 @@ def check(name, cond, info=""):
 
 
 def read(*parts):
-    return (ROOT.joinpath(*parts)).read_text(encoding="utf-8")
+    path = ROOT.joinpath(*parts)
+    if path.is_dir():                     # a package (server/jarvis/scripts): all its modules
+        return "\n".join(p.read_text(encoding="utf-8") for p in sorted(path.glob("*.py")))
+    return path.read_text(encoding="utf-8")
 
 
 def c_sources(*dirs):
@@ -39,7 +42,7 @@ def c_sources(*dirs):
 
 
 def server_sources():
-    return "".join(f.read_text(encoding="utf-8") for f in sorted((ROOT / "server" / "jarvis").glob("*.py"))
+    return "".join(f.read_text(encoding="utf-8") for f in sorted((ROOT / "server" / "jarvis").rglob("*.py"))
                    if f.name != "protocol.py")
 
 
@@ -64,13 +67,10 @@ def main():
           [m for m in up if m not in used_c])
     check("every badge -> Jarvis message is one Jarvis knows", not [m for m in up if m not in used_py],
           [m for m in up if m not in used_py])
-    # PAIRING is reserved for older v1 servers that waited for approval.
-    check("badge recognizes legacy server approval waits", "PAIRING" in used_c)
-    down.remove("PAIRING")
-    unread = {"METRICS", "AUDIO_END", "PAIRING"}
+    unread = {"METRICS", "AUDIO_END"}
     check("every Jarvis -> badge message is one Jarvis sends", not [m for m in down if m not in used_py],
           [m for m in down if m not in used_py])
-    check("every Jarvis -> badge message is one the badge reads (but metrics, audio_end, pairing)",
+    check("every Jarvis -> badge message is one the badge reads (but metrics, audio_end)",
           not [m for m in down if m not in used_c and m not in unread], [m for m in down if m not in used_c and m not in unread])
     check("Jarvis uses no message type the spec does not list",
           not [m for m in used_py if m.isupper() and m not in ("WS_PATH", "NODE") and isinstance(getattr(P, m, None), str)
@@ -111,7 +111,7 @@ def main():
     modules = "\n".join(p.read_text() for p in (ROOT / "badge_scripts/lib").glob("*.lua"))
     used_ops = set(re.findall(r"sys\('([a-z_]+)'", modules))
     check("the shell uses only sys() ops the spec has", used_ops <= set(lua["sys"]), sorted(used_ops - set(lua["sys"])))
-    ops = set(re.findall(r'\bop == "([a-z_]+)"', read("server", "jarvis", "scripts.py")))
+    ops = set(re.findall(r'\bop == "([a-z_]+)"', read("server", "jarvis", "scripts")))
     want_ops = set(lua["services"].values()) | {"result"}
     check("Jarvis answers every service op (and result)", want_ops <= ops, sorted(want_ops - ops))
 
@@ -138,17 +138,17 @@ def main():
     check("Jarvis's moods, gestures and limits come from the spec",
           P.MOODS == tuple(names["moods"]) and P.GESTURES == tuple(names["gestures"])
           and "P.MOODS" in read("server", "jarvis", "tools.py") and "P.GESTURES" in read("server", "jarvis", "standing.py")
-          and 'P.LIMITS["script_code"]' in read("server", "jarvis", "scripts.py"))
+          and 'P.LIMITS["script_code"]' in read("server", "jarvis", "scripts"))
     for k in ("phases", "links"):
         check(f"the firmware's {k} come from the spec", f"KABI_{k.upper()}" in fw)
 
-    # ---- docs: the API the LLM is shown (scripts.py) and the README name every call
+    # ---- docs: the API the LLM is shown (scripts/) and the README name every call
     # (the prompts leave out on purpose: imu(), since programs use the motion library on top of it;
     #  gfx.face, which only a face style uses: the face prompt, faces.py, names it)
-    prompt = read("server", "jarvis", "scripts.py") + read("server", "jarvis", "faces.py")
+    prompt = read("server", "jarvis", "scripts") + read("server", "jarvis", "faces.py")
     readme = read("badge_scripts", "README.md")
     public = [c for c in lua["calls"] if not c.startswith("_") and c != "sys"] + list(lua["services"]) + list(lua["prelude"])
-    for where, text, skip in (("Jarvis's prompts (scripts.py, faces.py)", prompt, {"imu"}),
+    for where, text, skip in (("Jarvis's prompts (scripts/, faces.py)", prompt, {"imu"}),
                               ("badge_scripts/README.md", readme, set())):
         missing = [c for c in public if c not in skip and not re.search(rf"\b{c}\(", text)]
         missing += [f"gfx.{c}" for c in lua["gfx"] if f"gfx.{c}" not in text]

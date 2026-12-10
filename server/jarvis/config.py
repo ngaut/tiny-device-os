@@ -1,6 +1,5 @@
 """Load config.toml; anything missing falls back to these defaults."""
 import copy
-import logging
 import os
 import tomllib
 from pathlib import Path
@@ -22,7 +21,7 @@ DEFAULTS = {
         "standing_file": "standing.json",  # standing instructions (standing.py; local data, relative to the repo)
         "grants_file": "grants.json",      # what the badge's scripts may do (grants.py; local data)
         "workspace_dir": "",  # configure a private directory per authenticated badge on shared servers
-        "scripts_dir": "badge_scripts",   # Lua for the badge: <dir>/badge.lua, libraries in <dir>/lib (scripts.py; relative to the repo)
+        "scripts_dir": "badge_scripts",   # Lua for the badge: <dir>/badge.lua, libraries in <dir>/lib (scripts/; relative to the repo)
         "face_dir": "face_styles",  # face styles Jarvis wrote for the badge, and the one in use (faces.py; local data)
         "admin_from_lan": False,    # admin page / API: localhost only by default
         "admin_token": "",          # when set (JARVIS_ADMIN_TOKEN): the admin page and API answer anyone who
@@ -104,19 +103,10 @@ def apply_key(cfg, env=None):
     return cfg
 
 
-# [llm] settings of the local model server Jarvis no longer has: still read without error, but unused.
-OLD_LLM = ("provider", "cloud_extra", "cloud_max_tokens", "late_system", "hint", "hint_zh", "prewarm")
-
-
 def load(path):
     cfg = copy.deepcopy(DEFAULTS)
     p = Path(path)
     if p.exists():
         with open(p, "rb") as f:
             _merge(cfg, tomllib.load(f))
-    old = [k for k in OLD_LLM if k in cfg["llm"]] + (["[jarvis] prompt"] if "prompt" in cfg["jarvis"] else [])
-    if old:
-        logging.getLogger("jarvis.config").warning(
-            "%s: %s no longer used (the LLM is a cloud service: url, model, max_tokens, extra; see "
-            "config.defaults.toml)", p.name, ", ".join(old))
     return apply_key(cfg)

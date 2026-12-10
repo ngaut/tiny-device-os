@@ -126,8 +126,6 @@ async def handshake(ws, hello, store, timeout=10.0):
         return None
 
     device, cnonce = hello.get("device"), hello.get("cnonce")
-    if "key" in hello and "device" not in hello:
-        return await refuse("this client sends its key in clear; it needs the challenge-response hello")
     if not valid_nonce(cnonce) or not isinstance(device, str) or not (device == SHARED or _ID.fullmatch(device)):
         return await refuse("bad hello")
     entry = await asyncio.to_thread(store.credential, device)
@@ -166,7 +164,7 @@ def file_sig(key, snonce, cnonce, name, data: bytes):
 
 
 def script_sig(key, snonce, cnonce, name, code):
-    """A script for the badge (scripts.py, jv_client.c on_script): signed with the badge's key over
+    """A script for the badge (scripts/, jv_client.c on_script): signed with the badge's key over
     this connection's nonces and the code's SHA-256, so only this server can send it, only on this
     connection (an old message cannot be replayed later)."""
     h = hashlib.sha256(code.encode()).hexdigest()

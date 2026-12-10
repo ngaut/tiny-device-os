@@ -712,6 +712,32 @@ static int l_mic_level(lua_State *L)
    through another, is an error rather than a loop. */
 static const char LIBS[] = "badge.libs";
 
+/* A library's code without its debug information (line numbers, local names): about 30% less of an
+   app's 256 KiB (display.lua 50 -> 35 KiB). Libraries are trusted text compiled here; only their own
+   error positions lose the line (lib:display:?), never an app's. */
+typedef struct { luaL_Buffer b; int init; } dump_t;
+static int dump_part(lua_State *L, const void *p, size_t n, void *ud)
+{
+    dump_t *d = ud;
+    if (!d->init) { d->init = 1; luaL_buffinit(L, &d->b); }
+    luaL_addlstring(&d->b, p, n);
+    return 0;
+}
+static int strip_debug(lua_State *L, const char *chunk)        /* the function on top: replaced */
+{
+    dump_t d = {.init = 0};
+    if (lua_dump(L, dump_part, &d, 1) != 0 || !d.init) return LUA_OK;   /* (keep it as it is) */
+    luaL_pushresult(&d.b);
+    lua_remove(L, -2);                         /* the original: garbage before the copy is built */
+    size_t n;
+    const char *code = lua_tolstring(L, -1, &n);
+    int r = luaL_loadbufferx(L, code, n, chunk, "b");
+    if (r != LUA_OK) return r;
+    lua_remove(L, -2);                                             /* the dump */
+    lua_gc(L, LUA_GCCOLLECT);                  /* both freed now: an app starts with what it keeps */
+    return LUA_OK;
+}
+
 /* Run `text` (freed here, whatever happens) once under `key` in LIBS: the stack has the libraries
    table at 2. Returns 1 with the value on top. */
 static int run_once(lua_State *L, const char *key, const char *chunk, char *text, size_t len, const char *missing)
@@ -723,6 +749,7 @@ static int run_once(lua_State *L, const char *key, const char *chunk, char *text
     /* Nothing that can raise between getting the text and freeing it: it would leak. */
     int r = text ? luaL_loadbufferx(L, text, len, chunk, "t") : LUA_ERRFILE;
     free(text);
+    if (r == LUA_OK) r = strip_debug(L, chunk);
     if (r != LUA_OK) {
         if (!text) lua_pushstring(L, missing);
         lua_pushnil(L);
@@ -1061,6 +1088,7 @@ static int l_gfx_indexed(lua_State *L)
     size_t n,pn;
     const uint8_t *p=(const uint8_t *)luaL_checklstring(L,5,&n);
     const uint8_t *palette=(const uint8_t *)luaL_checklstring(L,6,&pn);
+    int flip=lua_toboolean(L,7);              /* mirrored: each row right to left (no reversed copy) */
     luaL_argcheck(L,w>0 && h>0 && w<=FB && h<=FB && n==(size_t)(w*h),5,"w * h byte indices");
     luaL_argcheck(L,pn>=2 && pn<=512 && !(pn&1),6,"1 to 256 RGB565 palette entries");
     graphics_work(L, (unsigned)n);
@@ -1071,10 +1099,11 @@ static int l_gfx_indexed(lua_State *L)
     if (!clip_on(s,x,y,w,h,&x0,&y0,&x1,&y1)) return 0;
     graphics_work(L, (unsigned)((x1-x0)*(y1-y0)));
     for (int r=y0;r<y1;r++) {
-        const uint8_t *row=p+(size_t)(r-y-s->co)*(size_t)w+(size_t)(x0-x-s->co);
+        const uint8_t *row=p+(size_t)(r-y-s->co)*(size_t)w;
+        lua_Integer c=x0-x-s->co;
         uint16_t *out=s->fb+r*FB+x0;
-        for (int q=x0;q<x1;q++) {
-            unsigned at=2u*(*row++);
+        for (int q=x0;q<x1;q++,c++) {
+            unsigned at=2u*row[flip ? w-1-c : c];
             *out++=(uint16_t)(palette[at]|palette[at+1]<<8);
         }
     }

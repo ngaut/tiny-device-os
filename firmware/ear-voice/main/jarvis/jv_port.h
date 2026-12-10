@@ -51,8 +51,9 @@ bool jv_net_up(void);
    time, from one task. Platforms without it: up is false and the rest fail. */
 bool jv_usb_up(void);
 /* Explicit Cloud bridge advertisement for this exact configured TLS host. */
+bool jv_usb_local_up(void);                     /* the Mac relays to its own Jarvis */
 bool jv_usb_cloud_up(const char *host);
-int jv_usb_open(uint32_t timeout_ms);
+int jv_usb_open(const char *route, uint32_t timeout_ms);   /* route: "local" or "tls:<host>" */
 int jv_usb_send(const void *data, size_t len);
 int jv_usb_recv(void *buf, size_t cap, uint32_t timeout_ms);
 void jv_usb_close(void);

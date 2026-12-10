@@ -100,8 +100,11 @@ local function paint()
     d.circle(x,y,9,color,false,1)
     d.label(x,y-7,p.label,color,14,220)
   end end
-  d.header(message or (winner and (winner==1 and '红方胜' or '黑方胜')) or
-    (turn==1 and '红方走棋' or '黑方走棋'))
+  gfx.canvas(360)                                  -- the turn, in the rim above the board
+  gfx.rect(82,25,196,26,d.bg)
+  d.label(180,28,message or (winner and (winner==1 and '红方胜' or '黑方胜')) or
+    (turn==1 and '红方走棋' or '黑方走棋'),d.dim,16,184)
+  gfx.canvas(240)
   d.pill(#history>0 and 'undo',80,196,80,40,'悔棋',#history>0 and d.ink or d.dim,nil,nil,16)
 end
 local function redraw() d.render('xiangqi',paint,true) end

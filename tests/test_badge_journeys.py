@@ -15,7 +15,7 @@ from scripts.journeys.system import direct_cloud, health, internet
 from scripts.journeys.voice import wifi_handoff
 from scripts.journeys.driver import Runner, digest, unchanged, validate
 from scripts.journeys.pixels import Labels, ROOT
-from scripts.update_badge_ui import LIB, NAMES
+from scripts.update_badge_ui import LIB, NAMES, compact
 
 
 def state():
@@ -23,7 +23,7 @@ def state():
         usb_security="mutual TLS",
         badge="unit",
         firmware_elf_sha256="firmware",
-        ui_hashes={n: digest((LIB / (n + ".lua")).read_bytes()) for n in NAMES},
+        ui_hashes={n: digest(compact((LIB / (n + ".lua")).read_bytes())) for n in NAMES},
         uptime_ms=1000,
         shell_running=True,
         app_running=False,

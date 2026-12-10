@@ -166,12 +166,13 @@ def sound(r):
 def pairing(r):
     """Inspect the pairing reset warning, cancel and leave the key alone."""
     r.settings(network=True)
+    r.tap("Jarvis", 22)
     r.tap("Advanced", 22)
     r.tap("Reset pairing", 16, "danger", "rose")
     r.expect("Erases the saved key.", 16)
     r.tap("Cancel", 18, "accent", "surface")
     r.expect("Reset pairing", 16, "danger", "rose")
-    r.return_quick(3)
+    r.return_quick(4)
 
 
 @case("nearby")

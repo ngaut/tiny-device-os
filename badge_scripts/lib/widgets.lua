@@ -1,6 +1,23 @@
--- Timers update state only. The controller decides when widgets may paint.
-local C,ui,sfx=use 'chrome',use 'ui',use 'sfx'
+-- Jarvis's widgets (badge_show) and questions (badge_ask). Timers update state only; the shell
+-- decides when they may paint. They lay out with d.stack, as apps do.
+local C,sfx=use 'chrome',use 'sfx'
 local W={}
+
+-- "m:ss" (or "h:mm:ss") for ms
+function W.clock(ms)
+  local s=math.max(0,(ms+999)//1000)
+  if s>=3600 then return ('%d:%02d:%02d'):format(s//3600,s//60%60,s%60) end
+  return ('%d:%02d'):format(s//60,s%60)
+end
+
+-- One line for a widget while an app holds the screen (lasting status: a timer, a count).
+function W.line(t)
+  local title=t.title and t.title~='' and t.title or nil
+  if t.kind=='countdown' then return (title and title..' ' or '')..W.clock(t.left or 0) end
+  if t.kind=='counter' then return (title and title..': ' or '')..tostring(t.value or 0) end
+  if t.kind=='progress' then return (title and title..' ' or '')..tostring(t.value or 0)..'/'..tostring(t.max or 100) end
+  return title or t.text or ''
+end
 local w,question,timer,timeout,stay,done_until
 local dirty,serial=true,0
 local function stop()
@@ -64,6 +81,10 @@ end
 function W.alert() return done_until and now()<done_until end
 function W.asking() return question end
 function W.current() return w end
+-- An answer (a card or a list) covers an app until it is tapped or times out: as a line at the top
+-- its words never showed. Lasting status (a countdown, counter or progress) stays a line.
+function W.covers() return w~=nil and (w.kind=='card' or w.kind=='list') and not w.under end
+function W.under() if w then w.under=true end end
 
 local function ask()
   local q=question
@@ -96,9 +117,28 @@ local function ask()
   end
   C.footer('cancel',q.multi and 0 or 62,208,116,38,'Cancel',nil,q.multi and 8 or 12,q.multi and 2 or 12)
 end
+local LIST=6                        -- items a list shows; the rest are counted
+local function rows()
+  local title=w.title and w.title~='' and {'title',w.title,color=w.color or C.accent} or nil
+  if w.kind=='card' then return {title,{'text',w.text or '',lines=title and 6 or 7}} end
+  if w.kind=='list' then
+    local out,items={title},w.items or {}
+    for i=1,math.min(#items,LIST) do out[#out+1]={'text','• '..tostring(items[i]),lines=1} end
+    if #items>LIST then out[#out+1]={'note','+'..(#items-LIST)..' more'} end
+    return out
+  end
+  if w.kind=='countdown' then
+    local frac=w.total>0 and math.max(0,math.min(1,w.left/w.total)) or 0
+    return {title,{'ring',frac,w.left>0 and W.clock(w.left) or (w.done or '0:00'),color=w.color}}
+  end
+  if w.kind=='counter' then return {title,{'big',w.value or 0,color=C.ink}} end
+  local max=w.max and w.max>0 and w.max or 100
+  local v=math.max(0,math.min(max,w.value or 0))
+  return {title,{'big',('%s / %s'):format(v,max),color=C.ink},{'bar',v/max,color=w.color}}
+end
 local function widget()
   C.target(0,0,240,240,'dismiss')
-  draw(ui[w.kind](w))
+  C.stack(rows())
   C.ring(nil,w.kind=='countdown' and w.left>0 and 'Tap center to stop' or 'Tap center to close')
 end
 function W.draw(force)

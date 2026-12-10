@@ -29,8 +29,9 @@ int esp_crt_bundle_attach(void *config) {
     return rc;
 }
 bool jv_usb_cloud_up(const char *host) { return host && *host; }
-int jv_usb_open(uint32_t ms) {
+int jv_usb_open(const char *route,uint32_t ms) {
     (void)ms;
+    if (strncmp(route,"tls:",4)) return -1;         /* the TLS tunnel opens on the Cloud route */
     fd=socket(AF_INET,SOCK_STREAM,0);
     struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(port)};
     inet_pton(AF_INET,"127.0.0.1",&a.sin_addr);

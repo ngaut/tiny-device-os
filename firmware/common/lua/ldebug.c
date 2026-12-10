@@ -819,6 +819,8 @@ const char *luaG_addinfo (lua_State *L, const char *msg, TString *src,
   else {  /* no source available; use "?" instead */
     buff[0] = '?'; buff[1] = '\0';
   }
+  if (line <= 0)  /* badge: a library loaded without line numbers (badge_script.c strip_debug) */
+    return luaO_pushfstring(L, "%s:?: %s", buff, msg);
   return luaO_pushfstring(L, "%s:%d: %s", buff, line, msg);
 }
 

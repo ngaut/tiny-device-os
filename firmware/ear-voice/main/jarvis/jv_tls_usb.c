@@ -57,7 +57,9 @@ void *jv_tls_usb_open(const char *host, uint32_t timeout_ms)
 #if defined(MBEDTLS_USE_PSA_CRYPTO) || defined(MBEDTLS_SSL_PROTO_TLS1_3)
     if (psa_crypto_init()!=PSA_SUCCESS) return NULL;
 #endif
-    if (!jv_usb_cloud_up(host) || jv_usb_open(timeout_ms)<0) return NULL;
+    char route[72];
+    snprintf(route,sizeof route,"tls:%s",host);
+    if (!jv_usb_cloud_up(host) || jv_usb_open(route,timeout_ms)<0) return NULL;
     usb_tls_t *t=jv_alloc_big(sizeof *t);
     if (!t) { jv_usb_close(); return NULL; }
     mbedtls_ssl_init(&t->ssl);

@@ -40,13 +40,11 @@ class Session:
         self.connected_at = time.time()
         self.device = None
         self.nonces = ("", "")      # (cnonce, snonce) of this connection's handshake: scripts are signed over them
-        self.script_hash = None     # SHA-256 of the badge's Lua script, "" none, None: it runs no scripts (scripts.py)
+        self.script_hash = None     # SHA-256 of the badge's Lua script, "" none, None: it runs no scripts (scripts/)
         self.script_error = None
         self.script_note = None     # hello: why the badge runs none (e.g. stopped after a crash)
         self.abi = None             # hello: the kernel interface version (abi/kernel.toml)
         self.resumes_dialogue = hello.get("conversation_resume") is True
-        self.kept_apps = hello.get("kept_apps") is True
-        self.staged_edits = hello.get("staged_edits") is True and self.kept_apps
         self.revision_waiter = None
         self.install_lock = asyncio.Lock()
         self.script_waiter = None   # a future for the next script_status (scripts.try_on, api_script)
@@ -57,8 +55,6 @@ class Session:
         self.files = None           # {name: SHA-256} the badge keeps (hello "files"); None: it keeps none
         self.file_waiters = {}      # name -> future for its file_status
         self.files_lock = asyncio.Lock()   # one file sync at a time (scripts.sync_files)
-        managed = hello.get("managed_files", [])
-        self.managed_files = {n for n in managed if isinstance(n, str)} if isinstance(managed, list) else set()
         self.shell_up = asyncio.Event()    # the system shell runs what the badge keeps: cleared when files
         self.shell_up.set()                # change (it starts again), set on its shell_started
         self.shell_error = None     # the system shell's last error (shell_error), None while it runs

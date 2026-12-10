@@ -29,7 +29,6 @@
 /* message types, Jarvis -> badge */
 #define KABI_MSG_CHALLENGE "challenge"
 #define KABI_MSG_WELCOME "welcome"
-#define KABI_MSG_PAIRING "pairing"
 #define KABI_MSG_PAIRED "paired"
 #define KABI_MSG_ERROR "error"
 #define KABI_MSG_STATUS "status"
@@ -83,10 +82,12 @@
 #define KABI_TOUCH_KINDS_COUNT 2
 #define KABI_GESTURES {"shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down"}
 #define KABI_GESTURES_COUNT 6
-#define KABI_SYSTEM_GESTURES {"home"}
-#define KABI_SYSTEM_GESTURES_COUNT 1
 #define KABI_MOODS {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"}
 #define KABI_MOODS_COUNT 8
+#define KABI_SYSTEM_UI {"apps", "chrome", "display", "keyboard", "settings", "shell", "widgets", "wifi", "facekit", "gestures", "sfx", "halo", "captions", "stack", "layout"}
+#define KABI_SYSTEM_UI_COUNT 15
+#define KABI_SHELL_ONLY {"apps", "chrome", "keyboard", "settings", "shell", "widgets", "wifi", "gestures", "halo", "captions", "stack", "layout"}
+#define KABI_SHELL_ONLY_COUNT 12
 
 /* each gesture on its own (the firmware sends them by name) */
 #define KABI_GESTURE_SHAKE "shake"
@@ -95,7 +96,6 @@
 #define KABI_GESTURE_TIP_FORWARD "tip_forward"
 #define KABI_GESTURE_TIP_BACK "tip_back"
 #define KABI_GESTURE_FACE_DOWN "face_down"
-#define KABI_GESTURE_HOME "home"
 
 /* limits */
 #define KABI_LIMIT_APP_EVENT_STEPS 20000000
@@ -105,8 +105,9 @@
 #define KABI_LIMIT_SEND_JSON 16384
 #define KABI_LIMIT_JSON_DEPTH 8
 #define KABI_LIMIT_TIMERS 16
-#define KABI_LIMIT_FILES 16
-#define KABI_LIMIT_FILE_BYTES 32768
+#define KABI_LIMIT_FILES 32
+#define KABI_LIMIT_FILE_BYTES 65536
+#define KABI_LIMIT_UI_BYTES 262144
 #define KABI_LIMIT_FILE_NAME 24
 #define KABI_LIMIT_COMMANDS 8
 #define KABI_LIMIT_APP_STORE 4096

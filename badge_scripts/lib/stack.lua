@@ -1,134 +1,5 @@
--- ui: cards, countdowns, counters, lists and progress bars, as shape lists for draw()
+-- d.stack: a screen as rows, laid out by the library (display.lua's C.stack loads this on first use).
 local C=use 'display'
-local ui = {}
-
--- "m:ss" (or "h:mm:ss") for ms
-function ui.clock(ms)
-  local s = math.max(0, (ms + 999) // 1000)
-  if s >= 3600 then return string.format('%d:%02d:%02d', s // 3600, s // 60 % 60, s % 60) end
-  return string.format('%d:%02d', s // 60, s % 60)
-end
-
-local function frame()
-  return {{'fill',C.bg}}
-end
-
-local function label(s,y,text,color,size,width)
-  s[#s+1]={'text',120,y,C.fit(text,size,width),color,size,'center'}
-end
-
--- A strong single readout, with room for extra digits before truncation.
-local function value(s,cy,text,color,width,size)
-  local fitted,px=C.readout(text,size,width)
-  s[#s+1]={'text',120,cy-px//2,fitted,color,px,'center'}
-end
-
--- Center short messages. Longer cards use the whole square, with an
--- ellipsis on the last visible line if there is more text.
-function ui.card(t)
-  local s=frame()
-  local titled=t.title and t.title~=''
-  local lines=C.lines(t.text,18,220,titled and 7 or 8)
-  local y=(240-#lines*24-(titled and 34 or 0))//2
-  if titled then
-    label(s,y,t.title,t.color or C.accent,22,222)
-    y=y+34
-  end
-  for _,line in ipairs(lines) do
-    s[#s+1]={'text',120,y,line,C.ink,18,'center'}
-    y=y+24
-  end
-  return s
-end
-
--- Keep the time and title within the inner edge of the timer ring.
-function ui.countdown(t)
-  local color=t.color or C.accent
-  local left=t.left or 0
-  local s={{'fill',C.bg},{'arc',120,120,112,0,360,C.surface,8}}
-  local frac=t.total and t.total>0 and math.max(0,math.min(1,left/t.total)) or 0
-  if frac>0 then
-    s[#s+1]={'arc',120,120,112,270,270+math.max(1,math.floor(360*frac+.5)),color,8}
-  end
-  local titled=t.title and t.title~=''
-  if titled then label(s,76,t.title,C.dim,18,178) end
-  value(s,titled and 136 or 120,left>0 and ui.clock(left) or (t.done or '0:00'),
-        left>0 and C.ink or color,184,40)
-  return s
-end
-
-function ui.counter(t)
-  local s=frame()
-  local titled=t.title and t.title~=''
-  if titled then label(s,66,t.title,t.color or C.accent,20,220) end
-  value(s,titled and 135 or 120,t.value or 0,titled and C.ink or t.color or C.ink,220,54)
-  return s
-end
-
--- Keep a common left edge and enough room to indicate omitted items.
-function ui.list(t)
-  local s,items=frame(),t.items or {}
-  local color=t.color or C.accent
-  local n=math.min(#items,6)
-  local titled=t.title and t.title~=''
-  local y=(240-(titled and 33 or 0)-n*26-(#items>n and 23 or 0))//2
-  if titled then
-    s[#s+1]={'text',10,y,C.fit(t.title,20,220),color,20}
-    y=y+33
-  end
-  for i=1,n do
-    s[#s+1]={'circle',16,y+9,3,color,true}
-    s[#s+1]={'text',30,y,C.fit(items[i],18,200),C.ink,18}
-    y=y+26
-  end
-  if #items>n then s[#s+1]={'text',30,y,'+'..(#items-n)..' more',C.dim,16} end
-  return s
-end
-
-local function bar(s,y,width,color)
-  s[#s+1]={'circle',24,y,4,color,true}
-  if width>0 then
-    s[#s+1]={'rect',24,y-4,width,9,color,true}
-    s[#s+1]={'circle',24+width,y,4,color,true}
-  end
-end
-function ui.progress(t)
-  local s=frame()
-  local max=t.max and t.max>0 and t.max or 100
-  local v=math.max(0,math.min(max,t.value or 0))
-  local titled=t.title and t.title~=''
-  if titled then label(s,55,t.title,C.dim,20,220) end
-  value(s,titled and 115 or 99,string.format('%s / %s',v,max),C.ink,220,32)
-  local y=titled and 169 or 153
-  bar(s,y,192,C.surface)
-  if v>0 then bar(s,y,math.floor(192*(v/max)),t.color or C.accent) end
-  return s
-end
-
--- text in lines at most n wide (a letter is 1, a Chinese character 2), broken at spaces where it can
-function ui.wrap(text, n)
-  local out, line, w, space = {}, '', 0, nil
-  for _, c in utf8.codes(tostring(text or '')) do
-    local ch, cw = utf8.char(c), c < 128 and 1 or 2
-    if w + cw > n and line ~= '' then
-      if space and c ~= 32 then                     -- carry the last word over
-        out[#out + 1], line = line:sub(1, space - 1), line:sub(space + 1)
-        w = 0
-        for _, k in utf8.codes(line) do w = w + (k < 128 and 1 or 2) end
-      else
-        out[#out + 1], line, w = line, '', 0
-      end
-      space = nil
-    end
-    if not (c == 32 and line == '') then
-      if c == 32 then space = #line + 1 end
-      line, w = line .. ch, w + cw
-    end
-  end
-  if line ~= '' then out[#out + 1] = line end
-  return out
-end
-
 -- A screen as rows, top to bottom (d.stack). The library measures every row, shares out the
 -- space, centres what is left and keeps each row inside the round glass: the app names what the
 -- screen shows and never adds up pixels, the arithmetic generated apps most often got wrong.
@@ -138,14 +9,19 @@ end
 --   {'note',text,color=}                       size 16, dim, up to 2 lines
 --   {'big',value,color=,size=}                 a large value (56 px, smaller when it is wide)
 --   {'stat',label,value,color=}                a label on the left, its value on the right
---   {'actions',{{id,label,bg=,color=},...},size=}  one row of buttons; the first is the main one
+--   {'actions',{{id,label,bg=,color=,disabled=},...},size=}  one row of buttons; the first is the main
+--                                              one; a disabled one shows but does not respond
 --   {'choices',items,cols=,page=,size=}        d.choices in the space left over (short ones two a row)
+--   {'checks',{{id,label,done=},...},page=}    a checklist: each row ticks on a tap (the app flips done)
+--   {'segments',{{id,label},...},selected}     one choice of a few, as a segmented switch
+--   {'dots',{true,false,...},color=}           a row of marks, filled when true (days done)
 --   {'ring',fraction,text,note=,color=,size=}  a progress ring, its value inside, in the space left over
+--   {'bar',fraction,color=}                    a progress bar
 --   {'box',h=,id=,draw=function(x,y,w,h) end}  the app's own drawing (no h: the space left over)
 --   {'gap',px}
 -- Returns the choices' page count (1 without choices) and the y below the last row.
-local KINDS='title, text, note, big, stat, actions, choices, ring, box or gap'
-local KIND={title=1,text=1,note=1,big=1,stat=1,actions=1,choices=1,ring=1,box=1,gap=1}
+local KINDS='title, text, note, big, stat, actions, choices, checks, segments, dots, ring, bar, box or gap'
+local KIND={title=1,text=1,note=1,big=1,stat=1,actions=1,choices=1,checks=1,segments=1,dots=1,ring=1,bar=1,box=1,gap=1}
 local RIM=152            -- the breathing rim covers the glass from r=150 out
 local function half(y0,y1)
   local dy=math.max(math.abs(y0-120),math.abs(y1-120))
@@ -172,11 +48,14 @@ local function measure(r,shrink)
   elseif k=='stat' then m.px=r.size or 18 m.h=m.px+4
   elseif k=='actions' then m.h=#(r[2] or {})>0 and 44 or 0
   elseif k=='gap' then m.h=math.max(0,tonumber(r[2]) or 8)
+  elseif k=='bar' then m.h=10
+  elseif k=='segments' then m.h=#(r[2] or {})>0 and 44 or 0
+  elseif k=='dots' then m.h=#(r[2] or {})>0 and 20 or 0
   elseif k=='choices' then
     local n,cols=#(r[2] or {}),math.max(1,math.min(4,r.cols or 1))
     -- Short answers that do not fit one column go two to a row (a quiz's 2x2 grid); words too wide
     -- for the columns asked for take fewer ("Temperature" in three) rather than lose letters.
-    if (r.cols or 1)==1 and shrink.cols and n>1 then cols=2 end
+    if (r.cols or 1)==1 and shrink.cols and n>1 and not r.list then cols=2 end
     local widest=0
     for i,it in ipairs(r[2] or {}) do
       local _,label=item(it,i)
@@ -203,8 +82,12 @@ local function measure(r,shrink)
   return m
 end
 
-function ui.stack(rows,top,bottom)
+return function(rows,top,bottom)
   assert(type(rows)=='table','d.stack{rows}: give a table of rows')
+  if not C.building() then                   -- drawn but never shown: no view is being built
+    C.flaw(3,"d.stack draws a view: call it inside paint and show it with d.render(view,paint,true), "..
+      "at startup and after every change, never paint() directly")
+  end
   top,bottom=top or 2,bottom or 238
   local n,list=0,{}
   for k in pairs(rows) do if math.type(k)=='integer' and k>n then n=k end end
@@ -213,6 +96,29 @@ function ui.stack(rows,top,bottom)
     if r then
       if type(r)~='table' or not KIND[r[1]] then
         error(('d.stack row %d: start it with its kind: %s'):format(i,KINDS),3)
+      end
+      if r[1]=='segments' then           -- words too wide for a switch: one button that steps through
+        local n,widest=#(r[2] or {}),0    -- them, showing the mode in use; a tap hits the next one's id
+        for j,it in ipairs(r[2] or {}) do
+          local _,label=item(it,j)
+          widest=math.max(widest,gfx.text(0,-400,tostring(label),0,16))
+        end
+        if n>0 and widest>196//n-10 then
+          local at=math.max(1,math.min(n,tonumber(r[3]) or 1))
+          local _,label=item(r[2][at],at)
+          local next_id=item(r[2][at%n+1],at%n+1)
+          r={'actions',{{next_id,tostring(label)..'  ›',bg=C.surface}}}
+        end
+      end
+      if r[1]=='checks' then             -- a checklist is a one-column list with a tick
+        local items={}
+        for j,it in ipairs(r[2] or {}) do
+          local id,label=item(it,j)
+          local done=type(it)=='table' and it.done
+          items[j]={id=id,label=(done and '✓ ' or '○ ')..tostring(label),bg=done and C.accent or nil,
+                    color=done and C.bg or nil}
+        end
+        r={'choices',items,cols=1,page=r.page,size=r.size,list=true}
       end
       list[#list+1]=r
     end
@@ -289,9 +195,10 @@ function ui.stack(rows,top,bottom)
     elseif k=='big' then
       local t,px=C.readout(tostring(r[2]),m.px,w,24)
       C.label(120,y+(h-px)//2,t,r.color or C.accent,px,w)
-    elseif k=='stat' then
-      C.label(x,y+2,r[2],C.dim,m.px,w//2-4,'left')
-      C.label(x+w,y+2,tostring(r[3]),r.color or C.ink,m.px,w//2-4,'right')
+    elseif k=='stat' then              -- the value gets the room the label leaves, smaller before cut
+      local lw=C.label(x,y+2,r[2],C.dim,m.px,w//2-4,'left') or 0
+      local t,px=C.readout(tostring(r[3]),m.px,w-lw-12,16)
+      C.label(x+w,y+2+(m.px-px),t,r.color or C.ink,px,w-lw-12,'right')
     elseif k=='actions' then
       local items,styled=r[2],false
       for _,it in ipairs(items) do if type(it)=='table' and it.bg then styled=true end end
@@ -300,13 +207,33 @@ function ui.stack(rows,top,bottom)
       for j,it in ipairs(items) do local _,label=item(it,j) if utf8.len(tostring(label) or '')~=1 then short=false end end
       for j,it in ipairs(items) do
         local id,label=item(it,j)
-        local bg=type(it)=='table' and it.bg or (not styled and j==1 and C.accent) or C.surface
-        local color=type(it)=='table' and it.color or (bg==C.accent and C.bg or C.ink)
-        C.pill(id,x+(j-1)*(aw+6),y,aw,h,label,color,bg,nil,r.size or (short and 28 or 18))
+        local left,size=x+(j-1)*(aw+6),r.size or (short and 28 or 18)
+        if type(it)=='table' and it.disabled then    -- shown, but nothing to tap
+          local t,px=C.readout(tostring(label),size,aw-8,16)
+          C.box(left,y,aw,h,C.surface,h//2)
+          C.label(left+aw//2,y+(h-px)//2,t,C.edge,px,aw-8)
+        else
+          local bg=type(it)=='table' and it.bg or (not styled and j==1 and C.accent) or C.surface
+          local color=type(it)=='table' and it.color or (bg==C.accent and C.bg or C.ink)
+          C.pill(id,left,y,aw,h,label,color,bg,nil,size)
+        end
       end
     elseif k=='choices' then
       local _,p=C.choices(r[2],y,y+h,r.size,m.cols,not m.pad and r.page or nil,x,w)
       pages=p
+    elseif k=='segments' then
+      local items={}
+      for j,it in ipairs(r[2]) do items[j]={item(it,j)} end
+      C.segments(x,y,w,h,items,r[3])
+    elseif k=='dots' then
+      local n=#r[2]
+      local step=w/n
+      local rad=math.max(3,math.min(8,step//2-3))
+      for j,on in ipairs(r[2]) do
+        local cx=x+math.floor(step*(j-0.5))
+        if on and on~=0 then C.circle(cx,y+h//2,rad,r.color or C.accent,true)
+        else C.circle(cx,y+h//2,rad,C.edge,false,2) end
+      end
     elseif k=='ring' then
       local rad=math.min(h,w)//2-4
       local cx,cy,color=120,y+h//2,r.color or C.accent
@@ -319,6 +246,10 @@ function ui.stack(rows,top,bottom)
       local vy=cy-(note and (px+20)//2 or px//2)
       C.label(cx,vy,t,C.ink,px,inner*7//5)
       if note then C.label(cx,vy+px+4,r.note,C.dim,16,inner*3//2) end
+    elseif k=='bar' then
+      local frac=math.max(0,math.min(1,tonumber(r[2]) or 0))
+      C.box(x+8,y,w-16,h,C.surface,h//2)
+      if frac>0 then C.box(x+8,y,math.max(h,(w-16)*frac//1),h,r.color or C.accent,h//2) end
     elseif k=='box' then
       if r.draw then r.draw(x,y,w,h) end
       if r.id~=nil then C.target(x,y,w,h,r.id) end
@@ -327,14 +258,3 @@ function ui.stack(rows,top,bottom)
   end
   return pages,y-g
 end
-
--- one line of text for a widget, when the screen is not free (the program holds it)
-function ui.line(t)
-  if t.kind == 'ask' then return t.question .. ' ' .. table.concat(t.options or {}, ' / ') end
-  if t.kind == 'countdown' then return (t.title and t.title .. ' ' or '') .. ui.clock(t.left or 0) end
-  if t.kind == 'counter' then return (t.title and t.title .. ': ' or '') .. tostring(t.value or 0) end
-  if t.kind == 'progress' then return (t.title and t.title .. ' ' or '') .. tostring(t.value or 0) .. '/' .. tostring(t.max or 100) end
-  return t.title or t.text or ''
-end
-
-return ui

@@ -100,12 +100,13 @@ bool jv_net_up(void)
 }
 /* No USB link here (the badge's usb_link.c). */
 bool jv_usb_up(void) { return false; }
+bool jv_usb_local_up(void) { return false; }
 bool jv_usb_cloud_up(const char *host) { return false; }
 void *jv_tls_open(const char *host, uint16_t port, uint32_t timeout_ms, bool via_usb) { return NULL; }   /* (no TLS here) */
 int jv_tls_send(void *tls, const void *data, size_t len) { return -1; }
 int jv_tls_recv(void *tls, void *buf, size_t cap, uint32_t timeout_ms) { return -1; }
 void jv_tls_close(void *tls) {}
-int jv_usb_open(uint32_t timeout_ms) { (void)timeout_ms; return -1; }
+int jv_usb_open(const char *route, uint32_t timeout_ms) { (void)route; (void)timeout_ms; return -1; }
 int jv_usb_send(const void *data, size_t len) { (void)data; (void)len; return -1; }
 int jv_usb_recv(void *buf, size_t cap, uint32_t timeout_ms) { (void)buf; (void)cap; (void)timeout_ms; return -1; }
 void jv_usb_close(void) {}

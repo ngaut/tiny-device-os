@@ -1,24 +1,33 @@
 """Install a matched system UI on one badge over USB. No reboot or Wi-Fi."""
 import argparse
+import sys
+import tomllib
 from pathlib import Path
 import time
 
 LIB = Path(__file__).resolve().parents[1] / "badge_scripts/lib"
-NAMES = "apps chrome display keyboard settings shell widgets wifi facekit gestures sfx ui".split()
+sys.path.insert(0, str(LIB.parents[1] / "server"))
+from jarvis.lua_source import compact  # noqa: E402
+
+ABI = tomllib.loads((LIB.parents[1] / "abi/kernel.toml").read_text())
+NAMES = ABI["names"]["system_ui"]                # in package order
+FILE_BYTES, UI_BYTES = ABI["limits"]["file_bytes"], ABI["limits"]["ui_bytes"]
 RECOVER = b"JUI1-recover\0"
 
 
 def package(directory=LIB):
+    """The release: each library compacted as Jarvis would sync it (comments and indentation gone,
+    line for line, so an error's line still points at the source)."""
     fields = [b"JUI1"]
     for name in NAMES:
-        source = (directory / (name + ".lua")).read_bytes()
-        if not source.strip() or len(source) > 65536 or b"\0" in source or source.startswith(b"\x1b"):
+        source = compact((directory / (name + ".lua")).read_bytes())
+        if not source.strip() or len(source) > FILE_BYTES or b"\0" in source or source.startswith(b"\x1b"):
             raise ValueError(f"Invalid source for {name}")
         source.decode("utf-8")
         fields.extend((name.encode(), source))
     data = b"\0".join(fields) + b"\0"
-    if len(data) > 192 * 1024:
-        raise ValueError("System UI exceeds 192 KiB")
+    if len(data) > UI_BYTES:
+        raise ValueError(f"System UI is {len(data)} bytes, over {UI_BYTES}")
     return data
 
 

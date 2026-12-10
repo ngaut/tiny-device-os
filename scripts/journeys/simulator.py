@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..finger import validate as validate_trace
-from ..update_badge_ui import package, LIB
+from ..update_badge_ui import package, LIB, compact
 from .driver import Runner, digest, require, unchanged
 from .pixels import ROOT
 
@@ -113,7 +113,7 @@ class Disposable(Runner):
             path.write_bytes(code)
             self.peers[path] = code
         (self.tmp / ".system-ui").write_bytes(package())
-        shell = (LIB / "shell.lua").read_bytes()
+        shell = compact((LIB / "shell.lua").read_bytes())          # as the release carries it
         self.revision = shell + b"\n-- journey revision\n"
         (self.tmp / ".update").write_bytes(package().replace(shell, self.revision, 1))
 

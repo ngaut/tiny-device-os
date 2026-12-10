@@ -360,7 +360,7 @@ async def tick(ctx):
 
 
 def event(ctx, name):
-    """Something happened on the badge (gateway.py, scripts.py): run the instructions waiting for it."""
+    """Something happened on the badge (gateway.py, scripts/): run the instructions waiting for it."""
     if "standing" not in ctx and not Path(ctx["cfg"]["server"].get("standing_file") or "standing.json").exists():
         return
     st = store(ctx)

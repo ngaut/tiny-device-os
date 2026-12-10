@@ -413,9 +413,7 @@ async def handle(sess, ctx, m):
             scripts.activity(sess, ctx, m["activity"])
         if isinstance(m.get("files"), dict):
             sess.files = {k: v for k, v in m["files"].items() if isinstance(k, str) and isinstance(v, str)}
-        if isinstance(m.get("managed_files"), list):
-            sess.managed_files = {n for n in m["managed_files"] if isinstance(n, str)}
-        sess.state.update({k: v for k, v in m.items() if k not in ("v", "type", "caps", "files", "managed_files")})
+        sess.state.update({k: v for k, v in m.items() if k not in ("v", "type", "caps", "files")})
         if "caps" in m:
             sess.set_caps(m["caps"])
     elif t == P.TURN:
@@ -457,10 +455,5 @@ async def handle(sess, ctx, m):
         await start_turn(sess, ctx, text=str(m.get("text") or ""))
     elif t == P.GESTURE:
         log.info("gesture #%d %s", sess.id, m.get("name"))
-        if m.get("name") == "home":
-            task = asyncio.create_task(scripts.home(sess, ctx))
-            ctx.setdefault("script_tasks", set()).add(task)
-            task.add_done_callback(ctx["script_tasks"].discard)
-            return
         if m.get("name") in standing.GESTURES:
             standing.event(ctx, m["name"])

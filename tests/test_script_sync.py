@@ -18,9 +18,9 @@ class Sync(unittest.IsolatedAsyncioTestCase):
         self.ctx = {"cfg": {"server": {"scripts_dir": directory.name}}}
         self.file = scripts.path_for(self.ctx)
         self.badge = SimpleNamespace(script_hash=scripts.sha("old"), files={}, programs={})
-        self.libs = self.enterContext(patch.object(scripts, "sync_files", return_value=None))
+        self.libs = self.enterContext(patch.object(scripts.install, "sync_files", return_value=None))
         self.send_app = scripts.push
-        self.push = self.enterContext(patch.object(scripts, "push"))
+        self.push = self.enterContext(patch.object(scripts.install, "push"))
 
     async def sync(self):
         await scripts.sync(self.badge, self.ctx)
@@ -61,8 +61,8 @@ class Sync(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_only_current_question(self):
         self.badge.send = AsyncMock()
-        with patch.object(scripts, "_home_node", return_value=self.badge), \
-             patch.object(scripts, "_shell_ready", new_callable=AsyncMock):
+        with patch.object(scripts.widgets, "_home_node", return_value=self.badge), \
+             patch.object(scripts.widgets, "_shell_ready", new_callable=AsyncMock):
             waiting = asyncio.create_task(scripts.ask(None, {"questions": [
                 {"question": "Continue?", "options": ["Yes", "No"]}]}))
             await asyncio.sleep(0)
@@ -85,14 +85,11 @@ class Sync(unittest.IsolatedAsyncioTestCase):
         self.push.assert_not_awaited()
 
     async def test_home(self):
+        # Home on the badge parks the app: Jarvis keeps the server copy and sends nothing.
         self.file.write_text("old")
-        with patch.object(scripts, "try_on", return_value=None) as stop:
-            await scripts.home(self.badge, self.ctx)
-            stop.assert_not_awaited()
+        scripts.activity(self.badge, self.ctx, {"hash": "", "note": "parked"})
         self.assertEqual(self.badge.script_hash, "")
-        for note in ("parked", "home"):
-            self.badge.script_note = note
-            await self.sync()
+        await self.sync()
         self.assertEqual(self.file.read_text(), "old")
         self.push.assert_not_awaited()
 
@@ -114,24 +111,21 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.file = scripts.path_for(self.ctx)
         self.file.parent.mkdir(parents=True, exist_ok=True)
         self.file.write_text("show('Keep me')")
-        self.sess = SimpleNamespace(abi=scripts.P.ABI_VERSION, kept_apps=True, script_hash="", script_note=None, files={})
+        self.sess = SimpleNamespace(script_hash="", script_note=None, files={})
         self.badge = Badge(self.ctx, self.sess)
-        self.install = self.enterContext(patch.object(scripts, "try_on", new=AsyncMock(return_value=None)))
-        self.enterContext(patch.object(scripts, "program_libraries", return_value={}))
-        self.enterContext(patch.object(scripts, "check", return_value=None))
-        self.enterContext(patch.object(scripts, "lint", return_value=None))
+        self.install = self.enterContext(patch.object(scripts.install, "try_on", new=AsyncMock(return_value=None)))
+        self.enterContext(patch.object(scripts.writer, "program_libraries", return_value={}))
+        self.enterContext(patch.object(scripts.install, "check", return_value=None))
+        self.enterContext(patch.object(scripts.writer, "lint", return_value=None))
         self.enterContext(patch.object(scripts.grants, "set_program"))
         self.enterContext(patch.object(scripts.grants, "recorded", return_value=set()))
 
-    async def test_local_app_blocks_reset_edit_and_old_firmware_without_model_or_write(self):
+    async def test_local_app_blocks_reset_and_edit_without_model_or_write(self):
         self.sess.script_note = "local app"
         for kw in (dict(reset=True), dict(action="edit")):
             result = await scripts.program(self.badge, "make chess", **kw)
             self.assertEqual(result["error"], scripts.LOCAL_APP_ACTIVE)
             self.assertFalse(result["retryable"])
-        self.sess.abi = scripts.LOCAL_REPLACE_ABI - 1
-        result = await scripts.program(self.badge, "make chess")
-        self.assertEqual(result["error"], scripts.LOCAL_APP_ACTIVE)
         self.llm.stream.assert_not_awaited()
         self.install.assert_not_awaited()
         self.assertEqual(self.file.read_text(), "show('Keep me')")
@@ -170,6 +164,27 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.llm.stream.await_count, 2)
         self.assertEqual(self.install.await_count, 2)
         self.assertIn("Ready", self.file.read_text())
+
+    async def test_a_late_answer_for_the_same_app_is_success_not_a_changed_app(self):
+        # The badge answered after Jarvis stopped waiting (6.1 s to commit an animation): its hello
+        # names the app Jarvis just sent, so that is the app, not the wearer switching.
+        async def late(sess, ctx, code, settle=0.0, **kw):
+            self.sess.script_hash = scripts.sha(code)
+            return "the badge did not answer"
+        self.install.side_effect = late
+        result = await scripts.program(self.badge, "an animation")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.llm.stream.await_count, 1)               # no second, needless try
+        self.assertIn("Ready", self.file.read_text())
+
+    async def test_the_badge_shows_what_jarvis_is_doing_while_it_writes(self):
+        self.sess.send = AsyncMock()
+        self.install.side_effect = ['load: [string "new"]:3: layout: texts "a" and "b" overlap',
+                                    "on touch: attempt to index a nil value", None]
+        result = await scripts.program(self.badge, "make a quiz")
+        self.assertTrue(result["ok"])
+        captions = [c.kwargs["data"]["caption"] for c in self.sess.send.await_args_list]
+        self.assertEqual(captions, ["Writing your app…", "Tidying the layout (2/3)…", "Fixing an error (3/3)…", ""])
 
     async def test_unclosed_code_block_is_retried_before_install(self):
         self.llm.stream.side_effect = [("```lua\nshow('partial')", []), ("show('Complete')", [])]
@@ -267,13 +282,12 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
     def generated_app_on_screen(self):
         """A Kept-capable badge running a generated app whose source only the badge has."""
         code = "-- jarvis-app " + "a" * 32 + " Song\nshow('Song')\n"
-        self.sess.staged_edits = True
         self.sess.script_hash, self.sess.script_note = scripts.sha(code), "generated"
         async def badge(sess, ctx, operation, digest="", code_=""):
             if operation == "source":
                 return {"ok": True, "source": code}
             return {"ok": True, "staged": scripts.sha(code_)}
-        requests = self.enterContext(patch.object(scripts, "revision_request", new=AsyncMock(side_effect=badge)))
+        requests = self.enterContext(patch.object(scripts.install, "revision_request", new=AsyncMock(side_effect=badge)))
         self.llm.stream.return_value = ("```lua\nshow('A longer song')\n```", [])
         return code, requests
 
@@ -285,6 +299,21 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.install.await_args.kwargs["command"], "edit@" + scripts.sha(code))
         self.assertTrue(self.install.await_args.args[2].startswith("-- jarvis-app " + "a" * 32))  # same app
         self.assertNotIn("stage", [c.args[2] for c in requests.await_args_list])
+
+    async def test_undo_puts_back_the_app_before_its_last_edit_and_again_redoes(self):
+        code, _ = self.generated_app_on_screen()
+        self.assertIn("no earlier version", (await scripts.program(self.badge, "undo", action="undo"))["error"])
+        await scripts.program(self.badge, "make the song longer", action="edit")
+        edited = self.install.await_args.args[2]
+        self.sess.script_hash = scripts.sha(edited)                   # the edit is on screen
+        result = await scripts.program(self.badge, "undo that", action="undo")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.install.await_args.args[2], code)
+        self.assertEqual(self.install.await_args.kwargs["command"], "edit@" + scripts.sha(edited))
+        self.assertEqual(self.file.read_text(), code)
+        self.sess.script_hash = scripts.sha(code)
+        await scripts.program(self.badge, "undo that", action="undo")
+        self.assertEqual(self.install.await_args.args[2], edited)       # undo again: the edit is back
 
     async def test_an_edit_waits_in_kept_when_the_wearer_switched_apps(self):
         code, requests = self.generated_app_on_screen()
@@ -313,7 +342,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.install.assert_not_awaited()
 
     async def test_all_lint_failures_leave_device_untouched(self):
-        with patch.object(scripts, "lint", return_value="unknown API"):
+        with patch.object(scripts.writer, "lint", return_value="unknown API"):
             result = await scripts.program(self.badge, "make a game")
         self.assertFalse(result["ok"])
         self.install.assert_not_awaited()
@@ -321,7 +350,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
     async def test_stale_app_call_cannot_borrow_active_permissions(self):
         self.sess.script_hash = "new"
         self.sess.send = AsyncMock()
-        with patch.object(scripts, "_do", new=AsyncMock()) as service:
+        with patch.object(scripts.runtime, "_do", new=AsyncMock()) as service:
             await scripts.answer_call(self.sess, self.ctx, {"id": 1, "hash": "old", "op": "say"})
             service.assert_not_awaited()
         self.assertFalse(self.sess.send.await_args.kwargs["ok"])
@@ -331,7 +360,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             self.sess.script_note = "local app"
             return "script runtime error"
         self.install.side_effect = rejected
-        with patch.object(scripts, "GEN_TRIES", 1):
+        with patch.object(scripts.writer, "GEN_TRIES", 1):
             result = await scripts.program(self.badge, "make chess")
         self.assertEqual(result["error"], scripts.APP_CHANGED)
         self.assertEqual(self.install.await_count, 1)
@@ -340,75 +369,66 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
 
 class LibrarySync(unittest.IsolatedAsyncioTestCase):
     async def test_missing_or_blank_library_is_not_a_delete(self):
-        sess = SimpleNamespace(abi=scripts.P.ABI_VERSION, files_lock=asyncio.Lock(), files={"shell": "old", "display": "old"})
-        with patch.object(scripts, "libs", return_value={"display": b""}):
+        sess = SimpleNamespace(files_lock=asyncio.Lock(), files={"motion": "old"})
+        with patch.object(scripts.install, "libs", return_value={}):
             self.assertIsNone(await scripts.sync_files(sess, {}))
-        self.assertEqual(sess.files, {"shell": "old", "display": "old"})
+        self.assertEqual(sess.files, {"motion": "old"})
 
-    async def test_managed_ui_is_not_sent_and_app_library_does_not_hide_shell(self):
-        sess = SimpleNamespace(abi=scripts.P.ABI_VERSION, files_lock=asyncio.Lock(), files={}, managed_files={"shell", "display"},
-                               shell_up=asyncio.Event(), file_waiters={}, nonces=("c", "s"), signing_key="key")
-        sess.shell_up.set()
+    async def test_only_app_libraries_are_synced(self):
+        """The system UI is one release over USB: Jarvis syncs the app libraries and the face."""
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp) / "lib"
+            lib.mkdir()
+            for name in ("shell", "display", "halo", "motion", "picker"):
+                (lib / f"{name}.lua").write_text("-- " + name + "\nreturn {}\n")
+            libs = scripts.libs({"cfg": {"server": {"scripts_dir": tmp, "face_dir": tmp}}})
+        self.assertEqual(set(libs), {"motion", "picker"})
+        self.assertEqual(libs["motion"], b"\nreturn {}\n")             # compacted, line for line
+
+    async def test_changed_app_library_is_sent_and_signed(self):
+        sess = SimpleNamespace(files_lock=asyncio.Lock(), files={"motion": scripts.sha("same")}, file_waiters={},
+                               nonces=("c", "s"), signing_key="key")
         sent = []
         async def send(kind, **body):
             sent.append(body["name"])
-            self.assertTrue(sess.shell_up.is_set())
             scripts.handle(sess, {}, {"type": "file_status", "name": body["name"], "ok": True, "hash": "saved"})
         sess.send = send
-        with patch.object(scripts, "libs", return_value={"shell": b"new shell", "display": b"new display", "motion": b"new motion"}):
+        with patch.object(scripts.install, "libs", return_value={"motion": b"same", "picker": b"new"}):
             self.assertIsNone(await scripts.sync_files(sess, {}))
-        self.assertEqual(sent, ["motion"])
+        self.assertEqual(sent, ["picker"])
+        self.assertEqual(sess.files["picker"], "saved")
 
-    async def test_old_firmware_does_not_receive_new_graphics_libraries(self):
-        sess = SimpleNamespace(abi=scripts.NATIVE_GRAPHICS_ABI-1, files={}, send=AsyncMock())
-        self.assertEqual(await scripts.sync_files(sess, {}), scripts.GRAPHICS_UPDATE)
-        sess.send.assert_not_awaited()
-        from jarvis.badge import Badge
-        sess.script_hash=""
-        with patch.object(scripts, "settled", new=AsyncMock()), patch.object(scripts, "wanted", return_value=""):
-            result = await scripts.program(Badge({}, sess), "a chess game")
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], scripts.GRAPHICS_UPDATE)
-
-    async def test_live_manifest_after_usb_install(self):
+    async def test_live_manifest(self):
         from jarvis import gateway
-        sess = SimpleNamespace(files={}, managed_files=set(), state={})
-        await gateway.handle(sess, {}, {"type": "state", "files": {"display": "new", "shell": "new"},
-                                       "managed_files": ["display", "shell"], "battery": 52})
+        sess = SimpleNamespace(files={}, state={})
+        await gateway.handle(sess, {}, {"type": "state", "files": {"display": "new", "shell": "new"}, "battery": 52})
         self.assertEqual(sess.files["display"], "new")
-        self.assertEqual(sess.managed_files, {"display", "shell"})
         self.assertEqual(sess.state, {"battery": 52})
 
 
 class Prompt(unittest.TestCase):
-    def test_display_requires_acknowledged_version(self):
-        from hashlib import sha256
-        for files, available in [(None, False), ({}, False), ({"display": "old"}, False),
-                                 ({"display": sha256(b"current").hexdigest()}, True)]:
-            with patch.object(scripts, "libs", return_value={"display": b"current"}):
-                libs = scripts.program_libraries(SimpleNamespace(files=files), {})
-            self.assertEqual("display" in libs, available)
-            self.assertEqual(scripts.lint(scripts._code_of(scripts.DISPLAY_EXAMPLE), [], libs) is None, available)
+    LIBS = ["display", "sfx", "motion", "picker"]
 
-
-    def test_managed_source_hash_and_unknown_graphics(self):
+    def test_apps_get_the_ui_libraries_and_the_synced_ones_not_the_shells(self):
         with tempfile.TemporaryDirectory() as tmp:
             lib = Path(tmp) / "lib"
             lib.mkdir()
-            source = b"-- public library\nreturn {}"
-            (lib / "display.lua").write_bytes(source)
-            sess = SimpleNamespace(files={"display": scripts.sha(source.decode())}, managed_files={"display"})
-            with patch.object(scripts, "libs", return_value={"display": b"return {}"}):
-                self.assertIn("display", scripts.program_libraries(sess, {"cfg": {"server": {"scripts_dir": tmp}}}))
-                sess.files["display"] = "unknown"
-                self.assertNotIn("display", scripts.program_libraries(sess, {"cfg": {"server": {"scripts_dir": tmp}}}))
+            for name in scripts.SYSTEM_UI | {"motion", "picker"}:
+                (lib / f"{name}.lua").write_text("return {}\n")
+            libraries = scripts.program_libraries({"cfg": {"server": {"scripts_dir": tmp, "face_dir": tmp}}})
+        self.assertEqual(set(libraries), (scripts.SYSTEM_UI - scripts.SHELL_ONLY) | {"motion", "picker"})
+        self.assertIn("use 'shell' is not allowed", scripts.lint("use 'shell'", [], libraries))
+        self.assertIn("use 'halo' is not allowed", scripts.lint("use 'halo'", [], libraries))
+        self.assertIn("no library 'chess'", scripts.lint("use 'chess'", [], libraries))
+
+    def test_graphics_and_guides(self):
         self.assertIsNone(scripts.lint("gfx.circle(120,120,30,'red',true) gfx.present()", [], []))
         self.assertIn("gfx.star does not exist", scripts.lint("gfx.star(120,120,30)", [], []))
         self.assertIsNone(scripts.lint("draw({{'circle',120,120,30,'red',true}})", [], []))
-        for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout"):
+        for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout", "d.hit"):
             self.assertIn(api, scripts.DISPLAY_GUIDE)
         self.assertIn("d.picker", scripts.PICKER_GUIDE)
-        self.assertIn("d.hit", scripts.DISPLAY_GUIDE)
+        self.assertIn("preview=function(item,x,y,r)", scripts.LIVE_PICKER_GUIDE)
         self.assertNotIn("covers the app while Jarvis talks", scripts.GEN_SYSTEM)
 
     def test_controls_smaller_than_a_finger_go_back_to_the_writer(self):
@@ -429,91 +449,51 @@ class Prompt(unittest.TestCase):
             self.assertIsNone(scripts.lint(app % ok, [], lib), ok)
         self.assertIsNone(scripts.lint(app % "-- d.pill(1,0,0,200,24,'old')", [], lib))
         self.assertIn(f"at least {scripts.MIN_TAP}px wide and tall", scripts.DISPLAY_GUIDE)
-        for example in (scripts.DISPLAY_EXAMPLE, scripts.LIVE_PICKER_EXAMPLE):
+        for example in (scripts.STACK_EXAMPLE, scripts.LIVE_PICKER_EXAMPLE):
             self.assertIsNone(scripts._small_control(scripts._code_of(example)))
 
-    def test_live_picker_requires_current_firmware_display_and_the_picker_library(self):
-        both = {"display", "picker"}
-        for abi, libraries, available in ((9, both, True), (8, both, False), (9, {"display"}, False),
-                                          (9, {"picker"}, False), (9, set(), False)):
-            prompt = scripts.gen_system(set(), abi=abi, libraries=libraries)
-            self.assertEqual(scripts.LIVE_PICKER_GUIDE in prompt, available)
-            self.assertEqual(scripts.PICKER_GUIDE in prompt, libraries == both)
+    def test_picker_apps_need_the_picker_library(self):
         example = scripts._code_of(scripts.LIVE_PICKER_EXAMPLE)
-        self.assertIsNone(scripts.lint(example, [], both))
-        # d.picker loads the picker library on its first call: a badge without it must not get such an app.
-        self.assertIn("picker library", scripts.lint(example, [], {"display"}))
-        self.assertIn("preview=function(item,x,y,r)", scripts.LIVE_PICKER_GUIDE)
-        self.assertNotIn("54px", scripts.LIVE_PICKER_GUIDE)
+        self.assertIsNone(scripts.lint(example, [], self.LIBS))
+        self.assertIn("picker library", scripts.lint(example, [], ["display"]))
 
-    def test_writer_uses_the_target_badge_instruction_budget(self):
-        for abi, steps in ((6, 200000), (7, 20000000)):
-            prompt = scripts.gen_system(set(), abi=abi)
-            self.assertIn(f"per startup/event call: {steps}. Per frame: 60000.", prompt)
-
-    def test_library_guide_requires_its_own_installed_hash(self):
-        source = {"motion": b"one", "sfx": b"two", "ui": b"three"}
-        installed = {"motion": "old", "sfx": scripts.sha("two")}
-        sess = SimpleNamespace(files=installed)
-        with patch.object(scripts, "libs", return_value=source):
-            libraries = scripts.program_libraries(sess, {})
-        self.assertEqual(set(libraries), {"sfx"})
-        prompt = scripts.gen_system(set(), libraries=libraries, interaction="motion")
-        self.assertIn("use 'sfx'", prompt)
-        self.assertNotIn("use 'motion'", prompt)
-        self.assertNotIn("ui.card", prompt)
-
-    def test_background_design_accepts_a_nonvisual_program(self):
-        code = "on('start',function() tone(440,100) end)"
-        self.assertIsNone(scripts.lint(code, [], [], needs_screen=False))
-        self.assertIsNotNone(scripts.lint(code, [], [], needs_screen=True))
-        self.assertNotIn(scripts.DISPLAY_EXAMPLE, scripts.gen_system(set(), libraries={"display"}, interaction="background"))
-
-    def test_source_limits_follow_the_installed_interface(self):
-        escaped = "\x01" * scripts.MAX_FILE
-        self.assertIsNone(scripts.check(escaped))
-        for abi in (7, None):
-            self.assertIn("once escaped", scripts.check(escaped, abi))
-            self.assertIn("32768", scripts.check("x" * 32769, abi))
+    def test_budget_and_limits(self):
+        prompt = scripts.gen_system(set())
+        self.assertIn(f"Source limit: {scripts.MAX_CODE} UTF-8 bytes", prompt)
+        self.assertIn(f"per startup/event call: {scripts.P.LIMITS['app_event_steps']}. Per frame: 60000.", prompt)
+        self.assertIsNone(scripts.check("\x01" * scripts.MAX_FILE))
         self.assertIsNotNone(scripts.check("x" * (scripts.MAX_FILE + 1), library=True))
         self.assertIsNotNone(scripts.check("return 1\0return 2"))
         self.assertIsNone(scripts.check("x" * scripts.MAX_CODE))
         self.assertIsNotNone(scripts.check("x" * (scripts.MAX_CODE + 1)))
         self.assertLess(6 * scripts.MAX_CODE + 512, scripts.P.LIMITS["rx_frame"])
 
+    def test_background_design_accepts_a_nonvisual_program(self):
+        code = "on('start',function() tone(440,100) end)"
+        self.assertIsNone(scripts.lint(code, [], [], needs_screen=False))
+        self.assertIsNotNone(scripts.lint(code, [], [], needs_screen=True))
+        self.assertNotIn(scripts.STACK_EXAMPLE, scripts.gen_system(set(), interaction="background"))
+
     def test_one_example_and_permission_boundaries(self):
-        for interaction, display, example in [
-            ("static", True, scripts.DISPLAY_EXAMPLE),
-            ("picker", True, scripts.LIVE_PICKER_EXAMPLE),
-            ("static", False, scripts.CARD_EXAMPLE),
-            ("animated", True, scripts.FRAME_EXAMPLE),
-            ("motion", True, scripts.MOTION_DISPLAY_EXAMPLE),
-            ("motion", False, scripts.MOTION_EXAMPLE),
-        ]:
-            prompt = scripts.gen_system(set(), interaction=interaction,
-                                        libraries={"display", "motion", "picker"} if display else {"motion"})
+        for interaction, example in [("static", scripts.STACK_EXAMPLE), ("picker", scripts.LIVE_PICKER_EXAMPLE),
+                                     ("animated", scripts.FRAME_EXAMPLE), ("motion", scripts.MOTION_DISPLAY_EXAMPLE)]:
+            prompt = scripts.gen_system(set(), interaction=interaction)
             self.assertEqual(prompt.count("```lua"), 1)
             self.assertIn(example, prompt)
-            self.assertEqual(scripts.DISPLAY_GUIDE in prompt, display)
             self.assertNotIn(scripts.PERMISSION_API["speak"], prompt)
             code = scripts._code_of(example)
             self.assertIsNone(scripts.check(code))
-            self.assertIsNone(scripts.lint(code, [], ["display", "motion", "picker"]))
-            self.assertIsNotNone(scripts.lint(code+"say('test')", [], ["display", "motion", "picker"]))
+            self.assertIsNone(scripts.lint(code, [], self.LIBS))
+            self.assertIsNotNone(scripts.lint(code+"say('test')", [], self.LIBS))
         self.assertIn(scripts.PERMISSION_API["speak"], scripts.gen_system({"speak"}))
 
     def test_ordinary_screens_are_laid_out_by_rows(self):
-        """With ui beside display the writer names rows (d.stack) and its example does; without ui
-        (an older badge) it keeps the coordinate guide and the counter example."""
-        rows = scripts.gen_system(set(), libraries={"display", "ui"})
-        self.assertIn(scripts.STACK_GUIDE, rows)
-        self.assertIn(scripts.STACK_EXAMPLE, rows)
+        rows = scripts.gen_system(set())
+        for part in (scripts.STACK_GUIDE, scripts.DISPLAY_GUIDE, scripts.PICKER_GUIDE, scripts.STORE_GUIDE, "use 'sfx'",
+                     "use 'motion'"):
+            self.assertIn(part, rows)
         self.assertLess(rows.index(scripts.STACK_GUIDE), rows.index(scripts.DISPLAY_GUIDE))
-        self.assertEqual(rows.count("```lua"), 1)
-        self.assertIsNone(scripts.lint(scripts._code_of(scripts.STACK_EXAMPLE), [], ["display", "ui"]))
-        plain = scripts.gen_system(set(), libraries={"display"})
-        self.assertNotIn(scripts.STACK_GUIDE, plain)
-        self.assertIn(scripts.DISPLAY_EXAMPLE, plain)
+        self.assertNotIn("ui.card", rows)
 
 
 if __name__ == "__main__":

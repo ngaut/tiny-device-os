@@ -11,7 +11,7 @@ local ROWS, JOIN_MS = 4, 25000
 
 local keyboard=use 'keyboard'
 local st                                         -- nil: closed; else {screen, ...}
-local caption                                    -- the shell's say_caption(text, rgb, ms)
+local captions = use 'captions'                  -- the shell's lines of text
 local dirty = true
 
 local function info() local s = sys('wifi') return type(s) == 'table' and s or {} end
@@ -33,7 +33,6 @@ local function status_line(s)
 end
 
 -- ------------------------------------------------------------------ opening and closing
-function W.setup(say) caption = say end
 function W.active() return st ~= nil end
 
 function W.close(note)
@@ -41,7 +40,7 @@ function W.close(note)
   if st.timer then cancel(st.timer) end
   if st.hotspot then sys('wifi_setup', false) end
   st = nil
-  if note and caption then caption(note, CYAN, 4000) end
+  if note then captions.say(note, CYAN, 4000) end
 end
 
 local function network_key(s,n)
@@ -184,7 +183,7 @@ end
 function W.open(view)
   if st then return end
   local s = info()
-  if s.status == nil then if caption then caption('No Wi-Fi on this badge', DIM, 3000) end return end
+  if s.status == nil then captions.say('No Wi-Fi on this badge', DIM, 3000) return end
   st = {screen = view=='saved' and 'saved' or 'list', parent=view, page = 1, seen = s, was = s.status == 'connected' and s.ssid or nil}
   if not s.scanning then sys('wifi_scan') end
   st.timer = every(500, poll)
@@ -474,7 +473,7 @@ function W.activate(id)
         local ok=sys('wifi_edit',st.ssid,st.text)
         st.reveal=false
         if ok then st.screen,st.since='editing',now()
-        else st.error=ok==false and 'Busy. Check network.' or 'Update badge firmware' end
+        else st.error='Busy. Check network.' end
       else join(st.ssid,st.text,false) end
     end
   end

@@ -20,9 +20,8 @@ Only lib/ is tracked here. The other files are local user data, like devices.jso
 
 On reconnect the badge reports the active revision. Jarvis preserves catalog selections. For the separate admin slot, if a readable, nonblank server copy differs, Jarvis sends the file, signed with the badge's own key over
 this connection's nonces (so nobody else can send one, and an old one cannot be replayed). The
-badge keeps it in flash (a file in its appdata directory, up to 128 KiB on ABI 8, replaced atomically and
-CRC-checked; NVS, up to 8 KB, only on a firmware without the appdata partition) and runs it at
-once, and after every restart. A missing, unreadable or blank server copy leaves the installed app alone.
+badge keeps it in flash (a file in its appdata directory, up to 128 KiB, replaced atomically and
+CRC-checked) and runs it at once, and after every restart. A missing, unreadable or blank server copy leaves the installed app alone.
 Use Home or send an explicit stop while the badge is online. Removing the server file offline
 does not queue a stop.
 
@@ -41,7 +40,7 @@ the badge checks it by loading it and running it for a moment (a syntax error or
 first events comes back), and an error goes back to the LLM to fix, three tries at most. Only a
 program the badge took is saved here; the one before goes to `.history/` (the last 20).
 When none works, the badge keeps what it had. An explicit reset stops a generated app and keeps it in Kept. Resetting the separate admin script clears that slot. Going Home preserves the installed sources. The prompt is
-`GEN_SYSTEM` in `server/jarvis/scripts.py`.
+`GEN_SYSTEM` in `server/jarvis/scripts/prompts.py`.
 
 ## On the badge: the power key and home
 
@@ -121,7 +120,7 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `perf()` | frames, fps, Lua time per frame, frames over budget, touch to present, present to screen |
 | `use(name)` | a library kept on the badge (below), run once; returns what it returns |
 
-The requests through Jarvis are rate-limited per badge (`RATES` in `server/jarvis/scripts.py`).
+The requests through Jarvis are rate-limited per badge (`RATES` in `server/jarvis/scripts/runtime.py`).
 
 Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
 `require`, `load` or `debug`: a script cannot touch files, the network, keys or audio.
@@ -142,7 +141,7 @@ the screen redraws only the rectangle that changed (on the badge the millisecond
 to the screen are not measured yet). A frame has its own budget (60 000 instructions); the
 Lua state uses generational garbage collection, for short pauses.
 
-Limits on the badge: 128 KiB of UTF-8 source on ABI 8 (32 KiB on earlier firmware), 256 KiB of Lua VM memory, 20 million VM instructions per app startup/event call since ABI 7 (200,000 on ABI 6), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
+Limits on the badge: 128 KiB of UTF-8 source, 256 KiB of Lua VM memory, 20 million VM instructions per app startup/event call, 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
 metamethods), 16 timers. Lua pattern matching counts toward the instruction budget. Tile previews and shell actions retain a 200,000-instruction budget. Over a limit the call gets a Lua error; errors are reported to Jarvis as
 `script_error` and the badge carries on. The script runs on its own task (96 KB stack in PSRAM).
 
@@ -182,7 +181,8 @@ Other libraries still sync through Jarvis using a serialized storage worker. Fil
 | `facekit` | draws a face style from a short description (`badge_face_style`); the shell's default face |
 | `core` | `on(event, fn)` stays one handler per event for the program, while libraries add their own with `core.listen(event, fn)` |
 | `display` | interactive screens with automatic presentation, tap targets and updates to individual regions |
-| `ui` | shape lists for `draw()`: `ui.countdown{title, left, total, color}`, `ui.card{title, text}`, `ui.counter{title, value}`, `ui.list{title, items}`, `ui.progress{title, value, max}`; `ui.clock(ms)` (the shell draws Jarvis's widgets with it) |
+| `halo` | the breathing glow on the rim (`d.halo`, loaded on its first call) |
+| `captions` | the shell's lines of text over Home and over apps: status, what was heard, what Jarvis says |
 | `sfx` | `sfx.play(name)`: beep, tick, ok, error, chime, alarm, win, lose |
 | `motion` | the badge in the hand: `motion.pose()` ({tilt, tip, turn, still, face_down}, degrees from where it was at the start or `motion.center()`), `motion.steer(axis, range)` (-1..1 for games, axis `'tilt'` (default), `'tip'` or `'turn'`, range 30), `motion.on(name, fn)` (`'shake'`, `'tilt'` fn('left'/'right'), `'tip'` fn('forward'/'back'), `'face_down'`, `'still'` fn(seconds)), `motion.off(name)`, `motion.available()` |
 
@@ -190,7 +190,7 @@ Other libraries still sync through Jarvis using a serialized storage worker. Fil
 
 `display` owns the shared palette, labels, buttons, pills, rows, footers, rendering and hit map.
 All badge-owned screens use it; `chrome` adds only system-specific elements such as app tiles
-and the voice indicator. `ui` builds card/countdown shapes using the same palette.
+and the voice indicator. Jarvis's widgets (`widgets`) lay out with `d.stack`, as apps do.
 Use `display` for menus, buttons and readouts. Each Lua VM keeps one active view.
 The shell and the running app have separate views. A screen can update directly
 from a tap or timer without a frame loop.
@@ -216,12 +216,12 @@ end)
 - To make a compact button easier to tap, use `d.control('add',30,156,180,44,'Add',d.accent,nil,10)`. The final argument adds 10 pixels on all sides. Use `{top=12,bottom=12}` to expand only those sides. Custom controls accept the same option in `d.target(x,y,w,h,id,padding)`. A visible control takes priority. Where only the margins of different controls overlap, neither fires. Leave space between destructive actions and the buttons that open them.
 - Use `d.row(id,y,label,last)` for navigation or `d.toggle(id,y,label,on)` for a boolean. Each is a single full-width, 49px target. Set y between 0 and 191. Keep the value in app state, change it on `d.hit`, and redraw. Use `d.pill(id,x,y,w,h,label,color,bg,pad,size)` for other actions.
 - Use `d.lines(text,size,width,maxLines)` for measured wrapping with explicit line breaks and an ellipsis on overflow. For values use `local text,px=d.readout(value,size,width,minSize)`. It shrinks to the minimum (16 by default) before truncating. Pass both values to `d.label`.
-- The shell uses `d.back(id,label)` for navigation. `d.footer(id,x,y,w,h,label,color,left,right,rim,style)` expands a bottom action toward the round display rim without changing its visible size. Use it for text-only footer actions too; optional `style={bg=d.bg,size=18}` preserves their appearance while sharing the same touch coverage.
+- The shell's own navigation lives in `chrome.lua`, not in `display.lua`: `C.back(id,label)`, `C.footer(id,x,y,w,h,label,color,left,right,rim,style)` (a bottom action whose touch area reaches the round rim without changing its visible size; `style={bg=C.bg,size=18}` for text-only ones) and `C.header(top)` / `C.ring(top,bottom,gripTop)` for the rim labels on the 360 canvas. They reach into the gesture strips, which apps leave to the shell.
 - `d.control` uses the same rounded renderer as `d.pill`, with compact 16px labels. There is no separate outlined-button renderer.
 - Use `d.text_action(id,x,y,w,h,label,color,pad,size)` for text actions such as Clear, Show/Hide and Remove. It fits the label inside its registered touch area, including outside the central square. Plain `d.label` text is not interactive.
 - Use `d.segments(x,y,w,h,{{id,label},...},selected_index,pad)` for compact grouped choices such as brightness. The full width of each segment responds; selection never moves its targets.
 - An app's labelled controls (`d.pill`, `d.control`, `d.text_action`, each segment) are at least `d.zones.tap` (40) px each way and never overlap; a fingertip covers about 60 px. Smaller or overlapping ones raise an error, so Jarvis lays the app out again before installing it. The shell's own screens are not checked.
-- Lay out ordinary screens with `local pages=d.stack{row,...}`: rows top to bottom (`{'title',t}`, `{'text',t}`, `{'note',t}`, `{'big',v}`, `{'stat',label,value}`, `{'actions',{{id,label},...}}`, `{'choices',items,cols=,page=}`, `{'ring',fraction,text,note=}`, `{'box',h=,id=,draw=fn}`, `{'gap',px}`; a nil row is skipped). The library (`ui.lua`, loaded on the first call) measures them, shares the height out, centres the rest and keeps each row inside the round glass; when they do not fit it tightens gaps, puts short answers two a row, shrinks a big value and sets text and titles smaller (never cut) before it fails with what took the room. The first action is the main one. Generated apps use it for everything but boards and drawings; `scripts/app_lab.py OUT --code DIR` renders hand-written apps the same way without a model.
+- Lay out ordinary screens with `local pages=d.stack{row,...}`: rows top to bottom (`{'title',t}`, `{'text',t}`, `{'note',t}`, `{'big',v}`, `{'stat',label,value}`, `{'actions',{{id,label,disabled=},...}}`, `{'choices',items,cols=,page=}`, `{'checks',{{id,label,done=},...}}`, `{'segments',{{id,label},...},selected}`, `{'dots',{true,false,...}}`, `{'ring',fraction,text,note=}`, `{'bar',fraction}`, `{'box',h=,id=,draw=fn}`, `{'gap',px}`; a nil row is skipped). The library measures them, shares the height out, centres the rest and keeps each row inside the round glass; when they do not fit it tightens gaps, puts short answers two a row, shrinks a big value and sets text and titles smaller (never cut) before it fails with what took the room. The first action is the main one. Generated apps use it for everything but boards and drawings; `scripts/app_lab.py OUT --code DIR` renders hand-written apps the same way without a model.
 - Use `local below,pages=d.choices(items,top,bottom,size,cols,page)` for answer choices, menus, lists and number pads. Items are labels (ID = index), `{id,label,color=,bg=}` or `{id=,label=,...}`; it lays out finger-sized pills in `cols` columns in y=top..bottom. With `page` a long list shows one page and a last control `'more'` ("2/3 ›"); without it, it raises an error naming how many fit.
 - Labels never overlap other labels or controls. While Jarvis tries an app on (before its first tap and for 10 s) a layout flaw is an error, so the writer lays it out again; later it is printed once (`display: ...`) and drawing goes on. Only Jarvis's try-on is strict (an app loaded as `new@`, `edit@` or `save@`, or an update applied from Kept): an app launched from Kept only logs, so a saved state never locks it out. Text on a control that has its own label must lie wholly inside it with no slack (a question on an answer's top edge fails), and text past 158 px from the centre runs off the round glass. A control's label shrinks to 16 px to fit and fails rather than being cut ("Make..."). In `d.stack` a keypad (3+ columns, all keys on one screen) never pages, words too wide for the columns asked for take fewer, and a relaxed stack that still does not fit squeezes its lists and leaves out rows past the bottom instead of failing. Errors from these rules start with `layout: `; when Jarvis's last try still has one, it installs that try with `display_lenient=true` (relaxed, logged) instead of no app.
 - After releasing the screen or drawing outside the library, force the next render. Keep raw `gfx` and `on('frame',...)` for games and continuous motion.
@@ -262,7 +262,7 @@ on('touch',screen.touch)
 
 By default, one tap selects the closest eligible point within 32 pixels and keeps the board visible. An exact tie leaves selection unchanged. For games, highlight the selected piece and legal destinations in place. Set `chooser=true` for overlapping landmarks that need an explicit choice, as in the map example. In that mode, an isolated center within 32 pixels selects directly. A tap within 8 pixels of a center also selects it if the next center is at least 12 pixels farther away. Ambiguous taps open the chooser, where the entire cell around each label is tappable. An empty tap costs zero paints. For changing options, pass `points=function() return eligible_points end`. A choice is revalidated against its ID, position and label before selection. Register ordinary controls inside `paint` and handle their IDs with `action=function(id) ... end`. Return false from `action` or `select` if nothing changed. Call `screen.draw()` after an external update and `screen.cancel()` to dismiss an open chooser.
 
-**Press, adjust and release (ABI 9).** Set `live=true` on a picker and bind
+**Press, adjust and release.** Set `live=true` on a picker and bind
 `on('finger',screen.finger)` after `screen.draw()`. Each point supplies
 `{id,x,y,w,h,label}`. Use nonoverlapping cells. Set `reason` on an
 unavailable item. Pressing it displays that reason, including after lift.
@@ -314,9 +314,8 @@ app's press. Controls (`d.screen_target`) still belong between the strips
 
 ### Native shapes and rendering budgets
 
-This release requires firmware with kernel interface **5**. Flash that firmware before
-installing its UI package. Jarvis refuses to sync these libraries or generate new apps
-for older firmware; it preserves existing apps and libraries.
+The badge, its UI release and Jarvis come from one commit: flash the firmware, then install
+its UI package (`scripts/update_badge_ui.py`).
 
 `gfx.circle(x,y,r,color,filled,width)` draws a disc or an inward ring (default width 2).
 `gfx.line(x1,y1,x2,y2,color,width)` draws a round-ended stroke (default width 2).
@@ -395,8 +394,11 @@ not retain its own brightness copy across sleep or replayed startup events.
 
 "Show a 25-minute countdown" needs no program at all: Jarvis's `badge_show` tool sends the widget to
 the shell (`shell_msg`) and it shows at once (a tap closes one; a countdown rings, can have Jarvis say
-something, and tells Jarvis `widget_done`; while the app holds the screen, a widget is one line over
-it). A program written for the badge only needs to do what the widgets cannot.
+something, and tells Jarvis `widget_done`; while an app holds the screen, an answer (a card or a list)
+covers it until tapped or timed out, and lasting status (a countdown, counter or progress) is one line
+over it, moved below the breathing glow while Jarvis is active). While Jarvis is active the glow tells
+its state apart (listening cyan and calm, thinking violet and quick, speaking warm), and the shell
+captions what was heard and what Jarvis says, over apps too, so a turn reads with the sound off. A program written for the badge only needs to do what the widgets cannot.
 
 Text uses the platform font and a fallback generated from Noto Sans CJK's complete printable
 Unicode cmap, including simplified/traditional Chinese, Japanese, Korean and supplementary
@@ -444,7 +446,7 @@ In Trash, tap **Empty Trash** and check the count before confirming. This
 deletes the badge's source files and verifies both live and recovery copies
 are gone. It frees their file storage but does not securely erase flash.
 Retry continues with the remaining entries after an error. Mac originals
-are untouched. Older firmware with immutable apps can only hide entries.
+are untouched.
 
 User apps live in writable storage and run offline. Send one or more files
 over USB with the badge ID or its last four hex digits.
@@ -476,19 +478,17 @@ Every Kept app gets new versions one way: a version from the network (Jarvis
 editing an app that is not open, or one the wearer left while Jarvis wrote it)
 is staged and waits in Kept for **Apply & open** or **Discard update**; Jarvis
 editing the app on screen replaces it in place (`edit@`, tried on and retried
-like a new app; the badge keeps the old version if it does not start); a version from the enrolled Mac over USB applies
+like a new app; the badge keeps the old version if it does not start; "undo that" puts back the version before
+the last edit, and undo again redoes it); a version from the enrolled Mac over USB applies
 at once. Both go through the same badge job: start or compile the version,
 then write it (new records before the swap), relaunch what was running and
 keep the app's store. Apps from the network still arrive in Inbox, and the
-Mac cannot replace a Jarvis-generated app (Jarvis owns its identity). There are 64 local slots, each up to 128 KiB on ABI 8. Vacant slots can be reused.
+Mac cannot replace a Jarvis-generated app (Jarvis owns its identity). There are 64 local slots, each up to 128 KiB. Vacant slots can be reused.
 A separate slot holds the saved Jarvis app. Emptying that slot parks automatic
 app sync until you explicitly install a new app.
 
 CMake runs `scripts/bundle_system_libraries.py` to generate the offline shell and shared library bundle
-in the build directory. Firmware builds ignore
-old private app includes. Before replacing firmware on a badge with bundled
-apps, import the sources to keep. Updating the firmware alone cannot migrate
-a catalog that exists only in the previous firmware.
+in the build directory.
 
 Swipe up from the bottom edge for Kept. When Kept is empty, tap Open Inbox to choose apps. Swipe horizontally
 between pages of six snapshots. Tap a tile to launch, or hold it for half
@@ -556,8 +556,7 @@ When none are nearby, the next discovery scan is in 15, 30, then at most 60 seco
 Retry now scans immediately; manual selection can join a hidden network.
 With no saved Wi-Fi network it opens the network picker. Back returns to
 the previous panel. Swipe up from the bottom to dismiss.
-Choose Wi-Fi in Quick Controls to manage networks. To erase the registration, choose Settings → Wi-Fi & Jarvis → Advanced → Reset pairing → Erase key. This changes the cloud fingerprint. A server approval wait is
-shown only after a legacy server explicitly reports it.
+Choose Wi-Fi in Quick Controls to manage networks. To erase the registration, choose Settings → Wi-Fi & Jarvis → Advanced → Reset pairing → Erase key. This changes the cloud fingerprint. A pairing request waits on Jarvis's admin page until approved.
 
 ### Hands-free voice
 

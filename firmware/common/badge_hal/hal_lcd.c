@@ -166,8 +166,7 @@ size_t hal_lcd_band_bytes(void)
 static bool s_te_gate_on = true, s_te_gpio_ready, s_te_dead;
 static int64_t s_te_last_big_us;
 static atomic_uint s_te_waits, s_te_timeouts; /* read by the kernel diagnostics */
-static uint32_t s_te_skipped_motion, s_te_strikes, s_te_period_us;
-static int s_te_level = -1;
+static uint32_t s_te_strikes;
 static SemaphoreHandle_t s_te_edge;
 #if CONFIG_PM_ENABLE
 static esp_pm_lock_handle_t s_te_awake;
@@ -207,12 +206,9 @@ static bool te_wait_edge(void)
     esp_pm_lock_acquire(s_te_awake);
 #endif
     xSemaphoreTake(s_te_edge, 0);
-    s_te_level = gpio_get_level(pin);
-    int64_t start = esp_timer_get_time();
     bool ok = gpio_intr_enable(pin) == ESP_OK &&
               xSemaphoreTake(s_te_edge, pdMS_TO_TICKS(LCD_TE_WAIT_MS) + 1) == pdTRUE;
     gpio_intr_disable(pin);
-    s_te_period_us = (uint32_t)(esp_timer_get_time() - start);
 #if CONFIG_PM_ENABLE
     esp_pm_lock_release(s_te_awake);
 #endif
@@ -232,10 +228,7 @@ static void te_align_if_big(int x1, int y1, int x2, int y2)
     if (!s_te_gate_on || s_te_dead) {
         return;
     }
-    if (!isolated) {
-        s_te_skipped_motion++;
-        return;
-    }
+    if (!isolated) return;
     te_gpio_init();
     if (!s_te_gpio_ready) {
         s_te_dead = true;
@@ -323,18 +316,10 @@ void hal_lcd_te_probe(uint32_t ms, uint32_t *edges, uint32_t *min_us, uint32_t *
     if (level)       *level       = lvl;
 }
 
-void hal_lcd_te_stats(bool *gate_on, bool *dead, uint32_t *waits, uint32_t *timeouts,
-                          uint32_t *starved, uint32_t *skipped_motion, uint32_t *period_us,
-                          int *level)
+void hal_lcd_te_stats(uint32_t *waits, uint32_t *timeouts)
 {
-    if (gate_on)        *gate_on        = s_te_gate_on;
-    if (dead)           *dead           = s_te_dead;
-    if (waits)          *waits          = s_te_waits;
-    if (timeouts)       *timeouts       = s_te_timeouts;
-    if (starved)        *starved        = 0; /* legacy polling statistic */
-    if (skipped_motion) *skipped_motion = s_te_skipped_motion;
-    if (period_us)      *period_us      = s_te_period_us;
-    if (level)          *level          = s_te_level;
+    *waits = s_te_waits;
+    *timeouts = s_te_timeouts;
 }
 
 /* 单带发送（含 NO_MEM 重试 + done 信号量等待 + 统计）。调用方必须已持 s_panel_mutex。 */

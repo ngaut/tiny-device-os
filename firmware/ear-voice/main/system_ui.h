@@ -3,10 +3,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "kernel_abi.h"
 
-#define UI_BYTES (192u * 1024)
+#define UI_BYTES KABI_LIMIT_UI_BYTES           /* abi/kernel.toml [limits] */
 #define UI_RECOVER "JUI1-recover"
-#define UI_COUNT 12
+#define UI_COUNT KABI_SYSTEM_UI_COUNT       /* abi/kernel.toml [names] system_ui */
 
 typedef struct {
     char *data;

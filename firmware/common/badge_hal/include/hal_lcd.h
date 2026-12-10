@@ -157,8 +157,5 @@ void hal_lcd_te_enable(bool on);
 void hal_lcd_te_probe(uint32_t ms, uint32_t *edges, uint32_t *min_us, uint32_t *max_us,
                           uint32_t *poll_max_us, int *level);
 
-/* Cumulative wait, timeout and motion-skip counts. starved is retained
-   for callers of the old polling driver. period_us is the last wait time. */
-void hal_lcd_te_stats(bool *gate_on, bool *dead, uint32_t *waits, uint32_t *timeouts,
-                          uint32_t *starved, uint32_t *skipped_motion, uint32_t *period_us,
-                          int *level);
+/* Cumulative tearing-effect waits and timeouts. */
+void hal_lcd_te_stats(uint32_t *waits, uint32_t *timeouts);

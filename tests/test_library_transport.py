@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'server')]
 from aiohttp import WSMsgType, web
 from jarvis import auth, pairing
+from jarvis.lua_source import compact
 from scripts.update_badge_ui import LIB, NAMES, package
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
@@ -113,11 +114,11 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(.01)
         return await asyncio.wait_for(wait(), timeout)
 
-    async def test_slow_write_keeps_audio_network_and_managed_ui_alive(self):
+    async def test_slow_write_keeps_audio_network_and_the_ui_alive(self):
         connection = await self.start()
         ws, hello, _ = connection
-        self.assertEqual(set(hello['managed_files']), set(NAMES))
-        expected = hashlib.sha256((LIB / 'display.lua').read_bytes()).hexdigest()
+        self.assertLessEqual(set(NAMES), set(hello['files']))           # the UI release's libraries
+        expected = hashlib.sha256(compact((LIB / 'display.lua').read_bytes())).hexdigest()
         self.assertEqual(hello['files']['display'], expected)
         started = time.monotonic()
         await self.send(connection, 'slow_probe', 'return {value=1}')
@@ -128,9 +129,9 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(asyncio.gather(self.pong.wait(), self.speaking.wait()), .6)
         self.assertFalse(any(m.get('name') == 'slow_probe' for _, m, _ in self.received))
         await self.send(connection, 'display', "error('must not replace the UI')")
-        managed, _ = await self.ack(ws, 'display', timeout=.6)
-        self.assertTrue(managed['ok'] and managed['managed'])
-        self.assertEqual(managed['hash'], expected)
+        refused, _ = await self.ack(ws, 'display', timeout=.6)        # the UI installs over USB only
+        self.assertFalse(refused['ok'])
+        self.assertIn('system UI', refused['error'])
         self.assertFalse((self.files / 'display').exists())
         await self.send(connection, 'other_probe', 'return {}')
         busy, _ = await self.ack(ws, 'other_probe', timeout=.6)
