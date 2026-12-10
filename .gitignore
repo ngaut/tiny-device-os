@@ -35,8 +35,6 @@ badge_scripts/badge.lua
 badge_scripts/badge.memory.json
 badge_scripts/.history/
 !badge_scripts/lib/
-# face styles Jarvis writes on request (faces.py): local data
-face_styles/
 dist/
 local/
 /firmware/ear-voice/main/private_apps.inc

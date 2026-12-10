@@ -28,7 +28,7 @@
 
 static const char *TAG = "voice";
 
-#define BASE_CAPS "\"face\",\"battery\""
+#define BASE_CAPS "\"battery\""
 
 #define PEAK 9000                     /* the badge's amplifier clips above about a quarter of full scale */
 #define GAIN_RECOVER (1.0f / 6400)    /* about 0.4 s to recover after a loud peak */
@@ -356,7 +356,7 @@ esp_err_t voice_start(void)
         .preroll_ms = 300,
         .server = jarvis_host,                /* the cloud Jarvis (wifi.c keeps its address) */
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
-        .on_face = script_on_jarvis_face, .on_text = on_text, .on_wifi = on_wifi,
+        .on_text = on_text, .on_wifi = on_wifi,
         .kept_read = script_kept_read, .on_script = script_on_script, .on_script_msg = script_on_message, .on_shell_msg = script_on_shell_message,
         .on_script_reply = script_on_reply,
         .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture, .on_file = script_on_file,

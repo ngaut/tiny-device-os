@@ -254,6 +254,19 @@ static void execute(uint8_t cid,cJSON *o)
         if (!integer(o,"pitch",&p) || !integer(o,"roll",&r) || !integer(o,"ms",&ms) ||
             !script_debug_tilt(p,r,ms)) error(cid,"Invalid tilt or no motion app");
         else reply(cid,"json","{}",2);
+    } else if (!strcmp(op->valuestring,"key")) {            /* the key pressed: ms = down, up, down... */
+        const cJSON *ms=cJSON_GetObjectItemCaseSensitive(o,"ms");
+        uint16_t pattern[KERNEL_DEBUG_KEY_MAX];
+        int n=cJSON_IsArray(ms) ? cJSON_GetArraySize(ms) : 0;
+        bool ok=n>=1 && n<=KERNEL_DEBUG_KEY_MAX;
+        for (int i=0;ok && i<n;i++) {
+            const cJSON *v=cJSON_GetArrayItem(ms,i);
+            ok=cJSON_IsNumber(v) && v->valueint>=0 && v->valueint<=65535;
+            if (ok) pattern[i]=(uint16_t)v->valueint;
+        }
+        const char *why=ok ? kernel_debug_key(pattern,n) : "ms: a list of press durations";
+        if (why) error(cid,why);
+        else reply(cid,"json","{\"released\":true}",17);
     } else if (!strcmp(op->valuestring,"gesture") || !strcmp(op->valuestring,"touch.trace")) {
         debug_gesture_t g={.count=2};
         if (!strcmp(op->valuestring,"touch.trace")) {

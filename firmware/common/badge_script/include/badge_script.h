@@ -19,12 +19,8 @@
  *                                 "link"     (state, detail)        finding / pairing / connecting / online / offline
  *                                 "text"     (kind, text)           "transcript" (what Jarvis heard) / "reply"
  *                                 "message"  (data)                 a script_msg from Jarvis (any JSON value)
- *                                 "mood"     (mood)                 the face's mood now, as the screen shows
- *                                                                    it (listening: surprised; thinking: thinking)
  *                                 "touch"    (kind, x, y)           "tap" / "double_tap" on the face, x, y on
  *                                                                    the canvas (the square's ring: outside it)
- *   face(mood)                  show a mood (neutral, happy, sad, surprised, thinking, sleepy, ...);
- *                               face(nil) gives the face back to Jarvis and the firmware
  *   show(text [, ms [, color]])   a line of text on the screen (default 3 s; 0 = until show(nil))
  *   draw(shapes) / draw(nil)    the script's own picture instead of the face: an uncapped command list of
  *                                 {"fill", color}, {"circle", x, y, r, color [, filled]},
@@ -48,7 +44,7 @@
  *   converse, commands); a call it was not granted gets fn(nil, "not allowed: ..."):
  *     say(text)                 Jarvis says it
  *     ask(prompt, fn)           an answer from Jarvis's language model (a request: 64 KB of JSON)
- *     jarvis(tool, args, fn)    a Jarvis tool: badge_face, status_get, time_now
+ *     jarvis(tool, args, fn)    a Jarvis tool: status_get, time_now
  *     clock(fn)                 the local date and time {year, month, day, hour, min, sec, wday}
  *     remember(key, value) / recall(key, fn)   values kept on the Mac across restarts
  *     fetch(url, fn)            fn({status, type, body | json}): a public web page or API (GET)
@@ -130,8 +126,7 @@ typedef struct {
     void (*log)(const char *line, void *user);
     void (*lock)(void *user);              /* guards the event queue (badge_script_event from other tasks) */
     void (*unlock)(void *user);
-    /* Output. mood NULL = give the face back to the firmware. */
-    void (*face)(const char *mood, void *user);
+    /* Output. */
     bool (*send)(const char *name, const char *data_json, void *user);   /* false: not queued */
     /* show: text NULL hides it; ms 0 = until hidden. release: the script gave its screen back
        (gfx.release, draw(nil), or it went), after it presented with gfx. sound: JSON [[freq, ms,

@@ -112,8 +112,7 @@ def badge_workspace(root, device):
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         cfg = dict(root["cfg"])
         server = cfg["server"] = dict(cfg["server"])
-        server.update(standing_file=str(path / "standing.json"), grants_file=str(path / "grants.json"),
-                      face_dir=str(path / "faces"))
+        server.update(standing_file=str(path / "standing.json"), grants_file=str(path / "grants.json"))
         space = {k: root[k] for k in ("http", "llm", "asr", "tts", "devices", "log_turn") if k in root}
         spaces[device] = dict(space, cfg=cfg, app_dir=path, sessions={})
     return spaces[device]
@@ -327,6 +326,8 @@ async def ws_badge(request):
     if isinstance(hello, dict) and hello.get("type") == P.PAIR:
         try:
             return await pairing.pair(ws, ctx, hello, request.remote)
+        except ConnectionError:                 # it left while being answered: nothing to tell it
+            return ws
         except (OSError, ValueError):
             log.exception("Registration storage unavailable")
             await ws.send_json({"type": P.ERROR, "message": "registration temporarily unavailable"})
@@ -337,6 +338,9 @@ async def ws_badge(request):
         return ws
     try:
         shaken = await auth.handshake(ws, hello, ctx["devices"])
+    except ConnectionError:                     # it left while being answered (a restart): not storage
+        log.info("badge from %s left during the handshake", request.remote)
+        return ws
     except (OSError, ValueError):
         log.exception("Device authentication storage unavailable")
         await ws.close(message=b"registration temporarily unavailable")
@@ -406,9 +410,7 @@ async def handle(sess, ctx, m):
     t = m.get("type")
     if t in (P.SCRIPT_STATUS, P.SCRIPT_EVENT, P.SCRIPT_CALL, P.FILE_STATUS):
         scripts.handle(sess, ctx, m)
-    if t == P.ACK:
-        sess.on_ack(m)
-    elif t == P.STATE:
+    if t == P.STATE:
         if "activity" in m:
             scripts.activity(sess, ctx, m["activity"])
         if isinstance(m.get("files"), dict):

@@ -29,7 +29,7 @@ class ReleaseInputs(unittest.TestCase):
         self.assertNotIn("COPY . .", (ROOT / "Dockerfile").read_text())
         self.assertEqual({p for p in inputs if p.startswith("badge_scripts/")},
                          {f"badge_scripts/lib/{n}.lua" for n in REQUIRED})
-        self.assertFalse(any(p.startswith(("output/", "firmware/", "face_styles/", "tests/")) for p in inputs))
+        self.assertFalse(any(p.startswith(("output/", "firmware/", "tests/")) for p in inputs))
         self.assertNotIn("deploy/vercel/badge-pins.txt", inputs)
         self.assertNotIn("badge-pins.txt", (ROOT / "deploy/vercel/start.sh").read_text())
 

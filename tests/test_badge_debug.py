@@ -200,6 +200,14 @@ class DebugTests(unittest.TestCase):
             with self.assertRaises(ValueError): client.gesture(*values)
         self.assertEqual(device.writes,0)
 
+    def test_key_presses_checked_before_send(self):
+        # The debug key goes through the physical key's rules on the badge; nothing malformed is sent.
+        device=Device();client=Client(device)
+        for ms in ([], [80, 120], [10], [80, 120, 5000], [80]*9, ["80"]):
+            with self.assertRaises(ValueError): client.key(ms)
+        self.assertEqual(device.writes,0)
+        self.assertEqual(Client.KEY_PRESSES['double'],[80,120,80])      # Home: a double click
+
     def test_rle_bounds_and_png(self):
         raw=b'\xf8\x00'*(360*360)
         runs=struct.pack('>H',65535)+b'\xf8\x00'+struct.pack('>H',64065)+b'\xf8\x00'

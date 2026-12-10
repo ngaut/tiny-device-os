@@ -1,7 +1,7 @@
--- facekit: draws a face style from a short description (a spec) instead of a program. Jarvis's
--- model writes the spec for "make my face ..." (server/jarvis/faces.py); the face library is then
--- just `return use 'facekit'.new{...}`. The moods, blinking, listening, thinking and speaking come
--- from the rules here, so a style is a few lines of data: quick to write, and nothing to debug.
+-- facekit: draws an animated face from a short description (a spec) instead of a program: Home's
+-- built-in face (facekit.new{}), and any app's face (local face = use 'facekit'.new{...}, then
+-- face.draw(state, dt) each frame). The moods, blinking, listening, thinking and speaking come from
+-- the rules here, so a face is a few lines of data: quick to write, and nothing to debug.
 --
 -- spec (every field optional):
 --   palette    {bg, main, accent, dim}           colours: "#rrggbb" or a name
@@ -450,7 +450,7 @@ function K.new(spec)
   local moods = type(spec.moods) == 'table' and spec.moods or {}
   local extras = type(spec.extras) == 'table' and spec.extras or {}
   local cache = {}
-  local anim, trial, last_cycle = {}, false, nil                   -- the letters' springs, by element
+  local anim, last_cycle = {}, nil                               -- the letters' springs, by element
   local function animated(id, mood, phase, level, t, dt, side, mouth, order)
     local target = pose(mood, phase, side, mouth)
     local st = anim[id]
@@ -459,7 +459,6 @@ function K.new(spec)
       for _, key in ipairs(POSE_KEYS) do st[key], st.v[key] = target[key], 0 end
       anim[id] = st
     end
-    if trial then return motion_warp(target, t, side, level, morph, mouth, order) end   -- (home's trial)
     spring(st, target, dt, mouth and phase == 'speaking')
     return motion_warp(st, t, side, level, morph, mouth, order)
   end
@@ -512,10 +511,6 @@ function K.new(spec)
     if n == 0 then return end
     local sw, sh = max(1, floor(bw + 0.999)), max(1, floor(bh + 0.999))
     local P = swarms[id]
-    if trial then                                 -- (home's trial: drawn in place, nothing kept)
-      for i = 1, n do gfx.rect(floor(ox + TX[i] - sw / 2), floor(oy + TY[i] - sh / 2), sw, sh, color) end
-      return
-    end
     if not P then
       P = {x = {}, y = {}, vx = {}, vy = {}, n = 0, seed = #id * 97 + 13, glyph = glyph}
       swarms[id] = P
@@ -721,10 +716,9 @@ function K.new(spec)
     end
   end
 
-  local style = {kit = true}                      -- (home.lua: a facekit style)
+  local style = {}
   function style.draw(s, dt)
     local t, mood, phase, level = s.t or 0, s.mood or 'neutral', s.phase or 'idle', s.level or 0
-    trial = s.trial                               -- (home trying every mood: the springs stay put)
     local fdt = min(0.1, max(0, (s.dt or dt or 33) / 1000))
     local mm = type(moods[mood]) == 'table' and moods[mood] or {}
     local color = col(mm.color, pal.main)
@@ -751,8 +745,8 @@ function K.new(spec)
       draw_brow(i, E[i].x, E[i].y, mood, color, w and w.swarm and MOOD_GLYPHS[mood])
     end
     draw_mouth(mood, phase, level, col(m.color, color), t, mm, fdt)
-    -- the little shows around the letters (not in home's trial, where nothing moves)
-    if morph > 0 and not trial then
+    -- the little shows around the letters
+    if morph > 0 then
       local half = floor(size / 2)
       if mood == 'sad' then                       -- a tear falls from each eye
         for i = 1, 2 do

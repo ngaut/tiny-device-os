@@ -33,8 +33,6 @@ class Session:
         self.rec = bytearray()
         self.listening = False
         self.turn_task = None
-        self.pending = {}
-        self._cmd = itertools.count(1)
         self._send_lock = asyncio.Lock()
         self._play_until = 0.0
         self.connected_at = time.time()
@@ -98,30 +96,6 @@ class Session:
     async def flush_audio(self):
         self._play_until = 0.0
         await self.send(P.AUDIO_FLUSH)
-
-    # ---- commands for the badge (badge_face ...): send and wait for the ack
-    async def call(self, name, args, timeout=6.0):
-        cid = next(self._cmd)
-        fut = asyncio.get_running_loop().create_future()
-        self.pending[cid] = fut
-        await self.send(P.CMD, id=cid, name=name, args=args)
-        try:
-            msg = await asyncio.wait_for(fut, timeout)
-        except asyncio.TimeoutError:
-            return {"ok": False, "error": "the badge did not respond (timeout)"}
-        finally:
-            self.pending.pop(cid, None)
-        out = {"ok": bool(msg.get("ok"))}
-        if msg.get("result") is not None:
-            out["result"] = msg["result"]
-        if msg.get("error"):
-            out["error"] = msg["error"]
-        return out
-
-    def on_ack(self, msg):
-        fut = self.pending.get(msg.get("id"))
-        if fut and not fut.done():
-            fut.set_result(msg)
 
     # ---- conversation turns
     async def cancel_turn(self):

@@ -18,6 +18,9 @@ extern "C" {
 #endif
 
 uint32_t jv_now_ms(void);
+/* How long a connection must last to count as healthy (its reconnect delay then starts over): 30 s
+   on the badge; the host simulator lets a test shorten it (JV_STABLE_MS). */
+uint32_t jv_stable_session_ms(void);
 uint32_t jv_now_us(void);          /* microseconds, wrapping (for measuring) */
 void jv_sleep_ms(uint32_t ms);
 uint32_t jv_random(void);

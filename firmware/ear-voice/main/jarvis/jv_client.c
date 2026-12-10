@@ -81,7 +81,7 @@ struct jv_client {
     jv_ws_t ws;
     bool waiting_ip;               /* state transition, independent of transport polling */
     uint32_t backoff_ms;
-    uint32_t run_until;              /* host test: 0 = forever */
+    volatile uint32_t run_until;     /* host test: 0 = forever (jv_client_stop: a signal ends it) */
 };
 
 static int send_json(jv_client_t *c, cJSON *j);
@@ -486,28 +486,6 @@ static int pump_mic(jv_client_t *c)
 }
 
 /* ------------------------------------------------------------------ receiving */
-static int on_cmd(jv_client_t *c, const cJSON *j)
-{
-    const cJSON *id = cJSON_GetObjectItem(j, "id"), *name = cJSON_GetObjectItem(j, "name");
-    const cJSON *args = cJSON_GetObjectItem(j, "args");
-    cJSON *a = msg_new(KABI_MSG_ACK);
-    cJSON_AddItemToObject(a, "id", cJSON_Duplicate(id, 0));
-    if (cJSON_IsString(name) && strcmp(name->valuestring, "badge_face") == 0) {
-        const cJSON *mood = cJSON_GetObjectItem(args, "mood");
-        bool ok = cJSON_IsString(mood) && c->c.on_face && c->c.on_face(mood->valuestring, c->c.user);
-        cJSON_AddBoolToObject(a, "ok", ok);
-        if (ok) {
-            cJSON *r = cJSON_AddObjectToObject(a, "result");
-            cJSON_AddStringToObject(r, "mood", mood->valuestring);
-        } else {
-            cJSON_AddStringToObject(a, "error", "unknown mood");
-        }
-    } else {
-        cJSON_AddBoolToObject(a, "ok", false);
-        cJSON_AddStringToObject(a, "error", "not available on this badge");
-    }
-    return send_json(c, a);
-}
 
 static const char *str_of(const cJSON *j, const char *name);
 
@@ -738,8 +716,6 @@ static int handle_text(jv_client_t *c, const char *text)
                 jv_log("conversation: previous turns=%d",history->valueint);
         } else if (strcmp(type, KABI_MSG_AUDIO_FLUSH) == 0) {
             if (c->c.on_flush) c->c.on_flush(c->c.user);
-        } else if (strcmp(type, KABI_MSG_CMD) == 0) {
-            r = on_cmd(c, j);
         } else if (strcmp(type, KABI_MSG_SCRIPT) == 0) {
             r = on_script(c, j) < 0 ? -1 : 0;
         } else if (strcmp(type, KABI_MSG_FILE) == 0) {
@@ -1108,7 +1084,7 @@ static session_end_t session(jv_client_t *c)
         c->replaced = false;
         return S_REPLACED;
     }
-    return jv_now_ms() - online_since >= 30000u ? S_STABLE : S_DONE;
+    return jv_now_ms() - online_since >= jv_stable_session_ms() ? S_STABLE : S_DONE;
 }
 
 /* A newly available authenticated route need not inherit Wi-Fi backoff.
@@ -1213,3 +1189,5 @@ void jv_client_run_for(jv_client_t *c, uint32_t ms)
     c->run_until = jv_now_ms() + ms;
     while ((int32_t)(jv_now_ms() - c->run_until) < 0) step(c);
 }
+
+void jv_client_stop(jv_client_t *c) { c->run_until = jv_now_ms(); }

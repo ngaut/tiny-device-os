@@ -19,7 +19,6 @@
 #define KABI_MSG_STATE "state"
 #define KABI_MSG_TURN "turn"
 #define KABI_MSG_TEXT "text"
-#define KABI_MSG_ACK "ack"
 #define KABI_MSG_GESTURE "gesture"
 #define KABI_MSG_SCRIPT_STATUS "script_status"
 #define KABI_MSG_SCRIPT_EVENT "script_event"
@@ -34,7 +33,6 @@
 #define KABI_MSG_STATUS "status"
 #define KABI_MSG_TRANSCRIPT "transcript"
 #define KABI_MSG_REPLY "reply"
-#define KABI_MSG_CMD "cmd"
 #define KABI_MSG_AUDIO_END "audio_end"
 #define KABI_MSG_AUDIO_FLUSH "audio_flush"
 #define KABI_MSG_METRICS "metrics"
@@ -57,7 +55,6 @@
 #define KABI_EVENT_LINK "link"
 #define KABI_EVENT_TEXT "text"
 #define KABI_EVENT_MESSAGE "message"
-#define KABI_EVENT_MOOD "mood"
 #define KABI_EVENT_TOUCH "touch"
 #define KABI_EVENT_GESTURE "gesture"
 #define KABI_EVENT_FRAME "frame"
@@ -67,9 +64,7 @@
 #define KABI_EVENT_STANDBY "standby"
 #define KABI_EVENT_VOICE_WAKE "voice_wake"
 #define KABI_EVENT_NAVIGATION "navigation"
-#define KABI_EVENT_APP_FACE "app_face"
 #define KABI_EVENT_APP_SHOW "app_show"
-#define KABI_EVENT_JARVIS_FACE "jarvis_face"
 
 /* names: KABI_<LIST> is an initializer {"a", "b", ...}, KABI_<LIST>_COUNT its length */
 #define KABI_PHASES {"idle", "listening", "thinking", "speaking"}

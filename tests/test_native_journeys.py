@@ -1,6 +1,8 @@
 """Run after tests/host/build.sh. No hardware or external services."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,12 +15,16 @@ from scripts.journeys.simulator import Disposable
 
 class NativeJourneys(unittest.TestCase):
     def test_disposable_cases(self):
-        for name, (group, _) in CASES.items():
-            if group != "isolated":
-                continue
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                r = Disposable(SimpleNamespace(screens=False, settings=False), Path(tmp), tmp)
-                result = run_one(r, name)
+        # Each case boots its own simulated badge in its own folder over a private socket pair: they
+        # run side by side (one after another they took 100 s).
+        def one(name):
+            with TemporaryDirectory() as tmp:
+                return name, run_one(Disposable(SimpleNamespace(screens=False, settings=False), Path(tmp), tmp), name)
+        names = [name for name, (group, _) in CASES.items() if group == "isolated"]
+        with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 2)) as pool:
+            results = list(pool.map(one, names))
+        for name, result in results:
+            with self.subTest(name=name):
                 self.assertEqual(result["result"], "PASS", result)
 
     def test_recipe_waits_for_delayed_app_feedback_after_one_tap(self):

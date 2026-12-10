@@ -28,7 +28,7 @@ typedef enum {
 typedef struct {
     const char *node;            /* KABI_NODE: "badge" */
     const char *fw;
-    const char *caps_json;       /* JSON array, e.g. "[\"face\",\"battery\"]" */
+    const char *caps_json;       /* JSON array, e.g. "[\"battery\"]" */
     const char *discovery_addr;  /* "255.255.255.255" on the badge */
     uint16_t discovery_port;     /* 8766 */
     uint32_t preroll_ms;         /* sound from just before the press, sent with the turn (300) */
@@ -42,7 +42,6 @@ typedef struct {
     void (*on_phase)(const char *phase, void *user);               /* listening / thinking / speaking / idle */
     void (*on_audio)(const int16_t *pcm, size_t samples, void *user);  /* Jarvis's voice, 16 kHz mono */
     void (*on_flush)(void *user);                                   /* drop queued playback */
-    bool (*on_face)(const char *mood, void *user);                  /* badge_face command; false = refused */
     void (*on_text)(const char *kind, const char *text, void *user);  /* "transcript" / "reply" */
     /* A new script from Jarvis, its signature already checked (made with this badge's key for this
        connection, so nobody else can send one and an old one cannot be replayed). code "" = remove
@@ -80,6 +79,8 @@ void jv_client_run(jv_client_t *c);
 
 /* For the host test: run until online + idle for this long after the last turn, then return. */
 void jv_client_run_for(jv_client_t *c, uint32_t ms);
+/* Ends jv_client_run_for after the step in progress (the host simulator, on SIGTERM). */
+void jv_client_stop(jv_client_t *c);
 
 /* Any thread. Microphone samples, 16 kHz mono; kept as pre-roll while not talking. */
 void jv_client_mic(jv_client_t *c, const int16_t *samples, size_t count);

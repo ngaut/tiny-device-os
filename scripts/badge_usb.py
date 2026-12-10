@@ -184,6 +184,15 @@ class Client:
         fmt, data = self.request('gesture', x0=x0, y0=y0, x1=x1, y1=y1, duration_ms=duration_ms)
         self._released(fmt, data)
 
+    KEY_PRESSES = {'click': [120], 'double': [80, 120, 80], 'hold': [800]}   # double: Home; hold: talk
+
+    def key(self, ms):
+        """Press the key: ms = down, up, down... (odd count, 40..3000 each), by the physical key's rules."""
+        if not (1 <= len(ms) <= 7 and len(ms) % 2 and all(type(v) is int and 40 <= v <= 3000 for v in ms)):
+            raise ValueError('Key presses: an odd number (1 to 7) of durations, 40..3000 ms')
+        self._released(*self.request('key', ms=list(ms)))
+        time.sleep(.5)                     # (a click counts after a 400 ms gap with no further press)
+
     def hit_map(self):
         fmt, data = self.request("touch.areas")
         if fmt != "json":

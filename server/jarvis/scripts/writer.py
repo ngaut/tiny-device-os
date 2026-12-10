@@ -67,15 +67,18 @@ def _small_control(src):
     return None
 
 
-# Calls that put something on the screen; and requests that need none (lights, sounds, the face).
-_SCREEN_CALL = re.compile(r"\b(draw|show|picture|face)\s*\(|\bgfx\.(present|text|rect|clear|face)\b|\bui\.\w+")
+# Calls that put something on the screen; and requests that need none (lights, sounds).
+_SCREEN_CALL = re.compile(r"\b(draw|show|picture)\s*\(|\bgfx\.(present|text|rect|clear)\b|\bd\.\w+\s*\(")
+
+
+_RAW_DRAW = re.compile(r"\bgfx\.(clear|rect|roundrect|circle|line|arc|text|pixels|indexed)\s*\(")
 
 
 def lint(code, allowed, libraries, *, needs_screen=True):
     """Why a program the LLM wrote should not go to the badge, or None: a library the badge does not
     have,
     a call this program has no permission for (it would run and do nothing), or nothing on the screen
-    when the request is not only about sounds or the face. Comments are left
+    when the request is not only about sounds or light. Comments are left
     out; strings are not, so a call written inside one counts too."""
     src = "\n".join(line.split("--", 1)[0] for line in code.split("\n"))
     for name in re.findall(r"\bgfx\s*\.\s*(\w+)\s*\(", src):
@@ -117,6 +120,14 @@ def lint(code, allowed, libraries, *, needs_screen=True):
     if re.search(r"\.picker\s*[{(]", src) and "picker" not in libraries:
         return ("d.picker needs the picker library, which this badge does not have yet. Use d.target and "
                 "d.hit for the touch areas instead.")
+    # Raw drawing names its canvas: an app that drew around (180,180) on the default square showed a
+    # quarter of its face, cut off at the square's edges. The display library chooses its own.
+    drawn_by_display = "display" in _USE.findall(src) and re.search(r"\.(render|stack)\s*[({]", src)
+    if (_RAW_DRAW.search(src) and not drawn_by_display
+            and not re.search(r"\bgfx\.canvas\s*\(\s*(240|360)\s*\)", src)):
+        return ("Choose the canvas before drawing: gfx.canvas(360) for the whole round screen (centre 180,180), "
+                "or gfx.canvas(240) for the middle square (centre 120,120); every coordinate, and touch, then "
+                "follows it.")
     display = "display" in _USE.findall(src) and re.search(r"\.render\s*\(", src)
     if not display and not _SCREEN_CALL.search(src) and needs_screen:
         return "Show the result on startup with draw() or show(). Use a frame loop only for motion."
@@ -127,6 +138,9 @@ _LUA = re.compile(r"```(?:lua)?\s*\n(.*?)```", re.S)
 GEN_TRIES = 3
 LAYOUT = "layout: "         # display.lua's (and the size lint's) mark on a layout flaw, not a crash
 LENIENT = "display_lenient=true -- Jarvis: its last try still had a layout flaw\n"
+UNCHANGED = ("That is the installed revision, unchanged, and the request says it falls short. Find what in this code "
+             "keeps the request from showing on the screen (a guessed size or width, a position off the canvas, text cut "
+             "by its maxWidth, drawing hidden under later drawing) and return the whole corrected script.")
 GEN_TEMPERATURES = (0.2, 0.6, 0.9)   # one per try
 
 
@@ -170,7 +184,7 @@ def program_libraries(ctx):
     Jarvis syncs (motion, picker...). The badge, its UI and Jarvis are released together."""
     lib = install._dir(ctx) / "lib"
     ui = {n: compact((lib / f"{n}.lua").read_bytes()) for n in sorted(SYSTEM_UI - SHELL_ONLY) if (lib / f"{n}.lua").is_file()}
-    return {**ui, **{n: src for n, src in install.libs(ctx).items() if n != "face"}}
+    return {**ui, **install.libs(ctx)}
 
 
 LOCAL_APP_ACTIVE = "Local app active. Go Home on the badge first."
@@ -188,7 +202,8 @@ def language_note(request, dialogue=(), editing=False):
     """Which language the app's screen uses. Left to itself the writer picked Spanish for English
     requests (2026-12-09), so name it: the wearer's own last words, or the request's."""
     if editing:
-        return "Keep the app's on-screen language unless this request asks for another."
+        return ("Keep the app's on-screen language and its first comment (the app's name) unless this request "
+                "asks to change them.")
     said = next((m["content"] for m in reversed(list(dialogue)) if m.get("role") == "user"
                  and isinstance(m.get("content"), str) and m["content"].strip()
                  and not m["content"].startswith("Badge answer")), "") or str(request)
@@ -207,6 +222,25 @@ def spoken_language(text):
     if re.fullmatch(r"[\x00-\x7f\u2018\u2019\u201c\u201d\u2013\u2014]*", text):
         return "English"
     return "the language of the wearer's words"
+
+
+def reported(sess, ctx, digest, live):
+    """What the badge said about revision `digest`, for an edit of it: the layout flaw it was installed
+    with (rules relaxed after three tries) and, while it is the app on screen, its last runtime error.
+    The wearer only says "it doesn't show"; these name the cause."""
+    parts = []
+    flaw = install.flaw_of(ctx, digest)
+    if flaw:
+        parts.append("It went in with its layout rules relaxed after this flaw, which is still in it and is "
+                     "likely what the wearer sees: " + flaw)
+    failed = getattr(sess, "script_failed", None)
+    error = getattr(sess, "script_error", None)
+    if (live and getattr(sess, "script_hash", None) == digest and error
+            and failed and failed[1] == error):
+        parts.append("While running it reported this error: " + install.brief(error))
+    if not parts:
+        return ""
+    return "What the badge reported about this revision (fix the cause as part of this edit):\n- " + "\n- ".join(parts)
 
 
 def program_dialogue(hv):
@@ -334,6 +368,9 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     if current:
         source = current[header.end():] if header else current
         messages.append({"role": "user", "content": "Source of the requested app revision:\n" + source})
+        seen = reported(sess, ctx, target[0], live)
+        if seen:
+            messages.append({"role": "user", "content": seen})
     messages.append({"role": "user", "content": str(request)[:8000] + "\n\n"
                      + language_note(request, program_dialogue(hv), editing=bool(current))})
     t0 = time.monotonic()
@@ -343,7 +380,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     name = app_title or (header[2] if header else "")
     await progress(sess, f"Updating {name}…" if name else "Writing your app…")
     for attempt in range(GEN_TRIES):
-        if attempt and code and not stage and sess.script_hash == install.sha(code):
+        if attempt and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
             # The badge answered after Jarvis stopped waiting: it runs this try after all.
             install._write(ctx, code, history=True)
             return {"ok": True, "done": description or "the app is running on the badge",
@@ -368,17 +405,22 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         if not stage and target != (sess.script_hash, sess.script_note):
             return {"ok": False, "error": APP_CHANGED, "retryable": False}
         code = _code_of(text)
-        description = _what(code) if code else ""
+        # An edit keeps its app's name (its header's title), whatever the writer's own comment says.
+        description = (header[2] if header and current else "") or (_what(code) if code else "")
         if code and managed:
             title = header[2] if header else (description or request or "Jarvis app").splitlines()[0]
             title = " ".join(title.split()).encode("utf-8")[:96].decode("utf-8","ignore") or "Jarvis app"
             code = f"-- jarvis-app {app_id} {title}\n" + code
         last_err = (install.check(code) or lint(code, allowed, libraries, needs_screen=interaction != "background")) if code else "Return one complete Lua script and close its code block."
         if not last_err:
-            if (stage or live) and code == current:
+            if (stage or live) and code == current and attempt + 1 < GEN_TRIES:
+                # The request asked for a change, so the installed code is what falls short: one more try.
+                last_err = UNCHANGED
+            elif (stage or live) and code == current:
                 # The installed bytes back: nothing to install, and no newly asked permission.
                 return {"ok": True, "done": "The generated revision is identical to the installed app.",
                         "permissions": grants.clean(grants.recorded(ctx, current) or ())}
+        if not last_err:
             if stage:
                 reply = await install.revision_request(sess, ctx, "stage", target[0], code)
                 if not reply.get("ok") and str(reply.get("error", "")).startswith("Lua syntax error:"):
@@ -407,8 +449,11 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
             return {"ok": False, "error": last_err, "retryable": False}
         if code and LAYOUT in last_err:
             flawed = code
+        if last_err == UNCHANGED:
+            messages += [{"role": "assistant", "content": text}, {"role": "user", "content": UNCHANGED}]
+            continue
         messages += [{"role": "assistant", "content": text},
-                     {"role": "user", "content": f"The badge could not run it: {last_err}\n"
+                     {"role": "user", "content": f"The badge could not run it: {install.brief(last_err)}\n"
                                                  "Fix the cause and return the whole script. For an instruction or graphics work limit, "
                                                  "use native shapes, cache static drawing, and split expensive computation "
                                                  "across callbacks; do not repeat the same rendering loops."}]
@@ -430,6 +475,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
             grants.set_program(ctx, code, allowed, "badge")
             err = await install.try_on(sess, ctx, code, settle=1.2, target=target, command=command)
             if not err:
+                install.remember_flaw(ctx, install.sha(code), last_err)   # what a later "fix it" edit hears
                 install._write(ctx, code, history=True)
                 return {"ok": True, "done": (_what(flawed) or "the app is running on the badge")
                         + ". Some of its screen is crowded; ask to tidy its layout.",

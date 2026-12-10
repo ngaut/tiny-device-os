@@ -21,25 +21,29 @@ def _zoned(text):
 
 
 GEN_MARK = "You write Lua scripts for a badge"        # (tests/fake_services.py knows this line)
-MOODS = ", ".join(P.MOODS)           # abi/kernel.toml
 GEN_SYSTEM = GEN_MARK + """. Return one complete Lua 5.4 code block. Start with a short comment
 naming the app in the user's language. Write every word on the screen in the language the request
 is written in, or the language it asks for. Preserve existing behavior unless asked to change it.
 Make something the wearer enjoys: complete, polished and alive, never a minimal sketch. Implement
 every requested interaction and state change, not just its appearance, and the details that make an
 app feel finished: a visible response to every tap, a clear state, a way to start again.
-Show the result at startup unless only sound, light or a face was requested.
+Show the result at startup unless only sound or light was requested.
 
 Pick the screen for the job.
 - For a message use show(text,ms,color).
 - Screens of text, values and buttons: d.stack (below).
-- Animations, scenes and action games: the whole round screen, gfx.canvas(360) (center 180,180,
-  safe radius @SAFE@), drawn in on("frame",function(dt_ms,n) ... end) at 20 to 30 frames a second.
+- Anything where the picture is the point (art, lettering, a scene, an animation, a game): the whole
+  round screen. Call gfx.canvas(360) first (center 180,180, safe radius @SAFE@); without it the app draws
+  on the 240 square (center 120,120). A 'box' row gets only part of that square. If it is still, draw it once: gfx.clear, the drawing, gfx.present(). If it moves, draw it
+  in on("frame",function(dt_ms,n) ... end) at 20 to 30 frames a second.
   Move things by dt_ms so speed does not depend on the frame rate, ease the motion, and layer the
   scene: a background, characters with shape, colour and a few moving parts (not single dots or
   stick lines), and effects. Each frame clear, draw it all and call gfx.present() once. Keep a
   caption or score small and clear of the action. Read touch() as down,x,y for continuous touch.
   Never busy-wait; stay within the per-frame instruction budget below (no per-pixel loops).
+- Size things from measurements, never guesses: gfx.text(0,-400,text,0,size) returns a text's width
+  without drawing it. Fit content to the room it really has: the round screen is 360 px across the
+  middle and narrower toward the top and bottom.
 - A tap arrives as on("touch",function(kind,x,y) ... end), kind "tap" or "double_tap".
   Both represent a released contact; handle both for ordinary selection and actions.
   Leave the top and bottom edges to the shell. Holding the button talks to Jarvis.
@@ -75,10 +79,9 @@ per call (16 full screens); clipping happens before painting. Keep static boards
 redraw on changes. Split expensive searches into bounded batches using after(20,step).
 When asked for on-device inference, evaluate local weights in Lua. For example, a ReLU
 hidden unit is math.max(0, bias + weighted_sum). Lua 5.4 on this badge has no math.tanh.
-on(event,fn) replaces one handler. Events include start(), phase(p), mood(m), link(state,detail),
+on(event,fn) replaces one handler. Events include start(), phase(p), link(state,detail),
 text(kind,text), message(data). Phase is listening, thinking, speaking or idle. Text is the user's
 transcript or Jarvis's reply. Link is finding, pairing, connecting, online or offline.
-face(mood) accepts """ + MOODS + """. face(nil) releases it.
 battery(), mic_level(), voice_level() give percent or nil. brightness(5..100) or brightness(nil).
 tone(hz,ms,volume), melody({{hz,ms,volume},...}) with 0 Hz for rests.
 print(...) logs locally. send(name,data) logs to Jarvis. perf() reports timing, memory, instructions (in 1000-instruction blocks) and draw_pixels for this call.
@@ -89,7 +92,7 @@ ask(prompt,fn) returns a boolean. On false, clear the pending state and let the 
 On true, fn receives the reply text or (nil,error). Ignore replies from before a reset.
 clock(fn) gives local year,month,day,hour,min,sec,wday.
 remember(key,value), recall(key,fn), status(text or nil), jarvis(tool,args,fn) with
-"badge_face", "status_get" or "time_now". Only use the additional permissions listed below.
+"status_get" or "time_now". Only use the additional permissions listed below.
 """
 
 DISPLAY_GUIDE = """For controls and changing readouts use local d=use 'display'.
@@ -124,7 +127,8 @@ Put results and feedback above the choices or below `below`, never over them.
 For bottom actions and Back, use these same controls inside that area.
 For text-only actions use d.text_action(id,x,y,w,h,label,color,pad,size), with the same bounds.
 Do not replace controls with labels and separate hit tests to evade a layout error.
-Text uses d.label(x,y,text,color,size,maxWidth,align), centered by default.
+Text uses d.label(x,y,text,color,size,maxWidth,align): x is its centre by default (its left or right end with
+align 'left'/'right') and y is its top; the line takes y..y+size. maxWidth cuts a longer text with '...'.
 For wrap use d.lines(text,size,width,maxLines). For digits, local s,px=d.readout(value,size,width) fits the text and font size.
 Rectangles use d.box(x,y,w,h,color,radius) with a numeric radius (0 for square corners).
 Filled dots use d.circle(x,y,r,color,true). Outlines use d.circle(x,y,r,color,false,width).
@@ -176,7 +180,7 @@ Keep the same rows from one state to the next (change a label, a colour or a val
 screen does not jump; for feedback colour the answers (bg=d.accent right, bg=d.rose wrong) and show the
 next action in a row that was there before. Repaint with d.render(view,paint,true) after every change;
 for a running clock, every(100,fn) and repaint only when the shown text changes.
-Animations, scenes and action games draw on the whole round screen (above), not in a 'box' row. Use
+Anything where the picture is the point draws on the whole round screen (above), not in a 'box' row. Use
 coordinates (the rules below) for boards and drawings: in a 'box' row beside controls, or on their own."""
 
 STACK_EXAMPLE = """Example for a quiz
@@ -305,6 +309,11 @@ remember/recall keep values on the Mac instead."""
 
 LIBRARY_GUIDES = {
     "sfx": "local sfx=use 'sfx' supports sfx.play('beep'), tick, ok, error, chime, alarm, win, lose.",
+    "facekit": "A face with life: local face=use 'facekit'.new(spec), then each frame on the 240 canvas "
+               "face.draw({mood=m,phase=p,level=voice_level(),t=now()},dt_ms) (it draws the middle square: gfx.canvas(240)). It blinks, moves with the mood and "
+               "reacts while Jarvis listens, thinks and speaks (pass phase from on('phase')). spec fields, all "
+               "optional: palette {bg,main,accent,dim}, background {kind}, eyes {shape,size}, mouth {shape}, "
+               "moods {<mood>={color,...}}; moods: neutral, happy, sad, angry, surprised, sleepy, thinking, love.",
     "motion": "local motion=use 'motion'. Center with motion.center() when play starts. Each frame read "
               "motion.steer('tilt') for right or -motion.steer('tip') for down (-1..1). motion.pose() "
               "can be nil while starting. motion.on('shake',fn) and tilt/tip events are discrete.",

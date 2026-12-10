@@ -1,6 +1,5 @@
-"""Tools Jarvis can call. Only tools whose capability (cap) the badge reported are offered (face:
-its face; script: it runs Lua scripts). The badge checks a command again; this validation is only the
-first line."""
+"""Tools Jarvis can call. Only tools whose capability (cap) the badge reported are offered (script:
+it runs Lua scripts). The badge checks what it is sent again; this validation is only the first line."""
 import datetime
 import json
 import math
@@ -9,26 +8,8 @@ from . import grants, standing
 from . import protocol as P
 
 PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
-MOODS = list(P.MOODS)                # abi/kernel.toml
 
 SPECS = {
-    "badge_face": {
-        "cap": "face",
-        "description": "Set the mood of the face on the badge's screen.",
-        "parameters": {"type": "object", "properties": {
-            "mood": {"type": "string", "enum": MOODS}}, "required": ["mood"]},
-    },
-    "badge_face_style": {
-        "cap": "script",
-        "description": "Change how the face looks (its style); badge_face only sets the mood. make: design a "
-                       "new style from the user's description, or change one (takes a few seconds); use: switch "
-                       "to a kept style, or 'normal'; list; remove.",
-        "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["make", "use", "list", "remove"]},
-            "name": {"type": "string", "description": "the style's short name"},
-            "request": {"type": "string", "description": "make: the look, with every detail the user gave"}},
-            "required": ["action"]},
-    },
     "badge_program": {
         "cap": "script",
         "description": "Create or update a badge app for drawings, animations, games, clocks or reactions "
@@ -172,9 +153,6 @@ async def _jarvis_side(session, name, args):
         return await scripts.ask(session, args)
     if name == "badge_permissions":
         return await badge_tools.permissions_tool(session, args)
-    if name == "badge_face_style":
-        from . import faces
-        return await faces.tool(session, args)
     if name == "badge_program":
         return await scripts.program(session, str(args["request"]), reset=bool(args.get("reset")),
                                     allow=args.get("allow") or (), action=args["action"],
@@ -182,7 +160,7 @@ async def _jarvis_side(session, name, args):
     return None
 
 
-JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_face_style",
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program",
                *standing.SPECS}
 
 
@@ -216,4 +194,4 @@ async def execute(session, name, arguments):
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}
         return await _jarvis_side(session, name, args)
-    return await session.call(name, args)
+    return {"ok": False, "error": f"no such tool: {name}"}

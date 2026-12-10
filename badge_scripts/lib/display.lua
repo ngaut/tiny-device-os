@@ -10,7 +10,9 @@ local C = {
 C.zones={
   size=360,     -- the round display
   square=60,    -- a 240 px app spans square..size-square-1 both ways; its corners reach r=170
-  strip=60,     -- a press in the top or bottom strip may become a system pull
+  strip=40,     -- over an app that takes touch, only a press this close to the top or bottom rim may
+                -- become a system swipe (elsewhere: anywhere outside the square). Not less: a finger
+                -- on this round screen's bottom edge lands 28-49 px in from the rim (recorded taps)
   status=30,    -- the status pill (link, timer) lies above this; full-screen apps leave it clear
   ring=30,      -- the breathing voice ring covers this many px in from the rim
   safe=170,     -- draw within this radius of the centre
@@ -183,6 +185,19 @@ end
 function C.label(x,y,s,color,size,width,align)
   size,align=size or 16,align or 'center'
   local t=C.fit(s,size,width)
+  if width and width>0 and t~=s and t:gsub('%.+$','')=='' and tostring(s or ''):gsub('%.+$','')~='' then
+    -- Not one character fits (a big letter in a narrow column): dots or nothing would stand where the
+    -- app meant text, so it is drawn smaller instead, as wide as maxWidth allows.
+    s=tostring(s)
+    local full=gfx.text(0,-400,s,0,size)
+    local smaller=math.max(8,size*width//math.max(1,full))
+    -- While tried on, the writer hears the size that fits (one size for a word's letters reads better
+    -- than each shrunk on its own); elsewhere, and in a relaxed install, it is drawn at that size.
+    flaw(2,'the text %q at size %d is %d px wide but maxWidth is %d, so not one character fits: at most size %d fits. '..
+      'Measure each text with gfx.text(0,-400,text,0,size) and use one size that fits them all',s,size,full,width,smaller)
+    y,size=y+size-smaller,smaller       -- on the same baseline as its full-size neighbours
+    t=C.fit(s,size,width)
+  end
   local w=gfx.text(x,y,t,color or C.ink,size,align)
   dirty=true
   -- The full 360 canvas is for boards and their overlays (a lifted piece, a magnifier), which overlap
@@ -250,7 +265,8 @@ end
 -- Full-canvas boards can use the sides of the round screen. The global top
 -- and bottom gesture strips still belong to the shell. C.hit stays square-relative.
 function C.screen_target(x,y,w,h,id,pad)
-  assert(x>=0 and y>=60 and w>0 and h>0 and x+w<=360 and y+h<=300,
+  local Z=C.zones
+  assert(x>=0 and y>=Z.strip and w>0 and h>0 and x+w<=Z.size and y+h<=Z.size-Z.strip,
     'full-screen target outside app input area')
   add_target(x-60,y-60,w,h,id,pad)
 end

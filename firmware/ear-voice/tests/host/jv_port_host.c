@@ -53,6 +53,11 @@ uint32_t jv_now_us(void)
     return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u);
 }
 
+uint32_t jv_stable_session_ms(void)
+{
+    const char *ms = getenv("JV_STABLE_MS");                /* a test's shorter "healthy" connection */
+    return ms && atoi(ms) > 0 ? (uint32_t)atoi(ms) : 30000u;
+}
 uint32_t jv_now_ms(void)
 {
     struct timespec ts;

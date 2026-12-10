@@ -73,11 +73,11 @@ def main():
     # what each call needs
     needs = [("say", {}, "speak"), ("turn", {}, "converse"), ("fetch", {}, "internet"), ("commands", {"list": [{"name": "x"}]}, "commands"), ("commands", {"list": []}, None),
              ("picture", {"source": "https://x/y.png"}, "internet"),
-             ("tool", {"name": "badge_face"}, None), ("tool", {"name": "status_get"}, None), ("ask", {}, None), ("remember", {}, None), ("clock", {}, None)]
-    check("each program call needs its permission; ask, remember, clock, the face and an empty command list need none",
+             ("tool", {"name": "status_get"}, None), ("ask", {}, None), ("remember", {}, None), ("clock", {}, None)]
+    check("each program call needs its permission; ask, remember, clock and an empty command list need none",
           all(grants.needed(op, a) == w for op, a, w in needs))
     check("a conversation a program starts: its tools follow its permissions, never the admin ones",
-          all(grants.tool_ok(t, set()) for t in ("badge_face", "badge_show", "time_now"))
+          all(grants.tool_ok(t, set()) for t in ("badge_show", "time_now"))
           and not grants.tool_ok("cmd_ping", {"speak", "internet"})
           and grants.tool_ok("cmd_ping", {"commands"})
           and not any(grants.tool_ok(t, set(grants.PERMS)) for t in grants.ADMIN_TOOLS))

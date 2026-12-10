@@ -206,6 +206,18 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(relaxed.startswith("-- jarvis-app "))          # the header stays first
         self.assertIn(scripts.LENIENT, self.file.read_text())
 
+    async def test_a_relaxed_install_remembers_its_flaw_without_the_library_traceback(self):
+        flaw = ('load: [string "new@"]:15: layout: the text "D" at size 74 is 61 px wide but maxWidth is 48'
+                "\nstack traceback:\n\t[C]: in function 'error'\n\tlib:layout: in field 'flaw'")
+        self.install.side_effect = [flaw] * scripts.GEN_TRIES + [None]
+        result = await scripts.program(self.badge, "a logo")
+        self.assertIn("crowded", result["done"])
+        relaxed = self.install.await_args.args[2]
+        self.assertEqual(scripts.install.flaw_of(self.ctx, scripts.sha(relaxed)),
+                         'load: [string "new@"]:15: layout: the text "D" at size 74 is 61 px wide but maxWidth is 48')
+        sent = [m["content"] for m in self.llm.stream.await_args.args[0] if m["role"] == "user"]
+        self.assertFalse(any("stack traceback" in c for c in sent))   # the writer never read display.lua's frames
+
     async def test_a_crash_is_never_relaxed(self):
         self.install.side_effect = ["on touch: attempt to index a nil value"] * scripts.GEN_TRIES
         result = await scripts.program(self.badge, "make a quiz")
@@ -300,6 +312,62 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.install.await_args.args[2].startswith("-- jarvis-app " + "a" * 32))  # same app
         self.assertNotIn("stage", [c.args[2] for c in requests.await_args_list])
 
+    async def test_an_edit_that_comes_back_unchanged_is_tried_again_not_reported_done(self):
+        # "It doesn't show": the writer returned the installed code as it was. The request asked for a
+        # change, so it hears that and tries again (no install of the same bytes, no "done").
+        code, _ = self.generated_app_on_screen()
+        self.llm.stream.side_effect = [("```lua\nshow('Song')\n```", []), ("```lua\nshow('Song', 'big')\n```", [])]
+        result = await scripts.program(self.badge, "the title does not show", action="edit")
+        self.assertTrue(result["ok"], result)
+        self.assertNotIn("identical", result["done"])
+        self.assertEqual(self.llm.stream.await_count, 2)
+        self.assertIn(scripts.writer.UNCHANGED, self.llm.stream.await_args.args[0][-1]["content"])
+        self.install.assert_awaited_once()
+        self.assertIn("'big'", self.install.await_args.args[2])
+
+    async def test_fix_it_edits_hear_the_flaw_and_the_error_the_badge_reported(self):
+        # The wearer says only "it doesn't show": the writer hears the flaw the app went in with and,
+        # for the app on screen, the error it hit while running.
+        code, _ = self.generated_app_on_screen()
+        scripts.install.remember_flaw(self.ctx, scripts.sha(code), "layout: the text \"D\" does not fit")
+        self.sess.script_error = "on tap: [string \"edit\"]:4: attempt to index a nil value"
+        self.sess.script_failed = (0.0, self.sess.script_error)
+        await scripts.program(self.badge, "it doesn't show", action="edit")
+        told = self.llm.stream.await_args_list[0].args[0]
+        note = next(m["content"] for m in told if m["content"].startswith("What the badge reported"))
+        self.assertIn('the text "D" does not fit', note)
+        self.assertIn("attempt to index a nil value", note)
+        self.assertLess([m["content"] for m in told].index(note), len(told) - 1)   # before the request
+
+    async def test_an_edit_hears_no_error_that_is_not_this_apps(self):
+        code, _ = self.generated_app_on_screen()
+        self.sess.script_error = scripts.APP_CHANGED                    # Jarvis's own note, not the app's
+        self.sess.script_failed = None
+        await scripts.program(self.badge, "make it blue", action="edit")
+        told = self.llm.stream.await_args_list[0].args[0]
+        self.assertFalse(any(m["content"].startswith("What the badge reported") for m in told))
+
+    def test_jarvis_hears_which_app_is_on_screen_and_that_it_hides_the_face(self):
+        # "Make the logo more colourful" with a logo app open once restyled the face behind it.
+        from jarvis.turn import on_screen
+        hv = SimpleNamespace(sess=self.sess, ctx=self.ctx)
+        self.assertIn("Home", on_screen(hv))
+        code, _ = self.generated_app_on_screen()
+        scripts.install.remember_revision(self.ctx, code)
+        note = on_screen(hv)
+        self.assertIn("\u201cSong\u201d", note)
+        self.assertIn("badge_program edit", note)
+        self.sess.script_note = "parked"
+        self.assertIn("Home", on_screen(hv))
+
+    async def test_an_edit_is_reported_by_the_apps_own_name(self):
+        # An English request came back named "Logo TIDB de Jerry": Jarvis says the app's title, not that.
+        self.generated_app_on_screen()
+        self.llm.stream.return_value = ("```lua\n-- Canción larga\nshow('A longer song')\n```", [])
+        result = await scripts.program(self.badge, "make the song longer", action="edit")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["done"], "Song")
+
     async def test_undo_puts_back_the_app_before_its_last_edit_and_again_redoes(self):
         code, _ = self.generated_app_on_screen()
         self.assertIn("no earlier version", (await scripts.program(self.badge, "undo", action="undo"))["error"])
@@ -381,7 +449,7 @@ class LibrarySync(unittest.IsolatedAsyncioTestCase):
             lib.mkdir()
             for name in ("shell", "display", "halo", "motion", "picker"):
                 (lib / f"{name}.lua").write_text("-- " + name + "\nreturn {}\n")
-            libs = scripts.libs({"cfg": {"server": {"scripts_dir": tmp, "face_dir": tmp}}})
+            libs = scripts.libs({"cfg": {"server": {"scripts_dir": tmp}}})
         self.assertEqual(set(libs), {"motion", "picker"})
         self.assertEqual(libs["motion"], b"\nreturn {}\n")             # compacted, line for line
 
@@ -415,14 +483,26 @@ class Prompt(unittest.TestCase):
             lib.mkdir()
             for name in scripts.SYSTEM_UI | {"motion", "picker"}:
                 (lib / f"{name}.lua").write_text("return {}\n")
-            libraries = scripts.program_libraries({"cfg": {"server": {"scripts_dir": tmp, "face_dir": tmp}}})
+            libraries = scripts.program_libraries({"cfg": {"server": {"scripts_dir": tmp}}})
         self.assertEqual(set(libraries), (scripts.SYSTEM_UI - scripts.SHELL_ONLY) | {"motion", "picker"})
         self.assertIn("use 'shell' is not allowed", scripts.lint("use 'shell'", [], libraries))
         self.assertIn("use 'halo' is not allowed", scripts.lint("use 'halo'", [], libraries))
         self.assertIn("no library 'chess'", scripts.lint("use 'chess'", [], libraries))
 
+    def test_raw_drawing_names_its_canvas(self):
+        # A happy face drawn around (180,180) without gfx.canvas(360) showed a quarter of itself, cut off
+        # at the square's edges. Raw drawing must say which canvas; the display library chooses its own.
+        libs = {"display": b"", "facekit": b""}
+        for code in ("gfx.clear(0) gfx.circle(180,180,100,'red',true) gfx.present()",
+                     "local d=use 'display' on('frame',function() gfx.circle(180,180,9,0) gfx.present() end)"):
+            self.assertIn("Choose the canvas", scripts.lint(code, [], libs))
+        for code in ("gfx.canvas(360) gfx.clear(0) gfx.circle(180,180,100,'red',true) gfx.present()",
+                     "gfx.canvas(240) gfx.clear(0) gfx.present()",
+                     "local d=use 'display' d.render('v',function() d.stack{{'title','Hi'}} gfx.rect(0,0,9,9,0) end)"):
+            self.assertIsNone(scripts.lint(code, [], libs), code)
+
     def test_graphics_and_guides(self):
-        self.assertIsNone(scripts.lint("gfx.circle(120,120,30,'red',true) gfx.present()", [], []))
+        self.assertIsNone(scripts.lint("gfx.canvas(240) gfx.circle(120,120,30,'red',true) gfx.present()", [], []))
         self.assertIn("gfx.star does not exist", scripts.lint("gfx.star(120,120,30)", [], []))
         self.assertIsNone(scripts.lint("draw({{'circle',120,120,30,'red',true}})", [], []))
         for api in ("d.control", "d.row", "d.toggle", "d.lines", "d.readout", "d.hit"):

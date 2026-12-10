@@ -58,47 +58,13 @@ async def chat(request):
         if "broken" in ask and tries == 0:
             code = "-- a first try with a mistake\nshow('hi') this is not lua\n"   # (on the screen, not Lua: refused)
         elif "broken" in ask:
-            code = ("-- love while speaking\non('phase', function(p)\n  if p == 'speaking' then face('love') "
-                    "else face(nil) end\nend)\n")
+            code = ("-- love while speaking\non('phase', function(p)\n  if p == 'speaking' then show('love', 0) "
+                    "else show(nil) end\nend)\n")
         elif "fails" in ask:
             code = "-- fails at start\non('start', function() error('nope') end)\n"
         else:
-            code = "-- happy face and arcs at 99\non('start', function() face('happy') show('arcs 99', 0) end)\n"
+            code = "-- happy face and arcs at 99\non('start', function() show('arcs 99', 0) end)\n"
         await say("Here it is:\n```lua\n" + code + "```\n", step=40)
-    elif str(msgs[0].get("content", "")).startswith("You design a face style"):
-        # Jarvis's face style designer (faces.make): a ```lua library with draw(s, dt)
-        ask = next(m["content"] for m in msgs if m["role"] == "user")
-        tries = sum(m["role"] == "assistant" for m in msgs)
-        request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"],
-                                                "last": msgs[-1]["content"]})
-        if "in JSON" in msgs[0]["content"]:            # the spec (faces.SPEC_SYSTEM): facekit draws it
-            spec = ('{"palette": {"bg": "#000000", "main": "#ff00ff"}, "eyes": {"shape": "round", "size": 40}, '
-                    '"moods": {"happy": {"color": "#ffff00"}}}')
-            await say("```json\n" + ("{\"palette\": oops" if "broken" in ask and tries == 0 else spec) + "\n```\n",
-                      step=40)
-            await r.write(b"data: [DONE]\n\n")
-            await r.write_eof()
-            return r
-        if "broken" in ask and tries == 0:
-            code = ("-- a first try that fails in one mood only\nlocal face = {}\nfunction face.draw(s)\n"
-                    "  gfx.clear('black')\n  if s.mood == 'sad' then local x = nil + 1 end\nend\nreturn face\n")
-        else:
-            code = ("-- Test squares: magenta, cyan while Jarvis speaks\nlocal face = {}\n"
-                    "function face.draw(s)\n  gfx.clear('black')\n"
-                    "  local col = s.phase == 'speaking' and 0x00ffff or 0xff00ff\n"
-                    "  gfx.rect(64, 90, 40, 40, col) gfx.rect(136, 90, 40, 40, col)\n"
-                    "  if s.mood == 'happy' then gfx.rect(100, 170, 40, 10, 0xffff00) end\nend\nreturn face\n")
-        await say("Here it is:\n```lua\n" + code + "```\n", step=40)
-    elif last["role"] == "tool" and "badge_face_style" in called:
-        res = json.loads(last["content"])
-        await say(f"Face: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
-    elif last["role"] == "user" and "badge_face_style" in tools and "face style" in last["content"]:
-        normal = "normal" in last["content"]
-        args = json.dumps({"action": "use", "name": "normal"} if normal else
-                          {"action": "make", "name": "test squares", "request": last["content"]})
-        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_f", "type": "function",
-                                                                   "function": {"name": "badge_face_style",
-                                                                                "arguments": args}}]}}]}))
     elif last["role"] == "user" and str(last["content"]).startswith("(A standing instruction"):
         await say("Standing: " + last["content"].split(") ", 1)[1])
     elif last["role"] == "tool" and "standing_add" in called:
@@ -152,12 +118,13 @@ async def chat(request):
                       else f"Sorry, that failed: {res.get('error')}.")
         else:
             await say("好的，表情换好了。还需要别的吗？" if res.get("ok") else f"抱歉，没做成：{res.get('error')}。")
-    elif ("开心" in last["content"] or "happy" in last["content"]) and "badge_face" in tools:
+    elif ("开心" in last["content"] or "happy" in last["content"]) and "badge_show" in tools:
         if not request.app.get("silent_tools"):
             await say("Smiling now." if "happy" in last["content"] else "好的，马上换成开心的表情。")
-        args = '{"mood": "happy"}'
+        # "坏" (broken): arguments the tool refuses, so the reply has to explain the failure
+        args = '{"kind": "nonsense"}' if "坏" in last["content"] else '{"kind": "card", "title": "Happy", "text": ":)"}'
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [
-            {"index": 0, "id": "call_a", "type": "function", "function": {"name": "badge_face", "arguments": ""}}]}}]}))
+            {"index": 0, "id": "call_a", "type": "function", "function": {"name": "badge_show", "arguments": ""}}]}}]}))
         for i in range(0, len(args), 4):
             await r.write(_sse({"choices": [{"delta": {"tool_calls": [
                 {"index": 0, "function": {"arguments": args[i:i + 4]}}]}}]}))

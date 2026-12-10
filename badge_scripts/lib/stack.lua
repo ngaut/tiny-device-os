@@ -148,6 +148,8 @@ return function(rows,top,bottom)
       if ms[i].pad then
         hint='a key pad shows all its keys: keep at most a title and its value above it and make its action '..
           'one of the keys (OK), or put the pad on a screen of its own'
+      elseif list[i][1]=='box' and list[i].h and not hint:find('key pad') then
+        hint='leave out the box h: a box without h takes the space left over and its draw gets the real w and h'
       elseif list[i][1]=='choices' and not list[i].page and not hint:find('key pad') then
         hint='give the choices page=1 (they add their own more control and pages wrap), or fewer rows'
       end

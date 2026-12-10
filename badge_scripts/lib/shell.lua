@@ -32,7 +32,6 @@ local Z = C.zones                                -- the screen contract (display
 local TOP, BOTTOM = G.strips(Z)                  -- square y: the system strips begin above/below these
 
 local link, detail, phase, heard = 'finding', '', 'idle', ''
-local jarvis_mood, app_mood, flash_mood, flash_until, mood_told = 'neutral', nil, nil, 0, nil
 local app = {running = false, screen = false, touch = false, frames = false}
 local talking, layers = false, nil
 local retry_until, interrupted
@@ -100,30 +99,17 @@ local function talk(on)
   sys('talk', on)
 end
 
--- ------------------------------------------------------------------ the face style
-local default                                    -- the built-in face: made only when no style draws
-local function builtin() default = default or use('facekit').new {} return default end
-local style, tries, tried, told = nil, 0, 0, true
-do
-  local ok, s = pcall(use, 'face')
-  if ok and type(s) == 'table' and type(s.draw) == 'function' then
-    style, tried, told = s, 0, false
-    tries = s.kit and 8 or 32                     -- every mood once (a facekit style), else in every phase
-  else
-    if not ok and not tostring(s):find('no library', 1, true) then send('face_error', tostring(s)) end
-    style = builtin()
-  end
-end
-local MOODS = {'neutral', 'happy', 'sad', 'angry', 'surprised', 'sleepy', 'thinking', 'love'}
-local PHASES = {'idle', 'listening', 'thinking', 'speaking'}
+-- ------------------------------------------------------------------ the face
+-- Home's face: the built-in one. A face of the wearer's own is an app like any other (facekit is
+-- there for apps too).
+local face = use('facekit').new {}
 
 local function mood()
   if link == 'pairing' then return 'neutral' end
   if link ~= 'online' then return link == 'offline' and 'sad' or 'sleepy' end
   if talking or phase == 'listening' then return 'surprised' end
   if phase == 'thinking' then return 'thinking' end
-  if flash_mood and now() < flash_until then return flash_mood end
-  return app_mood or jarvis_mood
+  return 'neutral'
 end
 
 -- ------------------------------------------------------------------ what this layer draws
@@ -268,8 +254,6 @@ on('text', function(kind, text)
     captions.say(text, C.ink, 8000)           -- what Jarvis says, readable with the sound off
   end
 end)
-on('jarvis_face', function(m) used() jarvis_mood = m or 'neutral' end)
-on('app_face', function(m) used() app_mood = m end)
 on('app_show', function(text, ms, rgb)
   used()
   captions.show(text, ms, rgb)
@@ -315,9 +299,9 @@ local function capture(x,y,at)
         if not visible or C.hit(x,y)~=visible then print("Touch: panel moving") return end
         end_slide(a.view,true)
       end
-    else
-      animate()
-      if settle then print("Touch: panel closing") return end
+    else                                         -- a panel on its way out: finish it now and let the
+      animate()                                  -- finger through (a phone never drops a touch for an
+      if settle then end_slide(a.view,false) end -- animation)
     end
     redraw()
   end
@@ -330,7 +314,7 @@ local function capture(x,y,at)
     if not rim or owner~=v then print("Touch: screen changed") return end
   end
   local r=G.route(Z,{view=v,panel=system_view(v),canvas=app.canvas,touch=app.touch,x=x,y=y})
-  local p={owner=v,x0=x,y0=y,t0=at,top=r.top,bottom=r.bottom,widget_edge=r.widget_edge,dir=r.dir,app=r.app}
+  local p={owner=v,x0=x,y0=y,t0=at,top=r.top,bottom=r.bottom,own=r.own,widget_edge=r.widget_edge,dir=r.dir,app=r.app}
   press=p
   if r.panel then
     p.id,p.epoch=C.capture(x,y)
@@ -345,9 +329,12 @@ end
 
 -- Whether a press becomes a pull, how far the panel follows and whether it
 -- settles open are gestures.lua's (G.pull, G.drag_offset, G.settles_open).
-local function slide(p,dx,dy,release)
+local function slide(p,dx,dy,release,at)
   if not p.dir then return false end
   local distance=G.travel(p.dir,dy,Z.size)
+  p.samples=p.samples or {}                      -- for the release's speed (a flick commits)
+  p.samples[#p.samples+1]={at or now(),dy}
+  if #p.samples>8 then table.remove(p.samples,1) end
   if not p.sliding then
     local held=p.closing and p.id
     local what=G.pull{dir=p.dir,closing=p.closing,held=held,dx=dx,dy=dy,size=Z.size,
@@ -371,7 +358,7 @@ local function slide(p,dx,dy,release)
   local hidden=G.hidden(p.owner,Z.size)
   shift(G.drag_offset(p.dir,p.closing,hidden,distance))
   if release then
-    local opened=G.settles_open(p.closing,distance,p.peak)
+    local opened=G.settles_open(p.closing,distance,p.peak,G.speed(p.samples,p.dir))
     press=nil
     settle={view=p.owner,opened=opened,start=now(),from=offset,to=opened and 0 or hidden}
     if settle.to==offset then end_slide(p.owner,opened) end
@@ -381,13 +368,18 @@ local function slide(p,dx,dy,release)
 end
 
 on('finger',function(state,x,y,at)
+  local dark=resting or manual_standby
   used(true)
-  if state=='down' then capture(x,y,at) return end
+  -- The touch that wakes a dark screen only wakes it, as on a phone: nobody saw what it would press.
+  if state=='down' then
+    if not dark then capture(x,y,at) end
+    return
+  end
   local p=press
   if not p then return end
   if state~='move' and state~='up' then cancel_press() redraw() return end
   local dx,dy=x-p.x0,y-p.y0
-  if slide(p,dx,dy,state=='up') then return end
+  if slide(p,dx,dy,state=='up',at) then return end
   if G.dragged(dx,dy) then p.drag=true end
   if p.epoch then
     local id,epoch=C.hit(x,y)
@@ -417,7 +409,7 @@ on('finger',function(state,x,y,at)
     if v=='apps' and apps.trace_dialog then apps.trace_dialog(p,x,y) end
   end
   -- What a release does is gestures.lua's G.release (host-tested); the shell only carries it out.
-  local action,why=G.release{view=v,panel=system_view(v),widget_edge=p.widget_edge,top=p.top,bottom=p.bottom,
+  local action,why=G.release{view=v,panel=system_view(v),widget_edge=p.widget_edge,top=p.top,bottom=p.bottom,own=p.own,
     dx=dx,dy=dy,drag=p.drag,id=p.id,cancel=p.cancel,running=app.running}
   if action=='close' then
     if v=='apps' then apps.close()
@@ -470,32 +462,13 @@ every(5000, function()
 end)
 
 -- ------------------------------------------------------------------ the frame
-local st, acc = {mood = 'neutral', phase = 'idle', level = 0, t = 0}, 0
+local st = {mood = 'neutral', phase = 'idle', level = 0, t = 0}
 local function lively()
-  return talking or phase ~= 'idle' or (flash_mood and now() < flash_until) or wifi.active()
+  return talking or phase ~= 'idle' or wifi.active()
 end
 local function face_frame(dt,m)
-  acc = acc + (dt or 33)
-  if tried < tries then                          -- a new style: every mood once, before it shows
-    local mo, ph = MOODS[tried % 8 + 1], style.kit and 'speaking' or PHASES[tried // 8 + 1]
-    tried = tried + 1
-    local ok, err = pcall(style.draw, {mood = mo, phase = ph, level = ph == 'speaking' and 60 or 0, t = now(),
-      dt = 33, trial = true}, 33)
-    if not ok then
-      send('face_error', 'in mood ' .. mo .. ', phase ' .. ph .. ': ' .. tostring(err))
-      style, tries, told = builtin(), 0, true
-    end
-    return
-  end
-  if not told then told = true send('face_ok', tries) end
-  st.mood, st.phase, st.level, st.t, st.dt = m, phase, voice_level(), now(), acc
-  acc = 0
-  local ok, err = pcall(style.draw, st, st.dt)
-  if not ok then
-    send('face_error', tostring(err))
-    style = builtin()
-    return
-  end
+  st.mood, st.phase, st.level, st.t, st.dt = m, phase, voice_level(), now(), dt or 33
+  face.draw(st, st.dt)
   captions.face(stage)
   gfx.present()
 end
@@ -542,8 +515,6 @@ local function draw_frame(dt)
   end
   frame_rate((settle or (press and press.sliding) or (v=='apps' and apps.fast()))
     and FPS_LIVE or voice_state and FPS_VOICE or FPS_IDLE)
-  local m=mood()
-  if m~=mood_told then mood_told=m sys('mood',m) end
   if v=='apps' then
     apps.update()
     apps.draw(force,settle or press and press.sliding)
@@ -558,7 +529,7 @@ local function draw_frame(dt)
   elseif v=='app' then
     local w=app.canvas~=360 and widgets.current()
     captions.overlay(w and widgets.line(w),w and w.color,voice_state)
-  else face_frame(dt,m) end
+  else face_frame(dt,mood()) end
   -- What shows where is gestures.lua's G.status (host-tested): lasting status never covers an app.
   if status.ring then C.voice_ring(status.ring,now()) end
   if status.pill then

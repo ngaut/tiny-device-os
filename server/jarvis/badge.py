@@ -19,6 +19,3 @@ class Badge:
     @property
     def state(self):
         return self.sess.state
-
-    async def call(self, name, args, timeout=6.0):
-        return await self.sess.call(name, args, timeout=timeout)

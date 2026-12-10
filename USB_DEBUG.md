@@ -16,13 +16,14 @@ From the repository root, with Python and `pyserial` installed:
 .venv-flash/bin/python scripts/badge_debug.py hold 110 140 --ms 800 --screen /tmp/after-hold.png
 .venv-flash/bin/python scripts/badge_debug.py swipe 180 350 180 60 --ms 600 --screen /tmp/kept.png
 .venv-flash/bin/python scripts/badge_debug.py swipe 180 10 180 300 --ms 600 --screen /tmp/controls.png
+.venv-flash/bin/python scripts/badge_debug.py key double --screen /tmp/home.png    # Home, as a double click on the key
 .venv-flash/bin/python scripts/badge_debug.py logs --seconds 10
 .venv-flash/bin/python scripts/badge_debug.py wifi join 'Guest WiFi'
 .venv-flash/bin/python scripts/badge_debug.py jarvis-host ''                          # this Mac's Jarvis (as Settings → Jarvis → This Mac)
 .venv-flash/bin/python scripts/badge_debug.py jarvis-host tiny-device-os.vercel.app   # Cloud (as Settings → Jarvis → Cloud)
 ```
 
-Coordinates use the full **360×360 screen**, with `(0,0)` at the top left. The PNG makes the area outside the round display transparent. Lua apps using the central 240×240 canvas have an offset of `(60,60)` relative to these coordinates. A tap on a destructive control has the same effect as a physical tap; inspect the image first.
+Coordinates use the full **360×360 screen**, with `(0,0)` at the top left. The PNG makes the area outside the round display transparent. Lua apps using the central 240×240 canvas have an offset of `(60,60)` relative to these coordinates. A tap on a destructive control has the same effect as a physical tap; inspect the image first. `key click|double|hold` presses the power key through the same rules as a finger on it (double: Home, stopping the app on screen; click: screen off; hold: talk to Jarvis); a real press cancels it.
 
 `capture` creates a new directory with a screen image, status JSON and two seconds of USB logs. Status includes badge identity, firmware ELF hash, effective UI library hashes, the running app slot, catalog titles/states, panel position, update blockers, input losses, frame counters, memory, Wi-Fi and Cloud state. It excludes Wi-Fi passwords, pairing keys, app source and transcripts. Ordinary firmware logs may contain user content; review a report before sharing it.
 

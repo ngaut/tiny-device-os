@@ -38,24 +38,32 @@ check(Z.safe <= half and corner <= Z.safe + 1, 'the square sits inside the safe 
 
 -- ---------------------------------------------------------------- whose a press is
 local top, bottom = G.strips(Z)
-check(top == 0 and bottom == 240, 'strips in square coordinates', top, bottom)
+check(top == 0 and bottom == 240, 'strips in square coordinates: outside the square', top, bottom)
+local rt, rb = G.strips(Z, true)
+check(rt == -20 and rb == 260, 'over a touch app only the rim', rt, rb)
 local function route(t)
   t.x = t.x or 120
   return G.route(Z, t)
 end
-same(route{view = 'app', canvas = 240, touch = true, y = -1}, {top = true, bottom = false, dir = 1, app = false}, 'square, top strip')
-same(route{view = 'app', canvas = 240, touch = true, y = 0}, {top = false, bottom = false, app = true}, 'square, first row')
-same(route{view = 'app', canvas = 240, touch = true, y = 239}, {top = false, bottom = false, app = true}, 'square, last row')
-same(route{view = 'app', canvas = 240, touch = true, y = 240}, {top = false, bottom = true, dir = -1, app = false}, 'square, bottom strip')
-same(route{view = 'app', canvas = 240, touch = true, x = -1, y = 100}, {top = false, bottom = false, app = false}, 'square, left rim')
--- A full-screen board's edge rows sit beside the strips: the app hears the press until it is a pull.
-same(route{view = 'app', canvas = 360, touch = true, y = -50}, {top = true, bottom = false, dir = 1, app = true}, 'board, top strip')
-same(route{view = 'app', canvas = 360, touch = true, y = 280}, {top = false, bottom = true, dir = -1, app = true}, 'board, bottom strip')
+-- An app that takes touch hears every press, in its own coordinates; only a rim press can turn into
+-- a system pull (and then the app's press is cancelled).
+same(route{view = 'app', canvas = 240, touch = true, y = -31}, {top = true, bottom = false, dir = 1, app = true, own = true}, 'square, top rim')
+same(route{view = 'app', canvas = 240, touch = true, y = -1}, {top = false, bottom = false, app = true, own = true}, 'square: above it, still the app')
+same(route{view = 'app', canvas = 240, touch = true, y = 0}, {top = false, bottom = false, app = true, own = true}, 'square, first row')
+same(route{view = 'app', canvas = 240, touch = true, y = 239}, {top = false, bottom = false, app = true, own = true}, 'square, last row')
+same(route{view = 'app', canvas = 240, touch = true, y = 250}, {top = false, bottom = false, app = true, own = true}, 'square: a finger low on it is the app\'s')
+same(route{view = 'app', canvas = 240, touch = true, y = 283}, {top = false, bottom = true, dir = -1, app = true, own = true}, 'square, a tap at the very bottom (the eyes look down)')
+same(route{view = 'app', canvas = 240, touch = false, y = 250}, {top = false, bottom = true, dir = -1, app = false}, 'taps-only app: the wide strip')
+same(route{view = 'app', canvas = 240, touch = true, x = -1, y = 100}, {top = false, bottom = false, app = true, own = true}, 'square, left of it')
+same(route{view = 'app', canvas = 360, touch = true, y = -50}, {top = true, bottom = false, dir = 1, app = true, own = true}, 'board, top rim')
+same(route{view = 'app', canvas = 360, touch = true, y = 280}, {top = false, bottom = true, dir = -1, app = true, own = true}, 'board, bottom rim')
+same(route{view = 'app', canvas = 360, touch = true, y = 250}, {top = false, bottom = false, app = true, own = true}, 'board, low but not the rim')
 same(route{view = 'app', canvas = 360, touch = false, y = 100}, {top = false, bottom = false, app = false}, 'taps-only app')
-same(route{view = 'face', canvas = 240, touch = true, y = 250}, {top = false, bottom = true, dir = -1, app = false}, 'home')
-same(route{view = 'apps', panel = true, y = 250}, {top = false, bottom = true, panel = true, widget_edge = false}, 'panel')
+same(route{view = 'face', canvas = 240, touch = true, y = 250}, {top = false, bottom = true, dir = -1, app = false}, 'home: the wide strip')
+same(route{view = 'apps', panel = true, y = 250}, {top = false, bottom = true, panel = true, widget_edge = false}, 'panel: the wide strip')
 same(route{view = 'widget', panel = true, y = -10}, {top = true, bottom = false, widget_edge = true, dir = 1, app = false}, 'widget rim')
 check(G.app_tap({top = false, bottom = false}) and not G.app_tap({top = true}) and not G.app_tap({bottom = true}), 'taps away from strips')
+check(G.app_tap({bottom = true, own = true}) and G.app_tap({top = true, own = true}), 'a touch app\'s unmoved press on the rim is its tap')
 
 -- ---------------------------------------------------------------- when a press becomes a pull
 local size = Z.size
@@ -63,15 +71,16 @@ local function pull(t) t.size = size return G.pull(t) end
 check(G.travel(1, 500, size) == size and G.travel(1, -20, size) == 0 and G.travel(-1, -70, size) == 70, 'travel')
 check(pull{dir = 1, dx = 18, dy = 17} == 'sideways', 'across first: the axis locks sideways')
 check(pull{dir = 1, dx = 18, dy = 18} == nil, 'a diagonal is not yet sideways')
-check(pull{dir = 1, dx = 0, dy = 9} == nil and pull{dir = 1, dx = 0, dy = 10} == 'pull', '10 px down from the top pulls')
-check(pull{dir = -1, dx = 0, dy = 10} == nil and pull{dir = -1, dx = 0, dy = -10} == 'pull', 'up from the bottom')
+check(pull{dir = 1, dx = 0, dy = G.PULL - 1} == nil and pull{dir = 1, dx = 0, dy = G.PULL} == 'pull', 'PULL px down from the top rim')
+check(pull{dir = -1, dx = 0, dy = G.PULL} == nil and pull{dir = -1, dx = 0, dy = -G.PULL} == 'pull', 'up from the bottom rim')
+check(pull{dir = -1, dx = 0, dy = -12} == nil, 'a finger resting on the rim drifts: not yet a swipe')
 check(pull{dir = 1, dx = 12, dy = 12} == nil, 'no further down than across: not yet')
 -- On an open panel a pull closes it; a press on one of its buttons may roll a little first.
 check(pull{dir = -1, closing = true, held = 'row', retained = true, dx = 0, dy = -39} == nil, 'a roll on a button')
 check(pull{dir = -1, closing = true, held = 'row', retained = true, dx = 0, dy = -40} == 'pull', 'too far for a roll')
 check(pull{dir = -1, closing = true, held = 'row', retained = false, dx = 0, dy = -21} == nil, 'held slop is 22')
 check(pull{dir = -1, closing = true, held = 'row', retained = false, dx = 0, dy = -22} == 'pull', 'off its button: pull')
-check(pull{dir = -1, closing = true, dx = 0, dy = -10} == 'pull', 'from empty panel space, 10 px')
+check(pull{dir = -1, closing = true, dx = 0, dy = -G.PULL} == 'pull', 'from empty panel space, PULL px')
 
 -- ---------------------------------------------------------------- where the panel goes
 check(G.hidden('apps', size) == size and G.hidden('settings', size) == -size, 'Kept below, controls above')
@@ -83,8 +92,15 @@ check(G.settles_open(false, 55, 55 + G.REVERSE - 1), 'a small turn back still op
 check(not G.settles_open(false, 55, 55 + G.REVERSE), 'turning back REVERSE px retracts it')
 check(not G.settles_open(true, 60, 60) and G.settles_open(true, 30, 30), 'a closing pull closes at SWIPE')
 check(G.settles_open(true, 60, 60 + G.REVERSE), 'a closing pull turned back leaves it open')
+check(G.settles_open(false, 20, 20, G.FLICK) and not G.settles_open(false, 20, 20, G.FLICK - 0.01), 'a flick opens early')
+check(not G.settles_open(false, G.FLICK_MIN - 1, G.FLICK_MIN - 1, 2), 'not a twitch, however fast')
+check(not G.settles_open(true, 20, 20, G.FLICK), 'a closing flick closes')
+check(G.speed({{1000, 0}, {1040, -20}, {1080, -60}}, -1) == 0.75, 'speed along the way, over the last 80 ms')
+check(G.speed({{0xfffffff0, 0}, {0x30, -40}}, -1) == 0.625, 'across the clock wrap')
+check(G.speed({{1000, 0}}, -1) == 0, 'one sample: no speed')
 local a = {start = 1000, from = 200, to = 0}
-check(G.settle(a, 1000) == 200 and G.settle(a, 1070) == 50 and G.settle(a, 1000 + G.SETTLE_MS) == nil, 'eases to rest')
+check(G.settle(a, 1000) == 200 and G.settle(a, 1000 + G.SETTLE_MS // 2) == 25 and G.settle(a, 1000 + G.SETTLE_MS) == nil,
+  'eases out to rest')
 
 -- ---------------------------------------------------------------- what a release does
 local function release(t)

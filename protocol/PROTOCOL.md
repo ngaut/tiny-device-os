@@ -42,12 +42,12 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
 1. Within 10 s of connecting, the badge sends `hello`. It names its key by id and never sends it:
 
    ```json
-   {"v":1,"type":"hello","node":"badge","fw":"0.1","abi":3,"caps":["face","battery"],"device":"3f9a0c1d2e4b","cnonce":"<32 hex>","codec":"pcm16"}
+   {"v":1,"type":"hello","node":"badge","fw":"0.1","abi":3,"caps":["battery"],"device":"3f9a0c1d2e4b","cnonce":"<32 hex>","codec":"pcm16"}
    ```
 
    - `device` is the id from pairing, or `shared` for clients using `server.device_key` from
      `config.toml` (tests). `cnonce` is 16 fresh random bytes, in hex.
-   - `caps` lists what the badge has right now: `face`, `battery` (and `script`, below). Jarvis only
+   - `caps` lists what the badge has right now: `battery` (and `script`, below). Jarvis only
      sees the matching tools.
    - `node` names the client: `badge` (`abi/kernel.toml`; a script's signature covers it).
    - On Cloud, a new connection replaces the previous link for the same authenticated badge, which gets
@@ -66,7 +66,7 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
    time) and sends nothing more to a server that fails it.
 3. The client proves it: `auth {mac}`, `mac = HMAC-SHA256(key, "jarvis-client:" + snonce + ":" + cnonce)`.
    A wrong `mac` gets `error {message: "bad key"}`; either error closes the connection.
-4. The server answers `welcome`: `{"session": 3, "tools": ["badge_face", …]}`.
+4. The server answers `welcome`: `{"session": 3, "tools": ["status_get", …]}`.
 5. The badge may send `state` at any time. Its fields are merged into the session state, e.g. `{"battery": 87}`; the `status_get` tool reads it. A `caps` list in `state` replaces the capabilities.
 
 The handshake keeps the key off the network and stops impersonation in both directions. It does
@@ -93,26 +93,10 @@ that can intercept the LAN traffic.
 
 ## Tool calls
 
-The server sends `cmd`; the badge executes it and answers `ack`. With no ack within 6 s the call counts as failed.
-
-```json
-{"v":1,"type":"cmd","id":7,"name":"badge_face","args":{"mood":"happy"}}
-{"v":1,"type":"ack","id":7,"ok":true,"result":{"mood":"happy"}}
-{"v":1,"type":"ack","id":7,"ok":false,"error":"not available on this badge"}
-```
-
-| Tool | Needs cap | Arguments |
-| --- | --- | --- |
-| `badge_face` | `face` | `mood`: neutral, happy, sad, angry, surprised, sleepy, thinking, love |
-| `status_get` | — | Handled by the server: reads `state` |
-| `time_now` | — | Handled by the server |
-
-- Commands carry a target value, never a toggle, so a retry is harmless.
-- The badge checks a command again and may refuse it; one it does not know is answered
-  `ok: false, error: "not available on this badge"`.
-- Jarvis's other tools (`badge_show`, `badge_ask`, `badge_program`, `badge_face_style`,
-  `badge_permissions`, the standing instructions) run on the Mac and reach the badge as scripts,
-  files and `script_msg` (below).
+Jarvis carries out its tools on the Mac. `status_get` reads the session's `state`; `time_now` is the
+Mac's clock. The tools that change the badge (`badge_show`, `badge_ask`, `badge_program`,
+`badge_permissions`, the standing instructions) reach it as scripts, files and
+`script_msg` (below). There is no separate command channel.
 
 ## Gestures
 
@@ -137,7 +121,7 @@ sends it after `welcome` when the hello's hash is not the hash of its file (`bad
 again whenever the file changes through `POST /api/script`:
 
 ```json
-{"v":1,"type":"script","name":"badge","code":"on('start', function() face('happy') end)","sig":"<64 hex>"}
+{"v":1,"type":"script","name":"badge","code":"on('start', function() show('Hello', 0) end)","sig":"<64 hex>"}
 ```
 
 - `sig = HMAC-SHA256(key, "jarvis-script:" + snonce + ":" + cnonce + ":" + name + ":" + sha256hex(code))`,
@@ -153,7 +137,7 @@ again whenever the file changes through `POST /api/script`:
 - `shell_msg {data}` (Jarvis → badge): for the system shell's `on("message")`: the widgets of
   `badge_show` and `badge_ask` (`{"widget": {...}}`), and what Jarvis is doing while it writes an
   app (`{"caption": "Writing your app…"}`, `""` ends it). The shell answers with `script_event`s
-  (`widget_closed`, `widget_done`, `ask_answer`, `face_ok`, `face_error`, `shell_started`,
+  (`widget_closed`, `widget_done`, `ask_answer`, `shell_started`,
   `shell_error`), and its own `script_call`s have ids from 1048576 up (trusted: no permissions).
 - `wifi {ssid, password}` (Jarvis → badge): a network to keep (up to 5, the newest first) and join;
   `ssid` `""` forgets them all. `wifi {forget}` forgets one. From the admin page. The badge's `state`

@@ -22,7 +22,7 @@ class UiSleep(unittest.TestCase):
                 (initial/(name+'.lua')).write_bytes(code)
             (files/'.system-ui').write_bytes(package(initial))
             blob=package();(files/'.update').write_bytes(blob)
-            original="face('happy') show('Keep me')\n"
+            original="show('Keep me')\n"
             if app:(root/'key.lua').write_text(original)
             env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
                      JV_UI_UPDATE_AT='900',JV_UI_UPDATE_HASH=hashlib.sha256(blob).hexdigest(),

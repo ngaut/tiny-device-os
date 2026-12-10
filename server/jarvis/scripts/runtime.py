@@ -17,7 +17,7 @@ from .install import SHELL_CALL_BASE
 # ---------------------------------------------------------------- what scripts ask of Jarvis
 # A script's say / ask / jarvis / clock / remember / recall (badge_script.h) arrive as script_call
 # {id, op, args} and get script_reply {id, ok, result | error}. Rates are per badge, a minute.
-SCRIPT_TOOLS = {"badge_face", "status_get", "time_now"}
+SCRIPT_TOOLS = {"status_get", "time_now"}
 RATES = {"say": 6, "ask": 6, "fetch": 12, "turn": 6, "picture": 12,
          "remember": 60}                # (each remember() rewrites the file)
 JSON_DEPTH = P.LIMITS["json_depth"]  # the badge turns deeper JSON into nil, and cJSON on its 8 KB

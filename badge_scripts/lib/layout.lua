@@ -77,7 +77,8 @@ end
 
 -- App text never lands on a control or on other text: both happen when a layout runs out of
 -- room, and both read as broken on the badge. Lines may touch; a label drawn again at the same
--- place with the same text is the same label. `owned`: a control drawing its own label.
+-- place with the same text is the same label, and a few px off its shadow. `owned`: a control
+-- drawing its own label.
 function K.label(x,y,w,h,t,owned)
   for _,c in ipairs(chips) do
     -- A mark wholly inside a control (a tick in a row) belongs to it; one across its edge does not. A
@@ -87,8 +88,9 @@ function K.label(x,y,w,h,t,owned)
         t,span{x,y,w,h},tostring(c[5]),span(c))
     end
   end
+  local near=math.max(3,h//8)       -- the same text a few px off is its shadow or outline, not a clash
   for _,o in ipairs(texts) do
-    if covers(o,x,y,w,h,1) and not (o[1]==x and o[2]==y and o[5]==t) then
+    if covers(o,x,y,w,h,1) and not (o[5]==t and math.abs(o[1]-x)<=near and math.abs(o[2]-y)<=near) then
       flaw(3,'texts %q %s and %q %s overlap; give each its own line or show less',o[5],span(o),t,span{x,y,w,h})
     end
   end

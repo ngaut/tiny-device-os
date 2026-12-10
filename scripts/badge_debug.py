@@ -55,6 +55,10 @@ def main():
             p.add_argument('end_x', type=int); p.add_argument('end_y', type=int)
         p.add_argument('--ms', type=int, default={'tap':120,'hold':800,'swipe':500}[name])
         p.add_argument('--screen', type=Path, help='Save the following screen')
+    p = sub.add_parser('key', help='Press the key as a finger would: click (screen off), double (Home), hold (talk)')
+    p.add_argument('press', choices=['click', 'double', 'hold'])
+    p.add_argument('--ms', type=int, help='hold: how long (default 800)')
+    p.add_argument('--screen', type=Path, help='Save the following screen')
     p = sub.add_parser('finger', help='Replay one imperfect contact and print its timed path')
     p.add_argument('x', type=int); p.add_argument('y', type=int)
     p.add_argument('--profile', choices=['tap','careful','swipe'], default='tap')
@@ -105,6 +109,12 @@ def main():
         elif args.command in ('tap','hold','swipe'):
             client.gesture(args.x, args.y, getattr(args,'end_x',args.x), getattr(args,'end_y',args.y), args.ms)
             print('Gesture released. Verify the resulting screen or status.')
+            if args.screen:
+                client.screen(args.screen); print(args.screen.resolve())
+        elif args.command == 'key':
+            ms = [args.ms] if args.press == 'hold' and args.ms else client.KEY_PRESSES[args.press]
+            client.key(ms)
+            print('Key released. Verify the resulting screen or status.')
             if args.screen:
                 client.screen(args.screen); print(args.screen.resolve())
         elif args.command in ('finger','trace'):

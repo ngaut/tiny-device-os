@@ -50,13 +50,11 @@ SHELL_CALL_BASE = P.LIMITS["shell_call_base"]    # its requests to Jarvis: ids f
 
 
 def libs(ctx):
-    """{name: bytes} of the libraries Jarvis keeps on the badge: badge_scripts/lib's app libraries
-    and "face", the face style in use (faces.py) if any."""
-    from .. import faces
+    """{name: bytes} of the libraries Jarvis keeps on the badge: badge_scripts/lib's app libraries."""
     d = _dir(ctx) / "lib"
     out = {}
     for p in sorted(d.glob("*.lua")) if d.is_dir() else []:
-        if _FILE.match(p.stem) and p.stem not in SYSTEM_UI and p.stem != "face":
+        if _FILE.match(p.stem) and p.stem not in SYSTEM_UI:
             try:
                 data = compact(p.read_bytes())
             except (OSError, UnicodeError):
@@ -68,9 +66,6 @@ def libs(ctx):
                 out[p.stem] = data
             else:
                 log.warning("library %s is %d bytes, over the badge's %d: not sent", p.stem, len(data), MAX_FILE)
-    style = faces.code(ctx)
-    if style:
-        out["face"] = style
     if len(out) > MAX_FILES:
         raise ValueError(f"{len(out)} libraries to sync; the badge keeps {MAX_FILES}")
     return out
@@ -281,6 +276,43 @@ def remember_revision(ctx, code):
     tmp.replace(dest)
 
 
+def brief(err):
+    """A badge error as the writer needs it: a layout flaw without the library's own traceback (its
+    frames are display.lua's, not the app's); a crash keeps its traceback, which names the app's lines."""
+    err = str(err or "")
+    if "layout: " in err:
+        err = err.split("\nstack traceback:", 1)[0]
+    return err.strip()[:800]
+
+
+def _flaws_file(ctx):
+    return path_for(ctx).parent / ".revisions" / "flaws.json"
+
+
+def remember_flaw(ctx, digest, flaw):
+    """Revision `digest` went in with its layout rules relaxed because of `flaw`: an edit hears it."""
+    path = _flaws_file(ctx)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        flaws = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        flaws = {}
+    flaws.pop(digest, None)
+    flaws[digest] = brief(flaw)
+    flaws = dict(list(flaws.items())[-64:])                          # the latest few apps' worth
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(flaws, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def flaw_of(ctx, digest):
+    """The layout flaw revision `digest` was installed with, or ""."""
+    try:
+        return json.loads(_flaws_file(ctx).read_text(encoding="utf-8")).get(digest) or ""
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def _undo_file(ctx):
     return path_for(ctx).parent / ".revisions" / "undo.json"
 
@@ -430,9 +462,6 @@ def handle(sess, ctx, m):
             log.info("badge: script event %s %s", ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
             d = ev["data"] if isinstance(ev["data"], dict) else {}
-            if ev["name"] in ("face_error", "face_ok"):                   # the shell: the face style's trial
-                from .. import faces
-                faces.failed(sess, ev["data"]) if ev["name"] == "face_error" else faces.passed(sess)
             if ev["name"] == "ask_answer" and sess.asking:                # the shell: a tap on badge_ask's options
                 sess.asking.tapped(d)
             if (ev["name"] == "widget_closed" and sess.asking and d.get("id") == sess.asking.widget_id

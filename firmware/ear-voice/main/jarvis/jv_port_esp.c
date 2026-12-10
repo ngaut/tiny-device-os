@@ -52,6 +52,7 @@ void jv_event_wait(jv_event_t *e, uint32_t ms)
 }
 
 uint32_t jv_now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+uint32_t jv_stable_session_ms(void) { return 30000u; }
 uint32_t jv_now_us(void) { return (uint32_t)esp_timer_get_time(); }
 
 void jv_sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1); }

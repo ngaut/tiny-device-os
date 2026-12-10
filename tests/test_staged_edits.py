@@ -61,7 +61,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
             spare = scripts.MAX_CODE - header_size - len(swatch.encode()) - len("--[[]]\n")
             self.assertGreaterEqual(spare, 0)
             swatch += "--[[" + "x" * spare + "]]\n"
-            peer = "-- " + secrets.token_hex(4) + "\ngfx.clear(0xff0000)\ngfx.present()\n"
+            peer = "-- " + secrets.token_hex(4) + "\ngfx.canvas(240)\ngfx.clear(0xff0000)\ngfx.present()\n"
 
             async def select(slot):
                 r.before = r.c.status()

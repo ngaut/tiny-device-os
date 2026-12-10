@@ -79,9 +79,11 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         await self.runner.cleanup()
         self.assertFalse(any('ERROR: AddressSanitizer' in line or 'runtime error:' in line for line in self.lines), self.lines)
 
-    async def start(self, fail=False, seconds=10):
+    async def start(self, fail=False, seconds=10, stable_ms=None):
         env = dict(os.environ, JV_FILES_DIR=str(self.files), JV_KEY_FILE=str(self.root / 'key'),
                    JV_FILE_DELAY_MS='1400', ASAN_OPTIONS='detect_leaks=0')
+        if stable_ms:
+            env['JV_STABLE_MS'] = str(stable_ms)          # a healthy connection this soon (the badge: 30 s)
         if fail:
             env['JV_FILE_FAIL'] = '1'
         self.proc = await asyncio.create_subprocess_exec(str(SIM), '127.0.0.1', str(self.port), '-', str(seconds),
@@ -154,11 +156,11 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         self.assertIn('AUDIO 320', self.lines)
 
     async def test_stable_session_resets_flapping_reconnect_delay(self):
-        conn = await self.start(seconds=60)
+        conn = await self.start(seconds=30, stable_ms=5000)
         for minimum, maximum, healthy in ((1, 3, False), (2, 4, False),
                                           (0, 1.2, True), (1, 3, False)):
             if healthy:
-                await asyncio.sleep(30.2)
+                await asyncio.sleep(5.2)
             # Let the client consume welcome before closing from the server side.
             await asyncio.sleep(.1)
             started = time.monotonic()

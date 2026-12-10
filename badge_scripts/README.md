@@ -95,7 +95,6 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `print(...)`, `now()` | log; milliseconds since boot |
 | `after(ms, fn)`, `every(ms, fn)`, `cancel(id)` | timers (16; `every` at least 20 ms; a failing `every` stops) |
 | `on(event, fn)` | `start`, `phase` (listening / thinking / speaking / idle), `link`, `text` (transcript / reply), `message` (from Jarvis), `touch` (tap / double_tap), `mood` (the face's mood as the screen shows it), `gesture` (below) |
-| `face(mood)` / `face(nil)` | hold a mood on the screen while Jarvis is idle / give it back |
 | `show(text [, ms [, color]])` | a line of text on the screen |
 | `draw(shapes)` / `draw(nil)` | its own picture instead of the face: fill, circle, rect, line, arc, text (on the canvas; native rasterization; no 64-command ceiling) |
 | `picture(url)` | a public image from the web, on the screen (needs `internet`) |
@@ -104,7 +103,7 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `store.get(key)`, `store.set(key, value)` | the app's own strings, kept on the badge: through restarts, reboots and updates of the app (a Jarvis edit, an applied update, a USB replace), erased when it is deleted from Trash. 4 KB in all (each entry its key, value and 3 bytes); keys 1 to 32 of `A-Z a-z 0-9 _ . -`; `set(key, nil)` removes. `set` returns true, or false and `"full"` / `"unavailable"` (an app that is not Kept, or Home) |
 | `say(text)` | Jarvis says it aloud (phase `speaking` meanwhile; the user talking interrupts it) |
 | `ask(prompt, fn)` | an answer from Jarvis's language model (prompt up to 64 KB, answer up to 16 KB, one question at a time) |
-| `jarvis(tool, args, fn)` | one of Jarvis's tools: badge_face, status_get, time_now |
+| `jarvis(tool, args, fn)` | one of Jarvis's tools: status_get, time_now |
 | `tell(text)` | a whole conversation turn, like something the user said but marked "(from the badge program)" |
 | `command(name, description, fn)` | teach Jarvis a new command: its language model calls `fn(details)` as a tool |
 | `status(text)` | a line in Jarvis's status note, so it knows what the program is doing |
@@ -178,7 +177,7 @@ Other libraries still sync through Jarvis using a serialized storage worker. Fil
 |---|---|
 | `shell` | the system shell (above); a program must not `use` it |
 | `gestures` | the shell's gesture detectors: shake, tilt, tip, face down, from `imu()` |
-| `facekit` | draws a face style from a short description (`badge_face_style`); the shell's default face |
+| `facekit` | an animated face from a short description: Home's built-in face, and any app's (`use 'facekit'.new(spec)`) |
 | `core` | `on(event, fn)` stays one handler per event for the program, while libraries add their own with `core.listen(event, fn)` |
 | `display` | interactive screens with automatic presentation, tap targets and updates to individual regions |
 | `halo` | the breathing glow on the rim (`d.halo`, loaded on its first call) |

@@ -104,6 +104,51 @@ static bool s_debug_active;
 static debug_gesture_t s_debug_gesture;
 static int64_t s_debug_since;
 
+/* The debug key (USB debug "key"): presses fed to key() as if the key moved, so a double click
+   goes Home and a hold talks by the same rules as a finger on it. ms: down, up, down... A real
+   press wins. */
+static atomic_bool s_vkey_ready, s_vkey_busy;     /* busy: a USB request is waiting for its presses */
+static atomic_int s_vkey_result;
+static uint16_t s_vkey_ms[KERNEL_DEBUG_KEY_MAX];
+static int s_vkey_n, s_vkey_i;
+static bool s_vkey_active;
+static int64_t s_vkey_next;
+
+const char *kernel_debug_key(const uint16_t *ms, int n)
+{
+    if (n < 1 || n > KERNEL_DEBUG_KEY_MAX || !(n & 1)) return "an odd number (1 to 7) of durations: down, up, down...";
+    for (int i = 0; i < n; i++) if (ms[i] < 40 || ms[i] > 3000) return "durations are 40..3000 ms";
+    bool idle = false;
+    if (!s_task || !atomic_compare_exchange_strong(&s_vkey_busy, &idle, true)) return "input busy";
+    memcpy(s_vkey_ms, ms, (size_t)n * sizeof ms[0]);
+    s_vkey_n = n;
+    atomic_store(&s_vkey_result, 0);
+    atomic_store(&s_vkey_ready, true);
+    xTaskNotifyGive(s_task);
+    int64_t until = esp_timer_get_time() + 25000000;
+    while (!atomic_load(&s_vkey_result) && esp_timer_get_time() < until) vTaskDelay(1);
+    int result = atomic_load(&s_vkey_result);
+    atomic_store(&s_vkey_busy, false);
+    return result == 1 ? NULL : result == 2 ? "the physical key was pressed" : "input timed out";
+}
+
+static bool vkey_down(int64_t now)
+{
+    if (!s_vkey_active && atomic_load(&s_vkey_ready)) {
+        atomic_store(&s_vkey_ready, false);
+        if (hal_key_down()) { atomic_store(&s_vkey_result, 2); return false; }
+        s_vkey_active = true, s_vkey_i = 0;
+        s_vkey_next = now + s_vkey_ms[0] * 1000LL;
+    }
+    if (!s_vkey_active) return false;
+    if (hal_key_down()) { s_vkey_active = false; atomic_store(&s_vkey_result, 2); return false; }
+    while (now >= s_vkey_next) {
+        if (++s_vkey_i >= s_vkey_n) { s_vkey_active = false; atomic_store(&s_vkey_result, 1); return false; }
+        s_vkey_next += s_vkey_ms[s_vkey_i] * 1000LL;
+    }
+    return !(s_vkey_i & 1);
+}
+
 static touch_capture_t capture;
 static portMUX_TYPE capture_lock=portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool capturing;
@@ -240,7 +285,8 @@ static void standby(void)
 
 static void key(int64_t now)
 {
-    bool down = hal_key_down();
+    bool virt = vkey_down(now);               /* (first: a real press must reach it, to cancel it) */
+    bool down = hal_key_down() || virt;
     bool shell = script_shell_running();
     static bool ready;
     if (!ready) {                             /* ignore the press that powered on the badge */
@@ -413,7 +459,8 @@ void kernel_run(void)
         int64_t until = next_battery < next_cpu ? next_battery : next_cpu;
         int64_t next_frame = now + script_frame_wait_us();
         if (next_frame < until) until = next_frame;
-        if ((s_finger.down || s_key.down || hal_key_down()) && now + TICK_US < until)
+        if ((s_finger.down || s_key.down || hal_key_down() || s_vkey_active || atomic_load(&s_vkey_ready))
+            && now + TICK_US < until)
             until = now + TICK_US;
         if (s_key.clicks && !s_key.down && !s_key.raw && s_key.deadline < until) until = s_key.deadline;
         if ((!touch_irq_seen || retry_touch) && next_touch < until) until = next_touch;

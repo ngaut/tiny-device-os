@@ -161,6 +161,35 @@ check(last_color == d.bg, 'ink on a dim pill becomes dark', tostring(last_color)
 d.pill('go', 130, 20, 90, 44, 'Go', d.ink)
 check(last_color == d.ink, 'ink on the surface stays light')
 
+-- A maxWidth narrower than one glyph would leave nothing (or dots) where the app meant text.
+d = app()
+d.begin('letters')
+fails(function() d.label(60, 20, 'T', d.accent, 88, 30) end, 'at most size 60 fits', 'tried on, the writer hears the size that fits')
+display_strict, display_lenient = nil, true                    -- a relaxed install (or an app from Kept)
+d = app()
+d.begin('letters')
+local drawn, real = {}, gfx.text
+gfx.text = function(x, y, t, c, size, ...) if y > -400 then drawn[#drawn + 1] = {t, size, y} end return real(x, y, t, c, size, ...) end
+local w = d.label(60, 20, 'T', d.accent, 88, 30)
+gfx.text = real
+check(drawn[1][1] == 'T' and w <= 30 and drawn[1][2] == 60 and drawn[1][3] == 48,
+  'running, a letter too big for its column is drawn smaller on the same baseline, not cut to dots',
+  tostring(drawn[1][1]), tostring(drawn[1][2]), tostring(drawn[1][3]), w)
+display_strict, display_lenient = true, nil
+d = app()
+d.begin('letters')
+d.label(60, 120, 'T', d.accent, 88, 60)
+d.label(120, 160, 'a long line of words', d.ink, 16, 60)
+check(true, 'a measured letter, and a long line cut short with its dots, are fine')
+
+-- The same text redrawn a few px off is its shadow, not a second line over it.
+d = app()
+d.begin('shadow')
+d.label(122, 63, 'TiDB', 0x17324d, 48)
+d.label(120, 60, 'TiDB', d.accent, 48)
+check(true, 'a drop shadow is not an overlap')
+fails(function() d.label(120, 80, 'TiDB', d.accent, 48) end, 'overlap', 'the same text a line lower')
+
 -- Text sits wholly inside a ring or outside it, never across its stroke; lines may not overprint.
 d = app()
 d.begin('ring')

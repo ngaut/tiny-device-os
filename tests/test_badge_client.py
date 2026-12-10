@@ -1,8 +1,7 @@
 """The badge's Jarvis client (C, firmware/ear-voice/main/jarvis) against the real Jarvis
 server and fake ASR/LLM/TTS: discovery, automatic pairing, the challenge-response
-hello, a spoken hold-to-talk turn with pre-roll, Jarvis's voice coming back, a badge_face command,
-the battery state, revocation, and a rogue "Jarvis" on the network that answers discovery.
-Builds the client with firmware/ear-voice/tests/host/build.sh first.
+hello, a spoken hold-to-talk turn with pre-roll, Jarvis's voice coming back, the battery state, revocation, and a rogue "Jarvis" on the network that answers discovery.
+Run after firmware/ear-voice/tests/host/build.sh (tests/run_all.sh builds once, then runs suites side by side).
 Run: python tests/test_badge_client.py"""
 import asyncio
 import hashlib
@@ -10,7 +9,6 @@ import json
 import math
 import os
 import socket
-import subprocess
 import sys
 import tempfile
 import time
@@ -35,14 +33,11 @@ ROGUE_UDP, ROGUE_WS = free_port(socket.SOCK_DGRAM), free_port()
 
 
 async def main():
-    build = ROOT / "firmware/ear-voice/tests/host/build.sh"
-    subprocess.run([str(build)], check=True, capture_output=True)
-
     fake = fake_services.make_app()
     fr = await start(fake, FAKE)
     base = f"http://127.0.0.1:{FAKE}/v1"
     tmp = Path(tempfile.mkdtemp())
-    ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": str(TMP / "jarvis_test_logs"),
+    ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": str(tmp / "logs"),
                                              "devices_file": str(tmp / "devices.sqlite3")},
                                   "llm": {"url": base}, "asr": {"backend": "mlx", "url": base},
                                   "tts": {"backend": "mlx", "url": base}})
@@ -70,8 +65,7 @@ async def main():
             if line == "PHASE idle" and any(x[1].startswith("HEARD") for x in lines) and faced is None:
                 sess = next(iter(ctx["sessions"].values()))
                 battery.append(sess.state.get("battery"))
-                faced = [await tools.execute(sess, "badge_face", '{"mood":"happy"}'),
-                         await tools.execute(sess, "badge_face", '{"mood":"nonsense"}')]
+                faced = True
                 await sess.send("metrics", asr_ms=123, first_audio_ms=456,
                                 llm_first_ms="private-invalid-timing", total_ms=-1,
                                 transcript="private-metrics-transcript", reply="private-metrics-reply",
@@ -103,9 +97,6 @@ async def main():
     check("Jarvis's voice comes back as 16 kHz PCM", audio_n > 16000 * 0.5, audio_n)
     check("transcript and reply texts arrive", any(l.startswith("TEXT transcript") for l in text)
           and any(l.startswith("TEXT reply") for l in text))
-    check("badge_face: shown and acknowledged; an unknown mood is refused",
-          faced and faced[0].get("ok") is True and faced[0].get("result") == {"mood": "happy"}
-          and faced[1].get("ok") is False and "FACE happy" in text, faced)
     check("battery state sent after connecting", battery == [64], battery)
     check("no memory errors in the C client (AddressSanitizer)", "ERROR: AddressSanitizer" not in err
           and "runtime error" not in err, err[-600:])
@@ -122,12 +113,19 @@ async def main():
     check("restart with a stored key: straight online, no pairing",
           any(l.startswith("LINK ONLINE") for l in out) and not any(l.startswith("LINK PAIRING") for l in out), out[:4])
 
-    async def run_badge(seconds, env=None, port=UDP):
+    async def run_badge(seconds, env=None, port=UDP, stop=None):
+        """The simulated badge for at most `seconds`; `stop` (an Event) ends it sooner, as its time
+        running out does."""
         proc = await asyncio.create_subprocess_exec(
             str(SIM), "127.0.0.1", str(port), "-", str(seconds), stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env={**os.environ, "JV_KEY_FILE": str(key_file), "JV_FILES_DIR": str(tmp / "libraries"),
                  "ASAN_OPTIONS": "detect_leaks=0", **(env or {})})
+        async def term():
+            await stop.wait()
+            if proc.returncode is None:
+                proc.terminate()
+        ender = asyncio.create_task(term()) if stop else None
         out = []
         while True:
             raw = await asyncio.wait_for(proc.stdout.readline(), 90)
@@ -137,27 +135,35 @@ async def main():
             out.append(line)
         err = (await proc.stderr.read()).decode()
         await proc.wait()
+        if ender:
+            ender.cancel()
         return out, err
 
     # Lua scripts (server/jarvis/scripts/, firmware/common/badge_script): a readable nonblank file selects the app
     sdir = tmp / "badge_scripts"
     ctx["cfg"]["server"]["scripts_dir"] = str(sdir)
-    demo = ('on("start", function() face("happy"); send("hello", {n = 1}) end)\n'
-            'on("message", function(d) face(d.mood); send("got", d) end)\n')
+    demo = ('on("start", function() show("happy", 0); send("hello", {n = 1}) end)\n'
+            'on("message", function(d) show(d.mood, 0); send("got", d) end)\n')
     sdir.mkdir(parents=True, exist_ok=True)
     (sdir / "badge.lua").write_text(demo)
 
-    async def script_run(seconds, during=None, env=None):
+    async def script_run(seconds, during=None, env=None, linger=0.5):
+        """Run the badge with `during`; once it has what it needs, the badge stops `linger` s later
+        (time for its last lines) rather than at the end of `seconds`, its upper bound."""
         for _ in range(100):        # the last run's session goes first (else `during` gets a dying one)
             if not any(s.node == "badge" for s in ctx["sessions"].values()):
                 break
             await asyncio.sleep(0.05)
-        task = asyncio.create_task(run_badge(seconds, env=env))
+        stop = asyncio.Event()
+        task = asyncio.create_task(run_badge(seconds, env=env, stop=stop))
         got = {}
         for _ in range(int(seconds * 20)):
             sess = next((s for s in ctx["sessions"].values() if s.node == "badge"), None)
             if sess and during and not got:
                 got = await during(sess) or {"done": True}
+                if linger is not None:              # (None: it runs its time: taps scripted at set times)
+                    await asyncio.sleep(linger)
+                    stop.set()
                 break
             if task.done():
                 break
@@ -179,15 +185,15 @@ async def main():
             msg_ok = r.status == 200
         await asyncio.sleep(0.4)
         cnonce, snonce = sess.nonces
-        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "badge", "face('sad')")
+        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "badge", "show('sad', 0)")
         return {"hash": sess.script_hash, "msg_ok": msg_ok, "events": events(), "sig": sig,
                 "status": await (await http.get(f"http://127.0.0.1:{JV}/api/scripts")).json()}
     s1, sout1, serr1 = await script_run(4, first)
     check("connect: Jarvis pushes the signed script from badge_scripts/badge.lua and the badge runs it",
           s1.get("hash") == hashlib.sha256(demo.encode()).hexdigest() and "script_status" in s1.get("events", [])
-          and 'SHELL app_face ["happy"]' in sout1, (s1.get("hash"), s1.get("events"), [l for l in sout1 if "SHELL" in l]))
-    check("the script's send() reaches Jarvis; a script_msg reaches its on('message') and sets the face",
-          s1.get("msg_ok") and s1["events"][-2:] == ["hello", "got"] and 'SHELL app_face ["sad"]' in sout1
+          and 'SHELL app_show ["happy",0,16777215]' in sout1, (s1.get("hash"), s1.get("events"), [l for l in sout1 if "SHELL" in l]))
+    check("the script's send() reaches Jarvis; a script_msg reaches its on('message') and shows it",
+          s1.get("msg_ok") and s1["events"][-2:] == ["hello", "got"] and 'SHELL app_show ["sad",0,16777215]' in sout1
           and ctx["script_events"][0]["data"] == {"mood": "sad"}, (s1.get("events"), sout1[-6:]))
     st = s1.get("status", {})
     check("/api/scripts lists the file and that the badge runs it", st.get("files", [{}])[0].get("file") == "badge.lua"
@@ -199,18 +205,18 @@ async def main():
                 break
             await asyncio.sleep(0.05)
         n0 = len(ctx["script_events"])
-        await sess.send("script", name="badge", code="face('sad')", sig=s1["sig"])           # old connection's
-        await sess.send("script", name="badge", code="face('sad')", sig="0" * 64)
+        await sess.send("script", name="badge", code="show('sad', 0)", sig=s1["sig"])           # old connection's
+        await sess.send("script", name="badge", code="show('sad', 0)", sig="0" * 64)
         await asyncio.sleep(0.5)
         return {"new": [e for e in list(ctx["script_events"])[:len(ctx["script_events"]) - n0]][::-1],
                 "hash": sess.script_hash}
     s2, sout2, serr2 = await script_run(3, again)
     statuses = [e["data"] for e in s2.get("new", []) if e["name"] == "script_status"]
     check("restart: the badge keeps the script and runs it at once; its hello names it, so nothing is resent",
-          'SHELL app_face ["happy"]' in sout2 and len(statuses) == 2, (statuses, [l for l in sout2 if "SHELL" in l]))
+          'SHELL app_show ["happy",0,16777215]' in sout2 and len(statuses) == 2, (statuses, [l for l in sout2 if "SHELL" in l]))
     check("a script signed for an earlier connection (a replay) or with a wrong signature is refused, the old one stays",
           [s.get("error") for s in statuses] == ["bad signature", "bad signature"] and s2.get("hash") == s1.get("hash")
-          and 'SHELL app_face ["sad"]' not in sout2, statuses)
+          and 'SHELL app_show ["sad",0,16777215]' not in sout2, statuses)
 
     # a crash while the script ran (JV_SCRIPT_CRASHED plays the restart): the badge pauses its kept
     # script, says why in hello, and Jarvis does not send it again by itself
@@ -224,7 +230,7 @@ async def main():
     check("after a crash while the script ran: the badge preserves it, tells Jarvis why, and Jarvis does not resend it",
           sc.get("hash") == "" and "crash" in str(sc.get("note")) and "script_status" not in new
           and "script_note" in new and "script_error" in new
-          and Path(str(key_file) + ".lua").read_text() == demo and 'SHELL app_face ["happy"]' not in soutc, (sc, new))
+          and Path(str(key_file) + ".lua").read_text() == demo and 'SHELL app_show ["happy",0,16777215]' not in soutc, (sc, new))
 
     # Home stops the app without changing the stored source.
     hist_before = set((sdir / ".history").glob("badge-*.lua")) if (sdir / ".history").is_dir() else set()
@@ -249,7 +255,7 @@ async def main():
         await asyncio.sleep(0.3)
         # refused (a syntax error): 422, the file goes back, the badge goes on with its script
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "face('sad')"}) as r:
+                             json={"code": "show('sad', 0)"}) as r:
             first_ok = r.status == 200
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
                              json={"code": "this is not lua"}) as r:
@@ -293,15 +299,15 @@ async def main():
     s3, sout3, serr3 = await script_run(8, remove)
     check("a script the badge refuses (syntax error): 422 with its error, the file and the badge keep the previous one",
           s3.get("first_ok") and s3["syntax"][0] == 422 and "syntax error" in s3["syntax"][1].get("error", "")
-          and s3["kept_file"] == "face('sad')" and s3["kept_hash"] == hashlib.sha256(b"face('sad')").hexdigest()
-          and 'SHELL app_face ["sad"]' in sout3 and sout3.count('SHELL app_face ["sad"]') >= 1, (s3.get("syntax"), s3.get("kept_file")))
+          and s3["kept_file"] == "show('sad', 0)" and s3["kept_hash"] == hashlib.sha256(b"show('sad', 0)").hexdigest()
+          and 'SHELL app_show ["sad",0,16777215]' in sout3 and sout3.count('SHELL app_show ["sad",0,16777215]') >= 1, (s3.get("syntax"), s3.get("kept_file")))
     check("a new script gets the current link state at its start", s3.get("sticky_ok") and s3.get("link_now") == "online",
           s3.get("link_now"))
     check("a script that fails at run time reports the error to Jarvis (script_error, with the line)",
           s3.get("bad", {}).get("sent") and "oops" in str(s3.get("err")) and ":1:" in str(s3.get("err")), s3.get("err"))
     check("POST /api/script with empty code removes it: the file goes, the badge stops and forgets it",
           s3.get("gone", {}).get("ok") and s3.get("hash") == "" and not (sdir / "badge.lua").exists()
-          and "SHELL app_face [null]" in sout3, (s3, sout3[-4:]))
+          and "SHELL app_show [null,0,0]" in sout3, (s3, sout3[-4:]))
     from jarvis.scripts import MAX_CODE
     for code in ("x" * (MAX_CODE + 1), "棋" * (MAX_CODE // 3 + 1)):
         async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": code}) as r:
@@ -506,7 +512,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["after_tap"] = sess.widget
         out["closed"] = [e["data"] for e in list(ctx["script_events"])[:10] if e["name"] == "widget_closed"]
         return out
-    hr, south, serrh = await script_run(12, home_run, env=dict(fenv, JV_TAPS="9000"))
+    hr, south, serrh = await script_run(12, home_run, env=dict(fenv, JV_TAPS="9000"), linger=None)
     tc = hr.get("turn", {})
     msgs = [l for l in south if l.startswith("SHELL message")]
     check("the badge gets the libraries (core, facekit, gestures, halo, motion, picker, sfx, shell); the shell starts "
@@ -792,7 +798,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     # then a secured network, its password typed on the keypad (the key "abc", then "a", eight times), Join
     keys = ",".join(f"{8000 + i * 350}@{43 if i % 2 == 0 else 60}:{89 if i % 2 == 0 else 100}" for i in range(16))
     taps = f"3300@70:80,4000@120:220,4500@120:220,6000@70:80,7000@120:61,{keys},14000@197:216"
-    wr, outw, errw = await script_run(18, wifi_run, env={"JV_TAPS": taps, "JV_FINGERS": "2800:1:120:-30,3000:0:120:210"})
+    wr, outw, errw = await script_run(18, wifi_run, env={"JV_TAPS": taps, "JV_FINGERS": "2800:1:120:-30,3000:0:120:210"}, linger=None)
     check("Wi-Fi from the admin page: a network is kept and joined, one is forgotten; a bad name or a short "
           "password is refused before the badge", "WIFI set Home net 13" in outw and "WIFI forget Home net" in outw
           and wr.get("set") == 200 and wr.get("forget") == 200 and wr.get("bad") == 400 and wr.get("short") == 400,
@@ -831,14 +837,13 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     fake["program_requests"].clear()
     pg, soutp, serrp = await script_run(60, programmed)
     hp, br, fl, rs = (pg.get(k, {}) for k in ("happy", "broken", "fails", "reset"))
-    check("app creation acknowledges once before its result; reset only confirms the result",
-          all((item.get("reply") or "").startswith("I'll work on that.Done") for item in (hp, br))
-          and (fl.get("reply") or "").startswith("I'll work on that.It did not work")
-          and (rs.get("reply") or "").startswith("Done"), [i.get("reply") for i in (hp, br, fl, rs)])
+    check("app creation and reset: Jarvis says only the model's words about the result (nothing canned)",
+          all((item.get("reply") or "").startswith("Done") for item in (hp, br, rs))
+          and (fl.get("reply") or "").startswith("It did not work"), [i.get("reply") for i in (hp, br, fl, rs)])
     check("'make the badge show a happy face': Jarvis calls badge_program, its LLM writes the Lua, the badge runs it",
           hp.get("tools") and hp["tools"][0]["name"] == "badge_program" and hp["tools"][0]["ok"]
           and hp["attempts"] == 1 and "happy face and arcs" in (hp.get("file") or "")
-          and 'SHELL app_face ["happy"]' in soutp and any(l.startswith('SHELL app_show ["arcs 99') for l in soutp)
+          and any(l.startswith('SHELL app_show ["arcs 99') for l in soutp)
           and hp["hash"] == hashlib.sha256(hp["file"].encode()).hexdigest(), (hp, soutp[-6:]))
     check("a syntax error goes back to the writer; the repaired edit of the app on screen replaces it in place",
           br.get("attempts") == 2 and not br["staged"] and "love while speaking" in (br.get("file") or "")

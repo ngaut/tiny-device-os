@@ -126,8 +126,10 @@ def main():
     # ---- names
     check("no face in C: the kernel draws none (the shell does)",
           not (FW / "ear-voice" / "main" / "apps").exists() and "ui_face" not in read("firmware", "ear-voice", "main", "CMakeLists.txt"))
-    lua_moods = re.findall(r"'([a-z]+)'", re.search(r"local MOODS = \{([^}]*)\}", shell).group(1))
-    check("shell.lua's moods are the spec's", lua_moods == names["moods"], lua_moods)
+    shell_moods = set(re.findall(r"return '([a-z]+)'|or '([a-z]+)'", shell[shell.index("local function mood()"):]
+                                 .split("\nend\n")[0])) - {("", "")}
+    shell_moods = {a or b for a, b in shell_moods}
+    check("the moods shell.lua shows are the spec's", shell_moods and shell_moods <= set(names["moods"]), shell_moods)
     kit = read("badge_scripts", "lib", "facekit.lua")
     kit_moods = re.findall(r"^  ([a-z]+) = function", re.search(r"local MOODS = \{(.*?)\n\}", kit, re.S).group(1), re.M)
     check("facekit.lua draws every mood of the spec", sorted(kit_moods) == sorted(names["moods"]), kit_moods)
@@ -135,20 +137,19 @@ def main():
     gest = read("badge_scripts", "lib", "gestures.lua").split("touches and status")[0]
     seen = set(re.findall(r"'(shake|face_down|tilt_left|tilt_right|tip_forward|tip_back|[a-z]+_[a-z]+)'", gest))
     check("gestures.lua's gestures are the spec's", seen == set(names["gestures"]), sorted(seen ^ set(names["gestures"])))
-    check("Jarvis's moods, gestures and limits come from the spec",
-          P.MOODS == tuple(names["moods"]) and P.GESTURES == tuple(names["gestures"])
-          and "P.MOODS" in read("server", "jarvis", "tools.py") and "P.GESTURES" in read("server", "jarvis", "standing.py")
+    check("Jarvis's gestures and limits come from the spec",
+          P.GESTURES == tuple(names["gestures"])
+          and "P.GESTURES" in read("server", "jarvis", "standing.py")
           and 'P.LIMITS["script_code"]' in read("server", "jarvis", "scripts"))
     for k in ("phases", "links"):
         check(f"the firmware's {k} come from the spec", f"KABI_{k.upper()}" in fw)
 
     # ---- docs: the API the LLM is shown (scripts/) and the README name every call
-    # (the prompts leave out on purpose: imu(), since programs use the motion library on top of it;
-    #  gfx.face, which only a face style uses: the face prompt, faces.py, names it)
-    prompt = read("server", "jarvis", "scripts") + read("server", "jarvis", "faces.py")
+    # (the prompts leave out on purpose: imu(), since programs use the motion library on top of it)
+    prompt = read("server", "jarvis", "scripts")
     readme = read("badge_scripts", "README.md")
     public = [c for c in lua["calls"] if not c.startswith("_") and c != "sys"] + list(lua["services"]) + list(lua["prelude"])
-    for where, text, skip in (("Jarvis's prompts (scripts/, faces.py)", prompt, {"imu"}),
+    for where, text, skip in (("Jarvis's prompts (scripts/)", prompt, {"imu"}),
                               ("badge_scripts/README.md", readme, set())):
         missing = [c for c in public if c not in skip and not re.search(rf"\b{c}\(", text)]
         missing += [f"gfx.{c}" for c in lua["gfx"] if f"gfx.{c}" not in text]

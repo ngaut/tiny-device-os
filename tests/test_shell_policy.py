@@ -39,7 +39,7 @@ class ShellPolicy(unittest.TestCase):
     def test_the_app_guide_quotes_the_contract(self):
         from jarvis import scripts
         z = scripts.ZONES
-        self.assertEqual((z["size"], z["square"], z["strip"], z["status"]), (360, 60, 60, 30))
+        self.assertEqual((z["size"], z["square"], z["strip"], z["status"]), (360, 60, 40, 30))
         for text in (f"safe radius {z['safe']}", f"y={z['strip']}..{z['size'] - z['strip'] - 1}"):
             self.assertIn(text, scripts.GEN_SYSTEM)
         self.assertIn(f"above y={z['status']}", scripts.LIVE_PICKER_GUIDE)

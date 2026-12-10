@@ -83,41 +83,54 @@ end
 
 -- ------------------------------------------------------------------ touches and status
 -- Square coordinates: the 240 px app square's; a full-screen pixel is square + Z.square.
-function G.strips(Z)                    -- presses with y < top or y >= bottom start in a strip
-  return Z.strip - Z.square, Z.size - Z.strip - Z.square
+-- Presses with y < top or y >= bottom (square y) start in a strip: everything outside the square,
+-- except while an app that takes touch is on screen (rim): then only the outer zones.strip px is the
+-- system's, as a phone's edge. A square app paints the whole screen too, and a finger low on it is
+-- meant for it, not for Kept.
+function G.strips(Z, rim)
+  local edge = rim and Z.strip or Z.square
+  return edge - Z.square, Z.size - edge - Z.square
 end
 
 -- t: view (surface name), panel (a system panel is showing), canvas (240 or 360), touch (the app
 -- takes finger contacts), x, y. Returns top/bottom (the press began in a strip), widget_edge, panel
--- (the panel's own controls take it), dir (1: a pull down from the top, -1: up from the bottom)
--- and app (the app hears the press too, until it turns into a pull).
+-- (the panel's own controls take it), dir (1: a pull down from the top, -1: up from the bottom),
+-- app (the app hears the press too, until it turns into a pull) and own (the press is the app's
+-- unless it becomes a pull: an unmoved one is its tap, even on the rim).
 function G.route(Z, t)
-  local top, bottom = G.strips(Z)
-  local side = Z.size - 2 * Z.square
+  local own = t.view == 'app' and t.touch and not t.panel or false
+  local top, bottom = G.strips(Z, own)
   local r = {top = t.y < top, bottom = t.y >= bottom}
   r.widget_edge = t.view == 'widget' and (r.top or r.bottom)
   if t.panel and not r.widget_edge then r.panel = true return r end
   r.dir = r.top and 1 or r.bottom and -1 or nil
-  local inside = t.canvas == 360 or (t.x >= 0 and t.x < side and t.y >= 0 and t.y < side)
-  -- A full-screen touch app also hears presses that start in a strip: a board's edge row sits
-  -- beside it and a finger lands low. Once the press becomes a pull, the app's is cancelled.
-  r.app = t.view == 'app' and t.touch and inside and (t.canvas == 360 or not r.top and not r.bottom) or false
+  -- An app that takes touch hears every press on the screen, in its own coordinates (outside 0..239
+  -- for a square app: it paints the whole screen, and eyes that follow a finger follow it there
+  -- too). A press on the rim stays the app's until it becomes a pull; then the app's is cancelled.
+  r.app = own
+  r.own = own or nil
   return r
 end
 
--- A released, unmoved press taps the app only away from the strips.
-function G.app_tap(r) return not r.top and not r.bottom end
+-- A released, unmoved press taps the app: anywhere if it takes touch, else away from the strips.
+function G.app_tap(r) return r.own == true or not r.top and not r.bottom end
 
 -- ------------------------------------------------------------------ pulls, releases and taps
 -- A press that began in a strip (dir 1: a pull down from the top, -1: up from the bottom), or on a
 -- panel that a pull would close (closing), may become a pull. Pixels and milliseconds.
+-- As on a phone: only a press that starts at the very rim (display's zones.strip) can become a system
+-- swipe, and only once it travels PULL px toward the middle; until then the app has the finger. A
+-- quick flick commits as surely as a long drag.
+G.PULL = 24           -- a rim press this far toward the middle (and more along than across) is a swipe
 G.SWIPE = 50          -- a pull this long opens or closes its panel; an up-swipe this long closes one
+G.FLICK = 0.35        -- ...or one released this fast (px/ms toward its way) after FLICK_MIN px
+G.FLICK_MIN = 16
 G.REVERSE = 30        -- ...unless the finger turned back this far from its furthest point
 G.DRAG = 40           -- a press that travelled this far is a drag: never a tap or a button
 G.PAGE = 48           -- a sideways swipe this long turns Kept's page
 G.DOUBLE_MS = 400     -- a second tap this soon after the first...
 G.DOUBLE_PX = 16      -- ...and this close to it is a double tap
-G.SETTLE_MS = 140     -- a released panel eases to rest in this time
+G.SETTLE_MS = 170     -- a released panel eases to rest in this time (fast at first, gentle at the end)
 
 function G.dragged(dx, dy) return dx * dx + dy * dy >= G.DRAG * G.DRAG end
 
@@ -136,7 +149,7 @@ function G.pull(t)
   if ax >= 18 and ax > abs(t.dy) then return 'sideways' end
   local held = t.closing and t.held
   if held and distance < G.DRAG and t.retained then return nil end    -- a small roll on a button
-  if distance < (held and 22 or 10) or distance <= ax then return nil end
+  if distance < (held and 22 or G.PULL) or distance <= ax then return nil end
   return 'pull'
 end
 
@@ -146,18 +159,35 @@ function G.drag_offset(dir, closing, hidden, distance)
   return closing and dir * distance or hidden + dir * distance
 end
 
--- A released pull: does its panel end open? It commits at SWIPE px unless the finger turned back
--- REVERSE px from its furthest point (peak); a committed closing pull closes.
-function G.settles_open(closing, distance, peak)
-  local commit = distance >= G.SWIPE and peak - distance < G.REVERSE
+-- A released pull: does its panel end open? It commits at SWIPE px, or as a flick (speed: px/ms
+-- along its way at release, FLICK or more, after FLICK_MIN px), unless the finger turned back REVERSE
+-- px from its furthest point (peak); a committed closing pull closes.
+function G.settles_open(closing, distance, peak, speed)
+  local flick = (speed or 0) >= G.FLICK and distance >= G.FLICK_MIN
+  local commit = (distance >= G.SWIPE or flick) and peak - distance < G.REVERSE
   return commit ~= (closing == true)
+end
+
+-- How fast the finger moved along dir at the end (px/ms): samples {at, dy} (oldest first, the
+-- kernel's wrapping ms clock), over the last WINDOW ms.
+G.WINDOW = 80
+function G.speed(samples, dir)
+  local n = #samples
+  if n < 2 then return 0 end
+  local last, first = samples[n], nil
+  for i = n - 1, 1, -1 do
+    first = samples[i]
+    if (last[1] - first[1]) & 0xffffffff >= G.WINDOW then break end
+  end
+  local ms = (last[1] - first[1]) & 0xffffffff
+  return ms > 0 and dir * (last[2] - first[2]) / ms or 0
 end
 
 -- The settling panel's offset at time at (a: start, from, to), or nil once it is at rest.
 function G.settle(a, at)
   local t = math.min(1, (at - a.start) / G.SETTLE_MS)
   if t >= 1 then return nil end
-  return math.floor(a.to + (a.from - a.to) * (1 - t) ^ 2 + 0.5)
+  return math.floor(a.to + (a.from - a.to) * (1 - t) ^ 3 + 0.5)     -- ease-out cubic
 end
 
 -- A released press that did not become a pull. t: view, panel (a system panel shows), widget_edge,

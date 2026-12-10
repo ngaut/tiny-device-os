@@ -87,23 +87,12 @@ progress bar on the badge at once, with no script. What a script may do through 
 conversation, the internet, new voice commands) is granted by the user (`server/jarvis/grants.py`).
 API and limits: `badge_scripts/README.md`.
 
-### Face styles on request
+### Faces are apps
 
-Nothing is preset: ask Jarvis for a look ("make my face Matrix style, green code rain", "a
-geometric face") and its `badge_face_style` tool has the language model describe the style as a
-short JSON spec (palette, background, eye and mouth shapes, letters, motion, per-mood changes), which
-the badge library `facekit` draws for every mood, listening, thinking, and speaking with the voice's
-level. Writing a spec takes the model a few seconds and cannot crash; with `[llm] face_mode =
-"code"` the model writes the whole style as Lua instead (`face.draw(s, dt)`: freer, but slower).
-Jarvis tries it on the badge: the shell draws it once in every mood (and phase, for a code style) and
-answers `face_ok` or `face_error`, and a style that fails is sent back to the model with the error,
-up to three tries. Letter and glyph faces are alive: every block of a letter is a particle on a
-spring, so the letters fly apart and land in each mood's shape and squash, overshoot and settle
-(`motion.morph`, 0-2, sets how much; 0 keeps plain letters). Jarvis keeps a style by name in
-`face_styles/<name>.lua` (and `<name>.json`, its spec; local data); "switch to the matrix face" picks
-a kept one, "normal face" goes back to the built-in face, and the choice stays after a restart
-(`face_styles/current.txt`). Code: `server/jarvis/faces.py`, `badge_scripts/lib/facekit.lua`,
-`badge_scripts/lib/shell.lua`.
+Home shows the badge's built-in face (`facekit`), which reacts while Jarvis listens, thinks and
+speaks. A face of your own ("a Matrix-style face", "a happy TIDB face") is an app like any other:
+Jarvis writes it with `badge_program`, it is kept in Kept, and it can use `facekit` for an animated
+face with moods, blinking and the voice. There is no separate face-style system.
 
 ## Standing instructions: everyday agents without code
 
@@ -126,8 +115,9 @@ once an hour).
 - The conversation is append-only (the status notes stay in the history), and the history is cut by
   half at once when it reaches `[llm] history_tokens`, not a turn at a time, so each prompt extends
   the last one and the service's prompt cache can reuse it.
-- Jarvis can confirm a mood change as soon as the badge accepts it, without a second model request.
-  For apps and face styles, the model gets the result and describes what changed or what went wrong.
+- Everything Jarvis says is the model's own words: it gets each tool's result and says what changed or
+  what went wrong. When the model already spoke along with a quick action (a card on the screen), no
+  second model request is made.
 
 ## Security
 
@@ -176,7 +166,7 @@ In `config.toml`:
 ## Version control
 
 `22-update-from-github.command` updates this checkout from its configured `origin` remote (fast-forward only, so local edits are never overwritten). `.gitignore` keeps private and
-generated files out (config.toml, devices.json, grants.json, standing.json, face_styles, the badge's
+generated files out (config.toml, devices.json, grants.json, standing.json, the badge's
 script and its memory, logs, venvs, builds). Keys, passwords and the like never go in the
 repository: they live in config.toml or the environment.
 

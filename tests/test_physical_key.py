@@ -23,11 +23,17 @@ class PhysicalKey(unittest.TestCase):
         state = re.search(r'^static struct .* s_key;$', source, re.M).group()
         handler = source.split('static void key(int64_t now)\n', 1)[1].split(
             '\nstatic void actions(void)', 1)[0]
+        # The debug key's state and its sampler, as compiled (USB debug "key": presses fed to key()).
+        vkey = source.split('static atomic_bool s_vkey_ready', 1)[1].split('\nconst char *kernel_debug_key', 1)[0]
+        vkey_down = source.split('static bool vkey_down(int64_t now)\n', 1)[1].split(
+            '\nstatic touch_capture_t capture;', 1)[0]
         harness = r'''
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdatomic.h>
+#define KERNEL_DEBUG_KEY_MAX 7
 static bool gpio, shell=true;
 static unsigned light=20, downs, ups, sleeps, homes, offs, talks;
 static int64_t clock_us;
@@ -80,13 +86,26 @@ int main(void) {
     assert(sleeps==4 && offs==0 && light==20);
     /* Triple click retains power-off, without an intermediate standby. */
     click(); click(); click(); assert(offs==1 && sleeps==4);
-    puts("Native button: boot guard, bounce, wake, standby, repeated cycles, delayed Lua, double, hold, triple passed");
+    /* The debug key: a double click pattern goes Home by the same rules; a real press cancels it. */
+    advance(false,600);
+    s_vkey_ms[0]=80, s_vkey_ms[1]=120, s_vkey_ms[2]=80, s_vkey_n=3;
+    atomic_store(&s_vkey_result,0); atomic_store(&s_vkey_ready,true);
+    advance(false,800);
+    assert(homes==2 && atomic_load(&s_vkey_result)==1 && !s_vkey_active);
+    s_vkey_ms[0]=800, s_vkey_n=1;
+    atomic_store(&s_vkey_result,0); atomic_store(&s_vkey_ready,true);
+    advance(false,100); advance(true,100);
+    assert(atomic_load(&s_vkey_result)==2 && !s_vkey_active);
+    (void)s_vkey_busy;                             /* (the USB side's guard: not used here) */
+    puts("Native button: boot guard, bounce, wake, standby, repeated cycles, delayed Lua, double, hold, triple, debug key passed");
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
             c = Path(tmp) / 'key.c'
             exe = Path(tmp) / 'key'
-            c.write_text(harness + constants + '\n' + state + '\nstatic void key(int64_t now)\n' + handler + checks)
+            c.write_text(harness + constants + '\n' + state + '\nstatic atomic_bool s_vkey_ready' + vkey
+                         + '\nstatic bool vkey_down(int64_t now)\n' + vkey_down
+                         + '\nstatic void key(int64_t now)\n' + handler + checks)
             subprocess.run(['cc', '-Wall', '-Wextra', '-Werror',
                             '-fsanitize=address,undefined', str(c), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True,

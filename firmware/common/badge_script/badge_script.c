@@ -66,7 +66,7 @@ struct badge_script {
     int q_head, q_len;
     char name[32];
     char err[256];
-    bool held_face, held_show, held_draw, held_brightness;
+    bool held_show, held_draw, held_brightness;
     int sys;                    /* registry ref of the prelude's internals: {sync, invoke} */
     struct { int id, ref; uint32_t at; } calls[MAX_CALLS];   /* id 0 = free */
     int next_call;
@@ -401,15 +401,6 @@ static int l_on(lua_State *L)
     lua_pushvalue(L, 1);
     lua_pushvalue(L, 2);
     lua_rawset(L, -3);
-    return 0;
-}
-
-static int l_face(lua_State *L)
-{
-    badge_script_t *s = self(L);
-    const char *mood = luaL_optstring(L, 1, NULL);
-    s->held_face = mood != NULL;
-    if (s->h.face) s->h.face(mood, s->h.user);
     return 0;
 }
 
@@ -1554,7 +1545,7 @@ static int open_sandbox(lua_State *L)
     lua_pop(L, 1);
     static const luaL_Reg api[] = {
         {"print", l_print}, {"now", l_now},   {"after", l_after}, {"every", l_every}, {"cancel", l_cancel},
-        {"on", l_on},       {"face", l_face}, {"send", l_send},   {"show", l_show},
+        {"on", l_on},       {"send", l_send},   {"show", l_show},
         {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
         {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"voice_level", l_voice_level}, {"_hooks", l_hooks}, {"use", l_use},
         {"touch", l_touch}, {"perf", l_perf}, {"imu", l_imu},
@@ -1636,11 +1627,10 @@ static void unload(badge_script_t *s)
         s->dx0 = s->dy0 = 0;
         s->dx1 = s->dy1 = FB;
     }
-    if (s->held_face && s->h.face) s->h.face(NULL, s->h.user);
     if (s->held_show && s->h.show) s->h.show(NULL, 0, 0, s->h.user);
     if (s->held_draw && s->h.release) s->h.release(s->h.user);
     if (s->held_brightness && s->h.brightness) s->h.brightness(-1, s->h.user);
-    s->held_face = s->held_show = s->held_draw = s->held_brightness = false;
+    s->held_show = s->held_draw = s->held_brightness = false;
     s->name[0] = 0;
 }
 

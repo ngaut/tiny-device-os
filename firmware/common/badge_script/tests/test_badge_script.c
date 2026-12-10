@@ -10,12 +10,11 @@ static int fails, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static uint32_t clock_ms;
-static char logbuf[16384], face[32], sent[2048], errors[2048];
+static char logbuf[16384], sent[2048], errors[2048];
 static int n_errors;
 
 static uint32_t now(void *u) { (void)u; return clock_ms; }
 static void lg(const char *l, void *u) { (void)u; strncat(logbuf, l, sizeof logbuf - strlen(logbuf) - 2); strcat(logbuf, "\n"); }
-static void fc(const char *m, void *u) { (void)u; snprintf(face, sizeof face, "%s", m ? m : "(none)"); }
 static bool send_refuses;
 static bool sd(const char *n, const char *d, void *u)
 {
@@ -222,7 +221,7 @@ static int ss(const char *k, const char *v, size_t n, void *u)
     return 0;
 }
 
-static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; }
+static void reset(void) { logbuf[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; }
 
 /* A contact as the kernel sends it: (state, x, y, sampled_ms), sampled now. */
 static void finger(badge_script_t *s, const char *state_xy)
@@ -302,7 +301,7 @@ static const char *fixture_load(badge_script_t *s, const char *name, const char 
 
 int main(void)
 {
-    badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .send = sd, .error = er,
+    badge_script_host_t h = {.now_ms = now, .log = lg, .send = sd, .error = er,
                              .show = sh, .release = rl, .sound = so, .battery = bt, .call = ca,
                              .brightness = br, .mic_level = ml, .lib = lb, .present = pr, .text = tx, .now_us = nus, .imu = im,
                              .frame_step_limit = BADGE_SCRIPT_FRAME_STEPS,
@@ -1026,7 +1025,7 @@ int main(void)
         run(sh_, 30);
         presents = 0;
         for (int i = 0; i < 12; i++) { clock_ms += 33; badge_script_tick(sh_); badge_script_frame(sh_); }
-        CHECK(presents >= 3 && strstr(sysbuf, "layers[\"shell\"]") && strstr(sysbuf, "mood[\"neutral\"]") && strstr(sent, "shell_started"),
+        CHECK(presents >= 3 && strstr(sysbuf, "layers[\"shell\"]") && strstr(sent, "shell_started"),
               "the face draws and connection recovery does not animate a wake: %d presents, %s | %s", presents, sysbuf, sent);
         panel_test=true;
         badge_script_event(sh_, "phase", "[\"listening\"]");
@@ -1293,7 +1292,8 @@ int main(void)
         sysbuf[0] = 0;
         finger(sh_, "[\"down\",120,-30]"); run(sh_, 300);   /* the ring above the square */
         finger(sh_, "[\"up\",120,-30]"); run(sh_, 20);
-        CHECK(!strstr(sysbuf,"talk") && !strstr(sysbuf,"app_touch"), "top tap stays inert; swipe opens quick controls");
+        CHECK(!strstr(sysbuf,"talk") && strstr(sysbuf,"app_touch[true,120,-30]") && strstr(sysbuf,"app_tap[\"tap\",120,-30]"),
+              "a tap above the square is the touch app's own (it paints the whole screen), never the mic: %s", sysbuf);
         sysbuf[0] = 0;
         badge_script_event(sh_, "phase", "[\"speaking\"]");
         for (int i = 0; i < 3; i++) { clock_ms += 33; badge_script_tick(sh_); badge_script_frame(sh_); }
@@ -1324,8 +1324,9 @@ int main(void)
         sysbuf[0]=0;
         finger_event(sh_,"down",120,270,600);
         finger_event(sh_,"up",120,180,190);
-        CHECK(strstr(sysbuf,"panel[270]") && !strstr(sysbuf,"talk") &&
-              !strstr(sysbuf,"home[") && !strstr(sysbuf,"app_touch"),"slow swipe keeps app and mic untouched");
+        CHECK(strstr(sysbuf,"panel[270]") && !strstr(sysbuf,"talk") && !strstr(sysbuf,"home[") &&
+              strstr(sysbuf,"app_touch[false,120,270,true]") && !strstr(sysbuf,"app_tap"),
+              "a rim swipe: the app's press is cancelled once it is a pull; no tap, no mic: %s", sysbuf);
         /* Reverse while closing, then close from the top of Kept. */
         sysbuf[0]=0;
         finger_event(sh_,"down",40,80,30);
@@ -1341,8 +1342,8 @@ int main(void)
         finger_event(sh_,"down",120,-40,420);
         finger_event(sh_,"move",120,70,20);
         finger_event(sh_,"up",120,-39,180);
-        CHECK(strstr(sysbuf,"panel[-250]") && strstr(sysbuf,"panel[false]") &&
-              !strstr(sysbuf,"app_touch") && !strstr(sysbuf,"talk"),"retract top pull to cancel");
+        CHECK(strstr(sysbuf,"panel[-250]") && strstr(sysbuf,"panel[false]") && strstr(sysbuf,"app_touch[false,120,-40,true]") &&
+              !strstr(sysbuf,"app_tap") && !strstr(sysbuf,"talk"),"retract top pull to cancel: %s", sysbuf);
         panel_test=true; panel_text[0]=sysbuf[0]=0;
         finger_event(sh_,"down",120,-40,30);
         finger_event(sh_,"move",120,80,20);
@@ -1590,17 +1591,18 @@ int main(void)
           "message: %s", sent);
     CHECK(strstr(sent, "text=\"reply:hello\""), "text: %s", sent);
 
-    /* the face is given back when the script goes; there is no light() (no side lighting) */
+    /* the script's line is taken back when it goes; there is no light() (no side lighting) and no face():
+       a face is something an app draws, like any picture */
     reset();
-    e = badge_script_load(s, "fl", "face('happy') print('light', light)");
-    CHECK(!e && !strcmp(face, "happy") && strstr(logbuf, "light\tnil"), "face, and no light(): %s %s", face, logbuf);
+    e = badge_script_load(s, "fl", "show('hi', 0) print('light', light, 'face', face)");
+    CHECK(!e && !strncmp(shown, "hi|", 3) && strstr(logbuf, "light\tnil\tface\tnil"), "a line, no light() or face(): %s %s", shown, logbuf);
     e = badge_script_load(s, "other", "x = 1");
-    CHECK(!strcmp(face, "(none)"), "released on reload: %s", face);
+    CHECK(!strncmp(shown, "(none)", 6), "released on reload: %s", shown);
 
     /* removing the script */
-    e = badge_script_load(s, "fl", "face('sad')");
+    e = badge_script_load(s, "fl", "show('bye', 0)");
     e = badge_script_load(s, NULL, "");
-    CHECK(!e && !badge_script_running(s) && !strcmp(face, "(none)"), "unload");
+    CHECK(!e && !badge_script_running(s) && !strncmp(shown, "(none)", 6), "unload");
 
     /* too large */
     char *big = malloc(BADGE_SCRIPT_MAX_CODE + 10);
@@ -1878,11 +1880,11 @@ int main(void)
     reset();
     e = badge_script_load(s, "calls",
         "say('hello') ask('why?', function(a, err) send('asked', {a = a, err = err}) end) "
-        "jarvis('badge_face', {mood = 'happy'}, function(r) send('tool', r) end) "
+        "jarvis('time_now', {}, function(r) send('tool', r) end) "
         "clock(function(t, err) send('clock', {t = t, err = err}) end) remember('k', {1, 2}) "
         "recall('k', function(v) send('recall', v) end)");
     CHECK(!e && strstr(called, ":say:{\"text\":\"hello\"}") && strstr(called, ":ask:{\"prompt\":\"why?\"}") &&
-          strstr(called, ":tool:{") && strstr(called, "\"name\":\"badge_face\"") && strstr(called, "\"args\":{\"mood\":\"happy\"}") &&
+          strstr(called, ":tool:{") && strstr(called, "\"name\":\"time_now\"") &&
           strstr(called, ":clock:") && strstr(called, ":remember:{") && strstr(called, "\"value\":[1,2]") &&
           strstr(called, ":recall:{\"key\":\"k\"}"),
           "calls: %s %s", e ? e : "", called);

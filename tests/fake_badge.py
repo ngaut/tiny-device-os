@@ -40,13 +40,13 @@ class Player:
 class Badge:
     def __init__(self, a):
         self.a = a
-        self.caps = ["face", "battery"]
+        self.caps = ["battery"]
         self.state = {"battery": 87}
         self.player = Player()
         self.ws = None
         self.done = asyncio.Event()
         self.metrics = []
-        self.cmds = []
+        self.shown = []                             # what badge_show put on the screen (shell_msg widgets)
         self.events = []
 
     async def send(self, type_, **kw):
@@ -55,22 +55,11 @@ class Badge:
     async def send_state(self):
         await self.send(P.STATE, **{k: v for k, v in self.state.items() if v is not None})
 
-    async def on_cmd(self, m):
-        name, args, cid = m["name"], m.get("args") or {}, m["id"]
-        self.cmds.append((name, args))
-        print(f"   ⚙ run {name} {args}")
-        if name == "badge_face":
-            if self.a.refuse_face:
-                await asyncio.sleep(0.3)
-                return await self.send(P.ACK, id=cid, ok=False, error="the screen is busy")
-            return await self.send(P.ACK, id=cid, ok=True, result={"mood": args["mood"]})
-        await self.send(P.ACK, id=cid, ok=False, error=f"unsupported: {name}")
-
     async def login(self):
         """hello -> challenge (check the server's proof) -> auth (auth.py); the key is never sent."""
         cnonce = auth.new_nonce()
         await self.send(P.HELLO, node=NODE, fw="fake-0.1", abi=P.ABI_VERSION, caps=self.caps, device=self.a.device,
-                        cnonce=cnonce, codec="pcm16")
+                        cnonce=cnonce, codec="pcm16", script="")          # it runs scripts; Home on screen
         msg = await self.ws.receive(timeout=10)
         m = json.loads(msg.data) if msg.type == aiohttp.WSMsgType.TEXT else {}
         if m.get("type") != P.CHALLENGE:
@@ -98,8 +87,10 @@ class Badge:
                 print(f"🗣 you: {m['text']}")
             elif t == P.REPLY:
                 print(f"🤖 Jarvis: {m['text']}")
-            elif t == P.CMD:
-                asyncio.create_task(self.on_cmd(m))
+            elif t == P.SHELL_MSG and isinstance(m.get("data"), dict) and "widget" in m["data"]:
+                w = m["data"]["widget"]
+                self.shown.append({k: v for k, v in w.items() if k != "id"})
+                print(f"   ▣ shown {w.get('kind')} {w.get('title', '')}")
             elif t == P.AUDIO_END:
                 self.player.end()
             elif t == P.AUDIO_FLUSH:
@@ -151,7 +142,6 @@ def args(argv=None):
     ap.add_argument("--text")
     ap.add_argument("--wav")
     ap.add_argument("--fast", action="store_true", help="send the recording faster than real time")
-    ap.add_argument("--refuse-face", action="store_true", help="answer badge_face with an error")
     ap.add_argument("--timeout", type=float, default=90)
     return ap.parse_args(argv)
 

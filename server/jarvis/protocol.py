@@ -36,7 +36,6 @@ NAMES = ABI["names"]
 PHASES = tuple(NAMES["phases"])
 LINKS = tuple(NAMES["links"])
 GESTURES = tuple(NAMES["gestures"])                 # the badge's motion gestures
-MOODS = tuple(NAMES["moods"])
 
 LIMITS = {k: int(v) for k, v in ABI["limits"].items()}
 LUA_CALLS = dict(ABI["lua"]["calls"])

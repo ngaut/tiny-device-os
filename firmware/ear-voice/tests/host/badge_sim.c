@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -56,13 +57,9 @@ static void on_phase(const char *p, void *u)
     script_event("phase", a);
 }
 static void on_audio(const int16_t *pcm, size_t n, void *u) { audio_samples += (long)n; }
+static jv_client_t *s_client;
+static void on_term(int sig) { (void)sig; if (s_client) jv_client_stop(s_client); }
 static void on_flush(void *u) { printf("FLUSH\n"); fflush(stdout); }
-static bool on_face(const char *mood, void *u)
-{
-    printf("FACE %s\n", mood);
-    fflush(stdout);
-    return script_on_jarvis_face(mood, u);
-}
 static void on_text(const char *k, const char *t, void *u) { printf("TEXT %s %s\n", k, t); fflush(stdout); }
 
 /* The speaker and battery for the script: printed. */
@@ -372,10 +369,10 @@ int main(int argc, char **argv)
         fclose(f);
     }
     jv_config_t cfg = {
-        .node = KABI_NODE, .fw = "sim", .caps_json = "[\"face\",\"battery\"]",
+        .node = KABI_NODE, .fw = "sim", .caps_json = "[\"battery\"]",
         .discovery_addr = argv[1], .discovery_port = (uint16_t)atoi(argv[2]), .preroll_ms = 300,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
-        .on_face = on_face, .on_text = on_text,
+        .on_text = on_text,
         .kept_read = script_kept_read, .on_script = script_on_script, .on_script_msg = script_on_message, .on_shell_msg = script_on_shell_message,
         .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture,
         .on_file = script_on_file, .on_wifi = sim_on_wifi, .managed_file = script_managed_file,
@@ -408,6 +405,10 @@ int main(int argc, char **argv)
         if (connected && pthread_create(&t,NULL,journey_network,NULL)) return 2;
         return journey_loop(connected);
     }
+    /* SIGTERM ends the run early, the same way its time running out does (tests stop it once they
+       have what they need instead of waiting out a fixed lifetime). */
+    s_client = client;
+    signal(SIGTERM, on_term);
     jv_client_run_for(client, (uint32_t)atoi(argv[4]) * 1000);
     printf("AUDIO %ld\n", audio_samples);
     printf("END\n");

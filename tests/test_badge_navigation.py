@@ -131,7 +131,7 @@ on('touch',function() print('stray_tap') end)
     # Repeat from above with controls. Probe away from any text or icon.
     gestures = ("900:1:120:270,1000:2:120:170,1250:2:120:30,1500:0:120:30,"
                 "2400:1:120:0,2600:2:120:220,2800:0:120:220,"
-                "3200:1:120:-30,3300:2:120:70,3550:2:120:210,3800:0:120:210,"
+                "3200:1:120:-35,3300:2:120:70,3550:2:120:210,3800:0:120:210,"   # (from the rim)
                 "4700:1:120:260,4900:2:120:40,5100:0:120:40")
     env = dict(env, JV_FINGERS=gestures, JV_PROBE="32,180", JV_IP_DELAY_MS="8000")
     env.pop("JV_TAPS")

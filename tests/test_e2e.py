@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 sys.path.insert(0, str(ROOT))
 from scripts.checkout_tmp import TMP, free_port  # noqa: E402 (this checkout's files and ports)
+WORK = Path(tempfile.mkdtemp(prefix="jarvis_test_", dir=TMP))   # this run's own (suites run side by side)
 sys.path.insert(0, str(ROOT / "tests"))
 
 import fake_badge                         # noqa: E402
@@ -48,10 +49,9 @@ async def start(app, port):
 
 async def jarvis(cfg_over):
     cfg = copy.deepcopy(config.DEFAULTS)
-    # the owner's data is never a test's: permissions, standing instructions, face styles
+    # the owner's data is never a test's: permissions, standing instructions
     cfg["server"]["grants_file"] = tempfile.mktemp(prefix="jarvis_grants_", suffix=".json")
     cfg["server"]["standing_file"] = tempfile.mktemp(prefix="jarvis_standing_", suffix=".json")
-    cfg["server"]["face_dir"] = tempfile.mkdtemp(prefix="jarvis_faces_")
     config._merge(cfg, cfg_over)
     ctx = {"cfg": cfg}
     http = aiohttp.ClientSession()
@@ -110,16 +110,6 @@ def unit():
     check("the status note's Mandarin time reads as spoken",
           [zh_time(22, 3), zh_time(0, 0), zh_time(14, 0), zh_time(9, 45)] == ["晚上十点零三分", "凌晨零点整", "下午两点整", "上午九点四十五分"],
           [zh_time(22, 3), zh_time(0, 0), zh_time(14, 0), zh_time(9, 45)])
-    from jarvis.turn import quick_ack
-    fc = lambda m: {"name": "badge_face", "arguments": json.dumps({"mood": m})}   # noqa: E731
-    acks = [quick_ack("make a happy face", [fc("happy")]), quick_ack("做个开心的表情", [fc("happy")]),
-            quick_ack("smile, and a game", [fc("happy"), {"name": "badge_program", "arguments": '{"request":"a game"}'}]),
-            quick_ack("做个游戏", [{"name": "badge_program", "arguments": '{"request":"游戏"}'}]),
-            quick_ack("reset", [{"name": "badge_program", "arguments": '{"reset":true}'}]),
-            quick_ack("x", [{"name": "status_get", "arguments": "{}"}]),
-            quick_ack("x", [{"name": "badge_face", "arguments": "not json"}])]
-    check("local acknowledgements follow the user's language and the arguments",
-          acks == ["Face set to happy.", "表情换成开心。", None, None, None, None, None], acks)
     check("loopback detection", is_local("127.0.0.1") and is_local("::1") and not is_local("192.168.1.5")
           and not is_local(None))
     t = np.arange(24000) / 24000
@@ -140,9 +130,9 @@ async def e2e():
     fake = fake_services.make_app()
     fr = await start(fake, FAKE)
     base = f"http://127.0.0.1:{FAKE}/v1"
-    (TMP / "jarvis_test_devices.sqlite3").unlink(missing_ok=True)
-    over = {"server": {"device_key": "k", "log_dir": str(TMP / "jarvis_test_logs"),
-                       "devices_file": str(TMP / "jarvis_test_devices.sqlite3")},
+    (WORK / "devices.sqlite3").unlink(missing_ok=True)
+    over = {"server": {"device_key": "k", "log_dir": str(WORK / "logs"),
+                       "devices_file": str(WORK / "devices.sqlite3")},
             "llm": {"url": base}, "asr": {"backend": "mlx", "url": base}, "tts": {"backend": "mlx", "url": base}}
     ctx, jr, http = await jarvis(over)
     check("TTS sample rate probed at startup (24000)", ctx["tts"].rate == 24000, ctx["tts"].rate)
@@ -163,20 +153,20 @@ async def e2e():
           len(stat) == 1 and "battery 87%" in stat[0] and "local time" in stat[0]
           and req["messages"][-2]["content"] == stat[0]
           and not {"status_get", "time_now"} & set(t["function"]["name"] for t in req["tools"]), stat)
-    check("tools follow the badge's capabilities: its face", "badge_face" in names, names)
+    check("tools follow the badge's capabilities: it runs scripts", "badge_show" in names and "badge_face" not in names, names)
     check("the system prompt is about the badge", "badge" in req["messages"][0]["content"],
           req["messages"][0]["content"][:300])
 
     print("voice input: ASR -> tool -> reply")
     pcm = (0.1 * 32767 * np.sin(2 * math.pi * 200 * np.arange(16000) / 16000)).astype("<i2").tobytes()
-    wav = TMP / "jarvis_test.wav"
+    wav = WORK / "test.wav"
     wav.write_bytes(audio.pcm_to_wav(pcm, 16000))
     n0 = len(fake["llm_requests"])
     h = await badge("--wav", str(wav), "--fast").run()
     m = h.metrics[-1]
     tr = [e["text"] for e in h.events if e["type"] == "transcript"]
     check("ASR language prefix stripped", tr == ["做个开心的表情"], tr)
-    check("badge_face(mood=happy) called", h.cmds == [("badge_face", {"mood": "happy"})], h.cmds)
+    check("badge_show called: a card on the screen", h.shown == [{"kind": "card", "title": "Happy", "text": ":)"}], h.shown)
     check("successful action with an acknowledgement: no second LLM call (fast path)",
           m.get("fast_path") == "llm" and m["tools"][0]["ok"] and "开心" in m["reply"]
           and len(fake["llm_requests"]) - n0 == 1, m)
@@ -188,25 +178,27 @@ async def e2e():
     h = await badge("--text", "做个开心的表情吧").run()
     fake["silent_tools"] = False
     m = h.metrics[-1]
-    check("silent action tool: local acknowledgement, no second LLM call",
-          m.get("fast_path") == "ack" and len(fake["llm_requests"]) - n0 == 1 and m["reply"] == "表情换成开心。", m)
+    check("silent action tool: the model words the reply in a second round (no canned sentence)",
+          not m.get("fast_path") and len(fake["llm_requests"]) - n0 == 2 and m["reply"] == "On the badge: card.", m)
 
     print("English input")
     h = await badge("--text", "make a happy face").run()
     m = h.metrics[-1]
     check("an English request is acknowledged in English",
-          h.cmds == [("badge_face", {"mood": "happy"})] and m["reply"] == "Smiling now.", (h.cmds, m.get("reply")))
+          h.shown == [{"kind": "card", "title": "Happy", "text": ":)"}] and m["reply"] == "Smiling now.", (h.shown, m.get("reply")))
     req = fake["llm_requests"][-1]
     check("system prompt makes English the default", "English by default" in req["messages"][0]["content"])
 
     print("bad tool arguments")
 
     class S:
-        caps = {"face"}
-    r = await tools_execute(S(), "badge_face", "[0]")
+        caps = {"script"}
+    r = await tools_execute(S(), "badge_show", "[0]")
     check("non-object arguments return an error instead of crashing", r["ok"] is False, r)
-    r = await tools_execute(S(), "badge_face", '{"mood": "furious"}')
-    check("a mood that is not offered is rejected", r["ok"] is False and "not one of" in r["error"], r)
+    r = await tools_execute(S(), "badge_show", '{"kind": "fireworks"}')
+    check("a value that is not offered is rejected", r["ok"] is False and "not one of" in r["error"], r)
+    r = await tools_execute(S(), "badge_face", '{"mood": "happy"}')
+    check("there is no mood tool: a face is an app", r["ok"] is False and "no such tool" in r["error"], r)
     r = await tools_execute(S(), "laser_on", '{"on": true}')
     check("a tool that does not exist is refused", r["ok"] is False and "no such tool" in r["error"], r)
 
@@ -232,14 +224,13 @@ async def e2e():
           sum(_tok(m) for m in t2) <= 1500 and len(t2) >= 3 and t2[0]["role"] == "system" and _trim(t2, 0, 3000) == t2
           and _trim(long[:9], 0, 3000) == long[:9], (len(t2), sum(_tok(m) for m in t2)))
 
-    print("the badge refuses a command: the failure is reported")
+    print("a tool fails: the failure is reported")
     fake["silent_tools"] = True
-    h = await badge("--text", "做个开心的表情吧", "--refuse-face").run()
+    h = await badge("--text", "做个开心的表情吧，坏的").run()
     fake["silent_tools"] = False
     m = h.metrics[-1]
-    check("a failed mood change gets an explanation without a false confirmation",
-          m["tools"][0]["ok"] is False and "busy" in m["reply"] and len(m["rounds"]) == 2
-          and "表情换成开心" not in m["reply"], m)
+    check("a failed action gets an explanation without a false confirmation",
+          m["tools"][0]["ok"] is False and "did not work" in m["reply"] and len(m["rounds"]) == 2 and not h.shown, m)
     check("conversation history survives reconnects",
           any(x.get("content") == "你好" for x in fake["llm_requests"][-1]["messages"]),
           [x.get("content") for x in fake["llm_requests"][-1]["messages"]])
@@ -290,10 +281,31 @@ async def e2e():
         await h.ws.close()
         rd.cancel()
 
+        print("a badge that leaves during the handshake (a restart, a reconnect)")
+        import logging
+        from unittest.mock import patch
+        from jarvis import auth as jauth
+        errors = []
+        class Catch(logging.Handler):
+            def emit(self, rec):
+                if rec.levelno >= logging.ERROR:
+                    errors.append(rec.getMessage())
+        catch = Catch()
+        logging.getLogger("jarvis.gateway").addHandler(catch)
+        try:
+            with patch.object(jauth, "handshake", side_effect=ConnectionResetError("Cannot write to closing transport")):
+                ws = await s.ws_connect(f"ws://127.0.0.1:{JV}/badge")
+                await ws.send_str(json.dumps({"v": 1, "type": "hello", "node": "badge", "device": "x", "cnonce": "0" * 32}))
+                await ws.receive(timeout=5)
+                await ws.close()
+        finally:
+            logging.getLogger("jarvis.gateway").removeHandler(catch)
+        check("it is not reported as a storage failure (no error, no traceback)", not errors, errors)
+
         print("robustness")
         h, rd = await raw_badge(s)
         await h.ws.send_str("[1, 2, 3]")                 # not an object
-        await h.ws.send_str('{"type": "state", "caps": "face"}')    # caps not a list
+        await h.ws.send_str('{"type": "state", "caps": "battery"}')    # caps not a list
         await h.send("text", text="你好")
         await asyncio.wait_for(h.done.wait(), 10)
         check("junk messages do not kill the connection", h.metrics, [e["type"] for e in h.events])
@@ -412,7 +424,7 @@ async def e2e():
     import stat
     check("the badge's key is kept in SQLite, readable by the owner only",
           stored.get(paired.get("device"), {}).get("key") == paired.get("key")
-          and stat.S_IMODE((TMP / "jarvis_test_devices.sqlite3").stat().st_mode) == 0o600)
+          and stat.S_IMODE((WORK / "devices.sqlite3").stat().st_mode) == 0o600)
     h = badge("--text", "x", "--key", paired.get("key", ""), "--device", paired.get("device", ""))
     h.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/badge")
     await h.login()

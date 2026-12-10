@@ -309,8 +309,10 @@ class EdgeRowsAndStrips(unittest.TestCase):
                 # The finger lands below the General: the app previews it...
                 r.c.command("pointer 1 180 340")
                 r.expect("General E1", 20, "accent")
-                # ...until the press becomes a pull. A short one settles back, and nothing is picked.
+                # ...until the press becomes a pull. A short, slow one settles back (the finger rests
+                # before it lifts: no flick), and nothing is picked.
                 r.c.command("pointer 2 180 310")
+                time.sleep(0.25)
                 r.c.command("pointer 0 180 310")
                 r.expect("Red to play", 20)
                 r.expect("Touch a piece, lift to pick", 16, "dim")
@@ -413,16 +415,19 @@ class StripRouting(unittest.TestCase):
         r.saved.write_text(app)
         return r
 
-    def test_square_app_never_hears_the_strips(self):
+    def test_square_app_hears_presses_outside_its_square(self):
+        # It paints the whole screen: a press above or below its square is its own, in its own
+        # coordinates (eyes that follow a finger look down when it touches the bottom).
         with TemporaryDirectory() as tmp:
             r = self.boot(tmp, 240)
             with r.boot():
                 r.expect("none", 20)
                 for y in (20, 340):
                     r.c.command(f"pointer 1 180 {y}")
+                    r.expect(f"down 120 {y - 60}", 20)
                     r.c.command(f"pointer 0 180 {y}")
-                time.sleep(0.4)
-                r.expect("none", 20)
+                    r.expect(f"up 120 {y - 60}", 20)
+                self.assertFalse(r.c.status()["panel"])
                 r.c.command("pointer 1 180 200")
                 r.expect("down 120 140", 20)
                 r.c.command("pointer 0 180 200")

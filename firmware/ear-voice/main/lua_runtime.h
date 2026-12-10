@@ -43,7 +43,6 @@ void script_on_invoke(int id, const char *name, const char *args_json, void *use
 void script_on_picture(int w, int h, const char *rgb565_base64, void *user);
 const char *script_on_file(const char *name, const char *data, size_t len, void *user);
 bool script_managed_file(const char *name, char hash[65], void *user);
-bool script_on_jarvis_face(const char *mood, void *user);                      /* badge_face: the shell */
 
 /* What only the kernel has. Any may be NULL. talk: hold-to-talk down / up; gesture: tell Jarvis. */
 typedef struct {

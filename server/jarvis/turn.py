@@ -19,29 +19,14 @@ Answer questions directly. Before creating or updating an app, briefly acknowled
 wants in natural words, then use badge_program. Skip technical phrases such as 'writing a Lua script'.
 When you need more information, briefly say what you need, then use badge_ask and wait for the answer.
 For other actions, use the tools quietly. Wait for the result before claiming success.
-Say what changed and how to use it if helpful. Skip code and tool details unless asked.
+Say what changed and how to use it if helpful. You cannot see the screen: tell what was done, not how
+it looks now. Skip code and tool details unless asked.
 If something failed, explain why in plain language. If permission is pending, ask for it.
 Mention battery or time only when asked. Use the spoken time from the status note."""
 
-FAST_ACTIONS = {"badge_face", "badge_show"}
+FAST_ACTIONS = {"badge_show"}           # with words of its own, no second model round
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
-MOOD_ZH = {"neutral": "平静", "happy": "开心", "sad": "难过", "angry": "生气", "surprised": "惊讶",
-           "sleepy": "犯困", "thinking": "思考", "love": "爱心"}
-
-
-def quick_ack(text, calls):
-    """Confirm a single successful mood change without another model round."""
-    if len(calls) != 1 or calls[0]["name"] != "badge_face":
-        return None
-    try:
-        args = json.loads(calls[0]["arguments"])
-    except (TypeError, ValueError):
-        return None
-    mood = args.get("mood") if isinstance(args, dict) else None
-    if not isinstance(mood, str) or mood not in MOOD_ZH:
-        return None
-    return f"表情换成{MOOD_ZH[mood]}。" if _CJK.search(text or "") else f"Face set to {mood}."
 
 
 def effective_caps(sess, ctx):
@@ -257,7 +242,6 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         program_failed = False        # badge_program failed this turn: not again (it was tried 4 times, 2026-12-01)
         program_announced = False
         for _ in range(4):                                  # at most 4 tool rounds
-            speech_before_round = len(replies)
             messages = [{"role": "system", "content": system}] + sess.history + [status] + new[1:]
             st = {}
             content, calls = await llm.stream(messages, tool_list, on_text, st)
@@ -286,21 +270,11 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                                                     "in one short sentence what went wrong."}
                 else:
                     if origin == "wearer" and not program_announced and generates_app(c):
-                        if not replies:
-                            ack = "好，我来试试。" if _CJK.search(text) else "I'll work on that."
-                            say(ack)
-                            msg["content"] = ack    # the model and history must know what was spoken
-                        await heard("thinking")
+                        await heard("thinking")         # (the badge captions what Jarvis is writing)
                         mark("program_ack_ms")
                         program_announced = True
                     if c["name"] == "badge_ask":
-                        # Tool calls may have no spoken text. An earlier round's
-                        # acknowledgement does not announce this new question.
-                        if len(replies) == speech_before_round:
-                            ack = "请看一下屏幕，选一下。" if _CJK.search(text) else "Please choose on your badge."
-                            say(ack)
-                            msg["content"] = (msg["content"] + " " + ack).strip()
-                        await heard()
+                        await heard()                   # (its question is on the screen)
                         mark("question_ack_ms")
                     result = await tools.execute(hv, c["name"], c["arguments"])
                     if c["name"] == "badge_ask":
@@ -315,11 +289,6 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             if all(c["name"] in FAST_ACTIONS for c in calls) and all(r.get("ok") for r in results):
                 if (content or "").strip():
                     m["fast_path"] = "llm"
-                    break
-                ack = quick_ack(text, calls)
-                if ack:
-                    say(ack)
-                    m["fast_path"] = "ack"
                     break
         mark("llm_done_ms")
         await queue.put(None)
@@ -412,6 +381,27 @@ def zone():
     return f"{text} ({name})" if name else text
 
 
+def app_on_screen(sess):
+    """Whether an app covers the face."""
+    return bool(getattr(sess, "script_hash", None)) and getattr(sess, "script_note", None) != "parked"
+
+
+def on_screen(hv):
+    """What the wearer is looking at, so "make it bigger" changes that app: a request about the app on
+    screen once restyled the face hidden behind it (four times, "done" each)."""
+    s = hv.sess
+    note = getattr(s, "script_note", None)
+    if not app_on_screen(s):
+        return "on screen: Home, the built-in face"
+    if note == "local app":
+        return "on screen: an app from Kept that Jarvis did not write"
+    source = scripts.revision_source(hv.ctx, s) if hasattr(hv, "ctx") else None
+    header = scripts.APP_HEADER.match(source or "")
+    title = header[2] if header else (scripts._what(source) if source else "")
+    named = f"the app \u201c{title}\u201d" if title else "an app"
+    return f"on screen: {named}; a change to what the wearer sees is a badge_program edit of this app"
+
+
 def live_status(hv, caps):
     """A short note sent just before the user's words: the badge's state and the time. Sent as a
     system message at the end, not in the system prompt, so the cached prompt prefix survives."""
@@ -423,6 +413,8 @@ def live_status(hv, caps):
     spoken = f"{h12}:{now.tm_min:02d} {'am' if now.tm_hour < 12 else 'pm'}; {zh_time(now.tm_hour, now.tm_min)}"
     bits.append(f"local time {now.tm_hour:02d}:{now.tm_min:02d} ({spoken}) {zone()}, " + time.strftime("%A %d %B %Y", now))
     s = hv.sess
+    if "script" in caps:
+        bits.append(on_screen(hv))
     if getattr(s, "script_status", None):      # what the badge's script reports (status())
         bits.append(f"badge script: {s.script_status}")
     if getattr(s, "script_hash", None) and hasattr(hv, "ctx"):     # what it may do through Jarvis (grants.py)
@@ -431,13 +423,6 @@ def live_status(hv, caps):
     line = scripts.widget_status(s) if getattr(s, "widget", None) else ""     # what badge_show put there
     if line:
         bits.append(line)
-    if hasattr(hv, "ctx") and "script" in caps:          # the face styles (badge_face_style's names)
-        from . import faces
-        kept = faces.titles(hv.ctx)
-        if kept:
-            cur = faces.current(hv.ctx)
-            bits.append("badge face styles kept: " + ", ".join(kept) + "; in use: "
-                        + (faces.title(hv.ctx, cur) if cur else "normal"))
     if hasattr(hv, "ctx"):
         line = standing.status_line(hv)
         if line:

@@ -72,9 +72,7 @@ class Clarification(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(shown.wait(), 1)
                 self.assertFalse(task.done())
                 self.assertEqual(generated, [])
-                audio_at = next(i for i, e in enumerate(events) if e[0] == 'audio')
-                popup_at = next(i for i, e in enumerate(events) if e[0] == P.SHELL_MSG)
-                self.assertLess(audio_at, popup_at)
+                self.assertTrue(any(e[0] == P.SHELL_MSG for e in events))     # the popup is up (nothing canned is said)
                 a = sess.asking
                 # An old popup's tap must not unblock the current generation.
                 with self.assertLogs('jarvis.scripts', level='WARNING'):

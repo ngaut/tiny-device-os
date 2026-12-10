@@ -297,8 +297,7 @@ bool script_app_screen(void) { return s_app_screen; }
 /* The last state of what a script needs from its start (events come only on changes): each name,
    and which of the two get it again when they (re)start. */
 static const struct { const char *name; bool to[N_VM]; } STICKY[] = {
-    {KABI_EVENT_LINK, {true, true}},   {KABI_EVENT_PHASE, {true, true}}, {KABI_EVENT_MOOD, {false, true}},
-    {KABI_EVENT_JARVIS_FACE, {true, false}}, {KABI_EVENT_APP_FACE, {true, false}},
+    {KABI_EVENT_LINK, {true, true}},   {KABI_EVENT_PHASE, {true, true}},
     {KABI_EVENT_APP_SHOW, {true, false}},
 };
 #define N_STICKY (int)(sizeof STICKY / sizeof STICKY[0])
@@ -438,18 +437,7 @@ static int h_text(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, in
     return s_text ? s_text(fb, x, y, text, rgb, size) : 0;
 }
 
-/* The app's face(mood) and show(text) are wishes for the shell, which draws the face. */
-static void h_face(const char *mood, void *u)
-{
-    if (vm_of(u) != APP) return;
-    cJSON *a = cJSON_CreateArray();
-    cJSON_AddItemToArray(a, mood ? cJSON_CreateString(mood) : cJSON_CreateNull());
-    char *s = cJSON_PrintUnformatted(a);
-    cJSON_Delete(a);
-    if (s) send_to(SHELL, KABI_EVENT_APP_FACE, s);
-    free(s);
-}
-
+/* The app's show(text) is a wish for the shell, which draws the line. */
 static void h_show(const char *text, int ms, uint32_t rgb, void *u)
 {
     if (vm_of(u) != APP) return;
@@ -626,10 +614,6 @@ static char *h_sys(const char *op, const char *args_json, void *u)
         snprintf(ev, sizeof ev, "[\"%.24s\"]", a0->valuestring);
         if (app) post_event(app, KABI_EVENT_GESTURE, ev);
         if (s_hooks.gesture) s_hooks.gesture(a0->valuestring);
-    } else if (!strcmp(op, "mood") && cJSON_IsString(a0)) {
-        char ev[40];
-        snprintf(ev, sizeof ev, "[\"%.16s\"]", a0->valuestring);
-        send_to(APP, KABI_EVENT_MOOD, ev);
     } else if (!strcmp(op, "wifi")) {
         static char buf[2048];                       /* (the script task only) */
         snprintf(buf, sizeof buf, "{}");
@@ -870,12 +854,8 @@ const char *script_on_file(const char *name, const char *data, size_t len, void 
     if (len > MAX_FILE) return "the library is larger than the badge keeps";
     if (!hold_file(name,data,len,true)) return "Could not save library. Check badge storage.";
     tell_files();
-    /* Managed UI dependencies update only through the package installer.
-       Ordinary app libraries never restart the shell. A custom face is the
-       only live shell extension, applied once voice/input are idle. */
-    if (strcmp(name,"face")) return NULL;
-    s_shell_reload_at = (jv_now_ms() + SHELL_RELOAD_MS) | 1;    /* the shell and what it uses: again, soon */
-    if (s_wake) jv_event_set(s_wake);
+    /* Managed UI dependencies update only through the package installer; app libraries never restart
+       the shell. */
     return NULL;
 }
 
@@ -1238,7 +1218,7 @@ void script_init(jv_client_t *client)
         s_layer[i] = jv_alloc_big(SQ * SQ * 2);
         if (s_layer[i]) memset(s_layer[i], 0, SQ * SQ * 2);
         /* The shell keeps the face and widgets. Foreground apps can spend longer on a turn. */
-        badge_script_host_t h = {.now_ms = h_now, .log = h_log, .lock = h_lock, .unlock = h_unlock, .face = h_face,
+        badge_script_host_t h = {.now_ms = h_now, .log = h_log, .lock = h_lock, .unlock = h_unlock,
                                  .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                                  .show = h_show, .release = h_release, .sound = h_sound, .battery = h_battery,
                                  .call = h_call, .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
@@ -1583,19 +1563,6 @@ static void message_to(int vm, const char *data_json)
 }
 void script_on_message(const char *data_json, void *user) { if (!local_app) message_to(APP, data_json); }
 void script_on_shell_message(const char *data_json, void *user) { message_to(SHELL, data_json); }
-
-bool script_on_jarvis_face(const char *mood, void *user)
-{
-    static const char *const MOODS[] = KABI_MOODS;
-    for (int i = 0; i < KABI_MOODS_COUNT; i++) {
-        if (strcmp(mood, MOODS[i])) continue;
-        char a[32];
-        snprintf(a, sizeof a, "[\"%s\"]", MOODS[i]);
-        send_to(SHELL, KABI_EVENT_JARVIS_FACE, a);
-        return true;
-    }
-    return false;
-}
 
 /* A picture for the app's screen (picture()): w x h RGB565 (little endian), scaled to the square. */
 void script_on_picture(int w, int h, const char *b64, void *user)
