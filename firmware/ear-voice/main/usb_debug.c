@@ -82,6 +82,9 @@ static char *status(void)
         cJSON_AddBoolToObject(o,"audio_test_muted",audio.test_muted);
         cJSON_AddNumberToObject(o,"mic_blocks",audio.stream_mic_blocks);
         cJSON_AddNumberToObject(o,"audio_restarts",audio.stream_restarts);
+        /* the last reply: so one played while USB was away (on the badge's own Wi-Fi) can be judged later */
+        cJSON_AddNumberToObject(o,"last_reply_ms",audio.last_reply_ms);
+        cJSON_AddNumberToObject(o,"last_reply_underruns",audio.last_reply_underruns);
     }
     sugarat_battery_state_t battery;
     if (sugarat_battery_get_state(&battery) && battery.available) {
@@ -239,6 +242,11 @@ static void execute(uint8_t cid,cJSON *o)
         memcpy(body+n,"]}",2);
         reply(cid,"json",body,n+2);
         free(body);
+    } else if (!strcmp(op->valuestring,"source")) {            /* the app on screen, to read what it does */
+        char *s=script_debug_source();
+        if (!s) error(cid,"no app on screen");
+        else reply(cid,"json",s,strlen(s));
+        free(s);
     } else if (!strcmp(op->valuestring,"screen")) {
         uint8_t *pixels=heap_caps_malloc(SCREEN_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
         if (!pixels || !script_screen_snapshot((uint16_t *)pixels)) error(cid,"screen unavailable");

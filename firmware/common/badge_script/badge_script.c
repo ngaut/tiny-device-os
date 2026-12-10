@@ -79,6 +79,7 @@ struct badge_script {
     int dx0, dy0, dx1, dy1;     /* dirty rectangle, x1/y1 exclusive; dx0 >= dx1 = clean */
     unsigned compose_depth;
     bool compose_pending;
+    unsigned releases;          /* gfx.release() calls: a picture waiting in a scope that released is dropped */
     struct { bool down; int x, y; uint32_t at, seen; } touch;   /* (on the square); seen: at when last presented */
     int co, cs;                 /* the canvas: its corner in the frame buffer, its size (SQ_AT, SQ or 0, FB) */
     bool touch_handler, finger_handler;
@@ -87,7 +88,7 @@ struct badge_script {
     struct {
         uint32_t frames, over, last_frame_ms, fps_since, fps_frames;
         float fps, lua_ms, max_lua_ms;
-        uint32_t touch_ms, screen_us;
+        uint32_t touch_ms, screen_us, call_us;   /* call_us: the last callback other than a frame */
     } perf;
 };
 
@@ -199,6 +200,8 @@ static int traceback(lua_State *L)
 
 /* Call the function on top of the stack (below it: nargs arguments) with the limits; errors are
    logged and reported. Returns true when it ran without error. */
+static void present_frame(badge_script_t *s);
+static uint32_t now_us(badge_script_t *s);
 static bool call_n(badge_script_t *s, int nargs, int nres, const char *what)
 {
     lua_State *L = s->L;
@@ -209,7 +212,30 @@ static bool call_n(badge_script_t *s, int nargs, int nres, const char *what)
     s->draw_pixels = 0;
     s->over_steps = s->over_draw = false;
     if (!s->limit) s->limit = s->h.step_limit;
+    /* One callback, one picture (h.one_picture, for apps): its gfx.present() calls publish once,
+       when it returns (as inside gfx.compose). An app that presented a scene and then its view in
+       the same tap showed the scene for a moment before the view replaced it, and pushed both. */
+    const unsigned depth = s->compose_depth, releases = s->releases;
+    const bool pending = s->compose_pending;
+    if (s->h.one_picture) {
+        s->compose_depth = depth + 1;
+        s->compose_pending = false;
+    }
+    const bool timed = strcmp(what, KABI_EVENT_FRAME) != 0;     /* (a frame times itself) */
+    const uint32_t t0 = timed ? now_us(s) : 0;
     int r = lua_pcall(L, nargs, nres, base);
+    if (timed) s->perf.call_us = now_us(s) - t0;
+    /* It let go of the screen (draw(nil)): what it drew before that is not shown after. */
+    const bool released = s->releases != releases;
+    const bool requested = s->h.one_picture && s->compose_pending && !released;
+    if (s->h.one_picture) {
+        s->compose_depth = depth;
+        s->compose_pending = pending && !released;
+    }
+    if (requested) {
+        if (depth) s->compose_pending = true;
+        else present_frame(s);
+    }
     s->limit = s->h.step_limit;
     if (r != LUA_OK) {
         const char *m = lua_tostring(L, -1);
@@ -1184,14 +1210,15 @@ static int l_gfx_compose(lua_State *L)
 {
     luaL_checkany(L,1);
     badge_script_t *s=self(L);
-    unsigned depth=s->compose_depth;
+    unsigned depth=s->compose_depth,releases=s->releases;
     bool pending=s->compose_pending;
     s->compose_depth=depth+1;
     s->compose_pending=false;
     int result=lua_pcall(L,lua_gettop(L)-1,0,0);
-    bool requested=s->compose_pending;
+    bool released=s->releases!=releases;
+    bool requested=s->compose_pending && !released;
     s->compose_depth=depth;
-    s->compose_pending=pending;
+    s->compose_pending=pending && !released;
     if (result!=LUA_OK) return lua_error(L);
     if (s->over_steps) return luaL_error(L,s->over_draw ? "graphics work limit exceeded" : "script ran too long");
     if (requested) {
@@ -1205,6 +1232,8 @@ static int l_gfx_release(lua_State *L)
 {
     badge_script_t *s = self(L);
     s->held_draw = false;
+    s->releases++;
+    s->compose_pending = false;
     if (s->h.release) s->h.release(s->h.user);
     return 0;
 }
@@ -1998,6 +2027,12 @@ static int push_handler_p(lua_State *L)
     lua_rawgeti(L, LUA_REGISTRYINDEX, s->handlers);
     lua_getfield(L, -1, KABI_EVENT_FRAME);
     return 1;
+}
+
+void badge_script_timing(badge_script_t *s, uint32_t *call_us, uint32_t *screen_us)
+{
+    *call_us = s ? s->perf.call_us : 0;
+    *screen_us = s ? s->perf.screen_us : 0;
 }
 
 bool badge_script_reads_touch(badge_script_t *s)

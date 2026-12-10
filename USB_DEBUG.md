@@ -10,6 +10,7 @@ From the repository root, with Python and `pyserial` installed:
 ```sh
 .venv-flash/bin/python scripts/badge_debug.py capture /tmp/badge-report
 .venv-flash/bin/python scripts/badge_debug.py screen /tmp/badge.png
+.venv-flash/bin/python scripts/badge_debug.py source /tmp/app.lua     # the Lua of the app on screen
 .venv-flash/bin/python scripts/badge_debug.py status
 .venv-flash/bin/python scripts/badge_debug.py network
 .venv-flash/bin/python scripts/badge_debug.py tap 180 180 --screen /tmp/after-tap.png

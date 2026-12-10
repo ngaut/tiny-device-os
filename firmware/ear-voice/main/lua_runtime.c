@@ -1228,7 +1228,7 @@ void script_init(jv_client_t *client)
                                  .sys = i == SHELL ? h_sys : NULL,
                                  .mem_limit = i == SHELL ? BADGE_SCRIPT_SHELL_MEMORY : 256 * 1024,
                                  .step_limit = i == SHELL ? UI_EVENT_STEPS : BADGE_SCRIPT_STEP_LIMIT,
-                                 .frame_step_limit = FRAME_STEPS};
+                                 .frame_step_limit = FRAME_STEPS, .one_picture = i == APP};
         s_vm[i].bs = badge_script_new(&h);
     }
     if (!s_vm[SHELL].bs || !s_vm[APP].bs) return;
@@ -1722,6 +1722,23 @@ static void debug_pose(cJSON *o,const char *key,const pose_state_t *st)
     cJSON_AddBoolToObject(p,"still",st->still);
 }
 
+char *script_debug_source(void)
+{
+    if (!s_mu) return NULL;
+    jv_lock(s_mu);
+    const int slot=active_slot();
+    const char *code=slot ? app_catalog_source(slot) : NULL;
+    cJSON *o=code ? cJSON_CreateObject() : NULL;
+    if (o) {
+        cJSON_AddNumberToObject(o,"slot",slot);
+        cJSON_AddStringToObject(o,"source",code);
+    }
+    jv_unlock(s_mu);
+    char *out=o ? cJSON_PrintUnformatted(o) : NULL;
+    cJSON_Delete(o);
+    return out;
+}
+
 char *script_debug_state(void)
 {
     if (!s_mu) return strdup("{}");
@@ -1740,6 +1757,12 @@ char *script_debug_state(void)
     cJSON_AddNumberToObject(o,"app_taps_rejected",taps_rejected);
     cJSON_AddNumberToObject(o,"shell_frames",s_frames[SHELL]);
     cJSON_AddNumberToObject(o,"app_frames",s_frames[APP]);
+    if (s_vm[APP].bs) {
+        uint32_t call_us,screen_us;
+        badge_script_timing(s_vm[APP].bs,&call_us,&screen_us);
+        cJSON_AddNumberToObject(o,"app_last_call_ms",call_us/1000.0);      /* (a tap's handler, say) */
+        cJSON_AddNumberToObject(o,"app_present_to_screen_ms",screen_us/1000.0);
+    }
     cJSON *motion=cJSON_AddObjectToObject(o,"motion");
     cJSON_AddBoolToObject(motion,"app_requested",app_motion.requested);
     cJSON_AddNumberToObject(motion,"reads",app_motion.reads);

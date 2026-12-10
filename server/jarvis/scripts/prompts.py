@@ -173,7 +173,9 @@ keypads: as d.choices, in the space left over; short answers go two a row by the
 for a switch become one button that steps to the next mode); {'dots',{true,false,...}} (marks, such as days done; not tappable);
 {'ring',fraction,text,note=} (a progress ring with its value inside); {'bar',fraction}; {'box',h=,id=,draw=function(x,y,w,h) ... end}
 (your own drawing in the box it is given, all of it tappable as id; no h: the space left over); {'gap',px}.
-Text rows take color= and size=; buttons and choices take {id,label,color=,bg=} items. It returns the
+Text rows take color= and size=; buttons and choices take {id,label,color=,bg=} items. Words go in
+'title', 'text' and 'note' rows, which wrap; text drawn in a 'box' is cut at its width. In a Back/Next
+pair keep Back on the left and make Next the main one: give it bg=d.accent (Back then stays plain). It returns the
 choices' page count. Pass page= to any list that can grow; d.hit=='more' then adds 1 to page.
 A button's whole label must fit it: cols=3 or 4 only for keys of a few characters (digits, X and O);
 words go one or two a row. A keypad (a 3-column pad) never pages: give it a screen with at most a title
@@ -184,7 +186,11 @@ screen does not jump; for feedback colour the answers (bg=d.accent right, bg=d.r
 next action in a row that was there before. Repaint with d.render(view,paint,true) after every change;
 for a running clock, every(100,fn) and repaint only when the shown text changes.
 Anything where the picture is the point draws on the whole round screen (above), not in a 'box' row. Use
-coordinates (the rules below) for boards and drawings: in a 'box' row beside controls, or on their own."""
+coordinates (the rules below) for boards and drawings: in a 'box' row beside controls, or on their own.
+One screen per update: d.render clears and repaints the whole screen, so a picture drawn before it is lost
+(it flashes, then the view covers it). A picture with a step or two (a comic with Next, a scene with
+Restart) is the whole round screen: a tap anywhere steps on (or its left and right halves, from x, step
+back and on), with a small hint drawn in the picture; the screen changes only when the tap does."""
 
 STACK_EXAMPLE = """Example for a quiz
 ```lua

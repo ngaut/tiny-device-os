@@ -170,6 +170,7 @@ typedef struct {
     size_t mem_limit;                      /* 0 = 256 KB */
     uint32_t step_limit;                   /* 0 = BADGE_SCRIPT_STEP_LIMIT */
     uint32_t frame_step_limit;             /* per frame (on "frame"); 0 = BADGE_SCRIPT_FRAME_STEPS */
+    bool one_picture;                      /* a callback's gfx.present() calls publish once, as it returns */
 } badge_script_host_t;
 
 typedef struct badge_script badge_script_t;
@@ -240,6 +241,8 @@ const char *badge_script_name(const badge_script_t *s);
 size_t badge_script_memory(const badge_script_t *s);   /* bytes the script's Lua state holds */
 
 void badge_script_free(badge_script_t *s);
+/* For debugging: how long its last callback other than a frame ran, and its last present's time to the screen. */
+void badge_script_timing(badge_script_t *s, uint32_t *call_us, uint32_t *screen_us);
 
 #ifdef __cplusplus
 }

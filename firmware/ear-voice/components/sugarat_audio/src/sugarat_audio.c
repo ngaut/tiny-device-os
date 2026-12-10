@@ -712,8 +712,9 @@ static esp_err_t run_stream(void)
             if (pa_on && now - last_audio_us > (int64_t)STREAM_PA_IDLE_MS * 1000) {
                 pa_set(false);
                 pa_on = false;
-                ESP_LOGI(TAG, "stream reply: %u ms played, %u underruns", (unsigned)(played_blocks * BLOCK * 1000u / RATE),
-                         underruns);
+                s_status.last_reply_ms = played_blocks * BLOCK * 1000u / RATE;
+                s_status.last_reply_underruns = underruns;
+                ESP_LOGI(TAG, "stream reply: %u ms played, %u underruns", (unsigned)s_status.last_reply_ms, underruns);
                 played_blocks = 0;
                 underruns = 0;
             }

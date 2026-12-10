@@ -48,6 +48,7 @@ def main():
     p.add_argument('--url', help='Explicit URL to inspect; redirects are never followed automatically')
     p.add_argument('--data-stdin', action='store_true', help='Explicitly submit a form body from stdin')
     p = sub.add_parser('screen'); p.add_argument('output', type=Path)
+    p = sub.add_parser('source', help="Save the Lua source of the app on screen"); p.add_argument('output', type=Path)
     for name in ('tap', 'hold', 'swipe'):
         p = sub.add_parser(name)
         p.add_argument('x', type=int); p.add_argument('y', type=int)
@@ -104,6 +105,10 @@ def main():
             if args.data_stdin: fields['body']=sys.stdin.read()
             _, data = client.request('network.probe',**fields)
             print(json.dumps(json.loads(data),indent=2))
+        elif args.command == 'source':
+            fmt, data = client.request('source')
+            app = json.loads(data)
+            args.output.write_text(app['source']); print(f"slot {app['slot']}: {args.output.resolve()}")
         elif args.command == 'screen':
             client.screen(args.output); print(args.output.resolve())
         elif args.command in ('tap','hold','swipe'):

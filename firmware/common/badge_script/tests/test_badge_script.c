@@ -2013,6 +2013,29 @@ int main(void)
           presents, presented[0], presented[1], presented[2], presented[3]);
     CHECK(shown_px[20 * 240 + 10] == 0xf800 && shown_px[23 * 240 + 14] == 0xf800 && shown_px[24 * 240 + 14] == 0 &&
           shown_px[0] == 0xffff, "pixels: red is 0xf800 in RGB565: %04x %04x", shown_px[20 * 240 + 10], shown_px[0]);
+    {   /* an app VM (one_picture): a callback that presents a scene and then its view shows only the
+           view, once; the screen never sees the scene the view replaces */
+        badge_script_host_t ho = h;
+        ho.one_picture = true;
+        badge_script_t *one = badge_script_new(&ho);
+        reset(); presents = 0;
+        e = badge_script_load(one, "one picture", "local function update(c) gfx.clear(0xff0000) gfx.present() "
+                                                  "gfx.clear(c) gfx.present() end update(0x0000ff) "
+                                                  "on('message', function() update(0x00ff00) end)");
+        const int at_load = presents;
+        const uint16_t loaded = shown_px[120 * 240 + 120];
+        badge_script_event(one, "message", "[1]"); badge_script_tick(one);
+        CHECK(!e && at_load == 1 && loaded == 0x001f && presents == 2 && shown_px[120 * 240 + 120] == 0x07e0,
+              "an app's callback publishes one picture, its last: %s %d %04x %d %04x", e ? e : "", at_load, loaded,
+              presents, shown_px[120 * 240 + 120]);
+        e = badge_script_load(one, "one picture, let go", "on('message', function() gfx.clear(0xff0000) gfx.present() "
+                                                          "gfx.release() end)");
+        presents = 0;
+        badge_script_event(one, "message", "[1]"); badge_script_tick(one);
+        CHECK(!e && presents == 0, "a picture waiting when the app lets go of the screen is not shown after: %s %d",
+              e ? e : "", presents);
+        badge_script_free(one);
+    }
     e = badge_script_load(s, "px", "gfx.pixels(238, 0, 4, 1, string.char(0x1f, 0, 0xe0, 7, 0, 0xf8, 0xff, 0xff)) gfx.present()");
     CHECK(!e && shown_px[238] == 0x001f && shown_px[239] == 0x07e0 && presented[2] == 360,
           "gfx.pixels: little endian, clipped at the edge: %s %04x %04x", e ? e : "", shown_px[238], shown_px[239]);

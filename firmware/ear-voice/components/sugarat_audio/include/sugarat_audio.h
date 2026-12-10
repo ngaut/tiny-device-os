@@ -94,6 +94,7 @@ typedef struct {
     bool out_active;           /* streaming: queued audio reached the speaker within the last 120 ms */
     bool test_muted;
     uint32_t stream_mic_blocks, stream_restarts;
+    uint32_t last_reply_ms, last_reply_underruns; /* streaming: the last reply that finished playing */
 } sugarat_audio_status_t;
 
 /** Streaming microphone callback: 16 kHz mono samples, called on the microphone task every 16 ms. */

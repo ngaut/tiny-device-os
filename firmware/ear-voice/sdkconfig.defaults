@@ -69,3 +69,11 @@ CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
 CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT=y
+
+# Speech streams from Cloud at ~33 KB/s over a ~200 ms round trip: a 5760-byte TCP window
+# caps a connection at ~28 KB/s, slower than speech plays (it stuttered on the badge's own
+# Wi-Fi), and the microphone going up the same way. 16 segments (~112 KB/s at 200 ms); lwIP
+# buffers are in PSRAM.
+CONFIG_LWIP_TCP_WND_DEFAULT=23040
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=23040
