@@ -1,5 +1,5 @@
-"""The shell's pure decisions (gestures.lua) against the screen contract (display.zones), in plain
-Lua on the Mac: milliseconds, no simulator. Also checks the Jarvis app guide quotes the contract."""
+"""The shell's pure decisions (gestures.lua) against the screen contract (ui.zones), in plain Lua on the
+Mac: milliseconds, no simulator. Also checks the Jarvis app guide quotes the contract."""
 from pathlib import Path
 import subprocess
 import sys
@@ -30,23 +30,14 @@ class ShellPolicy(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertRegex(run.stdout, r"^ok \d{3,}")
 
-    def test_app_controls_are_finger_sized(self):
-        run = subprocess.run([str(lua_host()), str(ROOT / "tests/display_controls.lua"), str(ROOT)],
-                             capture_output=True, text=True, timeout=30)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertRegex(run.stdout, r"^ok \d{2,}")
-
     def test_the_app_guide_quotes_the_contract(self):
         from jarvis import scripts
         z = scripts.ZONES
         self.assertEqual((z["size"], z["square"], z["strip"], z["status"]), (360, 60, 40, 30))
-        for text in (f"safe radius {z['safe']}", f"y={z['strip']}..{z['size'] - z['strip'] - 1}"):
-            self.assertIn(text, scripts.GEN_SYSTEM)
-        self.assertIn(f"above y={z['status']}", scripts.LIVE_PICKER_GUIDE)
-        self.assertIn(f"at least {z['tap']}px wide and tall", scripts.DISPLAY_GUIDE)
-        self.assertIn(f"Leave {z['gap']}px between", scripts.DISPLAY_GUIDE)
-        self.assertNotIn("@", scripts.DISPLAY_GUIDE)
-
+        for text in (f"safe radius {z['safe']}", f"y < {z['strip']} and y >= {z['size'] - z['strip']}",
+                     f"above y = {z['status']}", f"at least {z['tap']} px", f"{z['gap']} px apart"):
+            self.assertIn(text, " ".join(scripts.GEN_SYSTEM.split()))
+        self.assertNotIn("@", scripts.GEN_SYSTEM)
 
 if __name__ == "__main__":
     unittest.main()

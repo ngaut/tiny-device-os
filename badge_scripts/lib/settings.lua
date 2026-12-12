@@ -1,3 +1,5 @@
+-- settings: quick controls (the top rim's panel), the connection's status, and the settings menus.
+local _, rt = ...
 local C=use 'chrome'
 local S={}
 local CYAN,AMBER,RED,DIM,WHITE=C.accent,C.warn,C.danger,C.dim,C.ink
@@ -12,18 +14,13 @@ end
 
 local function connection_panel()
   local link,detail,endpoint,route,stage,failure=L.link,L.detail,L.endpoint,L.route,L.stage,L.failure
-  local net=sys('wifi') or {}
+  local net=rt.sys('wifi') or {}
   local host=endpoint~='' and endpoint or net.jarvis or ''
   local color=link=='online' and CYAN or link=='offline' and RED or AMBER
   local waiting=link=='offline' and detail=='no Wi-Fi'
   if waiting and net.status=='joining' then color=AMBER end
   local title=waiting and G.wifi_stage(net) or stage
   local needs_pair=stage=='Badge not registered'
-  local full=C.layout(link=='offline',needs_pair,#parents)
-  if C.changed('status',route,title,color,stage,link,detail,failure,net.status,net.problem,net.ssid,host) and not full then
-    gfx.clear(C.bg)
-    full=true
-  end
   local progress=link=='pairing' and ('Request '..L.requests..' / '..elapsed())
     or (link=='offline' and 'Retrying / ' or 'Connected / ')..elapsed()
   if link=='finding' or link=='connecting' then progress='Waiting / '..elapsed() end
@@ -32,8 +29,7 @@ local function connection_panel()
   elseif waiting and net.retry_ms then progress=(net.status=='not here' and 'Next scan in ' or 'Next try in ')..math.ceil(net.retry_ms/1000)..'s'
   elseif waiting and net.status=='joining' then progress='Waiting / '..elapsed() end
   progress=notice and now()<notice_end and notice or progress
-  if C.region('progress',0,24,240,23,progress) or full then C.label(120,25,progress,DIM,16,236) end
-  if not full then return end
+  C.label(120,25,progress,DIM,16,236)
   C.ring(route..' connection','Swipe up to close')
   C.label(120,0,title,color,18,240)
   C.box(0,51,240,87,C.surface)
@@ -41,7 +37,7 @@ local function connection_panel()
   C.label(120,78,net.ssid,DIM,16,220)
   if host=='' then host='Local discovery' end
   local cut=host:sub(1,25):match('.*()%.')
-  if gfx.text(0,-400,host,0,15)>222 then
+  if gfx.measure(host,15)>222 then
     cut=cut or 23
     C.label(120,98,host:sub(1,cut),DIM,15,222)
     C.label(120,116,host:sub(cut+1),DIM,15,222)
@@ -61,7 +57,7 @@ local function connection_panel()
   elseif failure and link~='offline' and link~='online' then
     text_line('Previous error',148,DIM)
     C.label(120,169,failure,DIM,16,236)
-  elseif link=='online' then text_line(sys('wake_word') and 'Say "Jarvis"' or 'Jarvis connected',158,WHITE)
+  elseif link=='online' then text_line(rt.sys('wake_word') and 'Say "Jarvis"' or 'Jarvis connected',158,WHITE)
   else text_line('Apps work offline',158,DIM) end
   C.footer('wifi',0,201,70,39,'Wi-Fi',CYAN,8,1)
   if link=='offline' and not needs_pair then C.footer('retry',74,201,91,39,'Retry now',nil,1,1)
@@ -72,76 +68,51 @@ end
 
 local presets={20,60,100}
 local light_choices={{'light1','Low'},{'light2','Mid'},{'light3','High'}}
-local last_light,last_volume=60,nil
+local prefs=use 'prefs'                          -- the wearer's settings, kept
 local function volume()
-  local v=sys('volume')
-  if type(v)~='number' then return nil end
-  if v>0 then last_volume=v end
-  return v
+  local v=rt.sys('volume')
+  return type(v)=='number' and v or nil
 end
 local function quick()
   local link,detail,route,stage=L.link,L.detail,L.route,L.stage
-  local net=sys('wifi') or {}
+  local net=rt.sys('wifi') or {}
   local level=battery()
-  local light=sys('backlight') or last_light
+  local light=prefs.light()
   local status=link=='online' and 'Jarvis online' or stage
   if link=='offline' and detail=='no Wi-Fi' then
     status=net.retry_ms and ((net.status=='not here' and 'Next scan in ' or 'Wi-Fi retry in ')..math.ceil(net.retry_ms/1000)..'s') or G.wifi_stage(net)
   end
   local vol=volume()
   local online,ssid=link=='online',net.ssid or 'Networks'
-  local full=C.layout(vol~=nil)
-  if full then
-    C.target(0,0,240,45,'connection')
-    C.target(0,52,147,55,'wifi')
-    C.target(154,52,86,55,'sound')
-    C.label(4,115,'Brightness',WHITE,18,nil,'left')
-    C.footer('settings',0,198,77,40,'Settings',WHITE,8,1)
-    C.footer('close',163,198,77,40,'Close',nil,0)
-  end
-  if C.changed('battery',level) then
-    C.ring(full and 'Quick controls',level and level>=0 and 'Battery '..level..'%' or 'Battery --')
-  end
-  if C.changed('status',link,status,route) then
-    gfx.rect(0,0,240,45,C.bg)
-    local via=(route=='Cloud via USB' or route=='Mac via USB') and 'USB' or 'Wi-Fi'
-    C.circle(12,22,5,online and CYAN or link=='offline' and RED or AMBER,true)
-    C.label(26,12,status,WHITE,20,online and 138 or 190,'left')
-    if online then C.label(211,14,via,DIM,16,48,'right') end
-    C.chevron(229,22,1)
-  end
-  if C.changed('ssid',ssid) then
-    C.box(0,52,147,55,C.surface)
-    C.label(13,57,'Wi-Fi',CYAN,18,114,'left')
-    C.label(13,81,ssid,WHITE,16,121,'left')
-  end
-  if C.changed('speaker',vol) then
-    C.box(154,52,86,55,C.surface)
-    C.label(197,57,'Speaker',CYAN,18)
-    C.label(197,81,vol==0 and 'Muted' or vol and vol..'%' or '--',WHITE)
-    if C.changed('muted',vol==0) then
-      gfx.rect(82,198,76,40,C.bg)
-      C.footer(vol and 'mute' or nil,82,198,76,40,vol==0 and 'Unmute' or 'Mute',vol==0 and AMBER or vol and WHITE or DIM,1,1)
-    end
-  end
-  if C.region('light',160,113,80,25,light) then
-    C.label(236,115,light..'%',WHITE,18,nil,'right')
-    local selected
-    for i,pct in ipairs(presets) do if light==pct then selected=i end end
-    C.segments(0,142,240,42,light_choices,selected,{top=3,bottom=3})
-  end
+  C.ring('Quick controls',level and level>=0 and 'Battery '..level..'%' or 'Battery --')
+  C.target(0,0,240,45,'connection')
+  local via=(route=='Cloud via USB' or route=='Mac via USB') and 'USB' or 'Wi-Fi'
+  C.circle(12,22,5,online and CYAN or link=='offline' and RED or AMBER,true)
+  C.label(26,12,status,WHITE,20,online and 138 or 190,'left')
+  if online then C.label(211,14,via,DIM,16,48,'right') end
+  C.chevron(229,22,1)
+  C.target(0,52,147,55,'wifi')
+  C.box(0,52,147,55,C.surface)
+  C.label(13,57,'Wi-Fi',CYAN,18,114,'left')
+  C.label(13,81,ssid,WHITE,16,121,'left')
+  C.target(154,52,86,55,'sound')
+  C.box(154,52,86,55,C.surface)
+  C.label(197,57,'Speaker',CYAN,18)
+  C.label(197,81,vol==0 and 'Muted' or vol and vol..'%' or '--',WHITE)
+  C.label(4,115,'Brightness',WHITE,18,nil,'left')
+  C.label(236,115,light..'%',WHITE,18,nil,'right')
+  local selected
+  for i,pct in ipairs(presets) do if light==pct then selected=i end end
+  C.segments(0,142,240,42,light_choices,selected,{top=3,bottom=3})
+  C.footer('settings',0,198,77,40,'Settings',WHITE,8,1)
+  C.footer(vol and 'mute' or nil,82,198,76,40,vol==0 and 'Unmute' or 'Mute',vol==0 and AMBER or vol and WHITE or DIM,1,1)
+  C.footer('close',163,198,77,40,'Close',nil,0)
 end
 
 -- The shell's link status changed (and once when this panel loads).
-function S.link(status)
-  L=status
-  if screen=='quick' or screen=='connection' or screen=='jarvis' then C.refresh(screen) end
-end
+function S.link(status) L=status end
 function S.active() return screen~=nil end
-local function root(view)
-  parents,screen,notice={},view,nil
-  if view then C.refresh(view) end
-end
+local function root(view) parents,screen,notice={},view,nil end
 function S.open() root('connection') end
 function S.quick() root('quick') end
 function S.is_quick() return screen=='quick' end
@@ -157,7 +128,7 @@ end
 local function speaker()
   C.ring('Sound & voice')
   local v=volume() or 0
-  local replies=sys('voice_replies')
+  local replies=rt.sys('voice_replies')
   if type(replies)=='boolean' then
     C.toggle('replies',-2,'Voice replies',replies)
   else text_line('Speaker',8,DIM) end
@@ -180,16 +151,16 @@ local function menu()
   elseif screen=='sound' then speaker()
   elseif screen=='help' then
     C.ring('Controls & Help')
-    text_line(sys('wake_word') and '1 click   Screen off' or '1 click   Sleep',8,WHITE)
+    text_line(rt.sys('wake_word') and '1 click   Screen off' or '1 click   Sleep',8,WHITE)
     text_line('2 clicks   Home',36,WHITE)
     text_line('3 clicks   Power off',64,WHITE)
-    text_line(sys('wake_word') and 'Say "Jarvis"' or 'Hold button to talk',92,CYAN)
-    if sys('wake_word') then text_line('Or hold the button',114,DIM) end
+    text_line(rt.sys('wake_word') and 'Say "Jarvis"' or 'Hold button to talk',92,CYAN)
+    if rt.sys('wake_word') then text_line('Or hold the button',114,DIM) end
     text_line('Swipe up for Kept',138,DIM)
     text_line('Down for controls',164,DIM)
     back()
   elseif screen=='jarvis' then          -- which Jarvis: this Mac's (USB, else the network) or Cloud
-    local net=sys('wifi') or {}
+    local net=rt.sys('wifi') or {}
     C.ring('Jarvis','Swipe up to close')
     C.label(120,2,'Talk to Jarvis on',DIM,16,220)
     C.segments(8,26,224,48,{{'jarvis_mac','This Mac'},{'jarvis_cloud','Cloud'}},(net.jarvis or '')=='' and 1 or 2)
@@ -217,43 +188,41 @@ local function menu()
     C.footer('forget',124,198,116,42,'Erase key',RED,2,8,nil,{bg=C.rose})
   end
 end
-function S.draw(force)
-  if not screen then return end
-  local live=screen=='quick' and quick or screen=='connection' and connection_panel
-  C.render(screen,live or menu,force,live and 1000 or nil)
+-- What the panel shows now (chrome's nodes), or nil when it is closed.
+function S.view()
+  if not screen then return nil end
+  return C.build(screen=='quick' and quick or screen=='connection' and connection_panel or menu)
 end
 function S.tap(id)
-  C.refresh(screen)
   if id:match('^light') then
-    last_light=presets[tonumber(id:sub(6))]
-    if not sys('backlight',last_light) then brightness(last_light) end
+    prefs.set_light(presets[tonumber(id:sub(6))])
   elseif id=='mute' or id=='quieter' or id=='louder' then
     local v=volume()
     if v then
-      if id=='mute' then v=v==0 and (last_volume or sys('volume','previous') or 30) or 0
+      if id=='mute' then v=v==0 and prefs.unmute() or 0
       else v=math.max(0,math.min(100,v+(id=='louder' and 10 or -10))) end
-      sys('volume',v)
+      prefs.set_volume(v)
     end
   elseif id=='replies' and screen=='sound' then
-    sys('voice_replies',not sys('voice_replies'))
+    prefs.set_replies(not rt.sys('voice_replies'))
   elseif id=='retry' and screen=='connection' and L.link=='offline' then
-    local net=sys('wifi') or {}
+    local net=rt.sys('wifi') or {}
     if L.detail=='no Wi-Fi' and #(net.networks or {})==0 and net.status~='connected' then return 'wifi' end
-    local ok=sys('retry')
+    local ok=rt.sys('retry')
     notice=ok and 'Retry requested' or 'Busy. Try again.'
     notice_end=now()+1800
   elseif id=='jarvis_mac' or id=='jarvis_cloud' then
-    local net=sys('wifi') or {}
+    local net=rt.sys('wifi') or {}
     local host=id=='jarvis_cloud' and (net.cloud or '') or ''
     if host==(net.jarvis or '') then return end
-    local ok=sys('jarvis_host',host)
+    local ok=rt.sys('jarvis_host',host)
     notice=ok and (host=='' and 'Switching to this Mac' or 'Switching to Cloud') or 'Could not switch'
     notice_end=now()+4000
   elseif id=='wifi' or id=='saved' then return id
   elseif id=='back' then screen=table.remove(parents) notice=nil
   elseif id=='apps' or id=='close' then S.close() return id
   elseif id=='forget' then
-    if screen=='reset' then sys('forget') S.close() end
+    if screen=='reset' then rt.sys('forget') S.close() end
   elseif id=='reset' and screen~='advanced' and not (screen=='connection' and L.stage=='Badge not registered') then return
   else
     parents[#parents+1]=screen

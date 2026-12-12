@@ -54,6 +54,7 @@ JOBS = [
     ("script_sync", "quick", f"{PY} tests/test_script_sync.py"),
     ("turn", "quick", f"{PY} -m unittest tests.test_turn_ack tests.test_clarification tests.test_text"),
     ("jarvis_units", "quick", f"{PY} -m unittest tests.test_device_approval tests.test_staged_edits"),
+    ("vault", "quick", f"{PY} -m unittest tests.test_vault"),
     ("workspaces", "quick", f"{PY} tests/test_badge_workspaces.py"),
     ("cloud", "quick", f"{PY} tests/test_cloud.py"),
     ("release_inputs", "quick", f"{PY} tests/test_release_inputs.py"),
@@ -66,6 +67,7 @@ JOBS = [
       if (ROOT / ".venv-flash").exists() else []),      # (the flash tool's own environment, when made)
     ("firmware_units", "quick", f"{PY} -m unittest tests.test_ws_send tests.test_physical_key tests.test_halo_mask"),
     ("badge_script", "quick", "bash firmware/common/badge_script/tests/run.sh"),
+    ("app_corpus", "quick", f"{PY} -m unittest tests.test_app_corpus"),     # badge_scripts/UX.md
     ("app_data_store", "quick", "bash firmware/ear-voice/tests/host/run_app_data_store.sh"),
     ("motion_fusion", "quick", f"cd firmware/common/motion/tests && cc -O1 -I.. test_motion_fusion.c ../motion_fusion.c "
                                f"-lm -o {T}/test_motion_fusion && {T}/test_motion_fusion"),

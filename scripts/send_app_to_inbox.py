@@ -38,7 +38,7 @@ REPLACE_REFUSED = {
 
 def kept_app(apps, name, slot=None):
     """The one Kept USB app to replace: by slot, else by its title or badge name."""
-    kept = [a for a in apps if a.get("state") == 1 and len(a.get("id") or "") == 64]
+    kept = [a for a in apps if a.get("folder") == 1 and len(a.get("id") or "") == 64]
     if slot is not None:
         found = [a for a in kept if a.get("slot") == slot]
         if not found:

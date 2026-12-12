@@ -1,7 +1,6 @@
--- A reusable 28px glow on the round display (d.halo, loaded on its first call). The returned
--- painter only draws: compose it with app content, then present the complete frame once. The
--- source mask is shared by instances (one quadrant; the firmware mirrors it for the left half);
--- colour palettes belong to each.
+-- A 28px glow around the round display: use 'halo'(options) returns a painter(t, colors) for a
+-- canvas node over the whole screen (the shell's voice ring). The source mask is shared by instances
+-- (one quadrant, mirrored for the others); colour palettes belong to each.
 -- BEGIN GENERATED HALO MASK
 local function halo_mask()
   return {
@@ -275,8 +274,7 @@ return function(options)
       end
       cached=level
     end
-    local pixels,canvas=gfx.indexed,gfx.canvas()
-    gfx.canvas(360)
+    local pixels=gfx.indexed
     for i,row in ipairs(halo_rows) do
       local x,w=row[1],#row[2]
       pixels(180+x,180-i,w,1,row[2],packed[1])
@@ -284,6 +282,5 @@ return function(options)
       pixels(180-x-w,179+i,w,1,row[2],packed[3],true)
       pixels(180-x-w,180-i,w,1,row[2],packed[4],true)
     end
-    gfx.canvas(canvas)
   end
 end

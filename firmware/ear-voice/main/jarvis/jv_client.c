@@ -534,7 +534,6 @@ static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
     if (script && (!strcmp(name,"catalog") || !strncmp(name,"source@",7) || !strncmp(name,"stage@",6))) {
         if (!error && !strncmp(name,"stage@",6)) cJSON_AddStringToObject(a,"staged",hash);
     } else if (script) {
-        if (!error) cJSON_AddBoolToObject(a,"startup_checked",true);
         jv_lock(c->mu);
         cJSON_AddStringToObject(a,"hash",c->script_hash);
         cJSON_AddStringToObject(a,"note",c->script_note);
@@ -727,10 +726,6 @@ static int handle_text(jv_client_t *c, const char *text)
             if (c->c.on_script_reply && cJSON_IsNumber(id))
                 c->c.on_script_reply(id->valueint, cJSON_IsTrue(ok), dj ? dj : "null", c->c.user);
             free(dj);
-        } else if (strcmp(type, KABI_MSG_SCRIPT_PICTURE) == 0) {     /* a picture for the script's screen */
-            const cJSON *w = cJSON_GetObjectItem(j, "w"), *h = cJSON_GetObjectItem(j, "h"), *d = cJSON_GetObjectItem(j, "data");
-            if (c->c.on_script_picture && cJSON_IsNumber(w) && cJSON_IsNumber(h) && cJSON_IsString(d))
-                c->c.on_script_picture(w->valueint, h->valueint, d->valuestring, c->c.user);
         } else if (strcmp(type, KABI_MSG_SCRIPT_INVOKE) == 0) {      /* Jarvis runs one of the script's commands */
             const cJSON *id = cJSON_GetObjectItem(j, "id"), *nm = cJSON_GetObjectItem(j, "name");
             const cJSON *d = cJSON_GetObjectItem(j, "args");

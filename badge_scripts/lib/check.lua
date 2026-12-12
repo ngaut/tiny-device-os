@@ -1,0 +1,322 @@
+-- check: an app tried on before it is installed (badge_scripts/DESIGN.md, "The check"). It runs the
+-- app through every event it can make up, without drawing, sending or waiting: start, answers to its
+-- requests, ticks, a tap on every control twice round, failed answers, a gesture, a message, voice,
+-- drags and commands. After each event the screen is laid out and judged. use 'check'(spec, appkit)
+-- returns nil, or the first flaw: its rule, what is wrong and the events that led there.
+local theme, layout = use 'theme', use 'layout'
+
+return function(spec, appkit)
+local C, Z = theme.colors, theme.zones
+local size = spec.full and 360 or 240
+
+-- Budgets (instructions): one event, ticks per second (about a quarter of the badge), one frame.
+local EVENT, TICKS_PER_S, FRAME = 1500000, 1200000, 50000
+
+-- The app's world while it is checked: a scratch store over the real one, a made-up clock, no sound.
+local real = {store = store, now = now, tone = tone, melody = melody}
+local scratch, clock_ms = {}, 1000000
+local fake_store = {
+  get = function(k)
+    local v = scratch[k]
+    if v == false then return nil end
+    if v ~= nil then return v end
+    return real.store.get(k)
+  end,
+  set = function(k, v)
+    if v ~= nil and type(v) ~= 'string' then error('store.set(key, value): value is a string or nil', 2) end
+    real.store.get(k)                                -- (the key is checked as the real store checks it)
+    scratch[k] = v == nil and false or v
+    return true
+  end,
+}
+
+local path, pending, kinds, requested = {}, {}, {}, 0
+local function step(what) path[#path + 1] = what end
+local function where()
+  local from = math.max(1, #path - 6)
+  return (from > 1 and '... ' or '') .. table.concat(path, ', ', from)
+end
+
+local Flaw = {}
+local function fail(rule, msg, ...)
+  error(setmetatable({text = rule .. ': ' .. msg:format(...) .. '. After: ' .. where()}, Flaw), 0)
+end
+
+-- Requests: recorded, answered by the check.
+local ANSWER = {
+  ask = 'Here is an answer from Jarvis.',
+  clock = {year = 2026, month = 12, day = 12, hour = 9, min = 5, sec = 0, wday = 7},
+  fetch = {},
+  recall = nil,
+  jarvis = {},
+  picture = {w = 120, h = 120, data = string.rep('\0', 120 * 120 * 2)},
+}
+local fx = {}
+local function named(name, what)
+  if type(name) ~= 'string' or name == '' then
+    fail('ux-error', 'fx.%s: give the name of the event its answer comes back as, e.g. fx.%s(..., \'%s_done\')', what, what, what)
+  end
+  return name
+end
+for kind in pairs({ask = 1, clock = 1, fetch = 1, recall = 1, jarvis = 1, picture = 1}) do
+  fx[kind] = function(...)
+    local args = table.pack(...)
+    local name = named(args[args.n], kind)
+    kinds[name] = kind
+    pending[#pending + 1] = {name = name, kind = kind}
+    requested = requested + 1
+  end
+end
+function fx.after(ms, name)
+  if type(ms) ~= 'number' then fail('ux-error', 'fx.after(ms, name): ms is a number') end
+  pending[#pending + 1] = {name = named(name, 'after'), kind = 'after'}
+  requested = requested + 1
+end
+for _, kind in ipairs({'say', 'tell', 'status', 'remember', 'send', 'show'}) do
+  fx[kind] = function() requested = requested + 1 end
+end
+function fx.sound(name)
+  if not (use 'sfx').sounds[name] then fail('ux-error', 'fx.sound(%q): no such sound (ok, tick, beep, chime, error, alarm, win, lose)', tostring(name)) end
+  requested = requested + 1
+end
+
+local state, last, pages = nil, nil, {}
+
+local function steps() return perf().instructions end
+
+-- The screen now, laid out and judged; last = {targets, sig}.
+local function signature(nodes)
+  local rows = {}
+  for i, n in ipairs(nodes) do
+    local p = {}
+    for j = 1, #n do
+      local v = n[j]
+      if type(v) == 'table' then v = table.concat(v, ',')
+      elseif type(v) == 'function' then v = 'fn'
+      elseif type(v) == 'string' and #v > 64 then v = #v .. ':' .. v:sub(1, 16) .. v:sub(-16) end
+      p[j] = tostring(v)
+    end
+    rows[i] = table.concat(p, '|')
+  end
+  return table.concat(rows, '\n')
+end
+
+local function covers(a, b, slack)
+  return math.max(a[1] - (b[1] + b[3]), b[1] - (a[1] + a[3]), a[2] - (b[2] + b[4]), b[2] - (a[2] + a[4])) < -slack
+end
+local function inside(c, t) return t[1] >= c[1] and t[2] >= c[2] and t[1] + t[3] <= c[1] + c[3] and t[2] + t[4] <= c[2] + c[4] end
+local function span(t) return ('(x %d..%d, y %d..%d)'):format(t[1], t[1] + t[3], t[2], t[2] + t[4]) end
+
+local function judge(out, facts)
+  if facts[1] then fail(facts[1].rule, '%s', facts[1].text:gsub('^[%w-]+: ', '')) end
+  if #out.mains > 1 then
+    fail('ux-main', 'buttons %s and %s are both main (accent): give only the screen\'s main action main = true',
+      tostring(out.mains[1]), tostring(out.mains[2]))
+  end
+  local cx, cy, radius = size // 2, size // 2, size == 360 and Z.safe or 158
+  for i, t in ipairs(out.targets) do
+    if not t.more then
+      if t[3] < Z.tap or t[4] < Z.tap then
+        fail('ux-layout', 'control %s %s is %dx%d px; make controls at least %d px each way (a fingertip covers about 60)',
+          tostring(t[5]), span(t), t[3], t[4], Z.tap)
+      end
+      local x0, y0 = 0, 0
+      local x1, y1 = size, size
+      if size == 360 then y0, y1 = Z.strip, size - Z.strip end
+      if t[1] < x0 or t[2] < y0 or t[1] + t[3] > x1 or t[2] + t[4] > y1 then
+        fail('ux-layout', 'control %s %s is outside the touch area (x %d..%d, y %d..%d)', tostring(t[5]), span(t), x0, x1, y0, y1)
+      end
+      for j = 1, i - 1 do
+        local o = out.targets[j]
+        if not (o.area or t.area) and covers(o, t, 0) then
+          fail('ux-layout', 'controls %s %s and %s %s overlap; give each its own space', tostring(o[5]), span(o), tostring(t[5]), span(t))
+        end
+      end
+    end
+  end
+  for i, t in ipairs(out.texts) do
+    local ix, iy = t[3] // 5, t[4] // 5
+    local dx = math.max(math.abs(t[1] + ix - cx), math.abs(t[1] + t[3] - ix - cx))
+    local dy = math.max(math.abs(t[2] + iy - cy), math.abs(t[2] + t[4] - iy - cy))
+    if dx * dx + dy * dy > radius * radius then
+      fail('ux-layout', 'the text %q %s runs past the round screen; keep text within %d px of the centre', t[5], span(t), radius)
+    end
+    for j = 1, i - 1 do
+      local o = out.texts[j]
+      local near = math.max(3, t[4] // 8)
+      if covers(o, t, 1) and not (o[5] == t[5] and math.abs(o[1] - t[1]) <= near and math.abs(o[2] - t[2]) <= near) then
+        fail('ux-layout', 'the texts %q %s and %q %s overlap; give each its own line or show less', o[5], span(o), t[5], span(t))
+      end
+    end
+    if t[6] ~= 'control' then              -- (a mark wholly inside its control, a cell's X, belongs to it)
+      for _, c in ipairs(out.targets) do
+        if not c.area and not c.more and covers(c, t, 3) and not inside(c, t) then
+          fail('ux-layout', 'the text %q %s runs across the edge of control %s %s; move it off the control or inside it',
+            t[5], span(t), tostring(c[5]), span(c))
+        end
+      end
+    end
+  end
+end
+
+local function render()
+  local facts = {}
+  local tree = spec.view(state)
+  local out = layout.place(tree, size, pages, facts)
+  judge(out, facts)
+  last = {targets = out.targets, sig = signature(out.nodes)}
+  return last
+end
+
+-- The state as text (bounded), to tell whether an event changed anything.
+local function dump(v, depth, out)
+  local t = type(v)
+  if t ~= 'table' then out[#out + 1] = t == 'string' and ('%q'):format(v:sub(1, 64)) or tostring(v) return end
+  if depth > 5 or #out > 400 then out[#out + 1] = '…' return end
+  local keys = {}
+  for k in pairs(v) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  out[#out + 1] = '{'
+  for _, k in ipairs(keys) do out[#out + 1] = tostring(k) .. '=' dump(v[k], depth + 1, out) out[#out + 1] = ',' end
+  out[#out + 1] = '}'
+end
+local function snapshot() local out = {} dump(state, 0, out) return table.concat(out) end
+
+-- One event through update, then the screen judged and the cost measured.
+local function deliver(e, label, budget)
+  step(label)
+  e.now = clock_ms
+  local s0 = steps()
+  local result
+  if spec.update then result = spec.update(state, e, fx) end
+  render()
+  local used = steps() - s0
+  if used > (budget or EVENT) then
+    fail('ux-slow', '%s took %d instructions (budget %d): do less per event, or keep big tables out of view', label, used, budget or EVENT)
+  end
+  return result, used
+end
+
+local function answer(ok)
+  local n = 0
+  while #pending > 0 and n < 20 do
+    local p = table.remove(pending, 1)
+    n = n + 1
+    if p.kind == 'after' then deliver({type = p.name}, p.name)
+    elseif ok then deliver({type = p.name, ok = true, value = ANSWER[p.kind]}, p.name .. ' answered')
+    else deliver({type = p.name, ok = false, error = 'offline'}, p.name .. ' failed') end
+  end
+  pending = {}
+end
+
+local function tick()
+  local p = appkit.period(spec, state)
+  if p == 'frame' then
+    for i = 1, 3 do
+      clock_ms = clock_ms + 16
+      deliver({type = 'frame', dt = 16, n = i}, 'frame', FRAME)
+    end
+  elseif p then
+    clock_ms = clock_ms + p
+    local _, used = deliver({type = 'tick', dt = p}, 'tick')
+    if used * (1000 / p) > TICKS_PER_S then
+      fail('ux-slow', 'a tick every %d ms takes %d instructions, %d%% of the badge: tick less often, or draw less on each tick',
+        p, used, math.floor(used * (1000 / p) * 25 / TICKS_PER_S + 0.5))
+    end
+  end
+end
+
+local live = {}
+local function tap(t)
+  local x, y = t[1] + t[3] // 2, t[2] + t[4] // 2
+  local h = layout.hit(last.targets, x, y)
+  if not h then return end
+  if h.more then
+    pages[h.more] = (pages[h.more] or 0) + 1
+    step('tap more')
+    render()
+    return
+  end
+  local before, asked = last.sig .. '\0' .. snapshot(), requested
+  local e = {type = 'tap', tap = h[5], id = h[5], x = x, y = y}
+  if h.ox then e.lx, e.ly = x - h.ox, y - h.oy end
+  deliver(e, ('tap %s'):format(type(h[5]) == 'string' and ("'" .. h[5] .. "'") or tostring(h[5])))
+  local changed = requested ~= asked or (last.sig .. '\0' .. snapshot()) ~= before
+  live[h[5]] = live[h[5]] or changed
+  answer(true)
+  tick()
+end
+
+local function round()
+  local ids, seen = {}, {}
+  for _, t in ipairs(last.targets) do
+    if not t.more and not seen[t[5]] then seen[t[5]] = true ids[#ids + 1] = t[5] end
+  end
+  for _, id in ipairs(ids) do
+    for _, t in ipairs(last.targets) do
+      if t[5] == id then tap(t) break end
+    end
+  end
+  for _, t in ipairs(last.targets) do if t.more then tap(t) break end end
+end
+
+local function replay()
+  step('the first screen')
+  state = appkit.initial(spec)
+  render()
+  deliver({type = 'start'}, 'start')
+  answer(true)
+  for _ = 1, 3 do tick() end
+  answer(true)
+  -- What the world does to an app before anyone taps it (so a Reset has something to reset).
+  deliver({type = 'gesture', name = 'shake'}, 'gesture shake')
+  deliver({type = 'message', data = {}}, 'message')
+  deliver({type = 'voice', phase = 'listening'}, 'voice listening')
+  deliver({type = 'heard', kind = 'transcript', text = 'hello'}, 'heard')
+  deliver({type = 'voice', phase = 'idle'}, 'voice idle')
+  answer(true)
+  round()
+  round()
+  -- A control that changed nothing in the rounds may only be idle in that state (the cells of a game
+  -- already won): it is dead when it does nothing as the first tap of a fresh start too.
+  local idle = {}
+  for id, ok in pairs(live) do if not ok then idle[#idle + 1] = id end end
+  table.sort(idle, function(a, b) return tostring(a) < tostring(b) end)
+  for _, id in ipairs(idle) do
+    step('a fresh start')
+    state, pages, pending = appkit.initial(spec), {}, {}
+    render()
+    deliver({type = 'start'}, 'start')
+    answer(true)
+    for _, t in ipairs(last.targets) do if t[5] == id then tap(t) break end end
+    if not live[id] then
+      fail('ux-dead', 'tapping %s changes nothing on screen and asks for nothing: make it do something, or leave it out',
+        type(id) == 'string' and ("'" .. id .. "'") or tostring(id))
+    end
+  end
+  for name in pairs(kinds) do pending[#pending + 1] = {name = name, kind = kinds[name]} end
+  answer(false)
+  for _, name in ipairs({'tilt_left', 'tip_forward', 'face_down'}) do deliver({type = 'gesture', name = name}, 'gesture ' .. name) end
+  deliver({type = 'link', state = 'offline'}, 'offline')
+  deliver({type = 'link', state = 'online'}, 'online')
+  for _, t in ipairs(last.targets) do
+    if t.drag then
+      local x, y = t[1] + t[3] // 2, t[2] + t[4] // 2
+      for i, phase in ipairs({'down', 'move', 'move', 'up'}) do
+        local px = x + (i - 1) * 4
+        deliver({type = 'drag', id = t[5], phase = phase, x = px, y = y, lx = px - (t.ox or 0), ly = y - (t.oy or 0)}, 'drag ' .. phase)
+      end
+      break
+    end
+  end
+  for name in pairs(spec.commands or {}) do deliver({type = 'command', name = name, args = 'test'}, 'command ' .. name) end
+  answer(true)
+end
+
+store, now, tone, melody = fake_store, function() return clock_ms end, function() return true end, function() return true end
+local ok, err = pcall(replay)
+store, now, tone, melody = real.store, real.now, real.tone, real.melody
+if ok then return nil end
+if getmetatable(err) == Flaw then return err.text end
+return ('ux-error: %s. After: %s'):format(tostring(err), where())
+end

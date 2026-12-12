@@ -40,7 +40,6 @@ void script_on_message(const char *data_json, void *user);                     /
 void script_on_shell_message(const char *data_json, void *user);               /* shell_msg: the shell */
 void script_on_reply(int id, bool ok, const char *data_json, void *user);
 void script_on_invoke(int id, const char *name, const char *args_json, void *user);
-void script_on_picture(int w, int h, const char *rgb565_base64, void *user);
 const char *script_on_file(const char *name, const char *data, size_t len, void *user);
 bool script_managed_file(const char *name, char hash[65], void *user);
 
@@ -51,11 +50,11 @@ typedef struct {
     void (*brightness)(int percent);         /* the backlight, -1 = the kernel's own */
     int (*mic_level)(void);                  /* 0..100, -1 unknown */
     void (*talk)(bool on);
-    int (*voice_replies)(int enabled);       /* -1 reads, 0/1 sets spoken replies */
+    int (*voice_replies)(int enabled);       /* -1 reads, 0/1 sets spoken replies (now; the shell keeps the choice) */
     bool (*wake_ready)(void);                /* local hands-free recognition available */
     bool (*playback_busy)(void);             /* queued/playing speech: defer shell reload */
     void (*gesture)(const char *name);
-    int (*volume)(int percent);             /* -2 reads pre-mute level, -1 reads level, 0 mutes */
+    int (*volume)(int percent);             /* -1 reads the level, 0..100 sets it (0: muted) */
     bool (*wifi_retry)(void);
     bool (*wifi_edit)(const char *ssid, const char *password);
     void (*forget)(void);                    /* pair again */
@@ -98,15 +97,17 @@ void script_voice_level(int level);      /* Jarvis's voice now, 0..100: voice_le
 /* The screen. Each layer is the whole round screen, 360 x 360 (a script draws on a canvas in it:
    the square in the middle, or all of it). Layers: SHELL (the shell's alone), APP (the app's),
    APP_OVER (the app's with the shell's over it, but where the shell drew #ff00ff). script_compose:
-   the part that changed since last time, put together: r = x0, y0, x1, y1 (x1/y1 exclusive), out = its pixels,
-   (x1 - x0) * (y1 - y0) of them in the display's byte order; false = nothing changed. */
+   what changed since last time, put together: up to SCRIPT_RECTS rectangles {x0, y0, x1, y1} (x1/y1
+   exclusive), their pixels one after another in out, row by row, in the display's byte order;
+   returns how many (0: nothing changed). */
+enum { SCRIPT_RECTS = 4 };
 enum { SCRIPT_LAYERS_SHELL, SCRIPT_LAYERS_APP, SCRIPT_LAYERS_APP_OVER };
 void script_layers(int mode);            /* (safe mode; the shell says it with sys("layers")) */
 int script_layers_now(void);
 /* One consumer with a persistent full-screen workspace. Its pointer may
    rotate with the app layer. On success, finish every transfer before
    composing again, even if the LCD write failed. */
-bool script_compose(uint16_t **out, int r[4]);
+int script_compose(uint16_t **out, int rects[SCRIPT_RECTS][4]);
 void script_transfer_done(uint16_t **out);
 /* Read-only full 360x360 frame in display byte order. Does not acknowledge damage. */
 bool script_screen_snapshot(uint16_t *out);
@@ -118,7 +119,11 @@ char *script_debug_source(void);
 bool script_debug_tilt(int pitch,int roll,int ms);
 /* Safe mode draws the shell's layer itself: the rectangle of fb (360 x 360 RGB565) to that layer. */
 void script_safe_present(const uint16_t *fb, int x0, int y0, int x1, int y1);
-void script_set_text(int (*fn)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size));
+/* The scripts' font: text draws (gfx.text: text_square), has tells whether it draws every letter (gfx._has). */
+void script_set_font(int (*text)(uint16_t *fb, const int clip[4], int x, int y, const char *text, uint32_t rgb, int size),
+                     bool (*has)(const char *text, int size));
+/* The screen's level the shell set (60 until it does): the kernel lights the first picture at it. */
+int script_light(void);
 bool script_app_screen(void);            /* the app shows something of its own */
 
 /* What the shell asked for that needs the kernel's task (flash, power): one at a time, NULL = none.

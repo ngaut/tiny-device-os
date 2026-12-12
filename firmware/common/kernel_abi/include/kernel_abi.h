@@ -2,7 +2,7 @@
    change abi/kernel.toml and run python3 scripts/gen_abi.py. */
 #pragma once
 
-#define KABI_VERSION 10
+#define KABI_VERSION 11
 
 /* the wire: audio, binary frame kinds */
 #define KABI_AUDIO_RATE 16000
@@ -39,7 +39,6 @@
 #define KABI_MSG_SCRIPT "script"
 #define KABI_MSG_SCRIPT_MSG "script_msg"
 #define KABI_MSG_SCRIPT_REPLY "script_reply"
-#define KABI_MSG_SCRIPT_PICTURE "script_picture"
 #define KABI_MSG_SCRIPT_INVOKE "script_invoke"
 #define KABI_MSG_FILE "file"
 #define KABI_MSG_SHELL_MSG "shell_msg"
@@ -65,6 +64,8 @@
 #define KABI_EVENT_VOICE_WAKE "voice_wake"
 #define KABI_EVENT_NAVIGATION "navigation"
 #define KABI_EVENT_APP_SHOW "app_show"
+#define KABI_EVENT_ICONS "icons"
+#define KABI_EVENT_MOTION "motion"
 
 /* names: KABI_<LIST> is an initializer {"a", "b", ...}, KABI_<LIST>_COUNT its length */
 #define KABI_PHASES {"idle", "listening", "thinking", "speaking"}
@@ -79,10 +80,10 @@
 #define KABI_GESTURES_COUNT 6
 #define KABI_MOODS {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"}
 #define KABI_MOODS_COUNT 8
-#define KABI_SYSTEM_UI {"apps", "chrome", "display", "keyboard", "settings", "shell", "widgets", "wifi", "facekit", "gestures", "sfx", "halo", "captions", "stack", "layout"}
-#define KABI_SYSTEM_UI_COUNT 15
-#define KABI_SHELL_ONLY {"apps", "chrome", "keyboard", "settings", "shell", "widgets", "wifi", "gestures", "halo", "captions", "stack", "layout"}
-#define KABI_SHELL_ONLY_COUNT 12
+#define KABI_SYSTEM_UI {"theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit", "chrome", "keyboard", "library", "apps", "prefs", "settings", "widgets", "wifi", "gestures", "halo", "captions", "shell"}
+#define KABI_SYSTEM_UI_COUNT 23
+#define KABI_APP_UI {"ui", "facekit", "sfx"}
+#define KABI_APP_UI_COUNT 3
 
 /* each gesture on its own (the firmware sends them by name) */
 #define KABI_GESTURE_SHAKE "shake"
@@ -103,6 +104,7 @@
 #define KABI_LIMIT_FILES 32
 #define KABI_LIMIT_FILE_BYTES 65536
 #define KABI_LIMIT_UI_BYTES 262144
+#define KABI_LIMIT_UI_FILES 32
 #define KABI_LIMIT_FILE_NAME 24
 #define KABI_LIMIT_COMMANDS 8
 #define KABI_LIMIT_APP_STORE 4096

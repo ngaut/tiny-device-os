@@ -1,5 +1,6 @@
 #pragma once
 /* An app's own store (store.get / store.set in Lua): a storage primitive only.
+   The shell has one too, ".state-shell", read at start: what it keeps (its settings) is its own.
    The running app's entries live in RAM; only the storage worker writes them,
    to ".state-NN" (one file per catalog slot). A slot keeps one app, through
    reboots and in-place updates (USB replace, applied updates and Jarvis edits),
@@ -32,3 +33,6 @@ uint32_t app_state_flush(void);
 /* The app VM's hooks (badge_script store_get / store_set). Memory only. */
 int app_state_get(const char *key, char *out, size_t cap);
 int app_state_set(const char *key, const char *value, size_t len);
+/* The shell VM's: the same, in the shell's store. */
+int app_state_shell_get(const char *key, char *out, size_t cap);
+int app_state_shell_set(const char *key, const char *value, size_t len);

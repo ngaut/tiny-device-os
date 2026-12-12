@@ -19,8 +19,10 @@ SPECS = {
                                                          "look and move, what taps do, and every detail the user gave in this "
                                                          "conversation. Call yourself 'Jarvis' and the user 'the user'"},
             "action": {"type": "string", "enum": ["create", "edit", "undo"],
-                       "description": "Create a separate app, edit the app open when the wearer started speaking, "
-                                      "or undo: put that app back as it was before its last change."},
+                       "description": "create: a new app, its own tile in Kept, the open one stays (any request for "
+                                      "an app with another purpose, even while one is open); edit: change the app open "
+                                      "when the wearer started speaking (its look or behaviour, as 'make it bigger'); "
+                                      "undo: put that app back as it was before its last change."},
             "app_title": {"type": "string", "description": "For an edit to a named app, use its Kept title. Omit for this app."},
             "reset": {"type": "boolean", "description": "True only to stop the app and return Home."},
             "interaction": {"type": "string", "enum": ["static", "picker", "animated", "motion", "background"],
@@ -30,6 +32,15 @@ SPECS = {
                       "description": "only if needed: internet, speak (Jarvis says its words), converse (it "
                                      "starts a conversation), commands (new voice commands)"}},
             "required": ["request", "action"]},
+    },
+    "app_restore": {
+        "cap": "script",
+        "description": "Bring back an app Jarvis made that is no longer on the badge (deleted, or emptied from "
+                       "Trash): it returns to Kept and opens. Without a title, list the apps Jarvis keeps copies "
+                       "of, removed ones with the date, so you can tell the user what can come back.",
+        "parameters": {"type": "object", "properties": {
+            "title": {"type": "string", "description": "The app's name as the user said it or as the list shows "
+                                                       "it, e.g. 'medicine reminder' or '吃药提醒'. Omit to list."}}},
     },
     "badge_permissions": {
         "cap": "script",
@@ -153,6 +164,9 @@ async def _jarvis_side(session, name, args):
         return await scripts.ask(session, args)
     if name == "badge_permissions":
         return await badge_tools.permissions_tool(session, args)
+    if name == "app_restore":
+        from . import vault
+        return await vault.restore(session, args.get("title") or "")
     if name == "badge_program":
         return await scripts.program(session, str(args["request"]), reset=bool(args.get("reset")),
                                     allow=args.get("allow") or (), action=args["action"],
@@ -160,7 +174,7 @@ async def _jarvis_side(session, name, args):
     return None
 
 
-JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program",
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "app_restore",
                *standing.SPECS}
 
 

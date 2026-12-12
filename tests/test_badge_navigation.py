@@ -11,9 +11,10 @@ import tempfile
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "server"))
 from jarvis.lua_source import compact
-from jarvis.scripts import LIVE_PICKER_EXAMPLE, MOTION_DISPLAY_EXAMPLE, _code_of
+from jarvis.scripts import MOTION_EXAMPLE, _code_of
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
+from scripts.journeys.fixture import PICKER  # noqa: E402
 from scripts.update_badge_ui import NAMES  # noqa: E402
 
 LIB = REPO / "badge_scripts" / "lib"
@@ -29,102 +30,153 @@ def simulate(args, **kwargs):
     return subprocess.run(args, **kwargs)
 
 
-COUNTER = """local d=use 'display'
-local count=0
-local function paint(full)
-  if full then d.control('add',30,156,180,52,'Add',d.accent) end
-  if d.region('count',0,40,240,76,count) then d.label(120,44,count,d.ink,60,230) end
+# A green square: an app whose pixels the probe recognises.
+GREEN = ("local ui=use 'ui' ui.app{view=function() return ui.canvas{w=240,h=240,"
+         "draw=function() gfx.clear(0x00ff00) end} end}\n")
+
+
+def traced(app, fields, start=""):
+    """app, with a line on stderr after every event but frames and ticks:
+    "event <type> <tap or phase> <each field of the state>". start: Lua run on the state s after its
+    start event (to put it somewhere a tap should bring it back from)."""
+    shown = " .. ' ' .. ".join(f"tostring(s.{f})" for f in fields)
+    return f"""local ui = use 'ui'
+local run = ui.app
+ui.app = function(spec)
+  local update = spec.update
+  spec.update = function(s, e, fx)
+    local result = update(s, e, fx)
+    if e.type == 'start' then {start} end
+    if e.type ~= 'frame' and e.type ~= 'tick' then
+      print('event ' .. e.type .. ' ' .. tostring(e.tap or e.phase) .. ' ' .. {shown})
+    end
+    return result
+  end
+  run(spec)
 end
-local function update() d.render('counter',paint,false,0) end
-update()
-on('touch',function(kind,x,y)
-  if d.hit(x,y)=='add' then count=count+1 update() end
-end)
+""" + app
+
+
+def events(stderr):
+    return [line.split("[kept] event ", 1)[1].split() for line in stderr.splitlines() if "[kept] event " in line]
+
+
+COUNTER = """local ui = use 'ui'
+ui.app{
+  init = {count = 0},
+  view = function(s)
+    return ui.group{w = 240, h = 240,
+      ui.label{x = 120, y = 44, text = tostring(s.count), size = 60, align = 'center'},
+      ui.button{id = 'add', x = 30, y = 156, w = 180, h = 52, label = 'Add', main = true}}
+  end,
+  update = function(s, e)
+    if e.tap == 'add' then s.count = s.count + 1 print(e.type .. ' count=' .. s.count) end
+  end,
+}
 """
 
 
-def display_example(saved, env):
+def counter_example(saved, env):
     # A button app through the system shell. The second short tap may be a
-    # double_tap and must still add exactly one.
-    saved.write_text(COUNTER + "after(2200,function() print('count='..count) end)\n")
+    # double_tap and must still add exactly one; a tap beside the button adds none.
+    saved.write_text(COUNTER)
     env = dict(env, JV_TAPS="1000@120:180,1250@120:180,1600@90:100", JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT")
     run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],
                          capture_output=True, text=True, check=True, timeout=8, env=env)
-    assert "count=2" in run.stderr and "runtime error" not in run.stderr, run.stderr
-    print("Jarvis's display example counts taps on the button only.")
+    counts = re.findall(r"count=(\d+)", run.stderr)
+    assert counts == ["1", "2"] and "runtime error" not in run.stderr, run.stderr
+    print("A button app counts taps on the button only.")
 
 
 def picker_example(saved, env):
-    guide = (REPO / "badge_scripts/README.md").read_text().split("### Dense touch targets", 1)[1]
-    app = _code_of(guide[guide.index("```lua"):])
-    saved.write_text(app + """
-after(1300,function() assert(selected=='pier') end)
-after(1850,function() assert(selected=='pier' and d.hit(100,214)=='cancel') end)
-after(2900,function() assert(selected=='east' and d.hit(100,214)==nil) end)
-after(3750,function() assert(selected=='east' and d.hit(100,214)=='cancel') end)
-after(4250,function() assert(selected=='east' and d.hit(100,214)==nil) print('picker passed') end)
-""")
-    # Hold the blank edge of the right cell for 720 ms. A later drag across
-    # the open chooser must leave it open until Cancel receives a real tap.
-    env = dict(env, JV_FINGERS="2000:1:234:30,2720:0:234:30,3300:1:45:105,3450:2:170:105,3600:0:170:105",
-               JV_TAPS="900@208:120,1500@44:84,3050@44:80,3900@120:214",
+    # The stops app the finger journey replays: an off-centre tap picks the stop, a tap between two
+    # stops asks which, a long press on the edge of a choice picks it, a drag across the choices
+    # picks nothing and Cancel keeps the selection.
+    saved.write_text(traced(PICKER, ("selected", "choosing")))
+    env = dict(env, JV_FINGERS="2000:1:225:90,2720:0:225:90,3300:1:45:105,3450:2:170:105,3600:0:170:105",
+               JV_TAPS="900@208:120,1500@44:84,3050@44:80,3900@120:170",
                JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT", None)
     run = simulate([str(SIM), "127.0.0.1", "1", "-", "5"],
                    capture_output=True, text=True, check=True, timeout=10, env=env)
-    assert "picker passed" in run.stderr and "runtime error" not in run.stderr, run.stderr
-    print("Shared picker selected off-center, resolved a crowded tap and preserved selection on Cancel.")
+    seen = [(e[2], e[3] != "nil") for e in events(run.stderr) if e[0] in ("tap", "double_tap")]
+    assert seen == [("pier", False), ("pier", True), ("east", False), ("east", True), ("east", False)], run.stderr
+    assert "runtime error" not in run.stderr, run.stderr
+    print("Stops: selected off-centre, asked on a crowded tap, ignored a drag and kept the selection on Cancel.")
+
+
+LIVE = """-- Press, adjust and release: a press marks the cell under the finger and follows it; lifting on an
+-- open cell picks it; a cancelled press, or a lift on a closed cell, picks nothing.
+local ui = use 'ui'
+local CELLS = {{'c', 'Dock', 65}, {'a', 'Pier', 100}, {'b', 'Closed', 135, closed = true}}
+ui.app{
+  init = {selected = nil, preview = nil},
+  view = function(s)
+    local g = {w = 240, h = 240, id = 'cells', drag = true}
+    for _, c in ipairs(CELLS) do
+      g[#g + 1] = ui.rect{x = 20, y = c[3], w = 200, h = 30, radius = 8,
+                          color = c[1] == s.preview and ui.colors.edge or ui.colors.surface}
+      g[#g + 1] = ui.label{x = 120, y = c[3] + 6, text = c[2], align = 'center',
+                           color = c.closed and ui.colors.dim or ui.colors.ink}
+    end
+    g[#g + 1] = ui.label{x = 120, y = 184, text = s.selected or 'Pick one', size = 20, align = 'center'}
+    return ui.group(g)
+  end,
+  update = function(s, e)
+    if e.type ~= 'drag' then return end
+    local at
+    for _, c in ipairs(CELLS) do if e.ly >= c[3] and e.ly < c[3] + 30 then at = c end end
+    if e.phase == 'down' or e.phase == 'move' then s.preview = at and at[1]
+    elseif e.phase == 'up' and at and not at.closed and at[1] == s.preview then s.selected, s.preview = at[1], nil
+    else s.preview = nil end
+  end,
+}
+"""
 
 
 def live_picker_example(saved, env):
-    # Run the exact guide Jarvis receives through the shell and app input queues.
-    app = _code_of(LIVE_PICKER_EXAMPLE)
-    saved.write_text(app + """
-local function check(t,expected)
-  after(t,function() assert(selected==expected,'unexpected selection at '..t) end)
-end
-check(850,nil) -- pressing B previews a reason
-check(1100,nil) -- correcting onto A still only previews
-check(1400,'a')
-after(1500,function() selected=nil end)
-check(2050,nil) -- cancel after down on A
-check(2550,nil) -- lift on the unavailable B
-after(2850,function() s.draw() end)
-check(3300,nil) -- external state changed during a press
-after(3400,function() print('live picker passed') end)
-""")
+    # Drags through the shell and the app's input queue: down on B, correct onto A and lift (A);
+    # down on C and cancel (still A); down and up on the closed B (still A).
+    saved.write_text(traced(LIVE, ("selected", "preview")))
     env = dict(env, JV_FINGERS="650:1:80:142,950:2:80:123,1200:0:80:123,"
-               "1650:1:80:115,1800:3:80:115,2150:1:80:157,2350:0:80:157,"
-               "2700:1:80:115,3100:0:80:115", JV_TAPS="", JV_IP_DELAY_MS="5000")
+               "1650:1:80:80,1800:3:80:80,2150:1:80:157,2350:0:80:157", JV_TAPS="", JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT", None)
-    run = simulate([str(SIM), "127.0.0.1", "1", "-", "4"],
+    run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],
                    capture_output=True, text=True, env=env, check=True, timeout=10)
-    assert "live picker passed" in run.stderr and "runtime error" not in run.stderr, run.stderr
+    drags = [e[1:] for e in events(run.stderr) if e[0] == "drag"]
+    assert drags == [["down", "nil", "b"], ["move", "nil", "a"], ["up", "a", "nil"],
+                     ["down", "a", "c"], ["cancel", "a", "nil"],
+                     ["down", "a", "b"], ["up", "a", "nil"]], run.stderr
+    assert "runtime error" not in run.stderr, run.stderr
+    print("A press previewed and followed the finger, picked on lift and nothing when cancelled or closed.")
 
 
 def motion_example(saved, env):
-    # Exercise the prompt's real drawing calls and tap map with the native renderer.
-    saved.write_text(_code_of(MOTION_DISPLAY_EXAMPLE) + """
-after(500,function() x,y=45,55 update() end)
-after(1900,function() assert(x==120 and y==110) print('centered') end)
-""")
+    # Jarvis's motion example renders, and one tap on Center brings the ball back.
+    saved.write_text(traced(_code_of(MOTION_EXAMPLE), ("x", "y"), "s.x, s.y = 45, 55"))
     env = dict(env, JV_FINGERS="", JV_TAPS="1200@120:213", JV_IP_DELAY_MS="5000")
     env.pop("JV_HOME_AT", None)
     run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],
                    capture_output=True, text=True, check=True, timeout=8, env=env)
-    assert "centered" in run.stderr and "runtime error" not in run.stderr, run.stderr
+    seen = [e for e in events(run.stderr) if e[0] in ("start", "tap", "double_tap")]
+    assert seen == [["start", "nil", "45", "55"], ["tap", "center", "120", "110"]], run.stderr
+    assert "runtime error" not in run.stderr and "SCREEN app" in run.stdout, run.stderr
     print("Jarvis's motion example renders and recenters on one tap.")
 
 
 def sliding_panels(saved, env):
-    original = b"""gfx.canvas(360)
-local started=now()
-on('frame',function()
-  gfx.clear(0x00ff00) gfx.present()
-  print('frame_ms '..(now()-started))
-end)
-on('touch',function() print('stray_tap') end)
+    original = b"""local ui = use 'ui'
+ui.app{
+  full = true,
+  init = function() return {n = 0, started = now()} end,
+  view = function(s) return ui.canvas{w = 360, h = 360, rev = s.n, draw = function() gfx.clear(0x00ff00) end} end,
+  update = function(s, e)
+    if e.type == 'frame' then s.n = s.n + 1 print('frame_ms ' .. (e.now - s.started))
+    elseif e.type == 'tap' or e.type == 'double_tap' then print('stray_tap') end
+  end,
+  tick = function() return 'frame' end,
+}
 """
     saved.write_bytes(original)
     # Pull Kept past the screen midpoint, then drag it back down.
@@ -162,14 +214,23 @@ on('touch',function() print('stray_tap') end)
 def slow_display(saved, env):
     # Deliberately stall transfers. Touch and timers must be serviced even
     # while the previous foreground frame is waiting for the compositor.
-    saved.write_bytes(b"""on('frame',function(dt,n)
-      if n%2==1 then gfx.clear(0x00ff00)
-      else gfx.rect(1,3,7,8,0x0000ff) end
-      gfx.present() print('rendered')
-    end)
-    every(80,function() print('tick80') end)
-    on('touch',function() print('contact') end)
-    """)
+    saved.write_bytes(b"""local ui = use 'ui'
+ui.app{
+  init = {n = 0},
+  view = function(s)
+    return ui.canvas{w = 240, h = 240, rev = s.n, draw = function()
+      if s.n % 2 == 1 then gfx.clear(0x00ff00) else gfx.rect(1, 3, 7, 8, 0x0000ff) end
+      print('rendered')
+    end}
+  end,
+  update = function(s, e, fx)
+    if e.type == 'frame' then s.n = s.n + 1
+    elseif e.type == 'start' or e.type == 'timer' then print('tick80') fx.after(80, 'timer')
+    elseif e.type == 'tap' or e.type == 'double_tap' then print('contact') end
+  end,
+  tick = function() return 'frame' end,
+}
+""")
     env = dict(env, JV_IP_DELAY_MS="5000", JV_DISPLAY_MS="250",
                JV_FINGERS="620:1:120:110,660:0:120:110,710:1:120:110,750:0:120:110")
     env.pop("JV_TAPS")
@@ -184,57 +245,61 @@ def slow_display(saved, env):
 
 
 def slow_preview(saved, files, env):
-    # Hold the worker until after selection and Remove. Use physical finger
-    # events and the real shell. A late icon must never paint over the dialog.
-    src = b"gfx.clear(0x00ff00) gfx.present()"
+    # Hold the worker until after selection and Remove. Use physical finger events and the real
+    # shell. The icon arrives while the dialog shows: it must never paint over the dialog, and the
+    # grid shows it once the dialog is cancelled. The probe sits inside the first tile's icon.
+    src = GREEN.encode()
     saved.write_bytes(src)
     shell = files / "shell"
     original = shell.read_bytes()
     shell.write_bytes(original + b"""
-after(450,function() assert(sys('catalog','mark',1,0)) end)
-after(1400,function()
+rt.after(450,function() assert(use('library').start('move',1,0)) end)
+rt.after(1400,function()
   assert(use('chrome').hit(180,150)=='confirm')
-  assert(sys('catalog','icon_async',1,0)==false)
-  assert(sys('catalog','state',1)==0)
+  assert(use('library').folder(1)==0)
   print('confirmed while preview pending')
 end)
-after(2600,function()
-  assert(sys('catalog','cached',1,0))
+rt.on('icons',function()
+  assert(use('chrome').hit(180,150)=='confirm')
   print('preview ready')
 end)
 """)
     env = dict(env, JV_HOME_AT="200", JV_IP_DELAY_MS="5000", JV_PREVIEW_DELAY_MS="1950", JV_LIBRARY_AT="850",
-               JV_FINGERS="550:1:120:270,650:0:120:20",
-               JV_TAPS="810@40:20,900@40:80,1100@175:237,2250@48:150")
+               JV_FINGERS="550:1:120:270,650:0:120:20", JV_PROBE="80,140",
+               JV_TAPS="810@40:20,900@40:80,1100@175:237,3300@48:150")
     try:
-        run = simulate([str(SIM), "127.0.0.1", "1", "-", "3"],
-                             capture_output=True, text=True, check=True, timeout=8, env=env)
+        run = simulate([str(SIM), "127.0.0.1", "1", "-", "4"],
+                             capture_output=True, text=True, check=True, timeout=9, env=env)
         assert "confirmed while preview pending" in run.stderr and "preview ready" in run.stderr, run.stderr
+        dialog = run.stdout.split("TAP 175 237", 1)[1].split("TAP 48 150", 1)[0]
+        assert "SHELL icons" in dialog, run.stdout
+        assert all(line.split()[-1] != "07e0" for line in dialog.splitlines() if line.startswith("SCREEN")), run.stdout
+        assert [l for l in run.stdout.splitlines() if l.startswith("SCREEN")][-1].endswith("07e0"), run.stdout
         assert (files/"probe").read_text()=="return 1"
         assert "runtime error" not in run.stderr and saved.read_bytes() == src
     finally:
         shell.write_bytes(original)
         (files/"probe").unlink(missing_ok=True)
-    print("Inbox selection and Remove survived a stalled preview and library update.")
+    print("Inbox selection and Remove survived a stalled preview and library update; the late icon waited for the grid.")
 
 
 def remove_running(saved, files, env):
     """Use physical input events and a disposable app. Cancel, then confirm."""
-    src = b"gfx.clear(0x00ff00) gfx.present()"
+    src = GREEN.encode()
     saved.write_bytes(src)
     shell = files / "shell"
     original = shell.read_bytes()
     shell.write_bytes(original + b"""
-after(1890,function()
-  assert(sys('catalog','active')==1 and use('chrome').hit(180,115)=='confirm')
+rt.after(1890,function()
+  assert(rt.sys('catalog','active')==1 and use('chrome').hit(180,115)=='confirm')
 end)
-after(2350,function()
-  assert(sys('catalog','active')==1 and use('chrome').hit(180,180)=='trash')
+rt.after(2350,function()
+  assert(rt.sys('catalog','active')==1 and use('chrome').hit(180,180)=='trash')
   print('cancel preserved session')
 end)
-after(3500,function()
-  assert(sys('catalog','active')==0 and sys('catalog','state',1)==2)
-  assert(not sys('catalog','stop_trash',1,2))
+rt.after(3500,function()
+  assert(rt.sys('catalog','active')==0 and use('library').folder(1)==2)
+  assert(not use('library').start('stop_trash',1))
   print('confirmed stop and move')
 end)
 """)
@@ -255,23 +320,26 @@ end)
 
 def delete_saved_app(saved, files, env):
     # Exercise the manager and native queue against an isolated real file.
-    saved.write_text("show('disposable')")
+    saved.write_text("local ui=use 'ui' ui.app{view=function() return ui.page{ui.title 'Disposable'} end}")
     (files/"shell").write_text("""
+local rt=...
 local apps=use 'apps'
-after(300,function()
-  assert(not sys('catalog','mark',1,2)) -- active app
+rt.after(300,function()
+  assert(not use('library').start('move',1,2)) -- active app
+  assert(not rt.sys('catalog','file',1,false,'','trash'))   -- the kernel keeps a running app kept
+  assert(not rt.sys('catalog','delete',1))                   -- and never deletes it
 end)
-after(900,function()
-  apps.open(true) apps.draw()
+rt.after(900,function()
+  apps.open(true) apps.view()
   apps.tap(1,600) apps.tap('trash',0) apps.tap('confirm',0)
 end)
-every(50,function() if apps.active() then apps.update() apps.draw() end end)
-after(1550,function()
-  assert(sys('catalog','state',1)==2)
+rt.every(50,function() if apps.active() then apps.update() apps.view() end end)
+rt.after(1550,function()
+  assert(use('library').folder(1)==2)
   apps.tap('view',0) apps.tap('empty',0) apps.tap('confirm',0)
 end)
-after(2200,function()
-  assert(sys('catalog','count')==0)
+rt.after(2200,function()
+  assert(rt.sys('catalog','count')==0)
   print('verified empty')
 end)
 """)
@@ -284,7 +352,7 @@ end)
 
 
 def recovery(saved, files, env):
-    code = "use('needed') show('recovered')"
+    code = "use('needed') local ui=use 'ui' ui.app{view=function() return ui.page{ui.title 'Recovered'} end}"
     saved.write_text(code)
     env = dict(env, JV_IP_DELAY_MS="6000", JV_HOME_AT="", JV_TAPS="")
     def boot():
@@ -296,9 +364,10 @@ def recovery(saved, files, env):
     (files / "needed").write_text("return {}")
     assert "Startup paused" in boot()
     (files / "shell").write_text("""
-after(500,function()
-  assert(sys('catalog','paused',1))
-  assert(sys('catalog','run',1))
+local rt=...
+rt.after(500,function()
+  assert(rt.sys('catalog','paused',1))
+  assert(rt.sys('catalog','run',1))
 end)
 """)
     assert "script kept running" in boot()
@@ -315,7 +384,7 @@ def main():
         for module in LIB.glob("*.lua"):
             (files / module.stem).write_bytes(compact(module.read_bytes()))
         saved = root / "key.lua"
-        original = b'gfx.clear(0x00ff00) gfx.present()\n'
+        original = GREEN.encode()
         saved.write_bytes(original)
         env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / "key"),
                    JV_HOME_AT="1200", JV_FINGERS="1700:1:120:270,1800:0:120:20",
@@ -335,7 +404,7 @@ def main():
         states = [l.strip() for l in result.stdout.splitlines() if l.startswith("LINK ")]
         assert states[:2] == ["LINK OFFLINE no Wi-Fi", "LINK FINDING"], states
         print("Jarvis waited for the IP address and woke early.")
-        display_example(saved, env)
+        counter_example(saved, env)
         picker_example(saved, env)
         live_picker_example(saved, env)
         motion_example(saved, env)
@@ -348,7 +417,7 @@ def main():
         # Exercise the actual sys call and client backoff in isolation. No network or real key.
         identity = "0" * 12 + ":" + "1" * 64
         (root / "key").write_text(identity)
-        (files / "shell").write_text("after(300,function() assert(sys('retry')) end)")
+        (files / "shell").write_text("local rt=... rt.after(300,function() assert(rt.sys('retry')) end)")
         result = simulate([str(SIM), "127.0.0.1", "1", "-", "1"],
                                 capture_output=True, text=True, check=True, timeout=5,
                                 env=dict(env, JV_IP_DELAY_MS="5000"))

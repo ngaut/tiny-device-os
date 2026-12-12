@@ -1,29 +1,23 @@
 -- A deterministic interactive app for the journey runner. No services or storage.
-local d=use 'display'
-local count,ticks,direction=0,0,'Level'
-local function paint(full)
-  if full then
-    d.label(120,6,'Journey test',d.dim,18)
-    d.control('add',30,156,180,52,'Add',d.accent)
-  end
-  if d.region('score',0,34,240,32,count) then
-    d.label(120,36,'Score '..count..'!',d.ink,22)
-  end
-  if d.region('time',0,72,240,26,ticks) then
-    d.label(120,74,'Tick '..ticks..'!',d.ink,16)
-  end
-  if d.region('direction',0,107,240,30,direction) then
-    d.label(120,110,direction,d.ink,16)
-  end
-end
-local function update() d.render('test',paint,false,0) end
-update()
-on('touch',function(_,x,y)
-  if d.hit(x,y)=='add' then count=count+1 update() end
-end)
-every(1000,function() ticks=(ticks+1)%100 update() end)
-every(100,function()
-  local _,roll=imu()
-  local side=roll and (roll>10 and 'Right' or roll< -10 and 'Left') or 'Level'
-  if direction~=side then direction=side update() end
-end)
+local ui = use 'ui'
+ui.app{
+  init = {count = 0, ticks = 0, direction = 'Level', second = 0},
+  view = function(s)
+    return ui.page{
+      ui.title('Journey test', {color = ui.colors.dim}),
+      ui.text('Score ' .. s.count .. '!', {size = 22}),
+      ui.note('Tick ' .. s.ticks .. '!'),
+      ui.note(s.direction),
+      ui.buttons{{'add', 'Add', main = true}},
+    }
+  end,
+  update = function(s, e)
+    if e.tap == 'add' then s.count = s.count + 1
+    elseif e.type == 'tick' then
+      if e.now - s.second >= 1000 then s.ticks, s.second = (s.ticks + 1) % 100, e.now end
+      local _, roll = imu()
+      s.direction = roll and (roll > 10 and 'Right' or roll < -10 and 'Left') or 'Level'
+    end
+  end,
+  tick = function() return 100 end,
+}

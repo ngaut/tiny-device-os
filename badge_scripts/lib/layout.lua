@@ -1,122 +1,257 @@
--- The layout rules for an app's view: labelled controls finger-sized and apart, text off controls,
--- off other text, inside the round glass and wholly on one side of a drawn circle. display.lua
--- loads this only while Jarvis tries an app on (or display_strict): an app launched from Kept never
--- pays for it. use 'layout'(zones) returns the checker for one app; flaws are errors while `raise`
--- (display.lua sets it: before the first tap, in the first 10 s), and logged once afterwards.
-return function(Z)
-local K = {raise = true}
-local texts, chips, rings, told = {}, {}, {}, {}
+-- layout: a screen tree laid out into scene nodes and hit targets (badge_scripts/DESIGN.md, "Layout").
+-- A page stacks rows (rows.lua) in the round 240 square; a group places shapes (shapes.lua) where it
+-- says; a canvas draws itself. Everything is recorded through pen. layout.place lays out a tree;
+-- layout.hit names the control under a finger.
+local pen, shapes, rows = use 'pen', use 'shapes', use 'rows'
+local emit, target, flaw = pen.emit, pen.target, pen.flaw
+local layout = {}
 
--- Boxes a and {x,y,w,h} cover each other by more than slack px both ways.
-local function covers(a,x,y,w,h,slack)
-  return math.max(a[1]-(x+w),x-(a[1]+a[3]),a[2]-(y+h),y-(a[2]+a[4]))<-slack
+-- Reuse: what a layout made, kept per surface (an app, the shell). A row or a shape the same as last
+-- time, at the same place, gives the same scene nodes and targets again without being laid out; on
+-- the badge laying out is most of an update's time. Rows are compared with a snapshot taken when they
+-- were laid out, so a table the app changed in place is never mistaken for the same.
+local function snapshot(v, depth)
+  if type(v) ~= 'table' or depth > 4 then return v end
+  local c = {}
+  for k, x in pairs(v) do c[k] = snapshot(x, depth + 1) end
+  return c
 end
--- Box {x,y,w,h} lies wholly inside box c (give or take e px).
-local function inside(c,x,y,w,h,e) return x>=c[1]-e and y>=c[2]-e and x+w<=c[1]+c[3]+e and y+h<=c[2]+c[4]+e end
-local function whole(v) return type(v)=='number' and math.floor(v+0.5) or v end
-local function span(r) return ('(x %d..%d, y %d..%d)'):format(whole(r[1]),whole(r[1]+r[3]),whole(r[2]),whole(r[2]+r[4])) end
-
--- The writer re-plans the whole column better from everything already placed than from one clash.
-local function so_far()
-  local out={}
-  for _,c in ipairs(chips) do out[#out+1]={c[2],('control %s y %d..%d x %d..%d'):format(tostring(c[5]),whole(c[2]),whole(c[2]+c[4]),whole(c[1]),whole(c[1]+c[3]))} end
-  for _,t in ipairs(texts) do out[#out+1]={t[2],('text %q y %d..%d'):format(t[5],whole(t[2]),whole(t[2]+t[4]))} end
-  if #out==0 then return '' end
-  table.sort(out,function(a,b) return a[1]<b[1] end)
-  local lines={}
-  for i=1,math.min(#out,14) do lines[i]=out[i][2] end
-  return '. Placed so far, top to bottom: '..table.concat(lines,'; ')
+local function same(a, b, depth)
+  if type(a) ~= 'table' or type(b) ~= 'table' then return a == b end
+  if depth > 4 then return false end
+  for k, v in pairs(a) do if not same(v, rawget(b, k), depth + 1) then return false end end
+  for k in pairs(b) do if rawget(a, k) == nil then return false end end
+  return true
 end
 
--- `level` counts from the caller of K.flaw, as error's does.
-function K.flaw(level,msg,...)
-  local args=table.pack(...)
-  for i=1,args.n do args[i]=whole(args[i]) end
-  msg='layout: '..msg:format(table.unpack(args,1,args.n))
-  if K.raise then error(msg..so_far(),level+1) end
-  if not told[msg] then told[msg]=true print('display: '..msg:sub(9)) end
-end
-local flaw=K.flaw
+local place_group, place_canvas, page
 
-function K.reset() texts,chips,rings={},{},{} end
-
--- Labelled app controls are finger-sized and never overlap. Smaller, a tap lands on the
--- neighbour; the app fails here instead, so Jarvis lays it out again before installing it.
--- Neighbours may touch, as segments, keys and chooser cells do. (Called through display's chip.)
-function K.control(x,y,w,h,id,labelled)
-  if w<Z.tap or h<Z.tap then
-    flaw(4,'control %s at %s is %dx%d px; make labelled controls at least %d px each way (a fingertip covers about 60): show fewer at once',
-      tostring(id),span{x,y,w,h},w,h,Z.tap)
-  end
-  for _,c in ipairs(chips) do
-    if (c[5]~=id or id==nil) and covers(c,x,y,w,h,0) then
-      flaw(4,'controls %s %s and %s %s overlap; give each its own space and draw no text over them',
-        tostring(c[5]),span(c),tostring(id),span{x,y,w,h})
+-- mem: what this group's children made last time (reuse, above), or nil.
+function place_group(g, x, y, w, h, mem)
+  local old, kids = mem and mem.x == x and mem.y == y and mem.kids, mem and {}
+  for i, s in ipairs(g) do
+    local k = type(s) == 'table' and s.k
+    local o = old and old[i]
+    if o and k ~= 'group' and k ~= 'page' and same(s, o.snap, 0) then
+      pen.replay(o.nodes, o.targets)
+      kids[i] = o
+    else
+      local n0, t0 = pen.mark()
+      local sub = mem and (o and o.sub or {})
+      if k == 'group' then place_group(s, x + (s.x or 0), y + (s.y or 0), s.w or w, s.h or h, sub)
+      elseif k == 'canvas' then place_canvas(s, x + (s.x or 0), y + (s.y or 0), s.w or w, s.h or h)
+      elseif k == 'page' then page(s, x + (s.x or 0), y + (s.y or 0), sub)   -- a page in a 240 square at its x, y
+      elseif s then
+        local f = shapes[k]
+        if not f then
+          error(('ui.group: child %d is a shape (rect, circle, arc, line, path, label, button, image, icon, target), a group, '..
+            'a canvas or a page'):format(i), 0)
+        end
+        local bx, by, bw, bh = f(s, x, y)
+        if s.id ~= nil and k ~= 'button' and k ~= 'target' then target(x + bx, y + by, bw, bh, s.id, s.pad, {drag = s.drag, ox = x, oy = y}) end
+      end
+      if kids then
+        local nodes, targets = pen.since(n0, t0)
+        kids[i] = {snap = snapshot(s, 0), nodes = nodes, targets = targets, sub = sub}
+      end
     end
   end
-  for _,t in ipairs(texts) do      -- (a control paints over text drawn before it)
-    if covers(t,x,y,w,h,3) then
-      flaw(4,'control %s %s covers the text %q %s; move one of them',tostring(id),span{x,y,w,h},t[5],span(t))
-    end
-  end
-  chips[#chips+1]={x,y,w,h,id,labelled}
+  if mem then mem.x, mem.y, mem.kids = x, y, kids end
+  if g.id ~= nil then target(x, y, w, h, g.id, 0, {drag = g.drag, ox = x, oy = y, area = true}) end
 end
 
--- A label sits wholly inside a circle (a value in a ring) or wholly outside it; across the stroke it
--- is unreadable. Glyph boxes have empty corners: test them inset by a fifth.
-local function across(c,x,y,w,h)
-  local cx,cy,r,band=c[1],c[2],c[3],c[4]
-  local ix,iy=w//5,h//5
-  local x0,y0,x1,y1=x+ix,y+iy,x+w-ix,y+h-iy
-  local nx,ny=math.max(x0,math.min(cx,x1)),math.max(y0,math.min(cy,y1))
-  local near=math.sqrt((nx-cx)^2+(ny-cy)^2)
-  local fx,fy=math.max(math.abs(x0-cx),math.abs(x1-cx)),math.max(math.abs(y0-cy),math.abs(y1-cy))
-  local far=math.sqrt(fx*fx+fy*fy)
-  return not (far<=r-band+2 or near>=r-2)
+function place_canvas(c, x, y, w, h)
+  local draw = c.draw
+  if type(draw) ~= 'function' then error('ui.canvas{draw = function(w, h) ... end}: draw is a function', 0) end
+  emit({'canvas', x, y, w, h, draw, c.rev or 0})
+  if c.id ~= nil then target(x, y, w, h, c.id, 0, {drag = c.drag, ox = x, oy = y, area = true}) end
 end
 
--- App text never lands on a control or on other text: both happen when a layout runs out of
--- room, and both read as broken on the badge. Lines may touch; a label drawn again at the same
--- place with the same text is the same label, and a few px off its shadow. `owned`: a control
--- drawing its own label.
-function K.label(x,y,w,h,t,owned)
-  for _,c in ipairs(chips) do
-    -- A mark wholly inside a control (a tick in a row) belongs to it; one across its edge does not. A
-    -- control with its own label has no slack: a question sitting on an answer's top edge is not a tick.
-    if not owned and covers(c,x,y,w,h,3) and not inside(c,x,y,w,h,c[6] and 0 or 3) then
-      flaw(3,'text %q %s is drawn over control %s %s; move it off the control or show less',
-        t,span{x,y,w,h},tostring(c[5]),span(c))
+-- The kinds a page row may be: the widgets, and the containers below.
+local ROW = {}
+for k, v in pairs(rows) do ROW[k] = v end
+local KINDS = 'title, text, note, big, stat, buttons, choices, checks, segments, dots, ring, bar, chart, image, group, canvas, row or gap'
+
+ROW.group = {
+  measure = function(r) if not (r.w and r.h) then error('ui.group{w = , h = , ...}: give its w and h', 0) end return {h = r.h} end,
+  draw = function(r, m, x, y, w, h) place_group(r, x + (w - r.w) // 2, y, r.w, r.h) end,
+}
+ROW.canvas = {
+  measure = function(r) if r.h then return {h = r.h} end return {flex = true, nat = 240, min = 40} end,
+  draw = function(r, m, x, y, w, h) local cw = math.min(r.w or w, w) place_canvas(r, x + (w - cw) // 2, y, cw, h) end,
+}
+ROW.row = {
+  measure = function(r, shrink, width)
+    local n, hh, cw = #r, 0, (width - (#r - 1) * 6) // math.max(1, #r)
+    for _, c in ipairs(r) do
+      local k = ROW[c.k]
+      if not k or c.k == 'row' then error('ui.row: a child is a row kind (not a row)', 0) end
+      local cm = k.measure(c, shrink, cw)
+      hh = math.max(hh, cm.h or cm.nat or 0)
     end
-  end
-  local near=math.max(3,h//8)       -- the same text a few px off is its shadow or outline, not a clash
-  for _,o in ipairs(texts) do
-    if covers(o,x,y,w,h,1) and not (o[5]==t and math.abs(o[1]-x)<=near and math.abs(o[2]-y)<=near) then
-      flaw(3,'texts %q %s and %q %s overlap; give each its own line or show less',o[5],span(o),t,span{x,y,w,h})
+    return {h = n > 0 and hh or 0}
+  end,
+  draw = function(r, m, x, y, w, h, primary, key)
+    local n = #r
+    local cw = (w - (n - 1) * 6) // n
+    for j, c in ipairs(r) do
+      local cm = ROW[c.k].measure(c, {}, cw)
+      cm.h = cm.h or h
+      ROW[c.k].draw(c, cm, x + (j - 1) * (cw + 6), y, cw, h, primary and j == 1, key .. '.' .. j)
     end
-  end
-  -- The square's corners reach past the round glass (and under the breathing rim).
-  local ix,iy=w//5,h//5
-  local dx,dy=math.max(math.abs(x+ix-120),math.abs(x+w-ix-120)),math.max(math.abs(y+iy-120),math.abs(y+h-iy-120))
-  if dx*dx+dy*dy>158*158 then
-    flaw(3,'text %q %s runs past the round screen; keep text within %d px of the centre (120,120)',t,span{x,y,w,h},158)
-  end
-  for _,c in ipairs(rings) do
-    if across(c,x,y,w,h) then
-      flaw(3,'text %q %s crosses the edge of the circle at (%d,%d) r=%d; put it wholly inside or outside',t,span{x,y,w,h},c[1],c[2],c[3])
-    end
-  end
-  texts[#texts+1]={x,y,w,h,t}
+  end,
+}
+
+-- The width of the round glass at rows y0..y1 of the square (the breathing rim covers r > 150).
+local RIM = 152
+local function half(y0, y1)
+  local dy = math.max(math.abs(y0 - 120), math.abs(y1 - 120))
+  if dy >= RIM then return 0 end
+  return math.min(108, math.floor(math.sqrt(RIM * RIM - dy * dy)))
 end
 
-function K.ring(x,y,r,band)
-  local c={x,y,r,math.min(band,r)}
-  for _,t in ipairs(texts) do
-    if across(c,t[1],t[2],t[3],t[4]) then
-      flaw(3,'the circle at (%d,%d) r=%d crosses the text %q %s; put the text wholly inside or outside',x,y,r,t[5],span(t))
+-- The rows of a page placed in top..bottom: {rows = {{y, h, i}}, ms, g}. Too tall: tighter gaps, two
+-- columns of choices, smaller big values, then smaller text; still too tall is a flaw.
+local function plan(list, top, bottom, measured)
+  local shrink, ms, live, g = {}, {}, {}, 8
+  local fixed, least
+  local function total()
+    fixed, least, live = 0, 0, {}
+    for i, r in ipairs(list) do
+      local m = measured(i, r, shrink)
+      ms[i] = m
+      if m.flex then least = least + m.min live[#live + 1] = i
+      elseif m.h > 0 then fixed = fixed + m.h live[#live + 1] = i end
+    end
+    return fixed + least + math.max(0, #live - 1) * g - (bottom - top)
+  end
+  local over = total()
+  if over > 0 then g = 4 over = total() end
+  if over > 0 then shrink.cols = true over = total() end
+  if over > 0 then shrink.big = over over = total() end
+  if over > 0 then shrink.text = true over = total() end
+  if over > 0 then
+    local parts = {}
+    for _, i in ipairs(live) do parts[#parts + 1] = ('%s %d'):format(list[i].k, ms[i].h or ms[i].min) end
+    flaw('ux-layout', 'the page needs %d px and the screen has %d (%s): show less on this screen, or split it into screens',
+      bottom - top + over, bottom - top, table.concat(parts, ', '))
+    for _, i in ipairs(live) do
+      local m = ms[i]
+      if m.flex and over > 0 then
+        local c = math.max(0, math.min(over, m.min - 24))
+        m.min, least, over = m.min - c, least - c, over - c
+      end
     end
   end
-  rings[#rings+1]=c
+  local spare = math.max(0, (bottom - top) - fixed - least - math.max(0, #live - 1) * g)
+  for _, i in ipairs(live) do
+    local m = ms[i]
+    if m.flex then
+      local more = math.min(spare, m.nat - m.min)
+      m.h, spare = m.min + more, spare - more
+    end
+  end
+  if #live > 1 then
+    local add = math.min(8, spare // (#live + 1))
+    g, spare = g + add, spare - add * (#live - 1)
+  end
+  local placed, y = {}, top + spare // 2
+  for _, i in ipairs(live) do
+    local h = ms[i].h
+    if y + h > bottom + 2 then break end
+    placed[#placed + 1] = {y = y, h = h, i = i}
+    y = y + h + g
+  end
+  return {rows = placed, ms = ms}
 end
 
-return K
+-- Lay out page p in a 240 square whose corner is at ox, oy; mem: what it made last time, or nil.
+function page(p, ox, oy, mem)
+  local list = {}
+  local n = 0
+  for k in pairs(p) do if math.type(k) == 'integer' and k > n then n = k end end
+  for i = 1, n do
+    local r = p[i]
+    if r then
+      if type(r) ~= 'table' or not ROW[r.k] then error(('ui.page: row %d is a ui row: %s'):format(i, KINDS), 0) end
+      list[#list + 1] = r
+    end
+  end
+  local main = true
+  for _, r in ipairs(list) do
+    if r.k == 'buttons' then
+      for _, it in ipairs(r[1] or {}) do if type(it) == 'table' and (it.main or it.bg) then main = false end end
+    end
+  end
+  local top, bottom = p.top or 2, p.bottom or 238
+  local old = mem and mem.top == top and mem.bottom == bottom and mem.ox == ox and mem.oy == oy and mem.rows
+  local keep = {}
+  for i, r in ipairs(list) do
+    local o = old and old[i]
+    keep[i] = o and same(r, o.snap, 0) and o or false
+  end
+  local placed = plan(list, top, bottom, function(i, r, shrink)
+    if keep[i] and next(shrink) == nil then return keep[i].m end
+    return ROW[r.k].measure(r, shrink, 196)
+  end)
+  local made = {}
+  for _, row in ipairs(placed.rows) do
+    local r, o, key = list[row.i], keep[row.i], tostring(row.i)
+    local primary = main and r.k == 'buttons'
+    if o and o.y == row.y and o.h == row.h and o.primary == primary and o.page == pen.page(key) then
+      pen.replay(o.nodes, o.targets)
+      made[row.i] = o
+    else
+      local n0, t0 = pen.mark()
+      local w = 2 * half(row.y, row.y + row.h)
+      ROW[r.k].draw(r, placed.ms[row.i], ox + 120 - w // 2, oy + row.y, w, row.h, primary, key)
+      local nodes, targets = pen.since(n0, t0)
+      made[row.i] = {snap = snapshot(r, 0), m = placed.ms[row.i], y = row.y, h = row.h, primary = primary,
+                     page = pen.page(key), nodes = nodes, targets = targets}
+    end
+    if r.k == 'buttons' then main = false end
+  end
+  if mem then mem.top, mem.bottom, mem.ox, mem.oy, mem.rows = top, bottom, ox, oy, made end
 end
+
+-- Lay out a tree, in canvas coordinates: {nodes (scene nodes), targets, texts, mains} (pen.finish).
+-- size: the canvas (240 or 360); pages: the paging of long lists, kept by the caller; facts: the check's
+-- flaw list, or nil; mem: a table kept for this surface between layouts (reuse, above), or nil. The
+-- check passes facts and no mem: it judges everything it lays out.
+local function place(tree, size, pages, facts, mem)
+  if type(tree) ~= 'table' then error('a view returns ui.page{...}, ui.group{...} or ui.canvas{...}', 0) end
+  pen.begin(pages, facts)
+  local offset = (size or 240) == 360 and 60 or 0
+  if mem and mem.k ~= tree.k then for k in pairs(mem) do mem[k] = nil end end
+  if mem then mem.k = tree.k end
+  if tree.k == 'page' then page(tree, offset, offset, mem)
+  elseif tree.k == 'group' then place_group(tree, 0, 0, tree.w or size, tree.h or size, mem)
+  elseif tree.k == 'canvas' then place_canvas(tree, 0, 0, tree.w or size, tree.h or size)
+  else error(('a view returns ui.page{...}, ui.group{...} or ui.canvas{...}, not %s'):format(tostring(tree.k)), 0) end
+  return pen.finish()
+end
+layout.place = place
+
+-- ------------------------------------------------------------------ hits
+-- The control at (x, y): a visible box wins; else the one whose padding alone holds it. A press
+-- between two paddings, or on a disabled control's, is nobody's.
+local function hit(targets, x, y)
+  for i = #targets, 1, -1 do
+    local t = targets[i]
+    if x >= t[1] and x < t[1] + t[3] and y >= t[2] and y < t[2] + t[4] then return t end
+  end
+  local match
+  for _, t in ipairs(targets) do
+    local p = t[6] or 0
+    local l, top, r, b = p, p, p, p
+    if t.pad4 then l, top, r, b = t.pad4[1], t.pad4[2], t.pad4[3], t.pad4[4] end
+    if p > 0 and x >= t[1] - l and x < t[1] + t[3] + r and y >= t[2] - top and y < t[2] + t[4] + b then
+      if match and match[5] ~= t[5] then return nil end
+      match = t
+    end
+  end
+  return match
+end
+layout.hit = hit
+
+return layout

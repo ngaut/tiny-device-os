@@ -12,15 +12,18 @@ import time
 
 from serial.tools.list_ports import comports
 if __package__:
+    from .app_folders import with_folders
     from .badge_screen import SCREEN_BYTES, decode_screen, png
     from .finger import validate as validate_trace
     from .usb_bridge import Deframer, crc16, frame
     from .usb_debug_transport import DebugConnection, open_channel, start_owner
 else:
+    from app_folders import with_folders
     from badge_screen import SCREEN_BYTES, decode_screen, png
     from finger import validate as validate_trace
     from usb_bridge import Deframer, crc16, frame
     from usb_debug_transport import DebugConnection, open_channel, start_owner
+
 
 
 class BadgeAbsent(ValueError):
@@ -171,7 +174,7 @@ class Client:
         fmt, data = self.request('status')
         if fmt != 'json':
             raise RuntimeError('Expected JSON status')
-        return json.loads(data)
+        return with_folders(json.loads(data))
 
     def screen(self, path):
         fmt, data = self.request('screen')

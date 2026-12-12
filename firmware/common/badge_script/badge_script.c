@@ -29,7 +29,15 @@ enum {
     MAX_SHOW = 96,              /* bytes of show() text */
     MAX_NOTES = 64,             /* melody(): notes, and at most 8 s of them */
     MAX_SOUND_MS = 8000,
+    SCENE_RECTS = 8,            /* a scene repaints at most this many rectangles */
 };
+
+/* A node of the last scene drawn: what it was (a hash of its fields) and where (canvas pixels). */
+typedef struct {
+    uint64_t hash;
+    int16_t box[4];             /* x0, y0, x1, y1 (exclusive) */
+    int pos;                    /* its place in the scene's order */
+} scene_node_t;
 
 typedef struct {
     int id;
@@ -45,9 +53,19 @@ typedef struct {
     union { struct { int x, y; }; uint32_t held_ms; };
 } event_t;
 
+/* A Lua state's memory. Small blocks (most of Lua's: tables, strings, closures) come from size-class
+   free lists carved out of pages the host gives (POOL_PAGE bytes, kept until the state closes); the
+   host's allocator (PSRAM on the badge: a locked general heap, ~50 us a call) serves only large ones.
+   Lua passes a block's size back on every resize and free, so no block needs a header. */
+enum { POOL_GRAIN = 16, POOL_CLASSES = 16, POOL_MAX = POOL_GRAIN * POOL_CLASSES, POOL_PAGE = 8192 };
+typedef struct pool_page { struct pool_page *next; } pool_page_t;
 typedef struct {
     size_t used, cap;
     void *(*resize)(void *, size_t);
+    void *free[POOL_CLASSES];       /* each class's free blocks, linked through their first word */
+    pool_page_t *pages;
+    char *bump;                     /* the newest page's untouched rest */
+    size_t left, paged;             /* its bytes; all pages' bytes (at most cap + one page) */
 } lua_heap_t;
 
 struct badge_script {
@@ -67,19 +85,26 @@ struct badge_script {
     int q_head, q_len;
     char name[32];
     char err[256];
-    bool held_show, held_draw, held_brightness;
+    bool held_show, held_brightness;
     int sys;                    /* registry ref of the prelude's internals: {sync, invoke} */
     struct { int id, ref; uint32_t at; } calls[MAX_CALLS];   /* id 0 = free */
     int next_call;
     uint32_t send_tokens_ms;    /* send() rate: SEND_BURST tokens, one per 1000/SEND_PER_S ms */
     int send_tokens;
     uint32_t limit;             /* VM instructions for this call */
-    /* gfx: the frame buffer (RGB565, host realloc), what changed since the last present */
+    /* gfx: the frame buffer (RGB565, host realloc) and the last scene drawn into it */
     uint16_t *fb;
-    int dx0, dy0, dx1, dy1;     /* dirty rectangle, x1/y1 exclusive; dx0 >= dx1 = clean */
-    unsigned compose_depth;
-    bool compose_pending;
-    unsigned releases;          /* gfx.release() calls: a picture waiting in a scope that released is dropped */
+    struct {
+        scene_node_t *last, *next;  /* the last scene's nodes; room for the next */
+        int (*boxes)[4];            /* what differs, then the rectangles repainted */
+        int n, cap;
+        bool known;                 /* false: the next scene repaints everything */
+        uint16_t bg;
+    } scene;
+    int clip[4];                /* where primitives draw: canvas x0, y0, x1, y1 (exclusive) */
+    bool painting;              /* in a canvas node's draw function: drawing calls work, */
+    int ox, oy;                 /* from the node's corner */
+    bool presented;             /* it has shown a scene (the host gets it back when it goes) */
     struct { bool down; int x, y; uint32_t at, seen; } touch;   /* (on the square); seen: at when last presented */
     int co, cs;                 /* the canvas: its corner in the frame buffer, its size (SQ_AT, SQ or 0, FB) */
     bool touch_handler, finger_handler;
@@ -88,7 +113,8 @@ struct badge_script {
     struct {
         uint32_t frames, over, last_frame_ms, fps_since, fps_frames;
         float fps, lua_ms, max_lua_ms;
-        uint32_t touch_ms, screen_us, call_us;   /* call_us: the last callback other than a frame */
+        uint32_t touch_ms;
+        badge_script_timing_t time;
     } perf;
 };
 
@@ -129,18 +155,80 @@ static badge_script_t *self(lua_State *L)
 }
 
 /* ------------------------------------------------------------------ limits */
+static void *host_resize(lua_heap_t *heap, void *ptr, size_t size)
+{
+    if (!size) {
+        if (heap->resize) heap->resize(ptr, 0);
+        else free(ptr);
+        return NULL;
+    }
+    return heap->resize ? heap->resize(ptr, size) : realloc(ptr, size);
+}
+
+static int pool_class(size_t size) { return size && size <= POOL_MAX ? (int)((size - 1) / POOL_GRAIN) : -1; }
+
+static void *pool_take(lua_heap_t *heap, int k)
+{
+    void *p = heap->free[k];
+    if (p) {
+        heap->free[k] = *(void **)p;
+        return p;
+    }
+    size_t size = (size_t)(k + 1) * POOL_GRAIN;
+    if (heap->left < size) {
+        if (heap->paged + POOL_PAGE > heap->cap + POOL_PAGE) return NULL;     /* (Lua collects, then retries) */
+        pool_page_t *page = host_resize(heap, NULL, POOL_PAGE);
+        if (!page) return NULL;
+        page->next = heap->pages, heap->pages = page;
+        heap->bump = (char *)page + POOL_GRAIN, heap->left = POOL_PAGE - POOL_GRAIN;
+        heap->paged += POOL_PAGE;
+    }
+    p = heap->bump;
+    heap->bump += size, heap->left -= size;
+    return p;
+}
+
+static void pool_give(lua_heap_t *heap, void *p, int k)
+{
+    *(void **)p = heap->free[k];
+    heap->free[k] = p;
+}
+
+static void heap_release(lua_heap_t *heap)        /* after lua_close: every block is free */
+{
+    while (heap->pages) {
+        pool_page_t *next = heap->pages->next;
+        host_resize(heap, heap->pages, 0);
+        heap->pages = next;
+    }
+    memset(heap->free, 0, sizeof heap->free);
+    heap->left = heap->paged = 0;
+}
+
 static void *heap_resize(void *ud, void *ptr, size_t osize, size_t nsize)
 {
     lua_heap_t *heap = ud;
     size_t old = ptr ? osize : 0;
+    int from = ptr ? pool_class(old) : -1, to = pool_class(nsize);
     if (nsize == 0) {
-        if (heap->resize) heap->resize(ptr, 0);
-        else free(ptr);
+        if (from >= 0) pool_give(heap, ptr, from);
+        else if (ptr) host_resize(heap, ptr, 0);
         heap->used -= old;
         return NULL;
     }
     if (nsize > old && nsize - old > heap->cap - heap->used) return NULL;
-    void *p = heap->resize ? heap->resize(ptr, nsize) : realloc(ptr, nsize);
+    void *p;
+    if (ptr && from == to && to >= 0) p = ptr;                      /* the same class: it fits already */
+    else if (to < 0 && from < 0) p = host_resize(heap, ptr, nsize);
+    else {
+        p = to >= 0 ? pool_take(heap, to) : host_resize(heap, NULL, nsize);
+        if (!p) return NULL;
+        if (ptr) {
+            memcpy(p, ptr, old < nsize ? old : nsize);
+            if (from >= 0) pool_give(heap, ptr, from);
+            else host_resize(heap, ptr, 0);
+        }
+    }
     if (p) heap->used = heap->used - old + nsize;
     return p;
 }
@@ -191,8 +279,15 @@ static void utf8_clean(char *t)
     }
 }
 
+/* A string error gets the traceback; an error object (a table with __tostring: a message meant for
+   the reader as it is, such as the check's) is its text alone. */
 static int traceback(lua_State *L)
 {
+    if (lua_type(L, 1) == LUA_TTABLE && luaL_getmetafield(L, 1, "__tostring") != LUA_TNIL) {
+        lua_pop(L, 1);
+        luaL_tolstring(L, 1, NULL);
+        return 1;
+    }
     const char *msg = lua_tostring(L, 1);
     luaL_traceback(L, L, msg ? msg : "(error object is not a string)", 1);
     return 1;
@@ -200,7 +295,6 @@ static int traceback(lua_State *L)
 
 /* Call the function on top of the stack (below it: nargs arguments) with the limits; errors are
    logged and reported. Returns true when it ran without error. */
-static void present_frame(badge_script_t *s);
 static uint32_t now_us(badge_script_t *s);
 static bool call_n(badge_script_t *s, int nargs, int nres, const char *what)
 {
@@ -212,29 +306,14 @@ static bool call_n(badge_script_t *s, int nargs, int nres, const char *what)
     s->draw_pixels = 0;
     s->over_steps = s->over_draw = false;
     if (!s->limit) s->limit = s->h.step_limit;
-    /* One callback, one picture (h.one_picture, for apps): its gfx.present() calls publish once,
-       when it returns (as inside gfx.compose). An app that presented a scene and then its view in
-       the same tap showed the scene for a moment before the view replaced it, and pushed both. */
-    const unsigned depth = s->compose_depth, releases = s->releases;
-    const bool pending = s->compose_pending;
-    if (s->h.one_picture) {
-        s->compose_depth = depth + 1;
-        s->compose_pending = false;
-    }
     const bool timed = strcmp(what, KABI_EVENT_FRAME) != 0;     /* (a frame times itself) */
     const uint32_t t0 = timed ? now_us(s) : 0;
+    if (timed) s->perf.time.call_present_us = 0;
     int r = lua_pcall(L, nargs, nres, base);
-    if (timed) s->perf.call_us = now_us(s) - t0;
-    /* It let go of the screen (draw(nil)): what it drew before that is not shown after. */
-    const bool released = s->releases != releases;
-    const bool requested = s->h.one_picture && s->compose_pending && !released;
-    if (s->h.one_picture) {
-        s->compose_depth = depth;
-        s->compose_pending = pending && !released;
-    }
-    if (requested) {
-        if (depth) s->compose_pending = true;
-        else present_frame(s);
+    if (timed) {
+        badge_script_timing_t *t = &s->perf.time;
+        t->call_us = now_us(s) - t0, t->call_steps = s->steps, t->call_pixels = s->draw_pixels;
+        *(strcmp(what, "timer") ? &t->other_us : &t->timers_us) += t->call_us;
     }
     s->limit = s->h.step_limit;
     if (r != LUA_OK) {
@@ -735,6 +814,7 @@ static int l_mic_level(lua_State *L)
    kept in the registry, so a second use() returns the same one. A library that uses itself, even
    through another, is an error rather than a loop. */
 static const char LIBS[] = "badge.libs";
+static const char RUNTIME[] = "badge.runtime";      /* the runtime table (open_sandbox) */
 
 /* A library's code without its debug information (line numbers, local names): about 30% less of an
    app's 256 KiB (display.lua 50 -> 35 KiB). Libraries are trusted text compiled here; only their own
@@ -764,7 +844,8 @@ static int strip_debug(lua_State *L, const char *chunk)        /* the function o
 
 /* Run `text` (freed here, whatever happens) once under `key` in LIBS: the stack has the libraries
    table at 2. Returns 1 with the value on top. */
-static int run_once(lua_State *L, const char *key, const char *chunk, char *text, size_t len, const char *missing)
+static int run_once(lua_State *L, const char *key, const char *chunk, char *text, size_t len, bool system,
+                    const char *missing)
 {
     badge_script_t *s = self(L);
     lua_pushlightuserdata(L, (void *)LIBS);                         /* loading: a marker */
@@ -781,7 +862,8 @@ static int run_once(lua_State *L, const char *key, const char *chunk, char *text
         return lua_error(L);
     }
     lua_pushvalue(L, 1);
-    r = lua_pcall(L, 1, 1, 0);
+    if (system) lua_getfield(L, LUA_REGISTRYINDEX, RUNTIME);
+    r = lua_pcall(L, system ? 2 : 1, 1, 0);
     if (r != LUA_OK || s->over_steps) {                             /* (ran too long: passed on as is) */
         lua_pushnil(L);
         lua_setfield(L, 2, key);
@@ -827,26 +909,29 @@ static int l_use(lua_State *L)
     snprintf(chunk, sizeof chunk, "=lib:%s", name);
     snprintf(missing, sizeof missing, "no library %s on this badge (Jarvis sends them)", name);
     size_t len = 0;
-    char *text = s->h.lib ? s->h.lib(name, &len, s->h.user) : NULL;
-    return run_once(L, name, chunk, text, len, missing);
+    bool system = false;
+    char *text = s->h.lib ? s->h.lib(name, &len, &system, s->h.user) : NULL;
+    return run_once(L, name, chunk, text, len, system, missing);
 }
 
 /* ------------------------------------------------------------------ gfx: the frame buffer */
-/* The frame buffer is the whole round screen, FB x FB. A script draws on a canvas in it: by default
-   the 240 x 240 square in the middle (SQ_AT from the edge; the ring around it takes gfx.clear's
-   colour), or the whole circle with gfx.canvas(360). Coordinates are the canvas's. */
+/* The frame buffer is the whole round screen, FB x FB. A script's canvas is in it: the 240 x 240
+   square in the middle (the default) or the whole circle (gfx.canvas(360)). Coordinates are the
+   canvas's. Pixels change only through gfx.scene: drawing calls work inside a canvas node's draw
+   function, and every primitive draws only inside the clip rectangle (canvas coordinates). */
 enum { FB = 360, SQ = 240, SQ_AT = (FB - SQ) / 2, TEXT_MIN = 8, TEXT_MAX = 200 };
 
 /* A pixel coordinate or size: any number, rounded down (programs compute them with fractions);
    far out of range clamps (the clip does the rest). */
-static lua_Integer coord(lua_State *L, int idx)
+static lua_Number clamp_coord(lua_Number v)
 {
-    lua_Number v = luaL_checknumber(L, idx);
     if (v != v) return 0;                           /* NaN */
     if (v > 1e6) return 1000000;
     if (v < -1e6) return -1000000;
-    return (lua_Integer)floor(v);
+    return floor(v);
 }
+
+static lua_Integer coord(lua_State *L, int idx) { return (lua_Integer)clamp_coord(luaL_checknumber(L, idx)); }
 
 static uint32_t color_at(lua_State *L, int idx)
 {
@@ -861,14 +946,19 @@ static uint16_t rgb565(uint32_t rgb)
     return (uint16_t)(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 0x001f));
 }
 
+static void clip_all(badge_script_t *s)
+{
+    s->clip[0] = s->clip[1] = 0;
+    s->clip[2] = s->clip[3] = s->cs;
+}
+
 static bool framebuffer(badge_script_t *s)
 {
     if (!s->fb) {                                   /* outside the Lua heap: not in the 256 KB */
         s->fb = s->h.realloc ? s->h.realloc(NULL, FB * FB * 2) : malloc(FB * FB * 2);
         if (!s->fb) return false;
         memset(s->fb, 0, FB * FB * 2);
-        s->dx0 = s->dy0 = 0;
-        s->dx1 = s->dy1 = FB;
+        s->scene.known = false;
     }
     return true;
 }
@@ -880,28 +970,26 @@ static badge_script_t *fb_of(lua_State *L)
     return s;
 }
 
-static void dirty(badge_script_t *s, int x0, int y0, int x1, int y1)
+/* The script, when it may draw now: inside a canvas node's draw function. */
+static badge_script_t *painter(lua_State *L)
 {
-    if (s->dx0 >= s->dx1) {
-        s->dx0 = x0, s->dy0 = y0, s->dx1 = x1, s->dy1 = y1;
-        return;
-    }
-    if (x0 < s->dx0) s->dx0 = x0;
-    if (y0 < s->dy0) s->dy0 = y0;
-    if (x1 > s->dx1) s->dx1 = x1;
-    if (y1 > s->dy1) s->dy1 = y1;
+    badge_script_t *s = self(L);
+    if (!s->painting) luaL_error(L, "gfx: draw inside a canvas node's draw function (ui.canvas{draw = ...})");
+    return s;
 }
 
-/* The part of (x, y, w, h) (canvas coordinates) on the canvas, in the frame buffer's; false if none. */
+/* A drawing call's coordinate: from the canvas node's corner. */
+static lua_Integer at_x(lua_State *L, badge_script_t *s, int idx) { return coord(L, idx) + s->ox; }
+static lua_Integer at_y(lua_State *L, badge_script_t *s, int idx) { return coord(L, idx) + s->oy; }
+
+/* The part of (x, y, w, h) (canvas coordinates) inside the clip, in the frame buffer's; false if none. */
 static bool clip_on(badge_script_t *s, lua_Integer x, lua_Integer y, lua_Integer w, lua_Integer h,
                     int *x0, int *y0, int *x1, int *y1)
 {
-    x += s->co, y += s->co;
-    lua_Integer lo = s->co, hi = s->co + s->cs;
-    lua_Integer a = x < lo ? lo : x, b = y < lo ? lo : y;
-    lua_Integer c = x + w > hi ? hi : x + w, d = y + h > hi ? hi : y + h;
+    lua_Integer a = x < s->clip[0] ? s->clip[0] : x, b = y < s->clip[1] ? s->clip[1] : y;
+    lua_Integer c = x + w > s->clip[2] ? s->clip[2] : x + w, d = y + h > s->clip[3] ? s->clip[3] : y + h;
     if (w <= 0 || h <= 0 || a >= c || b >= d) return false;
-    *x0 = (int)a, *y0 = (int)b, *x1 = (int)c, *y1 = (int)d;
+    *x0 = (int)a + s->co, *y0 = (int)b + s->co, *x1 = (int)c + s->co, *y1 = (int)d + s->co;
     return true;
 }
 
@@ -912,330 +1000,791 @@ static void graphics_work(lua_State *L, unsigned n)
     badge_script_t *s=self(L);
     if (n > BADGE_SCRIPT_DRAW_PIXELS - s->draw_pixels) {
         s->over_steps = s->over_draw = true;   /* pcall/coroutine cannot swallow resource exhaustion */
-        luaL_error(L, "graphics work limit exceeded; redraw only changed content or split work across frames");
+        luaL_error(L, "graphics work limit exceeded; draw less in one call or split work across frames");
     }
     s->draw_pixels += n;
 }
 
-static void span(lua_State *L, badge_script_t *s, int y, int left, int right, uint16_t color)
-{
-    int x0 = left < 0 ? 0 : left > s->cs ? s->cs : left;
-    int x1 = right < 0 ? 0 : right > s->cs ? s->cs : right;
-    if (x0 >= x1 || y < 0 || y >= s->cs) return;
-    graphics_work(L, (unsigned)(x1-x0));
-    uint16_t *row=s->fb+(y+s->co)*FB+s->co;
-    for (int x=x0;x<x1;x++) row[x]=color;
-    dirty(s,x0+s->co,y+s->co,x1+s->co,y+s->co+1);
-}
+static int row_from(const badge_script_t *s, float y) { return (int)fmaxf((float)s->clip[1], fminf((float)s->clip[3], y)); }
 
 typedef struct { float sx,sy,ex,ey; bool wide; } wedge_t;
-static void arc_span(lua_State *L, badge_script_t *s, int y, int left, int right,
-                     float cx, float cy, uint16_t color, const wedge_t *w)
+static void span(lua_State *L, badge_script_t *s, int y, int left, int right, uint16_t color,
+                 float cx, float cy, const wedge_t *w)
 {
-    if (!w) { span(L,s,y,left,right,color); return; }
-    int x0=left<0 ? 0 : left>s->cs ? s->cs : left;
-    int x1=right<0 ? 0 : right>s->cs ? s->cs : right;
-    if (x0>=x1) return;
-    graphics_work(L,(unsigned)(x1-x0));
-    uint16_t *row=s->fb+(y+s->co)*FB+s->co;
-    for (int x=x0;x<x1;x++) {
-        float dx=x-cx,dy=y-cy;
-        bool a=w->sx*dy-w->sy*dx>=-1e-9f, b=dx*w->ey-dy*w->ex>=-1e-9f;
-        if (w->wide ? a||b : a&&b) row[x]=color;
+    if (y < s->clip[1] || y >= s->clip[3]) return;
+    int x0 = left < s->clip[0] ? s->clip[0] : left, x1 = right > s->clip[2] ? s->clip[2] : right;
+    if (x0 >= x1) return;
+    graphics_work(L, (unsigned)(x1 - x0));
+    uint16_t *row = s->fb + (y + s->co) * FB + s->co;
+    if (!w) {
+        for (int x = x0; x < x1; x++) row[x] = color;
+        return;
     }
-    dirty(s,x0+s->co,y+s->co,x1+s->co,y+s->co+1);
+    for (int x = x0; x < x1; x++) {
+        float dx = x - cx, dy = y - cy;
+        bool a = w->sx * dy - w->sy * dx >= -1e-9f, b = dx * w->ey - dy * w->ex >= -1e-9f;
+        if (w->wide ? a || b : a && b) row[x] = color;
+    }
 }
 
 static void circle_rows(lua_State *L, badge_script_t *s, float cx, float cy, float r,
                         float width, uint16_t color, const wedge_t *w)
 {
-    if (r<0 || width<=0) return;
-    int y0=(int)fmaxf(0,fminf(s->cs,cy-r)), y1=(int)fmaxf(0,fminf(s->cs,cy+r+1));
-    float inner=fmaxf(0,r-width);
-    for (int y=y0;y<y1;y++) {
-        graphics_work(L,1);
-        float dy=y-cy;
-        float xo=floorf(sqrtf(fmaxf(0,r*r-dy*dy))+0.5f);
-        if (fabsf(dy)>=inner) arc_span(L,s,y,cx-xo,cx+xo+1,cx,cy,color,w);
+    if (r < 0 || width <= 0) return;
+    int y0 = row_from(s, cy - r), y1 = row_from(s, cy + r + 1);
+    float inner = fmaxf(0, r - width);
+    for (int y = y0; y < y1; y++) {
+        graphics_work(L, 1);
+        float dy = y - cy;
+        float xo = floorf(sqrtf(fmaxf(0, r * r - dy * dy)) + 0.5f);
+        if (fabsf(dy) >= inner) span(L, s, y, cx - xo, cx + xo + 1, color, cx, cy, w);
         else {
-            float xi=floorf(sqrtf(fmaxf(0,inner*inner-dy*dy))+0.5f);
-            arc_span(L,s,y,cx-xo,cx-xi,cx,cy,color,w);
-            arc_span(L,s,y,cx+xi+1,cx+xo+1,cx,cy,color,w);
+            float xi = floorf(sqrtf(fmaxf(0, inner * inner - dy * dy)) + 0.5f);
+            span(L, s, y, cx - xo, cx - xi, color, cx, cy, w);
+            span(L, s, y, cx + xi + 1, cx + xo + 1, color, cx, cy, w);
         }
     }
 }
 
+static void draw_arc(lua_State *L, badge_script_t *s, float x, float y, float r, double a, double b,
+                     uint16_t color, float width)
+{
+    a = fmod(a, 360); if (a < 0) a += 360;
+    b = fmod(b, 360); if (b < 0) b += 360;
+    float sweep = b - a; if (sweep <= 0) sweep += 360;
+    const float rad = 3.14159265358979323846f / 180;
+    /* Degrees clockwise from 3 o'clock (the screen's y grows down). */
+    wedge_t w = {cosf((float)a * rad), sinf((float)a * rad), cosf((float)b * rad), sinf((float)b * rad), sweep > 180};
+    circle_rows(L, s, x, y, r, width, color, sweep == 360 ? NULL : &w);
+}
+
+/* Scan-convert a thick segment and its round caps once per visible row. */
+static void draw_line(lua_State *L, badge_script_t *s, float ax, float ay, float bx, float by,
+                      uint16_t color, float width)
+{
+    ax += 0.5f, ay += 0.5f, bx += 0.5f, by += 0.5f;
+    if (width <= 0) return;
+    if (width == 1 && (ax == bx || ay == by)) {
+        int x0 = (int)fminf(ax, bx), x1 = (int)fmaxf(ax, bx) + 1;
+        for (int y = row_from(s, fminf(ay, by)), y1 = row_from(s, fmaxf(ay, by) + 1); y < y1; y++)
+            span(L, s, y, x0, x1, color, 0, 0, NULL);
+        return;
+    }
+    float dx = bx - ax, dy = by - ay, len = hypotf(dx, dy), r = width / 2;
+    float nx = len ? -dy / len * r : r, ny = len ? dx / len * r : 0;
+    float xs[] = {ax + nx, bx + nx, bx - nx, ax - nx}, ys[] = {ay + ny, by + ny, by - ny, ay - ny};
+    int y0 = row_from(s, floorf(fminf(ay, by) - r)), y1 = row_from(s, ceilf(fmaxf(ay, by) + r));
+    for (int y = y0; y < y1; y++) {
+        graphics_work(L, 1);
+        float py = y + 0.5f, left = INFINITY, right = -INFINITY;
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) % 4;
+            if ((ys[i] <= py && py < ys[j]) || (ys[j] <= py && py < ys[i])) {
+                float x = xs[i] + (py - ys[i]) * (xs[j] - xs[i]) / (ys[j] - ys[i]);
+                left = fminf(left, x); right = fmaxf(right, x);
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            float cx = i ? bx : ax, cy = i ? by : ay, d = py - cy;
+            if (fabsf(d) < r) {
+                float w = sqrtf(fmaxf(0, r * r - d * d));
+                left = fminf(left, cx - w); right = fmaxf(right, cx + w);
+            }
+        }
+        if (left <= right) span(L, s, y, ceilf(left - 0.5f), ceilf(right - 0.5f), color, 0, 0, NULL);
+    }
+}
+
+static void draw_rect(lua_State *L, badge_script_t *s, float x, float y, float w, float h, uint16_t color, float r)
+{
+    if (w <= 0 || h <= 0) return;
+    r = fmaxf(0, fminf(r, fminf(floorf(w / 2), floorf(h / 2))));
+    for (int row = row_from(s, y), y1 = row_from(s, y + h); row < y1; row++) {
+        graphics_work(L, 1);
+        float i = fminf(row - y, y + h - 1 - row), inset = 0;
+        if (i < r) { float d = r - i - 0.5f; inset = floorf(r - sqrtf(r * r - d * d) + 0.5f); }
+        span(L, s, row, x + inset, x + w - inset, color, 0, 0, NULL);
+    }
+}
+
+static void draw_pixels(lua_State *L, badge_script_t *s, lua_Integer x, lua_Integer y, lua_Integer w, lua_Integer h,
+                        const uint8_t *p)
+{
+    int x0, y0, x1, y1;
+    if (!clip_on(s, x, y, w, h, &x0, &y0, &x1, &y1)) return;
+    graphics_work(L, (unsigned)((x1 - x0) * (y1 - y0)));
+    for (int r = y0; r < y1; r++) {
+        const uint8_t *row = p + ((size_t)(r - y - s->co) * (size_t)w + (size_t)(x0 - x - s->co)) * 2;
+        for (int q = x0; q < x1; q++, row += 2) s->fb[r * FB + q] = (uint16_t)(row[0] | row[1] << 8);
+    }
+}
+
+static void draw_indexed(lua_State *L, badge_script_t *s, lua_Integer x, lua_Integer y, lua_Integer w, lua_Integer h,
+                         const uint8_t *p, const uint8_t *palette, bool flip)
+{
+    int x0, y0, x1, y1;
+    if (!clip_on(s, x, y, w, h, &x0, &y0, &x1, &y1)) return;
+    graphics_work(L, (unsigned)((x1 - x0) * (y1 - y0)));
+    for (int r = y0; r < y1; r++) {
+        const uint8_t *row = p + (size_t)(r - y - s->co) * (size_t)w;
+        lua_Integer c = x0 - x - s->co;
+        uint16_t *out = s->fb + r * FB + x0;
+        for (int q = x0; q < x1; q++, c++) {
+            unsigned at = 2u * row[flip ? w - 1 - c : c];
+            *out++ = (uint16_t)(palette[at] | palette[at + 1] << 8);
+        }
+    }
+}
+
+static int text_size(lua_Number sz) { return (int)(sz < TEXT_MIN ? TEXT_MIN : sz > TEXT_MAX ? TEXT_MAX : sz); }
+static int text_tall(int size) { return size * 5 / 4 + 4; }        /* the line, with what hangs below it */
+static int text_over(int size) { return size / 8 + 2; }            /* glyphs reach past their advance by up to this */
+
+/* The width of text at size (UTF-8 cleaned into buf, 256 bytes). */
+static int measure(badge_script_t *s, const char *t, int size, char buf[256])
+{
+    snprintf(buf, 256, "%s", t);
+    utf8_clean(buf);
+    return s->h.text && *buf ? s->h.text(NULL, NULL, 0, 0, buf, 0, size, s->h.user) : 0;
+}
+
+static void draw_text(lua_State *L, badge_script_t *s, lua_Integer left, lua_Integer y, const char *buf, int w,
+                      uint32_t rgb, int size)
+{
+    int x0, y0, x1, y1, over = text_over(size);
+    if (!s->h.text || !w || !clip_on(s, left - over, y, w + 2 * over, text_tall(size), &x0, &y0, &x1, &y1)) return;
+    graphics_work(L, (unsigned)((x1 - x0) * (y1 - y0)));
+    const int clip[4] = {x0, y0, x1, y1};
+    s->h.text(s->fb, clip, (int)(left + s->co), (int)(y + s->co), buf, rgb, size, s->h.user);
+}
+
+static void fill(lua_State *L, badge_script_t *s, uint16_t v)
+{
+    int x0, y0, x1, y1;
+    if (!clip_on(s, 0, 0, s->cs, s->cs, &x0, &y0, &x1, &y1)) return;
+    graphics_work(L, (unsigned)((x1 - x0) * (y1 - y0)));
+    for (int r = y0; r < y1; r++)
+        for (int q = x0; q < x1; q++) s->fb[r * FB + q] = v;
+}
+
+/* ---- the drawing calls (inside a canvas node) */
 static int l_gfx_circle(lua_State *L)
 {
-    float x=coord(L,1), y=coord(L,2), r=coord(L,3);
-    uint16_t color=rgb565(color_at(L,4));
-    bool filled=lua_toboolean(L,5);
-    float width=lua_isnoneornil(L,6) ? 2 : coord(L,6);
-    circle_rows(L,fb_of(L),x,y,r,filled ? r+1 : width,color,NULL);
+    badge_script_t *s = painter(L);
+    float x = at_x(L, s, 1), y = at_y(L, s, 2), r = coord(L, 3);
+    uint16_t color = rgb565(color_at(L, 4));
+    bool filled = lua_toboolean(L, 5);
+    float width = lua_isnoneornil(L, 6) ? 2 : coord(L, 6);
+    circle_rows(L, s, x, y, r, filled ? r + 1 : width, color, NULL);
     return 0;
 }
 
 static int l_gfx_arc(lua_State *L)
 {
-    float x=coord(L,1), y=coord(L,2), r=coord(L,3);
-    double a=luaL_checknumber(L,4), b=luaL_checknumber(L,5);
-    luaL_argcheck(L,isfinite(a) && isfinite(b),4,"finite angles");
-    uint16_t color=rgb565(color_at(L,6));
-    float width=lua_isnoneornil(L,7) ? 4 : coord(L,7);
-    a=fmod(a,360); if(a<0) a+=360;
-    b=fmod(b,360); if(b<0) b+=360;
-    float sweep=b-a; if(sweep<=0) sweep+=360;
-    const float rad=3.14159265358979323846f/180;
-    wedge_t w={cosf(a*rad),sinf(a*rad),cosf(b*rad),sinf(b*rad),sweep>180};
-    circle_rows(L,fb_of(L),x,y,r,width,color,sweep==360 ? NULL : &w);
+    badge_script_t *s = painter(L);
+    float x = at_x(L, s, 1), y = at_y(L, s, 2), r = coord(L, 3);
+    double a = luaL_checknumber(L, 4), b = luaL_checknumber(L, 5);
+    luaL_argcheck(L, isfinite(a) && isfinite(b), 4, "finite angles");
+    draw_arc(L, s, x, y, r, a, b, rgb565(color_at(L, 6)), lua_isnoneornil(L, 7) ? 4 : coord(L, 7));
     return 0;
 }
 
-/* Scan-convert a thick segment and its round caps once per visible row. No
-   per-pixel Lua calls, repeated thick-dot overdraw, or walk along offscreen lines. */
 static int l_gfx_line(lua_State *L)
 {
-    float ax=coord(L,1)+0.5f, ay=coord(L,2)+0.5f;
-    float bx=coord(L,3)+0.5f, by=coord(L,4)+0.5f;
-    uint16_t color=rgb565(color_at(L,5));
-    float width=lua_isnoneornil(L,6) ? 2 : coord(L,6);
-    if(width<=0) return 0;
-    badge_script_t *s=fb_of(L);
-    if(width==1 && (ax==bx || ay==by)) {
-        int x0=(int)fminf(ax,bx),x1=(int)fmaxf(ax,bx)+1;
-        int y0=(int)fmaxf(0,fminf(s->cs,fminf(ay,by)));
-        int y1=(int)fmaxf(0,fminf(s->cs,fmaxf(ay,by)+1));
-        for(int y=y0;y<y1;y++) span(L,s,y,x0,x1,color);
-        return 0;
-    }
-    float dx=bx-ax,dy=by-ay,len=hypotf(dx,dy),r=width/2;
-    float nx=len ? -dy/len*r : r, ny=len ? dx/len*r : 0;
-    float xs[]={ax+nx,bx+nx,bx-nx,ax-nx}, ys[]={ay+ny,by+ny,by-ny,ay-ny};
-    int y0=(int)fmaxf(0,fminf(s->cs,floorf(fminf(ay,by)-r)));
-    int y1=(int)fmaxf(0,fminf(s->cs,ceilf(fmaxf(ay,by)+r)));
-    for(int y=y0;y<y1;y++) {
-        graphics_work(L,1);
-        float py=y+0.5f,left=INFINITY,right=-INFINITY;
-        for(int i=0;i<4;i++) {
-            int j=(i+1)%4;
-            if((ys[i]<=py && py<ys[j]) || (ys[j]<=py && py<ys[i])) {
-                float x=xs[i]+(py-ys[i])*(xs[j]-xs[i])/(ys[j]-ys[i]);
-                left=fminf(left,x); right=fmaxf(right,x);
-            }
-        }
-        for(int i=0;i<2;i++) {
-            float cx=i ? bx : ax, cy=i ? by : ay, d=py-cy;
-            if(fabsf(d)<r) {
-                float w=sqrtf(fmaxf(0,r*r-d*d));
-                left=fminf(left,cx-w); right=fmaxf(right,cx+w);
-            }
-        }
-        if(left<=right) span(L,s,y,ceilf(left-0.5f),ceilf(right-0.5f),color);
-    }
-    return 0;
-}
-
-static int l_gfx_roundrect(lua_State *L)
-{
-    float x=coord(L,1), y=coord(L,2), w=coord(L,3), h=coord(L,4);
-    uint16_t color=rgb565(color_at(L,5));
-    float r=lua_isnoneornil(L,6) ? 12 : coord(L,6);
-    if(w<=0 || h<=0) return 0;
-    r=fmaxf(0,fminf(r,fminf(floorf(w/2),floorf(h/2))));
-    badge_script_t *s=fb_of(L);
-    int y0=(int)fmaxf(0,fminf(s->cs,y)), y1=(int)fmaxf(0,fminf(s->cs,y+h));
-    for(int row=y0;row<y1;row++) {
-        graphics_work(L,1);
-        float i=fminf(row-y,y+h-1-row), inset=0;
-        if(i<r) { float d=r-i-0.5f; inset=floorf(r-sqrtf(r*r-d*d)+0.5f); }
-        span(L,s,row,x+inset,x+w-inset,color);
-    }
-    return 0;
-}
-
-static int l_gfx_clear(lua_State *L)
-{
-    uint16_t v = rgb565(lua_isnoneornil(L, 1) ? 0 : color_at(L, 1));
-    badge_script_t *s = fb_of(L);
-    graphics_work(L, FB * FB);
-    /* The whole canvas is word-aligned. Store two RGB565 pixels per write. */
-    _Static_assert(FB % 2 == 0, "even canvas width");
-    uint32_t pair = (uint32_t)v << 16 | v;
-    typedef uint32_t pixel_pair_t __attribute__((__may_alias__));
-    pixel_pair_t *words = (pixel_pair_t *)s->fb;
-    for (int i = 0; i < FB * FB / 2; i++) words[i] = pair;
-    dirty(s, 0, 0, FB, FB);
+    badge_script_t *s = painter(L);
+    draw_line(L, s, at_x(L, s, 1), at_y(L, s, 2), at_x(L, s, 3), at_y(L, s, 4), rgb565(color_at(L, 5)),
+              lua_isnoneornil(L, 6) ? 2 : coord(L, 6));
     return 0;
 }
 
 static int l_gfx_rect(lua_State *L)
 {
-    lua_Integer x = coord(L, 1), y = coord(L, 2);
-    lua_Integer w = coord(L, 3), h = coord(L, 4);
-    uint16_t v = rgb565(color_at(L, 5));
-    badge_script_t *s = fb_of(L);
-    int x0, y0, x1, y1;
-    if (!clip_on(s, x, y, w, h, &x0, &y0, &x1, &y1)) return 0;
-    graphics_work(L, (unsigned)((x1-x0)*(y1-y0)));
-    for (int r = y0; r < y1; r++)
-        for (int q = x0; q < x1; q++) s->fb[r * FB + q] = v;
-    dirty(s, x0, y0, x1, y1);
+    badge_script_t *s = painter(L);
+    draw_rect(L, s, at_x(L, s, 1), at_y(L, s, 2), coord(L, 3), coord(L, 4), rgb565(color_at(L, 5)),
+              lua_isnoneornil(L, 6) ? 0 : coord(L, 6));
     return 0;
 }
 
-/* gfx.pixels(x, y, w, h, data): data is w * h RGB565 pixels, little endian (a sprite, a picture) */
+static int l_gfx_clear(lua_State *L)
+{
+    badge_script_t *s = painter(L);
+    fill(L, s, rgb565(lua_isnoneornil(L, 1) ? 0 : color_at(L, 1)));
+    return 0;
+}
+
+static const char PIXELS_HELP[] = "w * h pixels, 2 bytes each (RGB565, little endian)";
+
 static int l_gfx_pixels(lua_State *L)
 {
-    lua_Integer x = coord(L, 1), y = coord(L, 2);
-    lua_Integer w = coord(L, 3), h = coord(L, 4);
+    badge_script_t *s = painter(L);
+    lua_Integer x = at_x(L, s, 1), y = at_y(L, s, 2), w = coord(L, 3), h = coord(L, 4);
     size_t n;
     const uint8_t *p = (const uint8_t *)luaL_checklstring(L, 5, &n);
-    luaL_argcheck(L, w > 0 && h > 0 && w <= FB && h <= FB && n == (size_t)(w * h * 2), 5,
-                  "w * h pixels, 2 bytes each (RGB565, little endian)");
-    badge_script_t *s = fb_of(L);
-    int x0, y0, x1, y1;
-    if (!clip_on(s, x, y, w, h, &x0, &y0, &x1, &y1)) return 0;
-    graphics_work(L, (unsigned)((x1-x0)*(y1-y0)));
-    for (int r = y0; r < y1; r++) {
-        const uint8_t *row = p + ((size_t)(r - y - s->co) * (size_t)w + (size_t)(x0 - x - s->co)) * 2;
-        for (int q = x0; q < x1; q++, row += 2) s->fb[r * FB + q] = (uint16_t)(row[0] | row[1] << 8);
-    }
-    dirty(s, x0, y0, x1, y1);
+    luaL_argcheck(L, w > 0 && h > 0 && w <= FB && h <= FB && n == (size_t)(w * h * 2), 5, PIXELS_HELP);
+    draw_pixels(L, s, x, y, w, h, p);
     return 0;
 }
 
-/* Byte-indexed sprites share a compact RGB565 palette. No per-pixel Lua calls,
-   temporary expanded bitmap, or allocation in the render loop. */
+/* Byte indices into a palette of 1 to 256 RGB565 colours; NULL when they are right, else what is wrong. */
+static const char *indexed_wrong(lua_State *L, lua_Integer w, lua_Integer h, const uint8_t *p, size_t n, size_t pn)
+{
+    if (!(w > 0 && h > 0 && w <= FB && h <= FB && n == (size_t)(w * h))) return "w * h byte indices";
+    if (!(pn >= 2 && pn <= 512 && !(pn & 1))) return "1 to 256 RGB565 palette entries";
+    graphics_work(L, (unsigned)n);
+    for (size_t i = 0; i < n; i++)
+        if (p[i] >= pn / 2) return "an index outside the palette";
+    return NULL;
+}
+
 static int l_gfx_indexed(lua_State *L)
 {
-    lua_Integer x=coord(L,1), y=coord(L,2), w=coord(L,3), h=coord(L,4);
-    size_t n,pn;
-    const uint8_t *p=(const uint8_t *)luaL_checklstring(L,5,&n);
-    const uint8_t *palette=(const uint8_t *)luaL_checklstring(L,6,&pn);
-    int flip=lua_toboolean(L,7);              /* mirrored: each row right to left (no reversed copy) */
-    luaL_argcheck(L,w>0 && h>0 && w<=FB && h<=FB && n==(size_t)(w*h),5,"w * h byte indices");
-    luaL_argcheck(L,pn>=2 && pn<=512 && !(pn&1),6,"1 to 256 RGB565 palette entries");
-    graphics_work(L, (unsigned)n);
-    for (size_t i=0;i<n;i++)
-        luaL_argcheck(L,p[i]<pn/2,5,"index outside palette");
-    badge_script_t *s=fb_of(L);
-    int x0,y0,x1,y1;
-    if (!clip_on(s,x,y,w,h,&x0,&y0,&x1,&y1)) return 0;
-    graphics_work(L, (unsigned)((x1-x0)*(y1-y0)));
-    for (int r=y0;r<y1;r++) {
-        const uint8_t *row=p+(size_t)(r-y-s->co)*(size_t)w;
-        lua_Integer c=x0-x-s->co;
-        uint16_t *out=s->fb+r*FB+x0;
-        for (int q=x0;q<x1;q++,c++) {
-            unsigned at=2u*row[flip ? w-1-c : c];
-            *out++=(uint16_t)(palette[at]|palette[at+1]<<8);
-        }
-    }
-    dirty(s,x0,y0,x1,y1);
+    badge_script_t *s = painter(L);
+    lua_Integer x = at_x(L, s, 1), y = at_y(L, s, 2), w = coord(L, 3), h = coord(L, 4);
+    size_t n, pn;
+    const uint8_t *p = (const uint8_t *)luaL_checklstring(L, 5, &n);
+    const uint8_t *palette = (const uint8_t *)luaL_checklstring(L, 6, &pn);
+    const char *wrong = indexed_wrong(L, w, h, p, n, pn);
+    if (wrong) return luaL_argerror(L, 5, wrong);
+    draw_indexed(L, s, x, y, w, h, p, palette, lua_toboolean(L, 7));
     return 0;
 }
 
-/* gfx.text(x, y, text, color [, size [, align]]) -> width. size: pixels, TEXT_MIN to TEXT_MAX (16
-   the default; above 32 the large font is scaled up). align "center" / "right": x is the middle /
-   the right end. */
+static const char *const ALIGN[] = {"left", "center", "right", NULL};
+static lua_Integer aligned(lua_Integer x, int w, int align) { return align == 1 ? x - w / 2 : align == 2 ? x - w : x; }
+
+/* gfx.text(x, y, text, color [, size [, align]]) -> width */
 static int l_gfx_text(lua_State *L)
 {
-    lua_Integer x = coord(L, 1), y = coord(L, 2);
+    badge_script_t *s = painter(L);
+    lua_Integer x = at_x(L, s, 1), y = at_y(L, s, 2);
     const char *t = luaL_checkstring(L, 3);
     uint32_t rgb = color_at(L, 4);
-    lua_Integer sz = lua_isnoneornil(L, 5) ? 16 : coord(L, 5);
-    int size = (int)(sz < TEXT_MIN ? TEXT_MIN : sz > TEXT_MAX ? TEXT_MAX : sz);
-    static const char *const ALIGN[] = {"left", "center", "right", NULL};
+    int size = text_size(lua_isnoneornil(L, 5) ? 16 : (lua_Number)coord(L, 5));
     int align = luaL_checkoption(L, 6, "left", ALIGN);
-    badge_script_t *s = fb_of(L);
-    if (!s->h.text || !*t) {
-        lua_pushinteger(L, 0);
-        return 1;
-    }
     char buf[256];
-    snprintf(buf, sizeof buf, "%s", t);
-    utf8_clean(buf);
-    int w = s->h.text(NULL, 0, 0, buf, 0, size, s->h.user);
-    lua_Integer left = align == 1 ? x - w / 2 : align == 2 ? x - w : x;
-    int tall = size * 5 / 4 + 4;                       /* the line, with what hangs below it */
-    int x0, y0, x1, y1;
-    if (clip_on(s, left, y, w, tall, &x0, &y0, &x1, &y1)) {
-        graphics_work(L, (unsigned)((x1-x0)*(y1-y0)));
-        s->h.text(s->fb, (int)(left + s->co), (int)(y + s->co), buf, rgb, size, s->h.user);
-        dirty(s, x0, y0, x1, y1);
-    }
+    int w = measure(s, t, size, buf);
+    draw_text(L, s, aligned(x, w, align), y, buf, w, rgb, size);
     lua_pushinteger(L, w);
     return 1;
 }
 
-static void present_frame(badge_script_t *s)
+/* gfx.measure(text [, size]) -> width, drawable (the font has every letter) */
+static int l_gfx_measure(lua_State *L)
 {
-    s->held_draw = true;                            /* (the face comes back when the script goes) */
-    if (s->dx0 >= s->dx1) return;
-    if (s->h.present) s->h.present(s->fb, s->dx0, s->dy0, s->dx1, s->dy1, s->h.user);
-    s->dx0 = s->dx1 = 0;
+    badge_script_t *s = self(L);
+    const char *t = luaL_checkstring(L, 1);
+    int size = text_size(lua_isnoneornil(L, 2) ? 16 : (lua_Number)coord(L, 2));
+    char buf[256];
+    lua_pushinteger(L, measure(s, t, size, buf));
+    lua_pushboolean(L, !s->h.has || s->h.has(t, size, s->h.user));
+    return 2;
+}
+
+/* gfx.decode64(text) -> bytes: base64 (a picture's pixels in an answer) */
+static int l_gfx_decode64(lua_State *L)
+{
+    size_t n;
+    const char *t = luaL_checklstring(L, 1, &n);
+    luaL_Buffer b;
+    luaL_buffinitsize(L, &b, n / 4 * 3 + 3);
+    unsigned acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = t[i];
+        int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 :
+                c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (c == '=') break;
+        if (v < 0) {
+            if (c == '\n' || c == '\r' || c == ' ') continue;
+            return luaL_argerror(L, 1, "base64");
+        }
+        acc = acc << 6 | (unsigned)v, bits += 6;
+        if (bits >= 8) bits -= 8, luaL_addchar(&b, (char)(acc >> bits & 0xff));
+    }
+    luaL_pushresult(&b);
+    return 1;
+}
+
+/* ---- gfx.scene */
+/* A scene node, read from its table: what it draws and where (canvas coordinates). */
+enum { N_RECT, N_CIRCLE, N_ARC, N_LINE, N_PATH, N_TEXT, N_PIXELS, N_INDEXED, N_CANVAS, N_IMAGE, N_KINDS };
+static const char *const KIND[] = {"rect", "circle", "arc", "line", "path", "text", "pixels", "indexed", "canvas", "image", NULL};
+static const char KINDS_HELP[] = "rect, circle, arc, line, path, text, pixels, indexed, canvas or image";
+
+typedef struct {
+    int kind;
+    float x, y, w, h, r, width;
+    double a, b;
+    uint16_t color;
+    uint32_t rgb;
+    bool filled;
+    int size, tw;
+    const uint8_t *data, *palette;
+    const char *key;            /* an image's: the host's picture */
+    uint32_t rev;               /* and its revision (0: none yet) */
+    char text[256];
+} node_t;
+
+static lua_Number field(lua_State *L, int t, int i, int node, const char *kind, const char *name, bool optional, lua_Number dflt)
+{
+    int type = lua_geti(L, t, i);
+    lua_Number v = dflt;
+    if (type == LUA_TNUMBER) v = lua_tonumber(L, -1);
+    else if (!(optional && type == LUA_TNIL)) luaL_error(L, "scene node %d (%s): %s is a number", node, kind, name);
+    lua_pop(L, 1);
+    if (!isfinite(v)) luaL_error(L, "scene node %d (%s): %s is a finite number", node, kind, name);
+    return clamp_coord(v);
+}
+
+static uint32_t field_color(lua_State *L, int t, int i, int node, const char *kind)
+{
+    int type = lua_geti(L, t, i);
+    uint32_t rgb = 0xffffff;
+    if (type == LUA_TNUMBER && lua_isinteger(L, -1)) rgb = (uint32_t)lua_tointeger(L, -1) & 0xffffff;
+    else if (type != LUA_TSTRING || !parse_color(lua_tostring(L, -1), &rgb))
+        luaL_error(L, "scene node %d (%s): field %d is %s", node, kind, i, COLOR_HELP);
+    lua_pop(L, 1);
+    return rgb;
+}
+
+/* The string at t[i] (it stays alive in the table), its length in n. */
+static const char *field_str(lua_State *L, int t, int i, size_t *n, int node, const char *kind, const char *name)
+{
+    if (lua_geti(L, t, i) != LUA_TSTRING && !lua_isnumber(L, -1))
+        luaL_error(L, "scene node %d (%s): %s is a string", node, kind, name);
+    const char *p = lua_tolstring(L, -1, n);
+    lua_pop(L, 1);
+    return p;
+}
+
+/* Read node `node` (the table at t) into n, and its box (canvas coordinates, x1/y1 exclusive). */
+static void read_node(lua_State *L, badge_script_t *s, int t, int node, node_t *n, float box[4])
+{
+    luaL_checkstack(L, 4, NULL);
+    n->rgb = 0;
+    if (lua_geti(L, t, 1) != LUA_TSTRING) luaL_error(L, "scene node %d: start it with its kind: %s", node, KINDS_HELP);
+    const char *k = lua_tostring(L, -1);
+    n->kind = -1;
+    for (int i = 0; KIND[i]; i++) if (!strcmp(k, KIND[i])) n->kind = i;
+    lua_pop(L, 1);
+    if (n->kind < 0) luaL_error(L, "scene node %d: kind is %s", node, KINDS_HELP);
+    const char *kind = KIND[n->kind];
+#define NUM(i, name) field(L, t, i, node, kind, name, false, 0)
+#define OPT(i, name, d) field(L, t, i, node, kind, name, true, d)
+    switch (n->kind) {
+    case N_RECT:
+        n->x = NUM(2, "x"), n->y = NUM(3, "y"), n->w = NUM(4, "w"), n->h = NUM(5, "h");
+        n->rgb = field_color(L, t, 6, node, kind), n->r = OPT(7, "radius", 0);
+        box[0] = n->x, box[1] = n->y, box[2] = n->x + n->w, box[3] = n->y + n->h;
+        break;
+    case N_CIRCLE: case N_ARC: {
+        n->x = NUM(2, "x"), n->y = NUM(3, "y"), n->r = NUM(4, "r");
+        int c = 5;
+        if (n->kind == N_ARC) {
+            lua_geti(L, t, 5), lua_geti(L, t, 6);
+            if (!lua_isnumber(L, -2) || !lua_isnumber(L, -1)) luaL_error(L, "scene node %d (arc): from and to are degrees", node);
+            n->a = lua_tonumber(L, -2), n->b = lua_tonumber(L, -1);
+            lua_pop(L, 2);
+            if (!isfinite(n->a) || !isfinite(n->b)) luaL_error(L, "scene node %d (arc): finite degrees", node);
+            c = 7;
+        }
+        n->rgb = field_color(L, t, c, node, kind);
+        if (n->kind == N_CIRCLE) {
+            lua_geti(L, t, 6);
+            n->filled = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+            n->width = OPT(7, "width", 2);
+        } else n->width = OPT(8, "width", 4);
+        box[0] = n->x - n->r - 1, box[1] = n->y - n->r - 1, box[2] = n->x + n->r + 2, box[3] = n->y + n->r + 2;
+        break;
+    }
+    case N_LINE:
+        n->x = NUM(2, "x1"), n->y = NUM(3, "y1"), n->w = NUM(4, "x2"), n->h = NUM(5, "y2");
+        n->rgb = field_color(L, t, 6, node, kind), n->width = OPT(7, "width", 2);
+        box[0] = fminf(n->x, n->w) - n->width / 2 - 1, box[1] = fminf(n->y, n->h) - n->width / 2 - 1;
+        box[2] = fmaxf(n->x, n->w) + n->width / 2 + 2, box[3] = fmaxf(n->y, n->h) + n->width / 2 + 2;
+        break;
+    case N_PATH: {
+        if (lua_geti(L, t, 2) != LUA_TTABLE) luaL_error(L, "scene node %d (path): points is a list {x1, y1, x2, y2, ...}", node);
+        lua_Integer m = luaL_len(L, -1);
+        if (m < 4 || m % 2) luaL_error(L, "scene node %d (path): points is a list of 2 or more x, y pairs", node);
+        lua_pop(L, 1);
+        n->rgb = field_color(L, t, 3, node, kind), n->width = OPT(4, "width", 2);
+        box[0] = box[1] = INFINITY, box[2] = box[3] = -INFINITY;
+        lua_geti(L, t, 2);
+        for (lua_Integer i = 1; i <= m; i++) {
+            float v = (float)field(L, lua_gettop(L), (int)i, node, kind, "every point", false, 0);
+            int axis = (int)((i + 1) % 2);
+            box[axis] = fminf(box[axis], v), box[axis + 2] = fmaxf(box[axis + 2], v);
+        }
+        lua_pop(L, 1);
+        float pad = n->width / 2 + 2;
+        box[0] -= pad, box[1] -= pad, box[2] += pad, box[3] += pad;
+        break;
+    }
+    case N_TEXT: {
+        n->x = NUM(2, "x"), n->y = NUM(3, "y");
+        size_t len;
+        const char *text = field_str(L, t, 4, &len, node, kind, "text");
+        n->rgb = field_color(L, t, 5, node, kind);
+        n->size = text_size(OPT(6, "size", 16));
+        int align = 0;
+        if (lua_geti(L, t, 7) == LUA_TSTRING) {
+            const char *a = lua_tostring(L, -1);
+            align = !strcmp(a, "center") ? 1 : !strcmp(a, "right") ? 2 : !strcmp(a, "left") ? 0 : -1;
+        } else if (!lua_isnil(L, -1)) align = -1;
+        lua_pop(L, 1);
+        if (align < 0) luaL_error(L, "scene node %d (text): align is left, center or right", node);
+        n->tw = measure(s, text, n->size, n->text);
+        n->x = (float)aligned((lua_Integer)n->x, n->tw, align);
+        box[0] = n->x - text_over(n->size), box[1] = n->y;
+        box[2] = n->x + n->tw + text_over(n->size), box[3] = n->y + text_tall(n->size);
+        break;
+    }
+    case N_PIXELS: case N_INDEXED: {
+        n->x = NUM(2, "x"), n->y = NUM(3, "y"), n->w = NUM(4, "w"), n->h = NUM(5, "h");
+        size_t len, plen = 0;
+        n->data = (const uint8_t *)field_str(L, t, 6, &len, node, kind, "data");
+        const char *wrong;
+        if (n->kind == N_PIXELS) {
+            wrong = n->w > 0 && n->h > 0 && n->w <= FB && n->h <= FB && len == (size_t)(n->w * n->h * 2) ? NULL : PIXELS_HELP;
+        } else {
+            n->palette = (const uint8_t *)field_str(L, t, 7, &plen, node, kind, "palette");
+            lua_geti(L, t, 8);
+            n->filled = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+            wrong = indexed_wrong(L, (lua_Integer)n->w, (lua_Integer)n->h, n->data, len, plen);
+        }
+        if (wrong) luaL_error(L, "scene node %d (%s): %s", node, kind, wrong);
+        box[0] = n->x, box[1] = n->y, box[2] = n->x + n->w, box[3] = n->y + n->h;
+        break;
+    }
+    case N_CANVAS:
+        n->x = NUM(2, "x"), n->y = NUM(3, "y"), n->w = NUM(4, "w"), n->h = NUM(5, "h");
+        if (lua_geti(L, t, 6) != LUA_TFUNCTION) luaL_error(L, "scene node %d (canvas): draw is a function", node);
+        lua_pop(L, 1);
+        box[0] = n->x, box[1] = n->y, box[2] = n->x + n->w, box[3] = n->y + n->h;
+        break;
+    case N_IMAGE: {
+        n->x = NUM(2, "x"), n->y = NUM(3, "y"), n->w = NUM(4, "w"), n->h = NUM(5, "h");
+        size_t len;
+        n->key = field_str(L, t, 6, &len, node, kind, "key");
+        n->rev = s->h.image ? s->h.image(n->key, NULL, NULL, 0, 0, (int)n->w, (int)n->h, s->h.user) : 0;
+        box[0] = n->x, box[1] = n->y, box[2] = n->x + n->w, box[3] = n->y + n->h;
+        break;
+    }
+    }
+#undef NUM
+#undef OPT
+    n->color = rgb565(n->rgb);
+}
+
+/* Draw node n (its table at t) inside the clip. */
+static void draw_node(lua_State *L, badge_script_t *s, int t, const node_t *n)
+{
+    switch (n->kind) {
+    case N_RECT: draw_rect(L, s, n->x, n->y, n->w, n->h, n->color, n->r); break;
+    case N_CIRCLE: circle_rows(L, s, n->x, n->y, n->r, n->filled ? n->r + 1 : n->width, n->color, NULL); break;
+    case N_ARC: draw_arc(L, s, n->x, n->y, n->r, n->a, n->b, n->color, n->width); break;
+    case N_LINE: draw_line(L, s, n->x, n->y, n->w, n->h, n->color, n->width); break;
+    case N_PATH: {
+        lua_geti(L, t, 2);
+        lua_Integer m = luaL_len(L, -1);
+        float px = 0, py = 0;
+        for (lua_Integer i = 1; i + 1 <= m; i += 2) {
+            lua_geti(L, -1, i), lua_geti(L, -2, i + 1);
+            float x = (float)clamp_coord(lua_tonumber(L, -2)), y = (float)clamp_coord(lua_tonumber(L, -1));
+            lua_pop(L, 2);
+            if (i > 1) draw_line(L, s, px, py, x, y, n->color, n->width);
+            px = x, py = y;
+        }
+        lua_pop(L, 1);
+        break;
+    }
+    case N_TEXT: draw_text(L, s, (lua_Integer)n->x, (lua_Integer)n->y, n->text, n->tw, n->rgb, n->size); break;
+    case N_PIXELS: draw_pixels(L, s, (lua_Integer)n->x, (lua_Integer)n->y, (lua_Integer)n->w, (lua_Integer)n->h, n->data); break;
+    case N_INDEXED:
+        draw_indexed(L, s, (lua_Integer)n->x, (lua_Integer)n->y, (lua_Integer)n->w, (lua_Integer)n->h, n->data, n->palette, n->filled);
+        break;
+    case N_IMAGE: {
+        int x0, y0, x1, y1;
+        if (!n->rev || !clip_on(s, (lua_Integer)n->x, (lua_Integer)n->y, (lua_Integer)n->w, (lua_Integer)n->h, &x0, &y0, &x1, &y1)) break;
+        graphics_work(L, (unsigned)((x1 - x0) * (y1 - y0)));
+        const int clip[4] = {x0, y0, x1, y1};
+        s->h.image(n->key, s->fb, clip, (int)n->x + s->co, (int)n->y + s->co, (int)n->w, (int)n->h, s->h.user);
+        break;
+    }
+    case N_CANVAS: {
+        /* The app's own drawing, clipped to its box: drawing calls work while it runs. */
+        const int clip[4] = {s->clip[0], s->clip[1], s->clip[2], s->clip[3]};
+        if (n->x > s->clip[0]) s->clip[0] = (int)n->x;
+        if (n->y > s->clip[1]) s->clip[1] = (int)n->y;
+        if (n->x + n->w < s->clip[2]) s->clip[2] = (int)(n->x + n->w);
+        if (n->y + n->h < s->clip[3]) s->clip[3] = (int)(n->y + n->h);
+        lua_geti(L, t, 6);
+        lua_pushnumber(L, n->w), lua_pushnumber(L, n->h);
+        s->painting = true;
+        s->ox = (int)n->x, s->oy = (int)n->y;
+        int r = lua_pcall(L, 2, 0, 0);
+        s->painting = false;
+        s->ox = s->oy = 0;
+        memcpy(s->clip, clip, sizeof clip);
+        if (r != LUA_OK) lua_error(L);
+        break;
+    }
+    }
+}
+
+/* FNV-1a over everything the node's table holds: a node that hashes the same draws the same.
+   Functions (a canvas's draw) count by kind only; its rev says when it draws something else. */
+static uint64_t mix(uint64_t h, const void *p, size_t n)
+{
+    const uint8_t *b = p;
+    while (n--) h = (h ^ *b++) * 0x100000001b3ULL;
+    return h;
+}
+
+static uint64_t hash_value(lua_State *L, int idx, uint64_t h, int depth)
+{
+    int type = lua_type(L, idx);
+    h = mix(h, &type, sizeof type);
+    switch (type) {
+    case LUA_TNUMBER: {
+        lua_Number v = lua_tonumber(L, idx);
+        if (v == floor(v) && fabs(v) < 9e15) { int64_t i = (int64_t)v; h = mix(h, &i, sizeof i); }
+        else h = mix(h, &v, sizeof v);
+        break;
+    }
+    case LUA_TSTRING: {
+        size_t n;
+        const char *p = lua_tolstring(L, idx, &n);
+        h = mix(mix(h, &n, sizeof n), p, n);
+        break;
+    }
+    case LUA_TBOOLEAN: { int b = lua_toboolean(L, idx); h = mix(h, &b, sizeof b); break; }
+    case LUA_TTABLE:
+        if (depth < 2) {
+            idx = lua_absindex(L, idx);
+            lua_Integer n = luaL_len(L, idx);
+            h = mix(h, &n, sizeof n);
+            for (lua_Integer i = 1; i <= n; i++) {
+                lua_geti(L, idx, i);
+                h = hash_value(L, -1, h, depth + 1);
+                lua_pop(L, 1);
+            }
+        }
+        break;
+    }
+    return h;
+}
+
+static void box_add(int (*boxes)[4], int *n, const int b[4])
+{
+    if (b[0] >= b[2] || b[1] >= b[3]) return;
+    memcpy(boxes[(*n)++], b, sizeof(int[4]));
+}
+
+static long area(const int b[4]) { return (long)(b[2] - b[0]) * (b[3] - b[1]); }
+
+static void unite(int a[4], const int b[4])
+{
+    if (b[0] < a[0]) a[0] = b[0];
+    if (b[1] < a[1]) a[1] = b[1];
+    if (b[2] > a[2]) a[2] = b[2];
+    if (b[3] > a[3]) a[3] = b[3];
+}
+
+/* Merge boxes into at most SCENE_RECTS rectangles: boxes that overlap or nearly touch join, then
+   the pair whose union adds least, until few enough. Returns how many. */
+static int merge(int (*b)[4], int n)
+{
+    for (bool joined = true; joined;) {
+        joined = false;
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++) {
+                int u[4] = {b[i][0], b[i][1], b[i][2], b[i][3]};
+                unite(u, b[j]);
+                if (area(u) <= area(b[i]) + area(b[j]) + 256) {
+                    memcpy(b[i], u, sizeof u);
+                    memcpy(b[j], b[--n], sizeof u);
+                    joined = true, j = i;
+                }
+            }
+    }
+    while (n > SCENE_RECTS) {
+        int bi = 0, bj = 1;
+        long best = -1;
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++) {
+                int u[4] = {b[i][0], b[i][1], b[i][2], b[i][3]};
+                unite(u, b[j]);
+                long grow = area(u) - area(b[i]) - area(b[j]);
+                if (best < 0 || grow < best) best = grow, bi = i, bj = j;
+            }
+        unite(b[bi], b[bj]);
+        memcpy(b[bj], b[--n], sizeof(int[4]));
+    }
+    return n;
+}
+
+static bool grow_scene(badge_script_t *s, int need)
+{
+    if (need <= s->scene.cap) return true;
+    int cap = need < 64 ? 64 : need;
+    size_t node = sizeof(scene_node_t), box = sizeof(int[4]);
+    void *(*re)(void *, size_t) = s->h.realloc ? s->h.realloc : realloc;
+    scene_node_t *a = re(s->scene.last, cap * node), *b;
+    if (!a) return false;
+    s->scene.last = a;
+    if (!(b = re(s->scene.next, cap * node))) return false;
+    s->scene.next = b;
+    int (*boxes)[4] = re(s->scene.boxes, 3 * cap * box);     /* old + 2 x new, at worst */
+    if (!boxes) return false;
+    s->scene.boxes = boxes;
+    s->scene.cap = cap;
+    return true;
+}
+
+static int by_hash(const void *a, const void *b)
+{
+    uint64_t x = ((const scene_node_t *)a)->hash, y = ((const scene_node_t *)b)->hash;
+    return x < y ? -1 : x > y;
+}
+
+static void present(badge_script_t *s, int (*rects)[4], int n)
+{
+    if (!n) return;
+    s->presented = true;
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k < 4; k++) rects[i][k] += s->co;
+    if (s->h.present) s->h.present(s->fb, (const int (*)[4])rects, n, s->h.user);
     if (s->touch.at != s->touch.seen) {             /* a touch shown: how long it took to here */
         s->perf.touch_ms = now_ms(s) - s->touch.at;
         s->touch.seen = s->touch.at;
     }
 }
 
-static int l_gfx_present(lua_State *L)
+/* gfx.scene(nodes [, bg]) -> rects, pixels: draw this scene, repainting only what differs from the
+   last one. gfx.scene(nil): forget the last one (the next repaints everything). */
+static int l_gfx_scene(lua_State *L)
 {
-    badge_script_t *s=fb_of(L);
-    if (s->compose_depth) s->compose_pending=true;
-    else present_frame(s);
-    return 0;
-}
-
-bool badge_script_blit(badge_script_t *s, const uint16_t *pixels,
-                       int x, int y, int w, int h,
-                       bool (*mask)(int, int, void *), void *user)
-{
-    if (!s || !s->L || !pixels || x<0 || y<0 || w<=0 || h<=0 ||
-        w>FB || h>FB || x>FB-w || y>FB-h || !framebuffer(s)) return false;
-    for (int row=0; row<h; ++row)
-        for (int col=0; col<w; ++col)
-            if (!mask || mask(col,row,user))
-                s->fb[(y+row)*FB+x+col]=pixels[row*w+col];
-    dirty(s,x,y,x+w,y+h);
-    if (s->compose_depth) s->compose_pending=true;
-    else present_frame(s);
-    return true;
-}
-
-/* Restore the publication scope in C, even if a budget hook or allocation
-   failure interrupts Lua cleanup. Never replace the app's gfx.present. */
-static int l_gfx_compose(lua_State *L)
-{
-    luaL_checkany(L,1);
-    badge_script_t *s=self(L);
-    unsigned depth=s->compose_depth,releases=s->releases;
-    bool pending=s->compose_pending;
-    s->compose_depth=depth+1;
-    s->compose_pending=false;
-    int result=lua_pcall(L,lua_gettop(L)-1,0,0);
-    bool released=s->releases!=releases;
-    bool requested=s->compose_pending && !released;
-    s->compose_depth=depth;
-    s->compose_pending=pending && !released;
-    if (result!=LUA_OK) return lua_error(L);
-    if (s->over_steps) return luaL_error(L,s->over_draw ? "graphics work limit exceeded" : "script ran too long");
-    if (requested) {
-        if (depth) s->compose_pending=true;
-        else present_frame(s);
+    badge_script_t *s = fb_of(L);
+    if (s->painting) return luaL_error(L, "gfx.scene: not inside a canvas node");
+    if (lua_isnoneornil(L, 1)) {
+        s->scene.known = false;
+        return 0;
     }
-    return 0;
+    luaL_checktype(L, 1, LUA_TTABLE);
+    uint16_t bg = rgb565(lua_isnoneornil(L, 2) ? 0 : color_at(L, 2));
+    lua_Integer count = luaL_len(L, 1);
+    if (count > BADGE_SCRIPT_SCENE_NODES)
+        return luaL_error(L, "gfx.scene: %d nodes at most (this one has %d)", BADGE_SCRIPT_SCENE_NODES, (int)count);
+    const int n = (int)count, old = s->scene.known ? s->scene.n : 0;
+    if (!grow_scene(s, n > old ? n : old > 0 ? old : 1)) return luaL_error(L, "gfx.scene: no memory");
+    const uint32_t t0 = now_us(s);
+    node_t node;
+    float box[4];
+    for (int i = 0; i < n; i++) {
+        if (lua_geti(L, 1, i + 1) != LUA_TTABLE) return luaL_error(L, "scene node %d is a table", i + 1);
+        read_node(L, s, lua_gettop(L), i + 1, &node, box);
+        scene_node_t *e = &s->scene.next[i];
+        e->hash = hash_value(L, -1, 0xcbf29ce484222325ULL, 0);
+        if (node.kind == N_IMAGE) e->hash = mix(e->hash, &node.rev, sizeof node.rev);
+        e->box[0] = (int16_t)fmaxf(0, fminf(s->cs, floorf(box[0]))), e->box[1] = (int16_t)fmaxf(0, fminf(s->cs, floorf(box[1])));
+        e->box[2] = (int16_t)fmaxf(0, fminf(s->cs, ceilf(box[2]))), e->box[3] = (int16_t)fmaxf(0, fminf(s->cs, ceilf(box[3])));
+        e->pos = i;
+        lua_pop(L, 1);
+    }
+    /* What differs: old nodes no longer there, new ones, and ones that moved in the drawing order. */
+    int (*boxes)[4] = s->scene.boxes, nb = 0;
+    bool whole = !s->scene.known || bg != s->scene.bg;
+    if (!whole) {
+        scene_node_t *last = s->scene.last;
+        qsort(last, old, sizeof *last, by_hash);             /* pos keeps each one's place */
+        int ordered = -1;
+        for (int i = 0; i < n; i++) {
+            scene_node_t *e = &s->scene.next[i];
+            int lo = 0, hi = old;
+            while (lo < hi) { int mid = (lo + hi) / 2; if (last[mid].hash < e->hash) lo = mid + 1; else hi = mid; }
+            int match = -1;
+            for (int j = lo; j < old && last[j].hash == e->hash; j++)
+                if (last[j].pos >= 0) { match = j; if (last[j].pos > ordered) break; }
+            if (match >= 0 && last[match].pos > ordered) {
+                ordered = last[match].pos;
+                last[match].pos = -1;                         /* matched: unchanged */
+                continue;
+            }
+            if (match >= 0) {                                 /* there, but now over something else */
+                int b[4] = {last[match].box[0], last[match].box[1], last[match].box[2], last[match].box[3]};
+                box_add(boxes, &nb, b);
+                last[match].pos = -1;
+            }
+            int b[4] = {e->box[0], e->box[1], e->box[2], e->box[3]};
+            box_add(boxes, &nb, b);
+        }
+        for (int j = 0; j < old; j++)
+            if (last[j].pos >= 0) {
+                int b[4] = {last[j].box[0], last[j].box[1], last[j].box[2], last[j].box[3]};
+                box_add(boxes, &nb, b);
+            }
+        if (nb > 64) {                                        /* many: their bounding box */
+            for (int i = 1; i < nb; i++) unite(boxes[0], boxes[i]);
+            nb = 1;
+        } else nb = merge(boxes, nb);
+        long total = 0;
+        for (int i = 0; i < nb; i++) total += area(boxes[i]);
+        if (total > (long)s->cs * s->cs * 3 / 5) whole = true;
+    }
+    long pixels = 0;
+    if (whole) {
+        for (int i = 0; i < FB * FB; i++) s->fb[i] = bg;       /* (the ring around a square canvas too) */
+        nb = 1;
+        boxes[0][0] = boxes[0][1] = -s->co, boxes[0][2] = boxes[0][3] = FB - s->co;
+        pixels = FB * FB;
+    }
+    /* Repaint each rectangle: the background, then every node over it, in order. */
+    for (int r = 0; r < nb; r++) {
+        for (int k = 0; k < 4; k++) s->clip[k] = boxes[r][k] < 0 ? 0 : boxes[r][k] > s->cs ? s->cs : boxes[r][k];
+        if (!whole) {
+            fill(L, s, bg);
+            pixels += area(s->clip);
+        }
+        for (int i = 0; i < n; i++) {
+            const int16_t *b = s->scene.next[i].box;
+            if (b[0] >= s->clip[2] || b[2] <= s->clip[0] || b[1] >= s->clip[3] || b[3] <= s->clip[1]) continue;
+            lua_geti(L, 1, i + 1);
+            read_node(L, s, lua_gettop(L), i + 1, &node, box);
+            draw_node(L, s, lua_gettop(L), &node);
+            lua_pop(L, 1);
+        }
+    }
+    clip_all(s);
+    scene_node_t *t = s->scene.last;
+    s->scene.last = s->scene.next, s->scene.next = t;
+    s->scene.n = n, s->scene.known = true, s->scene.bg = bg;
+    present(s, boxes, nb);
+    s->perf.time.call_present_us += now_us(s) - t0;
+    lua_pushinteger(L, nb);
+    lua_pushinteger(L, pixels);
+    return 2;
 }
 
-static int l_gfx_release(lua_State *L)
+/* gfx.canvas([size]) -> size: 360 = the whole round screen (centre 180, 180; the corners are off it),
+   240 = the square in the middle (the default). A new size repaints everything at the next scene. */
+static int l_gfx_canvas(lua_State *L)
 {
-    badge_script_t *s = self(L);
-    s->held_draw = false;
-    s->releases++;
-    s->compose_pending = false;
-    if (s->h.release) s->h.release(s->h.user);
-    return 0;
+    badge_script_t *s = fb_of(L);
+    if (!lua_isnoneornil(L, 1)) {
+        lua_Integer n = luaL_checkinteger(L, 1);
+        luaL_argcheck(L, n == FB || n == SQ, 1, "360 (the whole screen) or 240 (the square in the middle)");
+        if (s->painting) return luaL_error(L, "gfx.canvas: not inside a canvas node");
+        if (n != s->cs) s->scene.known = false;
+        s->cs = (int)n;
+        s->co = n == FB ? 0 : SQ_AT;
+        clip_all(s);
+    }
+    lua_pushinteger(L, s->cs);
+    return 1;
 }
 
 static int l_touch(lua_State *L)
@@ -1248,94 +1797,72 @@ static int l_touch(lua_State *L)
     return 3;
 }
 
-/* gfx.canvas([size]) -> size: 360 = the whole round screen (centre 180, 180; the corners are off it),
-   240 = the square in the middle (the default). */
-/* Keep references, not a second copy of the hit map. A USB/simulator read
- * walks raw array entries under the VM lock; it never calls app code. */
-static const char target_tables[2]={0,0};
-static int l_hit_tables(lua_State *L)
+/* targets(list): the controls on screen, {x, y, w, h, id, pad} in canvas coordinates, for the USB and
+   simulator hit map (badge_script_hit_map). The ui library keeps the list; the kernel keeps a reference
+   and never calls into it. */
+static const char targets_key = 0;
+static int l_targets(lua_State *L)
 {
-    for (int k=0;k<2;k++) {
-        luaL_checktype(L,k+1,LUA_TTABLE);
-        lua_pushvalue(L,k+1);
-        lua_rawsetp(L,LUA_REGISTRYINDEX,&target_tables[k]);
-    }
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_settop(L, 1);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &targets_key);
     return 0;
 }
 
 char *badge_script_hit_map(badge_script_t *s, bool shell, int offset)
 {
-    enum { LIMIT=96 };
-    lua_State *L=s ? s->L : NULL;
-    cJSON *root=cJSON_CreateObject();
+    enum { LIMIT = 96 };
+    lua_State *L = s ? s->L : NULL;
+    cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
-    cJSON_AddStringToObject(root,"surface",shell ? "shell" : "app");
-    bool complete=true,known=false;
-    int base=L ? lua_gettop(L) : 0, ids=0;
-    if (L && lua_checkstack(L,LIMIT+8)) {
-        for (int i=0;i<LIMIT;i++) lua_pushnil(L);
-        known=true;
-        for (int k=0;k<2;k++) {
-            cJSON *rows=cJSON_AddArrayToObject(root,k ? "padding" : "boxes");
-            lua_rawgetp(L,LUA_REGISTRYINDEX,&target_tables[k]);
-            if (!lua_istable(L,-1)) { known=false; lua_pop(L,1); continue; }
-            if (lua_rawlen(L,-1)>LIMIT) complete=false;
-            for (size_t i=1;i<=lua_rawlen(L,-1) && i<=LIMIT;i++) {
-                lua_rawgeti(L,-1,i);
-                int a[5]={0};
-                double geometry[4]={0};
-                bool valid=lua_istable(L,-1);
-                for (int j=0;valid && j<4;j++) {
-                    lua_rawgeti(L,-1,j+1);
-                    double n=lua_tonumber(L,-1);
-                    valid=lua_type(L,-1)==LUA_TNUMBER && isfinite(n) && fabs(n)<100000;
-                    if (valid) geometry[j]=n;
-                    lua_pop(L,1);
+    cJSON_AddStringToObject(root, "surface", shell ? "shell" : "app");
+    cJSON *boxes = cJSON_AddArrayToObject(root, "boxes"), *padding = cJSON_AddArrayToObject(root, "padding");
+    bool complete = boxes && padding, known = false;
+    int base = L ? lua_gettop(L) : 0, ids = 0;
+    if (L && lua_checkstack(L, LIMIT + 8)) {
+        for (int i = 0; i < LIMIT; i++) lua_pushnil(L);
+        lua_rawgetp(L, LUA_REGISTRYINDEX, &targets_key);
+        if (lua_istable(L, -1)) {
+            known = true;
+            if (lua_rawlen(L, -1) > LIMIT) complete = false;
+            for (size_t i = 1; i <= lua_rawlen(L, -1) && i <= LIMIT; i++) {
+                lua_rawgeti(L, -1, (lua_Integer)i);
+                double g[6] = {0};
+                bool valid = lua_istable(L, -1);
+                for (int j = 0; valid && j < 6; j++) {
+                    if (j == 4) continue;
+                    lua_rawgeti(L, -1, j + 1);
+                    g[j] = lua_tonumber(L, -1);
+                    valid = (lua_type(L, -1) == LUA_TNUMBER || (j == 5 && lua_isnil(L, -1))) && isfinite(g[j]) && fabs(g[j]) < 100000;
+                    lua_pop(L, 1);
                 }
+                int id = 0;
                 if (valid) {
-                    lua_rawgeti(L,-1,5);
-                    if (lua_toboolean(L,-1)) {
-                        int id=1;
-                        while (id<=ids && !lua_rawequal(L,-1,base+id)) id++;
-                        if (id>LIMIT) complete=false;
-                        else {
-                            if (id>ids) { lua_copy(L,-1,base+id); ids=id; }
-                            a[4]=id;
-                        }
+                    lua_rawgeti(L, -1, 5);
+                    if (lua_toboolean(L, -1)) {
+                        id = 1;
+                        while (id <= ids && !lua_rawequal(L, -1, base + id)) id++;
+                        if (id > LIMIT) complete = false, id = 0;
+                        else if (id > ids) lua_copy(L, -1, base + id), ids = id;
                     }
-                    lua_pop(L,1);
-                    /* Core entries store width/height; expanded entries store right/bottom. */
-                    a[0]=(int)ceil(geometry[0])+60; a[1]=(int)ceil(geometry[1])+60+offset;
-                    a[2]=(int)ceil(geometry[2]+(k ? 0 : geometry[0]))+60;
-                    a[3]=(int)ceil(geometry[3]+(k ? 0 : geometry[1]))+60+offset;
-                    cJSON *row=cJSON_CreateIntArray(a,5);
-                    if (!row || !rows) { cJSON_Delete(row); complete=false; }
-                    else cJSON_AddItemToArray(rows,row);
-                } else complete=false;
-                lua_pop(L,1);
+                    lua_pop(L, 1);
+                    int at = s->co, a[5] = {(int)ceil(g[0]) + at, (int)ceil(g[1]) + at + offset,
+                                            (int)ceil(g[0] + g[2]) + at, (int)ceil(g[1] + g[3]) + at + offset, id};
+                    int pad = (int)g[5], p[5] = {a[0] - pad, a[1] - pad, a[2] + pad, a[3] + pad, id};
+                    cJSON *row = cJSON_CreateIntArray(a, 5), *prow = cJSON_CreateIntArray(p, 5);
+                    if (!row || !prow || !boxes || !padding) { cJSON_Delete(row); cJSON_Delete(prow); complete = false; }
+                    else { cJSON_AddItemToArray(boxes, row); cJSON_AddItemToArray(padding, prow); }
+                } else complete = false;
+                lua_pop(L, 1);
             }
-            lua_pop(L,1);
         }
-        lua_settop(L,base);
+        lua_settop(L, base);
     }
-    cJSON_AddBoolToObject(root,"known",known);
-    cJSON_AddBoolToObject(root,"complete",complete && known);
-    char *json=cJSON_PrintUnformatted(root);
+    cJSON_AddBoolToObject(root, "known", known);
+    cJSON_AddBoolToObject(root, "complete", complete && known);
+    char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return json;
-}
-
-static int l_gfx_canvas(lua_State *L)
-{
-    badge_script_t *s = fb_of(L);
-    if (!lua_isnoneornil(L, 1)) {
-        lua_Integer n = luaL_checkinteger(L, 1);
-        luaL_argcheck(L, n == FB || n == SQ, 1, "360 (the whole screen) or 240 (the square in the middle)");
-        s->cs = (int)n;
-        s->co = n == FB ? 0 : SQ_AT;
-    }
-    lua_pushinteger(L, s->cs);
-    return 1;
 }
 
 static int l_imu(lua_State *L)
@@ -1370,7 +1897,7 @@ static int l_perf(lua_State *L)
     lua_setfield(L, -2, "over");
     lua_pushinteger(L, s->perf.touch_ms);
     lua_setfield(L, -2, "touch_ms");
-    lua_pushnumber(L, s->perf.screen_us / 1000.0);
+    lua_pushnumber(L, s->perf.time.screen_us / 1000.0);
     lua_setfield(L, -2, "screen_ms");
     lua_pushinteger(L, (lua_Integer)(s->heap.used / 1024));
     lua_setfield(L, -2, "memory_kb");
@@ -1417,75 +1944,27 @@ static int l_hooks(lua_State *L)               /* the prelude hands over its int
     luaL_checktype(L, 1, LUA_TTABLE);
     lua_pushvalue(L, 1);
     s->sys = luaL_ref(L, LUA_REGISTRYINDEX);
-    lua_pushnil(L);
-    lua_setglobal(L, "_hooks");
     return 0;
 }
 
 #define KABI_STR_(x) #x
 #define KABI_STR(x) KABI_STR_(x)
+/* The runtime's services, in Lua on its private table (the chunk's argument): requests to Jarvis
+   and the commands Jarvis's language model may call. */
 static const char PRELUDE[] =
-    "local call = _call _call = nil\n"
-    "-- draw(shapes) / draw(nil): a whole picture at once, drawn with gfx (the shapes are Lua now)\n"
-    "local G, floor, max, min = gfx, math.floor, math.max, math.min\n"
-    "local NAMES = {white = 1, red = 1, green = 1, blue = 1, yellow = 1, orange = 1, cyan = 1, magenta = 1,\n"
-    "  purple = 1, pink = 1, gray = 1, black = 1}\n"
-    "local KINDS = {fill = 0, circle = 3, rect = 4, line = 4, arc = 5, text = 2}\n"
-    "local function color_ok(c)\n"
-    "  return c == nil or math.type(c) == 'integer' or (type(c) == 'string' and (NAMES[c] or c:match('^#%x%x%x%x%x%x$')))\n"
-    "end\n"
-    "function draw(shapes)\n"
-    "  if shapes == nil then G.release() return end\n"
-    "  if type(shapes) ~= 'table' or #shapes < 1 then error('draw: a nonempty list of shapes', 2) end\n"
-    "  for i, sh in ipairs(shapes) do\n"
-    "    if type(sh) ~= 'table' then error('draw: shape ' .. i .. ' is not a table', 2) end\n"
-    "    local n = KINDS[sh[1]]\n"
-    "    if not n then error('draw: shape ' .. i .. ': kind is fill, circle, rect, line, arc or text', 2) end\n"
-    "    for k = 2, n + 1 do\n"
-    "      if type(sh[k]) ~= 'number' then error('draw: shape ' .. i .. ' (' .. sh[1] .. '): number ' .. (k - 1) .. ' missing', 2) end\n"
-    "    end\n"
-    "    local c = sh[n + (sh[1] == 'text' and 3 or 2)]\n"
-    "    if not color_ok(c) then error('draw: shape ' .. i .. ' (' .. sh[1] .. '): colour: a name or \"#rrggbb\"', 2) end\n"
-    "  end\n"
-    "  if shapes[1][1] ~= 'fill' then G.clear('black') end\n"
-    "  for _, sh in ipairs(shapes) do\n"
-    "    local k = sh[1]\n"
-    "    if k == 'fill' then G.clear(sh[2] or 'white')\n"
-    "    elseif k == 'circle' then\n"
-    "      local x, y, r = floor(sh[2]), floor(sh[3]), floor(sh[4])\n"
-    "      G.circle(x, y, r, sh[5] or 'white', sh[6], 2)\n"
-    "    elseif k == 'rect' then\n"
-    "      local x, y, w, h, c = floor(sh[2]), floor(sh[3]), floor(sh[4]), floor(sh[5]), sh[6] or 'white'\n"
-    "      if sh[7] then G.rect(x, y, w, h, c)\n"
-    "      else G.rect(x, y, w, 2, c) G.rect(x, y + h - 2, w, 2, c) G.rect(x, y, 2, h, c) G.rect(x + w - 2, y, 2, h, c) end\n"
-    "    elseif k == 'line' then\n"
-    "      G.line(floor(sh[2]), floor(sh[3]), floor(sh[4]), floor(sh[5]), sh[6] or 'white', min(20, max(1, floor(tonumber(sh[7]) or 2))))\n"
-    "    elseif k == 'arc' then\n"
-    "      G.arc(floor(sh[2]), floor(sh[3]), floor(sh[4]), sh[5], sh[6], sh[7] or 'white', min(40, max(1, floor(tonumber(sh[8]) or 4))))\n"
-    "    else\n"
-    "      local al = sh[7]\n"
-    "      if al ~= 'center' and al ~= 'right' then al = 'left' end\n"
-    "      G.text(floor(sh[2]), floor(sh[3]), tostring(sh[4]), sh[5] or 'white', tonumber(sh[6]) or 16, al)\n"
-    "    end\n"
-    "  end\n"
-    "  G.present()\n"
-    "end\n"
-    "function say(text) return call('say', {text = tostring(text)}) end\n"
-    "function ask(prompt, fn) return call('ask', {prompt = tostring(prompt)}, fn) end\n"
-    "function jarvis(tool, args, fn) return call('tool', {name = tostring(tool), args = args or {}}, fn) end\n"
-    "function clock(fn) return call('clock', {}, fn) end\n"
-    "function remember(key, value) return call('remember', {key = tostring(key), value = value}) end\n"
-    "function recall(key, fn) return call('recall', {key = tostring(key)}, fn) end\n"
-    "function fetch(url, fn) return call('fetch', {url = tostring(url)}, fn) end\n"
-    "function tell(text) return call('turn', {text = tostring(text)}) end\n"
-    "function status(text) return call('status', {text = text ~= nil and tostring(text) or nil}) end\n"
-    "function picture(source, fn)\n"
-    "  if source == nil then draw(nil) return true end\n"
-    "  draw({{'fill', 'black'}})\n"                     /* the screen is the script's until draw(nil) */
-    "  local ok = call('picture', {source = tostring(source)}, fn)\n"
-    "  if not ok then draw(nil) end\n"                   /* not sent (offline): give the face back */
-    "  return ok\n"
-    "end\n"
+    "local rt = ...\n"
+    "local call, hooks = rt._call, rt._hooks\n"
+    "rt._call, rt._hooks = nil, nil\n"
+    "function rt.say(text) return call('say', {text = tostring(text)}) end\n"
+    "function rt.ask(prompt, fn) return call('ask', {prompt = tostring(prompt)}, fn) end\n"
+    "function rt.jarvis(tool, args, fn) return call('tool', {name = tostring(tool), args = args or {}}, fn) end\n"
+    "function rt.clock(fn) return call('clock', {}, fn) end\n"
+    "function rt.remember(key, value) return call('remember', {key = tostring(key), value = value}) end\n"
+    "function rt.recall(key, fn) return call('recall', {key = tostring(key)}, fn) end\n"
+    "function rt.fetch(url, fn) return call('fetch', {url = tostring(url)}, fn) end\n"
+    "function rt.tell(text) return call('turn', {text = tostring(text)}) end\n"
+    "function rt.status(text) return call('status', {text = text ~= nil and tostring(text) or nil}) end\n"
+    "function rt.picture(source, fn) return call('picture', {source = tostring(source)}, fn) end\n"
     /* command(): a tool for Jarvis's language model, which calls fn(details) and gets its result */
     "local commands, dirty = {}, true\n"
     "local function sync()\n"
@@ -1494,7 +1973,7 @@ static const char PRELUDE[] =
     "  for name, c in pairs(commands) do list[#list + 1] = {name = name, description = c.d} end\n"
     "  if call('commands', {list = list}) then dirty = false end\n"
     "end\n"
-    "function command(name, description, fn)\n"
+    "function rt.command(name, description, fn)\n"
     "  if type(name) ~= 'string' or not name:match('^[a-z][a-z0-9_]*$') or #name > 24 then\n"
     "    error('command name: a-z, 0-9 and _, starting with a letter, 24 at most', 2) end\n"
     "  if description == nil and fn == nil then commands[name] = nil else\n"
@@ -1512,7 +1991,7 @@ static const char PRELUDE[] =
     "  if ok then call('result', {id = id, ok = true, result = r})\n"
     "  else call('result', {id = id, ok = false, error = tostring(r)}) end\n"
     "end\n"
-    "_hooks({sync = function() dirty = true sync() end, invoke = invoke})\n";
+    "hooks({sync = function() dirty = true sync() end, invoke = invoke})\n";
 
 /* pcall, xpcall and coroutine.resume catch errors, so a script could catch "ran too long" and
    carry on forever. These versions pass that one error on. */
@@ -1579,30 +2058,25 @@ static int open_sandbox(lua_State *L)
     lua_pushnil(L);
     lua_setfield(L, -2, "dump");            /* bytecode out; and load is gone, so none comes in */
     lua_pop(L, 1);
+    /* Everyone's: the device, the screen, the store. */
     static const luaL_Reg api[] = {
-        {"print", l_print}, {"now", l_now},   {"after", l_after}, {"every", l_every}, {"cancel", l_cancel},
-        {"on", l_on},       {"send", l_send},   {"show", l_show},
-        {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
-        {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"voice_level", l_voice_level}, {"_hooks", l_hooks}, {"use", l_use},
-        {"touch", l_touch}, {"perf", l_perf}, {"imu", l_imu},
+        {"print", l_print}, {"now", l_now}, {"use", l_use}, {"tone", l_tone}, {"melody", l_melody},
+        {"battery", l_battery}, {"brightness", l_brightness}, {"mic_level", l_mic_level},
+        {"voice_level", l_voice_level}, {"perf", l_perf}, {"imu", l_imu},
         {NULL, NULL},
     };
     lua_pushglobaltable(L);
     luaL_setfuncs(L, api, 0);
     static const luaL_Reg gfx[] = {
-        {"circle", l_gfx_circle}, {"line", l_gfx_line}, {"arc", l_gfx_arc}, {"roundrect", l_gfx_roundrect},
-        {"clear", l_gfx_clear}, {"rect", l_gfx_rect}, {"pixels", l_gfx_pixels}, {"indexed", l_gfx_indexed}, {"text", l_gfx_text},
-        {"present", l_gfx_present}, {"compose", l_gfx_compose}, {"release", l_gfx_release}, {"canvas", l_gfx_canvas}, {"_hit_tables",l_hit_tables}, {NULL, NULL},
+        {"scene", l_gfx_scene}, {"measure", l_gfx_measure}, {"canvas", l_gfx_canvas}, {"decode64", l_gfx_decode64},
+        {"circle", l_gfx_circle}, {"line", l_gfx_line}, {"arc", l_gfx_arc}, {"rect", l_gfx_rect}, {"clear", l_gfx_clear},
+        {"pixels", l_gfx_pixels}, {"indexed", l_gfx_indexed}, {"text", l_gfx_text}, {NULL, NULL},
     };
     luaL_newlib(L, gfx);
     lua_setfield(L, -2, "gfx");
     static const luaL_Reg store[] = {{"get", l_store_get}, {"set", l_store_set}, {NULL, NULL}};
     luaL_newlib(L, store);
     lua_setfield(L, -2, "store");
-    if (s->h.sys) {                                  /* the system shell's runtime only */
-        lua_pushcfunction(L, l_sys);
-        lua_setfield(L, -2, "sys");
-    }
     lua_pushcfunction(L, l_pcall);
     lua_setfield(L, -2, "pcall");
     lua_pushcfunction(L, l_xpcall);
@@ -1617,8 +2091,25 @@ static int open_sandbox(lua_State *L)
     s->handlers = luaL_ref(L, LUA_REGISTRYINDEX);
     lua_newtable(L);
     lua_setfield(L, LUA_REGISTRYINDEX, LIBS);
+    /* The runtime: events, timers and services. Never a global: the system UI's libraries get it
+       from use(), the system shell as its chunk's argument; an app reaches it through them. */
+    static const luaL_Reg runtime[] = {
+        {"after", l_after}, {"every", l_every}, {"cancel", l_cancel}, {"on", l_on}, {"send", l_send},
+        {"show", l_show}, {"touch", l_touch}, {"targets", l_targets}, {"_call", l_call}, {"_hooks", l_hooks},
+        {NULL, NULL},
+    };
+    luaL_newlib(L, runtime);
+    if (s->h.sys) {                                  /* the system shell's runtime only */
+        lua_pushcfunction(L, l_sys);
+        lua_setfield(L, -2, "sys");
+    }
+    lua_pushboolean(L, s->h.trial && s->h.trial(s->h.user));
+    lua_setfield(L, -2, "trial");
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, RUNTIME);
     if (luaL_loadbufferx(L, PRELUDE, sizeof PRELUDE - 1, "=prelude", "t") != LUA_OK) return lua_error(L);
-    lua_call(L, 0, 0);
+    lua_insert(L, -2);
+    lua_call(L, 1, 0);
     return 0;
 }
 
@@ -1636,6 +2127,7 @@ badge_script_t *badge_script_new(const badge_script_host_t *host)
     if (!s->h.frame_step_limit) s->h.frame_step_limit = BADGE_SCRIPT_FRAME_STEPS;
     s->limit = s->h.step_limit;
     s->co = SQ_AT, s->cs = SQ;
+    clip_all(s);
     return s;
 }
 
@@ -1649,24 +2141,20 @@ static void unload(badge_script_t *s)
 {
     if (s->L) {
         lua_close(s->L);
+        heap_release(&s->heap);
         s->L = NULL;
     }
     memset(s->timers, 0, sizeof s->timers);
     memset(s->calls, 0, sizeof s->calls);          /* their functions went with the state */
     memset(&s->perf, 0, sizeof s->perf);
-    s->frame_failing = s->frames_paused = false;
-    s->compose_depth=0;
-    s->compose_pending=false;
+    s->frame_failing = s->frames_paused = s->painting = false;
     s->co = SQ_AT, s->cs = SQ;
-    if (s->fb) {                                   /* a new script starts with a black buffer */
-        memset(s->fb, 0, FB * FB * 2);
-        s->dx0 = s->dy0 = 0;
-        s->dx1 = s->dy1 = FB;
-    }
+    clip_all(s);
+    s->scene.known = false;                        /* a new script repaints its first scene whole */
     if (s->held_show && s->h.show) s->h.show(NULL, 0, 0, s->h.user);
-    if (s->held_draw && s->h.release) s->h.release(s->h.user);
+    if (s->presented && s->h.release) s->h.release(s->h.user);
     if (s->held_brightness && s->h.brightness) s->h.brightness(-1, s->h.user);
-    s->held_show = s->held_draw = s->held_brightness = false;
+    s->held_show = s->presented = s->held_brightness = false;
     s->name[0] = 0;
 }
 
@@ -1685,6 +2173,7 @@ void badge_script_check_syntax(const badge_script_t *s, const char *code, char *
     lua_heap_t heap = {.cap=s->h.mem_limit, .resize=s->h.realloc};
     lua_State *L = lua_newstate(heap_resize, &heap);
     if (!L) {
+        heap_release(&heap);
         snprintf(error, error_size, "No memory to check this edit.");
         return;
     }
@@ -1695,6 +2184,7 @@ void badge_script_check_syntax(const badge_script_t *s, const char *code, char *
         snprintf(error, error_size, "Could not check edit: %s", lua_tostring(L, -1));
     else error[0] = 0;
     lua_close(L);
+    heap_release(&heap);
 }
 
 const char *badge_script_load(badge_script_t *s, const char *name, const char *code)
@@ -1716,6 +2206,7 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
     s->heap = (lua_heap_t){.cap=s->h.mem_limit, .resize=s->h.realloc};
     s->L = lua_newstate(alloc, s);
     if (!s->L) {
+        heap_release(&s->heap);
         snprintf(s->err, sizeof s->err, "no memory for the script");
         return s->err;
     }
@@ -1743,7 +2234,12 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
         snprintf(s->err, sizeof s->err, "%s", keep);
         return s->err;
     }
-    if (!call(s, 0, "load")) {
+    int args = 0;
+    if (s->h.sys) {                                 /* the system shell: the runtime is its argument */
+        lua_getfield(s->L, LUA_REGISTRYINDEX, RUNTIME);
+        args = 1;
+    }
+    if (!call(s, args, "load")) {
         char keep[256];
         snprintf(keep, sizeof keep, "%s", s->err);
         unload(s);
@@ -2029,11 +2525,7 @@ static int push_handler_p(lua_State *L)
     return 1;
 }
 
-void badge_script_timing(badge_script_t *s, uint32_t *call_us, uint32_t *screen_us)
-{
-    *call_us = s ? s->perf.call_us : 0;
-    *screen_us = s ? s->perf.screen_us : 0;
-}
+badge_script_timing_t badge_script_timing(const badge_script_t *s) { return s->perf.time; }
 
 bool badge_script_reads_touch(badge_script_t *s)
 {
@@ -2075,7 +2567,9 @@ void badge_script_frame(badge_script_t *s)
     }
     s->quiet = false;
     s->frame_failing = !ok;
-    float ms = (float)(now_us(s) - t0) / 1000.0f;
+    const uint32_t frame_us = now_us(s) - t0;
+    s->perf.time.frames_us += frame_us;
+    float ms = (float)frame_us / 1000.0f;
     s->perf.frames++;
     if (!ok) s->perf.over++;
     s->perf.lua_ms = s->perf.frames == 1 ? ms : s->perf.lua_ms * 0.9f + ms * 0.1f;
@@ -2089,7 +2583,7 @@ void badge_script_frame(badge_script_t *s)
     }
 }
 
-void badge_script_shown(badge_script_t *s, uint32_t present_to_screen_us) { s->perf.screen_us = present_to_screen_us; }
+void badge_script_shown(badge_script_t *s, uint32_t present_to_screen_us) { s->perf.time.screen_us = present_to_screen_us; }
 
 bool badge_script_running(const badge_script_t *s) { return s->L != NULL; }
 const char *badge_script_name(const badge_script_t *s) { return s->name; }
@@ -2101,12 +2595,10 @@ void badge_script_free(badge_script_t *s)
     unload(s);
     event_t e;
     while (pop_event(s, &e)) ev_free(s, e.args);
-    if (s->fb) {
-        if (s->h.realloc) s->h.realloc(s->fb, 0);
-        else free(s->fb);
-    }
-    if (s->h.realloc) s->h.realloc(s, 0);
-    else free(s);
+    void (*release)(void *) = s->h.realloc ? NULL : free;
+    void *owned[] = {s->fb, s->scene.last, s->scene.next, s->scene.boxes, s};
+    for (size_t i = 0; i < sizeof owned / sizeof *owned; i++)
+        if (owned[i]) { if (release) release(owned[i]); else s->h.realloc(owned[i], 0); }
 }
 
 void badge_script_reply(badge_script_t *s, int id, bool ok, const char *data_json)

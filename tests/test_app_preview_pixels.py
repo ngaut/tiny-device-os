@@ -9,22 +9,29 @@ from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 
 
 class PreviewPixels(unittest.TestCase):
-    def exercise(self, full=False, shared=False):
+    def exercise(self, full=False, shapes=False):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); files=root/'files'; files.mkdir(); lib=root/'lib'; lib.mkdir()
             for name in NAMES:
                 code=(LIB/(name+'.lua')).read_bytes()
                 if name=='shell':
-                    # Force a second full grid paint to exercise the cached path.
-                    code+=b"\nafter(1800,function() apps.draw(true) end)\n"
-                    # Stress the native/Lua boundary even though system panels
-                    # normally use a compact status indicator instead of a rim.
-                    code+=b"every(125,function() if apps.active() then C.compose(function() C.voice_ring('listening',now()) end) end)\n"
-                    if full: code+=b"after(2100,function() apps.tap(1,600) apps.tap('preview') end)\n"
+                    # Forget the shown scene, so the grid is painted whole a second time (the cached path).
+                    code+=b"\nrt.after(1800,function() gfx.scene(nil) end)\n"
+                    # Stress the native/Lua boundary even though system panels normally use a compact
+                    # status indicator instead of a rim: the glow is a canvas over the tiles, repainted
+                    # with everything under it each time it moves.
+                    code+=(b"local view=apps.view\n"
+                           b"apps.view=function() local nodes=view() if nodes then "
+                           b"for _,n in ipairs(C.build(C.voice_ring,'listening',now())) do nodes[#nodes+1]=n end end "
+                           b"return nodes end\n")
+                    if full: code+=b"rt.after(2100,function() apps.tap(1,600) apps.tap('preview') end)\n"
                 (lib/(name+'.lua')).write_bytes(code)
             (files/'.system-ui').write_bytes(package(lib))
-            source="gfx.clear(0x00ff00) gfx.present()"
-            if shared: source="local d=use 'display' d.render('test',function() gfx.clear(0x00ff00) end)"
+            # A canvas the app paints itself, or the same green as a shape of the ui library.
+            source=("local ui=use 'ui' ui.app{view=function() return ui.canvas{w=240,h=240,"
+                    "draw=function() gfx.clear(0x00ff00) end} end}")
+            if shapes: source=("local ui=use 'ui' ui.app{view=function() return ui.group{w=240,h=240,"
+                               "ui.rect{x=0,y=0,w=240,h=240,color=0x00ff00}} end}")
             saved=root/'key.lua';saved.write_text(source)
             env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
                      JV_IP_DELAY_MS='6000',JV_PROBE='100,130',JV_HOME_AT='300',
@@ -42,7 +49,7 @@ class PreviewPixels(unittest.TestCase):
 
     def test_cached_grid_and_status_ring_preserve_preview(self):self.exercise()
     def test_full_preview_and_status_ring_share_frame(self):self.exercise(full=True)
-    def test_shared_display_app_has_preview(self):self.exercise(shared=True)
+    def test_shapes_app_has_preview(self):self.exercise(shapes=True)
 
 
 if __name__=='__main__':unittest.main()

@@ -51,8 +51,9 @@ static struct {
 
 static void center(const char *t, int y, uint32_t rgb, int size)
 {
-    int w = text_draw(NULL, 0, 0, 0, 0, t, 0, size);
-    text_draw(s_safe, SQ, SQ, (SQ - w) / 2, y + SQ_AT, t, rgb, size);
+    static const int all[4] = {0, 0, SQ, SQ};
+    int w = text_draw(NULL, 0, NULL, 0, 0, t, 0, size);
+    text_draw(s_safe, SQ, all, (SQ - w) / 2, y + SQ_AT, t, rgb, size);
 }
 
 static struct { bool down, raw, talking, off_armed, woke; unsigned clicks; int64_t since, changed, deadline; } s_key;
@@ -302,8 +303,12 @@ static void key(int64_t now)
         (down ? s_key.changed : now) >= s_key.deadline) {
         unsigned clicks = s_key.clicks;
         s_key.clicks = 0;
-        if (clicks == 2) script_home();
-        else if (!down && !s_key.woke) standby();
+        /* What one and two presses mean is the shell's (shell.lua); without one (safe mode): twice
+           goes Home, once sleeps unless that press woke the screen. */
+        if (!shell) {
+            if (clicks == 2) script_home();
+            else if (!down && !s_key.woke) standby();
+        }
     }
     if (down && !s_key.down) {
         if (!s_key.clicks) s_key.woke=hal_lcd_get_backlight()==0;
@@ -319,6 +324,7 @@ static void key(int64_t now)
         if (held >= TALK_AFTER_MS) s_key.clicks = 0;
         else ++s_key.clicks;
         s_key.deadline = s_key.changed + CLICK_GAP_US;
+        /* Three presses turn the badge off, shell or not: the wearer can always turn it off. */
         if (s_key.off_armed || s_key.clicks == 3) hal_power_off();
     } else if (down && !shell && !s_key.talking && (now - s_key.since) / 1000 >= TALK_AFTER_MS) {
         s_key.talking = true;
@@ -344,9 +350,15 @@ static void actions(void)
 /* ------------------------------------------------------------------ the loop */
 static void flush(void)
 {
-    int r[4];
-    if (!script_compose(&s_out, r)) return;
-    esp_err_t err = hal_lcd_draw_bitmap_safe(r[0], r[1], r[2], r[3], s_out);
+    int r[SCRIPT_RECTS][4];
+    int n = script_compose(&s_out, r);
+    if (!n) return;
+    esp_err_t err = ESP_OK;
+    const uint16_t *pixels = s_out;
+    for (int k = 0; k < n && err == ESP_OK; k++) {     /* each rectangle that changed, in turn */
+        err = hal_lcd_draw_bitmap_safe(r[k][0], r[k][1], r[k][2], r[k][3], pixels);
+        pixels += (r[k][2] - r[k][0]) * (r[k][3] - r[k][1]);
+    }
     script_transfer_done(&s_out);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Display write failed: %s", esp_err_to_name(err));
@@ -354,7 +366,7 @@ static void flush(void)
     }
     if (!s_lit) {                                      /* the first picture is up: light it */
         s_lit = true;
-        hal_lcd_set_backlight(60);
+        hal_lcd_set_backlight((uint8_t)script_light());
     }
 }
 
@@ -386,7 +398,7 @@ static void wake(void) { xTaskNotifyGive(s_task); }
 static void cpu_report(void)
 {
     enum { MAX = 48 };
-    static struct { TaskHandle_t h; configRUN_TIME_COUNTER_TYPE t; } last[MAX];
+    static struct { TaskHandle_t h; UBaseType_t number; configRUN_TIME_COUNTER_TYPE t; } last[MAX];
     static int nlast;
     static configRUN_TIME_COUNTER_TYPE last_total;
     TaskStatus_t *ts = heap_caps_malloc(MAX * sizeof *ts, MALLOC_CAP_SPIRAM);
@@ -398,8 +410,10 @@ static void cpu_report(void)
     unsigned idle[2] = {0, 0};
     for (int i = 0; i < n && span; i++) {
         configRUN_TIME_COUNTER_TYPE before = 0;
+        /* A task started since may reuse a stopped task's handle: its number tells them apart. */
         for (int j = 0; j < nlast; j++)
-            if (last[j].h == ts[i].xHandle) before = last[j].t;
+            if (last[j].h == ts[i].xHandle && last[j].number == ts[i].xTaskNumber && last[j].t <= ts[i].ulRunTimeCounter)
+                before = last[j].t;
         unsigned pct = (unsigned)((ts[i].ulRunTimeCounter - before) * 100 / span);   /* of one CPU */
         if (!strncmp(ts[i].pcTaskName, "IDLE", 4)) {
             idle[ts[i].pcTaskName[4] == '1'] = pct;
@@ -424,7 +438,8 @@ static void cpu_report(void)
                  100 - (idle[1] > 100 ? 100 : idle[1]), list);
     }
     nlast = n < MAX ? n : MAX;
-    for (int i = 0; i < nlast; i++) last[i].h = ts[i].xHandle, last[i].t = ts[i].ulRunTimeCounter;
+    for (int i = 0; i < nlast; i++)
+        last[i].h = ts[i].xHandle, last[i].number = ts[i].xTaskNumber, last[i].t = ts[i].ulRunTimeCounter;
     last_total = total;
     free(ts);
 }

@@ -51,9 +51,11 @@ class WakeWordTests(unittest.TestCase):
             for name in NAMES:
                 (lib/(name+'.lua')).write_bytes((LIB/(name+'.lua')).read_bytes())
             with (lib / 'shell.lua').open('a') as f:
-                f.write("\nafter(400,function() assert(sys('wake_word')) sys('backlight',40) end)\n")
+                f.write("\nrt.after(400,function() assert(rt.sys('wake_word')) use('prefs').set_light(40) end)\n")
             (files/'.system-ui').write_bytes(package(lib))
-            source = "every(100,function() print('app tick '..now()) end)\n"
+            source = ("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Ticks'} end, "
+                      "update = function(s, e) if e.type == 'tick' then print('app tick ' .. e.now) end end, "
+                      "tick = function() return 100 end}\n")
             (root / 'key.lua').write_text(source)
             env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'),
                        JV_IP_DELAY_MS='5000', JV_WAKE_READY='1', JV_STANDBY_AT='1000',
@@ -77,7 +79,8 @@ class WakeWordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d); files=root/'files'; files.mkdir()
             (files/'.system-ui').write_bytes(package())
-            source="gfx.canvas(360) gfx.clear(0x00ff00) gfx.present() on('touch',function() print('app tapped') end)"
+            source=("local ui=use 'ui' ui.app{full=true,view=function() return ui.canvas{draw=function() gfx.clear(0x00ff00) end} end,"
+                    "update=function(s,e) if e.type=='tap' then print('app tapped') end end}")
             (root/'key.lua').write_text(source)
             env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
                      JV_IP_DELAY_MS='6000',JV_WAKE_READY='1',JV_WAKE_AT='600',

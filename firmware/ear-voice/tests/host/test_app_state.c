@@ -1,4 +1,4 @@
-/* app_state.c on the host: an app's store across switches, writes, limits and deletion. */
+/* app_state.c on the host: an app's store across switches, writes, limits and deletion; the shell's. */
 #include "app_state.h"
 #include "jv_port.h"
 #include "kernel_abi.h"
@@ -21,6 +21,14 @@ static bool file_has(const char *name, const char *needle)
     free(d);
     return ok;
 }
+static const char *shell_get(const char *k)
+{
+    static char v[KABI_LIMIT_APP_STORE + 1];
+    int n = app_state_shell_get(k, v, KABI_LIMIT_APP_STORE);
+    if (n < 0) return NULL;
+    v[n] = 0;
+    return v;
+}
 static const char *get(const char *k)
 {
     static char v[KABI_LIMIT_APP_STORE + 1];
@@ -35,7 +43,14 @@ int main(void)
     char dir[] = "/tmp/app_state_XXXXXX";
     if (!mkdtemp(dir)) return 2;
     setenv("JV_FILES_DIR", dir, 1);
+    jv_file_save(".state-shell", "\x06\x02\x00volume30", 11);   /* kept by an earlier boot */
     app_state_init(kick);
+
+    /* The shell's store: read at start, there with no app, written like an app's. */
+    CHECK(shell_get("volume") && !strcmp(shell_get("volume"), "30"), "the shell's store read at start");
+    CHECK(app_state_shell_set("light", "100", 3) == 0 && !strcmp(shell_get("light"), "100"), "shell set then get");
+    drain();
+    CHECK(file_has(".state-shell", "light100") && file_has(".state-shell", "volume30"), "the worker wrote the shell's store");
 
     CHECK(app_state_set("a", "1", 1) == 2 && !get("a"), "before any app: no store");
     run(3);
@@ -108,6 +123,7 @@ int main(void)
     CHECK(app_state_erase(4) && app_state_erase(3) && jv_file_missing(".state-03") && app_state_erase(11), "erased");
     run(3);
     CHECK(!get("move"), "a deleted app's store is gone");
+    CHECK(!strcmp(shell_get("light"), "100") && !get("light"), "the shell's store is apart from the apps'");
 
     printf("app_state: %d/%d checks passed\n", checks - fails, checks);
     return fails != 0;

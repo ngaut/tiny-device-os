@@ -120,8 +120,8 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         connection = await self.start()
         ws, hello, _ = connection
         self.assertLessEqual(set(NAMES), set(hello['files']))           # the UI release's libraries
-        expected = hashlib.sha256(compact((LIB / 'display.lua').read_bytes())).hexdigest()
-        self.assertEqual(hello['files']['display'], expected)
+        expected = hashlib.sha256(compact((LIB / 'ui.lua').read_bytes())).hexdigest()
+        self.assertEqual(hello['files']['ui'], expected)
         started = time.monotonic()
         await self.send(connection, 'slow_probe', 'return {value=1}')
         await asyncio.wait_for(self.started.wait(), 1)
@@ -130,11 +130,11 @@ class StorageTransport(unittest.IsolatedAsyncioTestCase):
         await ws.send_bytes(b'\x02' + b'\x01\x00' * 320)
         await asyncio.wait_for(asyncio.gather(self.pong.wait(), self.speaking.wait()), .6)
         self.assertFalse(any(m.get('name') == 'slow_probe' for _, m, _ in self.received))
-        await self.send(connection, 'display', "error('must not replace the UI')")
-        refused, _ = await self.ack(ws, 'display', timeout=.6)        # the UI installs over USB only
+        await self.send(connection, 'ui', "error('must not replace the UI')")
+        refused, _ = await self.ack(ws, 'ui', timeout=.6)        # the UI installs over USB only
         self.assertFalse(refused['ok'])
         self.assertIn('system UI', refused['error'])
-        self.assertFalse((self.files / 'display').exists())
+        self.assertFalse((self.files / 'ui').exists())
         await self.send(connection, 'other_probe', 'return {}')
         busy, _ = await self.ack(ws, 'other_probe', timeout=.6)
         self.assertFalse(busy['ok'])

@@ -16,7 +16,7 @@ local function field_text(text,secret,reveal)
     text=string.rep('*',math.min(utf8.len(text) or #text,14))
   end
   local width,size=154,16
-  if #text<255 and gfx.text(0,-400,text..'_',0,size)<=width then return text..'_' end
+  if #text<255 and gfx.measure(text..'_',size)<=width then return text..'_' end
   local function tail(bytes)
     local first=#text-bytes+1
     while first<=#text and text:byte(first)&0xc0==0x80 do first=first+1 end
@@ -25,7 +25,7 @@ local function field_text(text,secret,reveal)
   local lo,hi=0,math.min(#text,251) -- reserve four bytes for the ellipsis and cursor
   while lo<hi do
     local mid=(lo+hi+1)//2
-    if gfx.text(0,-400,tail(mid),0,size)<=width then lo=mid else hi=mid-1 end
+    if gfx.measure(tail(mid),size)<=width then lo=mid else hi=mid-1 end
   end
   return tail(lo)
 end

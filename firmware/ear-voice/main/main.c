@@ -27,6 +27,11 @@
 #include "voice.h"
 #include "wifi.h"
 
+/* The text renderer's glyph cache: one lock for the tasks that draw text. */
+static jv_mutex_t *text_mu;
+static void text_lock(void) { jv_lock(text_mu); }
+static void text_unlock(void) { jv_unlock(text_mu); }
+
 static const char *TAG = "main";
 
 void app_main(void)
@@ -55,7 +60,9 @@ void app_main(void)
     ESP_ERROR_CHECK(sugarat_audio_init(&audio));
     sugarat_battery_start(NULL);
 
-    script_set_text(text_square);      /* the scripts' gfx.text */
+    text_mu = jv_mutex_new();
+    text_init(jv_realloc_slow, text_lock, text_unlock);
+    script_set_font(text_square, text_has);
     usb_link_start();                  /* Jarvis over the cable, when the Mac's bridge runs */
     wifi_start();                      /* and over Wi-Fi, when Jarvis set a network */
     esp_err_t err = voice_start();     /* the client, the shell and the kept app */

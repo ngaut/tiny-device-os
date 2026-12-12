@@ -55,15 +55,17 @@ async def chat(request):
         tries = len(retries)
         request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"], "input": msgs[1:],
                                                 "last": msgs[-1]["content"]})
+        app = "local ui = use 'ui'\nui.app{\n  view = function() return ui.page{ui.title 'Face'} end,\n"
         if "broken" in ask and tries == 0:
-            code = "-- a first try with a mistake\nshow('hi') this is not lua\n"   # (on the screen, not Lua: refused)
+            code = "-- a first try with a mistake\n" + app + "} this is not lua\n"   # (not Lua: the badge refuses it)
         elif "broken" in ask:
-            code = ("-- love while speaking\non('phase', function(p)\n  if p == 'speaking' then show('love', 0) "
-                    "else show(nil) end\nend)\n")
+            code = ("-- love while speaking\n" + app + "  update = function(s, e, fx)\n"
+                    "    if e.type == 'voice' then fx.show(e.phase == 'speaking' and 'love' or nil, 0) end\n  end,\n}\n")
         elif "fails" in ask:
-            code = "-- fails at start\non('start', function() error('nope') end)\n"
+            code = "-- fails at start\n" + app + "  init = function() error('nope') end,\n}\n"
         else:
-            code = "-- happy face and arcs at 99\non('start', function() show('arcs 99', 0) end)\n"
+            code = ("-- happy face and arcs at 99\n" + app + "  update = function(s, e, fx)\n"
+                    "    if e.type == 'start' then fx.show('arcs 99', 0) end\n  end,\n}\n")
         await say("Here it is:\n```lua\n" + code + "```\n", step=40)
     elif last["role"] == "user" and str(last["content"]).startswith("(A standing instruction"):
         await say("Standing: " + last["content"].split(") ", 1)[1])

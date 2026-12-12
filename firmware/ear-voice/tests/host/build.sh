@@ -28,3 +28,9 @@ cc -O1 -ffp-contract=off -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread -D
   "$FW/main/fonts/lv_font_montserrat_32.c" "$COMMON/badge_script/badge_script.c" \
   "$FW/main/pose.c" "$COMMON/motion/motion_fusion.c" \
   "$CJSON/cJSON.c" "$HERE/jv_port_host.c" "$MAIN" "$O"/*.o -lm -o "$OUT"
+# The badge's check on a PC (tests, the app corpus): the kernel, the fonts and badge_scripts/lib.
+cc -O1 -ffp-contract=off -g -Wall -Wextra -Wno-unused-parameter $SAN -DLUAI_MAXCCALLS=40 -DLUA_BADGE \
+  -DLIB_DIR="\"$ROOT/badge_scripts/lib\"" -I"$FW/main" -I"$CJSON" -I"$COMMON/badge_script/include" \
+  -I"$COMMON/kernel_abi/include" -I"$COMMON/lua" -I"$FW/main/fonts" \
+  "$HERE/check_app.c" "$COMMON/badge_script/badge_script.c" "$FW/main/text.c" "$FW/main/fonts/si_yuan_black_icon_16.c" \
+  "$FW/main/fonts/badge_zh16.c" "$FW/main/fonts/lv_font_montserrat_32.c" "$CJSON/cJSON.c" "$O"/*.o -lm -o "$T/check_app"

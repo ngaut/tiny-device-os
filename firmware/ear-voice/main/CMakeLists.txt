@@ -87,3 +87,6 @@ add_custom_command(OUTPUT "${wake_model}"
     DEPENDS "${repo_root}/scripts/pack_wake_model.py" ${wake_inputs} VERBATIM)
 add_custom_target(wake_model_data DEPENDS "${wake_model}")
 target_add_binary_data(${COMPONENT_LIB} "${wake_model}" BINARY DEPENDS wake_model_data)
+
+# The text renderer draws every label: -O2, though the firmware builds at -Og.
+set_source_files_properties(text.c PROPERTIES COMPILE_OPTIONS "-O2")

@@ -9,34 +9,41 @@
 #include "app_data_store.h"
 #endif
 
-static const char *const ui_names[] = KABI_SYSTEM_UI;     /* abi/kernel.toml [names] system_ui */
-_Static_assert(sizeof ui_names / sizeof *ui_names == UI_COUNT, "update UI schema");
-
-int ui_index(const char *name)
+int ui_find(const system_ui_t *ui, const char *name)
 {
-    for (size_t i = 0; i < UI_COUNT; i++)
-        if (!strcmp(name, ui_names[i])) return (int)i;
+    for (int i = 0; i < ui->count; i++)
+        if (!strcmp(name, ui->name[i])) return i;
     return -1;
 }
 
-const char *ui_name(int index) { return index>=0 && index<UI_COUNT ? ui_names[index] : NULL; }
+/* A library name (badge_script_name_ok): a-z first, then a-z, 0-9 and _, at most 24. */
+static bool name_ok(const char *p, size_t n)
+{
+    if (n < 1 || n > 24 || p[0] < 'a' || p[0] > 'z') return false;
+    for (size_t i = 0; i < n; i++)
+        if (!((p[i] >= 'a' && p[i] <= 'z') || (p[i] >= '0' && p[i] <= '9') || p[i] == '_')) return false;
+    return true;
+}
 
-/* NUL-separated version, then ordered (name, Lua text) pairs. */
+/* "JUI1", then (name, Lua text) pairs, each NUL-terminated: distinct names, at most UI_FILES, one of
+   them the shell. */
 static bool ui_parse(system_ui_t *result, char *data, size_t len)
 {
     if (len < 5 || len > UI_BYTES || memcmp(data, "JUI1", 5)) return false;
     system_ui_t ui = {.data = data};
     const char *p = data + 5, *end = data + len;
-    for (size_t i = 0; i < UI_COUNT; i++) {
-        size_t n = strlen(ui_names[i]) + 1;
-        if ((size_t)(end-p) <= n || memcmp(p, ui_names[i], n)) return false;
-        p += n;
-        const char *next = memchr(p, 0, end-p);
+    while (p < end) {
+        if (ui.count == UI_FILES) return false;
+        const char *stop = memchr(p, 0, end-p);
+        if (!stop || !name_ok(p, stop-p) || ui_find(&ui, p) >= 0) return false;
+        ui.name[ui.count] = p;
+        p = stop + 1;
+        const char *next = p < end ? memchr(p, 0, end-p) : NULL;
         if (!next || next == p || next-p > KABI_LIMIT_FILE_BYTES || *p == 27) return false;
-        ui.code[i] = p;
+        ui.code[ui.count++] = p;
         p = next + 1;
     }
-    if (p != end) return false;
+    if (ui_find(&ui, "shell") < 0) return false;
     *result = ui;
     return true;
 }

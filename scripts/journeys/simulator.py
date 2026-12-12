@@ -10,13 +10,14 @@ from pathlib import Path
 
 from ..finger import validate as validate_trace
 from ..update_badge_ui import package, LIB, compact
+from ..app_folders import with_folders
 from .driver import Runner, digest, require, unchanged
 from .pixels import ROOT
 
 from ..checkout_tmp import SIM  # this checkout's build (firmware/ear-voice/tests/host/build.sh)
 FIXTURE = ROOT / "tests/fixtures/journey.lua"
 PEER = (
-    b"local d=use 'display' d.render('peer',function() d.label(120,80,'Peer app',d.ink,22) end)\n"
+    b"local ui=use 'ui' ui.app{view=function() return ui.page{ui.title('Peer app')} end}\n"
 )
 
 
@@ -40,7 +41,7 @@ class Simulator:
 
     def status(self):
         self.send("status")
-        s = json.loads(self.stream.readline())
+        s = with_folders(json.loads(self.stream.readline()))
         s.update(
             badge="simulator",
             firmware_elf_sha256=self.firmware,
@@ -181,7 +182,7 @@ class Disposable(Runner):
         self.permit = change.action
         try:
             if tile:
-                kept = [a["slot"] for a in start["apps"] if a["state"] == 1]
+                kept = [a["slot"] for a in start["apps"] if a["folder"] == 1]
                 require(change.action == "Run" and len(kept) == 2, "Expected two kept fixtures")
                 col = kept.index(change.active)
                 self.gesture(100 + 80 * col, 130)

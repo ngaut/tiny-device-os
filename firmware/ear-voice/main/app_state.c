@@ -1,6 +1,6 @@
-/* An app's own store (app_state.h). The Lua task only touches RAM under mu.
-   Files are read on the app switch path and written by the storage worker,
-   both under wlock, so no write races another for the same slot. */
+/* An app's own store, and the shell's (app_state.h). The Lua task only touches RAM under mu.
+   Files are read on the app switch path (the shell's: at start) and written by the storage
+   worker, both under wlock, so no write races another for the same file. */
 #include "app_state.h"
 #include "jv_port.h"
 #include "kernel_abi.h"
@@ -22,21 +22,16 @@ static size_t cur_len, nxt_len, out_len;
 static bool cur_ok, nxt_ok, nxt_ready, nxt_keep, nxt_dirty;
 static unsigned cur_gen, cur_saved;
 static uint32_t last_write;
+/* The shell's store: one, for as long as the badge runs. */
+#define SHELL_FILE ".state-shell"
+static char *sh;
+static size_t sh_len;
+static bool sh_ok;
+static unsigned sh_gen, sh_saved;
+static uint32_t sh_last_write;
 
 static void key_of(int slot, char key[16]) { snprintf(key, 16, ".state-%02u", (unsigned)slot); }
 
-void app_state_init(void (*notify)(void))
-{
-    if (mu) return;
-    kick = notify;
-    cur = jv_alloc_big(CAP), nxt = jv_alloc_big(CAP), out = jv_alloc_big(CAP), wbuf = jv_alloc_big(CAP);
-    if (!cur || !nxt || !out || !wbuf) {
-        jv_log("app store: no memory");
-        return;
-    }
-    wlock = jv_mutex_new();
-    mu = jv_mutex_new();
-}
 
 /* Each entry: key length, value length (little endian), key, value. */
 static bool valid(const char *b, size_t n)
@@ -64,17 +59,44 @@ static long find(const char *b, size_t n, const char *key, size_t *size)
     return -1;
 }
 
-/* wlock held. Written, then read back. An empty store removes the file. */
-static bool save(int slot, const char *data, size_t n)
+void app_state_init(void (*notify)(void))
 {
-    char key[16], *back = NULL;
+    if (mu) return;
+    kick = notify;
+    cur = jv_alloc_big(CAP), nxt = jv_alloc_big(CAP), out = jv_alloc_big(CAP), wbuf = jv_alloc_big(CAP);
+    sh = jv_alloc_big(CAP);
+    if (!cur || !nxt || !out || !wbuf || !sh) {
+        jv_log("app store: no memory");
+        return;
+    }
+    char *data = NULL;
+    size_t n = 0;
+    if (jv_file_load(SHELL_FILE, &data, &n)) sh_ok = valid(data, n);
+    else sh_ok = jv_file_missing(SHELL_FILE);         /* there but unreadable: never overwrite it */
+    if (sh_ok && data) memcpy(sh, data, n), sh_len = n;
+    if (!sh_ok) jv_log("shell store: unreadable; the shell runs without it");
+    free(data);
+    wlock = jv_mutex_new();
+    mu = jv_mutex_new();
+}
+
+/* wlock held. Written, then read back. An empty store removes the file. */
+static bool save_file(const char *key, const char *data, size_t n)
+{
+    char *back = NULL;
     size_t len = 0;
-    key_of(slot, key);
     if (!jv_file_save(key, n ? data : NULL, n)) return false;
     if (!n) return jv_file_missing(key);
     bool same = jv_file_load(key, &back, &len) && len == n && !memcmp(back, data, n);
     free(back);
     return same;
+}
+
+static bool save(int slot, const char *data, size_t n)
+{
+    char key[16];
+    key_of(slot, key);
+    return save_file(key, data, n);
 }
 
 static bool write_out(void)                /* wlock held */
@@ -194,6 +216,31 @@ bool app_state_erase(int slot)
     return ok;
 }
 
+/* wlock held: the shell's store, if it changed (at most once a second, like an app's). */
+static uint32_t flush_shell(void)
+{
+    jv_lock(mu);
+    unsigned gen = sh_gen;
+    size_t n = sh_len;
+    bool dirty = sh_ok && sh_gen != sh_saved;
+    uint32_t now = jv_now_ms(), since = now - sh_last_write;
+    bool wait = dirty && sh_last_write && since < GAP_MS;
+    if (dirty && !wait) memcpy(wbuf, sh, n);
+    jv_unlock(mu);
+    if (!dirty) return 0;
+    if (wait) return GAP_MS - since;
+    sh_last_write = now | 1;
+    if (!save_file(SHELL_FILE, wbuf, n)) {
+        jv_log("shell store: write failed");
+        return RETRY_MS;
+    }
+    jv_lock(mu);
+    sh_saved = gen;
+    dirty = sh_gen != sh_saved;
+    jv_unlock(mu);
+    return dirty ? GAP_MS : 0;
+}
+
 uint32_t app_state_flush(void)
 {
     if (!mu) return 0;
@@ -220,25 +267,53 @@ uint32_t app_state_flush(void)
             retry = true;
         }
     }
+    uint32_t shell = flush_shell();
     jv_unlock(wlock);
-    if (retry) return RETRY_MS;
-    if (wait) return GAP_MS - since;
-    return dirty ? GAP_MS : 0;
+    uint32_t app = retry ? RETRY_MS : wait ? GAP_MS - since : dirty ? GAP_MS : 0;
+    return !app ? shell : !shell || app < shell ? app : shell;
+}
+
+/* mu held: one store's entries (an app's or the shell's). */
+static int kv_get(const char *b, size_t len, const char *key, char *dst, size_t cap)
+{
+    size_t size;
+    long at = find(b, len, key, &size);
+    if (at < 0) return -1;
+    size_t k = (unsigned char)b[at];
+    int n = (int)(size - 3 - k);
+    if ((size_t)n > cap) n = (int)cap;
+    memcpy(dst, b + at + 3 + k, (size_t)n);
+    return n;
+}
+
+/* mu held. 0: done (gen counts a change), 1: full. */
+static int kv_set(char *b, size_t *len, unsigned *gen, const char *key, const char *value, size_t vlen)
+{
+    size_t klen = strlen(key), size = 0;
+    long at = find(b, *len, key, &size);
+    if (at >= 0 && value && size == 3 + klen + vlen && !memcmp(b + at + 3 + klen, value, vlen))
+        return 0;                          /* unchanged: no write */
+    size_t rest = *len - (at >= 0 ? size : 0);
+    if (value && (vlen > CAP || rest + 3 + klen + vlen > CAP)) return 1;
+    if (at < 0 && !value) return 0;
+    if (at >= 0) memmove(b + at, b + at + size, *len - (size_t)at - size);
+    *len = rest;
+    if (value) {
+        char *e = b + *len;
+        e[0] = (char)klen, e[1] = (char)(vlen & 255), e[2] = (char)(vlen >> 8);
+        memcpy(e + 3, key, klen);
+        memcpy(e + 3 + klen, value, vlen);
+        *len += 3 + klen + vlen;
+    }
+    ++*gen;
+    return 0;
 }
 
 int app_state_get(const char *key, char *dst, size_t cap)
 {
     if (!mu) return -1;
     jv_lock(mu);
-    size_t size;
-    long at = cur_ok ? find(cur, cur_len, key, &size) : -1;
-    int n = -1;
-    if (at >= 0) {
-        size_t k = (unsigned char)cur[at];
-        n = (int)(size - 3 - k);
-        if ((size_t)n > cap) n = (int)cap;
-        memcpy(dst, cur + at + 3 + k, (size_t)n);
-    }
+    int n = cur_ok ? kv_get(cur, cur_len, key, dst, cap) : -1;
     jv_unlock(mu);
     return n;
 }
@@ -248,36 +323,32 @@ int app_state_set(const char *key, const char *value, size_t len)
     size_t klen = strlen(key);
     if (!mu || !klen || klen > KABI_LIMIT_APP_STORE_KEY) return 2;
     jv_lock(mu);
-    if (!cur_ok) {
-        jv_unlock(mu);
-        return 2;
-    }
-    size_t size = 0;
-    long at = find(cur, cur_len, key, &size);
-    if (at >= 0 && value && size == 3 + klen + len && !memcmp(cur + at + 3 + klen, value, len)) {
-        jv_unlock(mu);
-        return 0;                          /* unchanged: no write */
-    }
-    size_t rest = cur_len - (at >= 0 ? size : 0);
-    if (value && (len > CAP || rest + 3 + klen + len > CAP)) {
-        jv_unlock(mu);
-        return 1;
-    }
-    if (at < 0 && !value) {
-        jv_unlock(mu);
-        return 0;
-    }
-    if (at >= 0) memmove(cur + at, cur + at + size, cur_len - (size_t)at - size);
-    cur_len = rest;
-    if (value) {
-        char *e = cur + cur_len;
-        e[0] = (char)klen, e[1] = (char)(len & 255), e[2] = (char)(len >> 8);
-        memcpy(e + 3, key, klen);
-        memcpy(e + 3 + klen, value, len);
-        cur_len += 3 + klen + len;
-    }
-    cur_gen++;
+    unsigned before = cur_gen;
+    int r = cur_ok ? kv_set(cur, &cur_len, &cur_gen, key, value, len) : 2;
+    bool changed = cur_gen != before;
     jv_unlock(mu);
-    if (kick) kick();
-    return 0;
+    if (changed && kick) kick();
+    return r;
+}
+
+int app_state_shell_get(const char *key, char *dst, size_t cap)
+{
+    if (!mu) return -1;
+    jv_lock(mu);
+    int n = sh_ok ? kv_get(sh, sh_len, key, dst, cap) : -1;
+    jv_unlock(mu);
+    return n;
+}
+
+int app_state_shell_set(const char *key, const char *value, size_t len)
+{
+    size_t klen = strlen(key);
+    if (!mu || !klen || klen > KABI_LIMIT_APP_STORE_KEY) return 2;
+    jv_lock(mu);
+    unsigned before = sh_gen;
+    int r = sh_ok ? kv_set(sh, &sh_len, &sh_gen, key, value, len) : 2;
+    bool changed = sh_gen != before;
+    jv_unlock(mu);
+    if (changed && kick) kick();
+    return r;
 }

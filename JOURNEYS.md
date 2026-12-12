@@ -88,7 +88,7 @@ Each ID works with `--only`. Select the associated option for nonstandard cases.
 | `owner` | `--owner` | With the bridge stopped, check unauthorized commands, certificates, replay and reconnect. |
 | `fixture-preview` | `--fixture` | Launch the [two-color fixture](tests/fixtures/preview_swatch.lua) from Kept, then match both colors in its live screen and its tile on two openings. |
 | `fixture` | `--fixture` | Verify exact scores and one tap per release, timer continuity under both panels, both tilt directions and override expiry. |
-| `finger-picker` | `--isolated` | Replay imperfect landings on the shared picker. Verify the chosen ID, one tap after a slow cell-edge press, and zero taps after dragging away and back. |
+| `finger-picker` | `--isolated` | Replay imperfect landings on an app of close stops. Verify the chosen ID, the choice a press between two stops asks for, one tap after a slow cell-edge press, and zero taps after dragging away and back. |
 | `lifecycle` | `--isolated` | Batch Keep, rename, switch, run the fixture, update asleep, stop and remove, restore, relaunch, empty Trash and check deletion after reboot. |
 | `popup` | `--isolated` | Answer single and multiple choices, cancel and disconnect over an active app. Verify the app keeps its state. Server delivery and acknowledgement ordering are checked separately in `test_clarification.py`. |
 | `batch-pages` | `--isolated` | Select Inbox entries 1 and 7 across pages. Cancel once, confirm Remove, then use To Inbox. Check every folder and all eight source files. |

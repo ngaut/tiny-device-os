@@ -59,8 +59,6 @@ typedef struct {
     /* script_invoke: Jarvis's language model calls a command the script registered; the script
        answers with a script_call "result". */
     void (*on_script_invoke)(int id, const char *name, const char *args_json, void *user);
-    /* script_picture: w x h RGB565 (little endian), base64, for the script's screen. */
-    void (*on_script_picture)(int w, int h, const char *rgb565_base64, void *user);
     /* file: a file Jarvis keeps on this badge (the scripts' libraries), signed like a script (the
        name signed is "file:<name>"); len 0 = remove it. Return NULL when it is taken, else the
        error. Then set the new list with jv_client_files(). NULL: this badge takes no files. */

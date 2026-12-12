@@ -1,4 +1,5 @@
-"""Transactional badge registration on local SQLite or a shared libSQL endpoint."""
+"""Transactional badge registration on local SQLite or a shared libSQL endpoint, and the statement
+runners it shares with the app vault (vault.py)."""
 import http.client
 import json
 import os
@@ -57,45 +58,59 @@ class SQLiteRegistry:
         raise OSError("Concurrent device registry changes; retry")
 
 
-class LocalSQLiteRegistry(SQLiteRegistry):
-    def __init__(self, path):
-        super().__init__()
-        path = Path(path)
-        self.path = path
+class LocalSQL:
+    """Statements on a private SQLite file, run together in one transaction."""
+    def __init__(self, path, what):
+        self.path, self.what = Path(path), what
 
-    def execute(self, sql, args=()):
+    def run(self, statements, check_header=False):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
         with os.fdopen(fd, "rb") as file:
-            if sql == self.schema:
+            if check_header:
                 header = file.read(16)
                 if header and header != b"SQLite format 3\x00":
-                    raise OSError("Invalid SQLite device registry header")
+                    raise OSError(f"Invalid SQLite {self.what} header")
         try:
             with closing(sqlite3.connect(self.path, timeout=4)) as db, db:
-                return db.execute(sql, args).fetchall()
+                return [db.execute(sql, args).fetchall() for sql, args in statements]
         except sqlite3.Error as exc:
-            raise OSError("Device registry unavailable") from exc
+            raise OSError(f"{self.what[:1].upper()}{self.what[1:]} unavailable") from exc
 
 
-class CloudSQLiteRegistry(SQLiteRegistry):
-    def __init__(self, url, token):
-        super().__init__()
+def _arg(value):
+    if value is None:
+        return {"type": "null"}
+    if isinstance(value, float):
+        return {"type": "float", "value": value}
+    return {"type": "integer" if isinstance(value, int) else "text", "value": str(value)}
+
+
+def _value(column):
+    kind = column["type"]
+    if kind == "null":
+        return None
+    if kind == "integer":
+        return int(column["value"])
+    if kind == "float":
+        return float(column["value"])
+    return column["value"]
+
+
+class CloudSQL:
+    """Statements in one request to a libSQL endpoint (Turso's SQL over HTTP)."""
+    def __init__(self, url, token, what):
         endpoint = urlsplit(url)
         if (endpoint.scheme not in {"libsql", "https"} or not endpoint.hostname or endpoint.username is not None
                 or endpoint.path.strip("/") or endpoint.query or endpoint.fragment or not token):
-            raise ValueError("Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the shared SQLite registry")
-        self.host, self.port, self.token = endpoint.hostname, endpoint.port, token
+            raise ValueError(f"Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the {what}")
+        self.host, self.port, self.token, self.what = endpoint.hostname, endpoint.port, token, what
 
-    def execute(self, sql, args=()):
-        # BEGIN IMMEDIATE routes authorization reads to the writer. A regional
-        # replica can still have the old decision after another worker revokes it.
-        statements = ["BEGIN IMMEDIATE", sql, "COMMIT"] if sql == self.select else [sql]
-        requests = []
-        for statement in statements:
-            params = [{"type": "integer" if isinstance(a, int) else "text", "value": str(a)}
-                      for a in args] if statement == sql else []
-            requests.append({"type": "execute", "stmt": {"sql": statement, "args": params}})
+    def run(self, statements):
+        """The rows of each statement."""
+        name = self.what[:1].upper() + self.what[1:]
+        requests = [{"type": "execute", "stmt": {"sql": sql, "args": [_arg(a) for a in args]}}
+                    for sql, args in statements]
         requests.append({"type": "close"})
         connection = http.client.HTTPSConnection(self.host, self.port, timeout=4)
         try:
@@ -103,13 +118,36 @@ class CloudSQLiteRegistry(SQLiteRegistry):
                                {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
             response = connection.getresponse()
             if response.status != 200:
-                raise OSError("Shared SQLite registry unavailable")
+                raise OSError(f"{name} unavailable")
             results = json.load(response)["results"]
             if len(results) != len(requests) or any(r["type"] != "ok" for r in results):
-                raise OSError("Shared SQLite registry rejected the transaction")
-            rows = results[statements.index(sql)]["response"]["result"]["rows"]
-            return [[column["value"] for column in row] for row in rows]
+                raise OSError(f"{name} rejected the transaction")
+            return [[[_value(column) for column in row] for row in result["response"]["result"]["rows"]]
+                    for result in results[:-1]]
         except (http.client.HTTPException, KeyError, TypeError, ValueError) as exc:
-            raise OSError("Invalid response from shared SQLite registry") from exc
+            raise OSError(f"Invalid response from {self.what}") from exc
         finally:
             connection.close()
+
+
+class LocalSQLiteRegistry(SQLiteRegistry):
+    def __init__(self, path):
+        super().__init__()
+        self.db = LocalSQL(path, "device registry")
+        self.path = self.db.path
+
+    def execute(self, sql, args=()):
+        return self.db.run([(sql, args)], check_header=sql == self.schema)[0]
+
+
+class CloudSQLiteRegistry(SQLiteRegistry):
+    def __init__(self, url, token):
+        super().__init__()
+        self.db = CloudSQL(url, token, "shared SQLite registry")
+
+    def execute(self, sql, args=()):
+        # BEGIN IMMEDIATE routes authorization reads to the writer. A regional
+        # replica can still have the old decision after another worker revokes it.
+        if sql == self.select:
+            return self.db.run([("BEGIN IMMEDIATE", ()), (sql, args), ("COMMIT", ())])[1]
+        return self.db.run([(sql, args)])[0]

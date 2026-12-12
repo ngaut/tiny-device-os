@@ -117,10 +117,10 @@ class InboxCapacity(unittest.TestCase):
                 self.replace_with(status)
 
     def test_replace_picks_one_kept_usb_app(self):
-        apps = [dict(slot=1, state=1, id="1" * 64, title=["Jade"], name=""),
-                dict(slot=2, state=0, id="2" * 64, title=["Jade"], name=""),
-                dict(slot=3, state=1, id="3" * 64, title=["Old"], name="Board"),
-                dict(slot=65, state=1, id="", title=["Saved Jarvis app"], name="")]
+        apps = [dict(slot=1, folder=1, id="1" * 64, title=["Jade"], name=""),
+                dict(slot=2, folder=0, id="2" * 64, title=["Jade"], name=""),
+                dict(slot=3, folder=1, id="3" * 64, title=["Old"], name="Board"),
+                dict(slot=65, folder=1, id="", title=["Saved Jarvis app"], name="")]
         self.assertEqual(kept_app(apps, "Jade")["slot"], 1)       # Inbox copies never count
         self.assertEqual(kept_app(apps, "Board")["slot"], 3)      # the name given on the badge
         self.assertEqual(kept_app(apps, "anything", 3)["slot"], 3)
@@ -128,7 +128,7 @@ class InboxCapacity(unittest.TestCase):
             kept_app(apps, "Missing")
         with self.assertRaisesRegex(ValueError, "not a Kept app"):
             kept_app(apps, "x", 65)
-        twice = apps + [dict(slot=4, state=1, id="4" * 64, title=["Jade"], name="")]
+        twice = apps + [dict(slot=4, folder=1, id="4" * 64, title=["Jade"], name="")]
         with self.assertRaisesRegex(ValueError, "Several"):
             kept_app(twice, "Jade")
 

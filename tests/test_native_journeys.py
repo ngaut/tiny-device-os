@@ -12,6 +12,13 @@ import unittest
 from scripts.badge_journeys import CASES, run_one
 from scripts.journeys.simulator import Disposable
 
+# One line of text, so a test can read which app (and which state of it) owns the screen.
+SCREEN = """local ui = use 'ui'
+local function screen(text)
+  return ui.group{w = 240, h = 240, ui.label{x = 120, y = 80, text = text, size = 22, align = 'center'}}
+end
+"""
+
 
 class NativeJourneys(unittest.TestCase):
     def test_disposable_cases(self):
@@ -37,16 +44,16 @@ class NativeJourneys(unittest.TestCase):
             r.name = "app-recipe"
             r.seed()
             fixture = r.saved.read_text()
-            immediate_update = "then count=count+1 update() end"
+            immediate_update = "if e.tap == 'add' then s.count = s.count + 1"
             self.assertIn(immediate_update, fixture)
-            r.saved.write_text(fixture.replace(
+            r.saved.write_text(fixture.replace("update = function(s, e)", "update = function(s, e, fx)").replace(
                 immediate_update,
-                "then after(1200,function() count=count+1 update() end) end",
+                "if e.tap == 'add' then fx.after(1200, 'added')\n    elseif e.type == 'added' then s.count = s.count + 1",
             ))
             with r.boot():
                 r.expect("Score 0!", 22)
                 recipe.write_text(json.dumps(dict(slot=r.before["active_slot"], steps=[dict(
-                    gesture=[180,240,180,240,100], region=[90,92,180,35], result="changed",
+                    gesture=[180,250,180,250,100], region=[90,122,180,35], result="changed",
                 )])))
                 before = r.status()["app_taps_queued"]
                 app_recipe(r)
@@ -58,19 +65,22 @@ class NativeJourneys(unittest.TestCase):
             root = Path(tmp)
             r = Disposable(SimpleNamespace(screens=False, settings=False), root, tmp)
             r.seed()
+            # The whole round screen, so its coordinates are the screen's: a padded piece, a second box
+            # for the same piece, and an area with no control over it.
             r.saved.write_text("""
-local d=use 'display'
-local moved=false
-local function paint()
- d.screen_target(moved and 45 or 40,100,40,42,'piece',3)
- d.target(30,50,20,20,'piece')
- d.target(40,52,4,4,nil)
-end
-local function render() d.render('board',paint,true) end
-render()
-on('touch',function(_,x,y)
- if d.hit(x,y)=='piece' then moved=true;render() end
-end)
+local ui = use 'ui'
+ui.app{
+  full = true,
+  init = {moved = false},
+  view = function(s)
+    return ui.group{w = 360, h = 360,
+      ui.target{x = s.moved and 45 or 40, y = 100, w = 40, h = 42, id = 'piece', pad = 3},
+      ui.target{x = 90, y = 110, w = 20, h = 20, id = 'piece'},
+      ui.target{x = 100, y = 112, w = 4, h = 4},
+    }
+  end,
+  update = function(s, e) if e.tap == 'piece' then s.moved = true end end,
+}
 """)
             with r.boot():
                 geometry = r.c.hit_map()
@@ -87,25 +97,28 @@ end)
         from scripts.journeys.driver import digest
         from scripts.update_badge_ui import package
 
-        # Each app paints with the same renderer, so the visible label and
+        # Each app shows the same kind of screen, so the visible label and
         # callback log identify which Lua instance actually owned the screen.
-        paint = """
-local d=use 'display'
-local function draw(text)
-  d.render(text,function() d.label(120,80,text,d.ink,22) end)
-end
+        peer = SCREEN + """
+ui.app{
+  init = {text = 'Peer'},
+  view = function(s) return screen(s.text) end,
+  update = function(s, e, fx)
+    if e.type == 'start' then fx.after(3800, 'ready')
+    elseif e.type == 'ready' then s.text = 'Peer ready'
+    elseif e.type == 'tap' then s.text = 'Peer tapped' end
+  end,
+}
 """
-        peer = paint + """
-draw('Peer')
-after(3800,function() draw('Peer ready') end)
-on('touch',function() draw('Peer tapped') end)
-"""
-        timer = paint + """
-draw('Timer')
-on('touch',function()
-  draw('Pending')
-  after(3200,function() print('journey_timer_delivered') draw('Delivered') end)
-end)
+        timer = SCREEN + """
+ui.app{
+  init = {text = 'Timer'},
+  view = function(s) return screen(s.text) end,
+  update = function(s, e, fx)
+    if e.type == 'tap' then s.text = 'Pending' fx.after(3200, 'delivered')
+    elseif e.type == 'delivered' then print('journey_timer_delivered') s.text = 'Delivered' end
+  end,
+}
 """
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -151,7 +164,7 @@ end)
             (root / ".system-ui").write_bytes(package())
             swatch = (ROOT / "tests/fixtures/preview_swatch.lua").read_text()
             a = "-- jarvis-app " + "a" * 32 + " First\n" + swatch
-            b = "-- jarvis-app " + "b" * 32 + " Second\nshow('Second')\n"
+            b = "-- jarvis-app " + "b" * 32 + " Second\n" + SCREEN + "ui.app{view = function() return screen('Second') end}\n"
             def install(op, previous, code):
                 (root / ".candidate").write_text(code)
                 r.c.send("candidate " + op + "@" + (digest(previous.encode()) if previous else ""))
@@ -167,7 +180,7 @@ end)
                 self.assertEqual(r.before["active_slot"], 2)
                 broken = b + "error('nope')"
                 self.assertNotEqual(install("edit", b, broken), "ok")
-                edited = b.replace("show('Second')", "show('Updated')")
+                edited = b.replace("screen('Second')", "screen('Updated')")
                 self.assertEqual(install("edit", b, edited), "ok")
                 self.assertEqual((root / ".jarvis-01").read_text(), a)
                 self.assertEqual((root / ".jarvis-02").read_text(), edited)
@@ -190,11 +203,12 @@ end)
         from scripts.update_badge_ui import package
         # Each start counts itself in the app's own store and shows the count.
         def app(key, word):
-            return (f"-- jarvis-app {key*32} Counter\nlocal d=use 'display'\n"
-                    "local n=tonumber(store.get('runs') or '0')+1\n"
-                    "assert(store.set('runs',tostring(n)))\n"
-                    f"local text='{word} '..n\n"
-                    "d.render(text,function() d.label(120,80,text,d.ink,22) end)\n")
+            return (f"-- jarvis-app {key*32} Counter\n" + SCREEN +
+                    "ui.app{init = function()\n"
+                    "  local n = tonumber(store.get('runs') or '0') + 1\n"
+                    "  assert(store.set('runs', tostring(n)))\n"
+                    f"  return {{text = '{word} ' .. n}}\n"
+                    "end, view = function(s) return screen(s.text) end}\n")
         a, b = app("a", "Run"), app("b", "Other")
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -232,13 +246,13 @@ end)
     def test_jarvis_app_replaces_a_running_local_app_which_keeps_its_state(self):
         from scripts.journeys.driver import digest
         from scripts.update_badge_ui import package
-        local = ("local d=use 'display'\n"
-                 "local n=tonumber(store.get('runs') or '0')+1\n"
-                 "assert(store.set('runs',tostring(n)))\n"
-                 "local text='Local '..n\n"
-                 "d.render(text,function() d.label(120,80,text,d.ink,22) end)\n")
-        made = ("-- jarvis-app " + "d" * 32 + " Made\nlocal d=use 'display'\n"
-                "d.render('made',function() d.label(120,80,'Jarvis made',d.ink,22) end)\n")
+        local = (SCREEN + "ui.app{init = function()\n"
+                 "  local n = tonumber(store.get('runs') or '0') + 1\n"
+                 "  assert(store.set('runs', tostring(n)))\n"
+                 "  return {text = 'Local ' .. n}\n"
+                 "end, view = function(s) return screen(s.text) end}\n")
+        made = ("-- jarvis-app " + "d" * 32 + " Made\n" + SCREEN +
+                "ui.app{view = function() return screen('Jarvis made') end}\n")
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".system-ui").write_bytes(package())
@@ -253,7 +267,7 @@ end)
                 r.c.send("candidate new@" + base)
                 return r.c.stream.readline().decode().strip()
             def kept(slot):
-                return [a["state"] for a in r.c.status()["apps"] if a["slot"] == slot] == [1]
+                return [a["folder"] for a in r.c.status()["apps"] if a["slot"] == slot] == [1]
             with r.boot():
                 # Keep the USB app from Inbox and run it: it counts its runs in its store.
                 r.before = r.c.status()

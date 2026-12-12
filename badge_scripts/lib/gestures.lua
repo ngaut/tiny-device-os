@@ -3,7 +3,7 @@
 --   Motion gestures seen from imu() (the kernel only fuses the IMU), a port of the firmware's old C
 --   detectors with the same thresholds; G.route, whose a finger's press is; G.status, what status
 --   shows over each surface; G.link, the Jarvis link as the wearer is told it; G.pull, G.release,
---   G.tap and G.settle, what a press becomes. Zones come from display.zones (the screen contract).
+--   G.tap and G.settle, what a press becomes. Zones come from ui.zones (the screen contract).
 --   gestures.new() -> d            a detector
 --   d:update(pitch, roll, az, gx, gy, gz, still, dt_s, now_ms) -> name | nil
 --     "shake": three alternating swings over 110 deg/s on one axis within 0.9 s (then 0.9 s quiet);
@@ -76,7 +76,9 @@ function G:hold(pitch, roll, az, still, dt, now)
 end
 
 function G:update(pitch, roll, az, gx, gy, gz, still, dt, now)
-  local s = self:shake({gx, gy, gz}, now)
+  local rates = self.rates or {}                             -- (one table for every sample)
+  self.rates, rates[1], rates[2], rates[3] = rates, gx, gy, gz
+  local s = self:shake(rates, now)
   local h = self:hold(pitch, roll, az, still, dt, now)       -- (both see every sample)
   return s or h
 end
@@ -118,7 +120,7 @@ function G.app_tap(r) return r.own == true or not r.top and not r.bottom end
 -- ------------------------------------------------------------------ pulls, releases and taps
 -- A press that began in a strip (dir 1: a pull down from the top, -1: up from the bottom), or on a
 -- panel that a pull would close (closing), may become a pull. Pixels and milliseconds.
--- As on a phone: only a press that starts at the very rim (display's zones.strip) can become a system
+-- As on a phone: only a press that starts at the very rim (ui.zones.strip) can become a system
 -- swipe, and only once it travels PULL px toward the middle; until then the app has the finger. A
 -- quick flick commits as surely as a long drag.
 G.PULL = 24           -- a rim press this far toward the middle (and more along than across) is a swipe
@@ -141,7 +143,7 @@ function G.travel(dir, dy, size) return math.max(0, math.min(size, dir * dy)) en
 function G.hidden(view, size) return view == 'apps' and size or -size end
 
 -- Before a press is a pull. t: dir, closing, held (it began on one of the panel's controls),
--- retained (that control still holds the finger: display's retains), dx, dy, size. Returns
+-- retained (that control still holds the finger: chrome's retains), dx, dy, size. Returns
 -- 'sideways' (it moved across first: the axis is locked and it never becomes a pull), 'pull' (it is
 -- one from now on, even if the finger comes back) or nil (not yet).
 function G.pull(t)

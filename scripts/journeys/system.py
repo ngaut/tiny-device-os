@@ -86,8 +86,17 @@ def probe_https(r, net, url):
 def edges(r):
     """Top and bottom taps, short pulls and a long edge press never open panels or start voice."""
     r.wake()
+    # An app takes touch on the whole screen: a press on the rim that never becomes a pull is the
+    # app's tap (one at most), never a panel's.
+    app = r.status()["app_running"]
     for y, to, ms in ((10, 10, 75), (350, 350, 75), (10, 29, 360), (350, 331, 360), (10, 10, 740)):
+        if app:
+            r.queued = r.c.status()["app_taps_queued"]
         r.gesture(180, y, 180, to, ms, panel=False)
+        if app:
+            taps = r.c.status()["app_taps_queued"]
+            require(0 <= taps - r.queued <= 1, "Duplicate app tap")
+            r.queued = taps
         r.leave()
         require(r.status()["voice_phase"] == 0, "Unexpected voice session")
 
@@ -254,7 +263,7 @@ def folders(r):
         if tab != 1 or not r.labels.find(r.capture(), "Kept", 20, "accent", band=(55, 95)):
             r.tap(TABS[tab], 20, band=(55, 95))
         r.expect(TABS[tab], 20, "accent", band=(55, 95))
-        if not any(a["state"] == tab for a in r.before["apps"]):
+        if not any(a["folder"] == tab for a in r.before["apps"]):
             r.expect(("Inbox empty", "No kept apps", "Trash is empty")[tab], 25)
     r.close(grid=True)
 
@@ -303,7 +312,7 @@ def previews(r):
 def kept_edit_cancel(r):
     """Select a Kept tile using Edit, cancel its removal and resume the original app."""
     r.count(1)
-    first = next(app for app in r.before["apps"] if app["state"] == 1)
+    first = next(app for app in r.before["apps"] if app["folder"] == 1)
     if first["slot"] != r.before["active_slot"]:
         raise Skip("The first tile must be running for a cancel-only removal check")
     r.grid()

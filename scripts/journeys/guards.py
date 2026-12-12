@@ -64,6 +64,11 @@ PREFERENCES = {
 }
 
 
+
+def fields(folder):
+    """An app's status fields in `folder`, as the shell's library.lua files it (scripts/app_folders.py)."""
+    return {"folder": folder, "kept": folder == 1, "tag": "trash" if folder == 2 else ""}
+
 @dataclass(frozen=True)
 class Change:
     """One expected final snapshot. Only disposable simulator steps may commit."""
@@ -76,7 +81,7 @@ class Change:
 
     def expected(self, s):
         folders = dict(self.folders)
-        entries = {a["slot"]: a["state"] for a in s["apps"]}
+        entries = {a["slot"]: a["folder"] for a in s["apps"]}
         require(len(folders) == len(self.folders), "Duplicate fixture slot")
         require(set(folders) <= entries.keys(), "Unknown fixture slot")
         require(len({entries[n] for n in folders}) <= 1, "Batch spans different folders")
@@ -126,13 +131,13 @@ class Change:
         require(not names or (self.action == "Save" and set(names) <= entries.keys()), "Undeclared rename")
         active = s["active_slot"] if self.active is None else self.active
         apps = [
-            dict(a, state=folders.get(a["slot"], a["state"]),
+            dict(a, **(fields(folders[a["slot"]]) if a["slot"] in folders else {}),
                  **({"name": names[a["slot"]]} if a["slot"] in names else {}))
             for a in s["apps"]
             if a["slot"] != self.delete
         ]
         require(
-            not active or any(a["slot"] == active and a["state"] == 1 for a in apps),
+            not active or any(a["slot"] == active and a["folder"] == 1 for a in apps),
             "Invalid active fixture",
         )
         return dict(s, apps=apps, active_slot=active, app_running=bool(active))

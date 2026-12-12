@@ -252,7 +252,7 @@ class Runner:
         self.close()
 
     def count(self, tab, minimum=1):
-        n = sum(app["state"] == tab for app in self.before["apps"])
+        n = sum(app["folder"] == tab for app in self.before["apps"])
         if n < minimum:
             raise Skip(f"Needs {minimum} {TABS[tab]} entries")
         return n

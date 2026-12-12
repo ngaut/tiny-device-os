@@ -10,7 +10,6 @@
 #include <string.h>
 
 #include "esp_log.h"
-#include "nvs.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -127,9 +126,8 @@ static void on_phase(const char *phase, void *user)
     script_strings(KABI_EVENT_PHASE, phase, NULL);
 }
 
-/* Lua queues this preference; only the kernel persists it from internal RAM. */
+/* Spoken replies: on until the shell says otherwise (it keeps the wearer's choice, settings.lua). */
 static atomic_int requested_replies = 1;
-static int saved_replies = 1;
 static int voice_replies(int enabled)
 {
     if (enabled>=0) {
@@ -141,39 +139,6 @@ static int voice_replies(int enabled)
         }
     }
     return requested_replies;
-}
-
-static void load_voice_preferences(void)
-{
-    nvs_handle_t handle;
-    uint8_t enabled=1;
-    if (nvs_open("jarvis_voice",NVS_READONLY,&handle)==ESP_OK) {
-        nvs_get_u8(handle,"replies",&enabled);
-        nvs_close(handle);
-    }
-    requested_replies=saved_replies=!!enabled;
-    ESP_LOGI(TAG,"Voice replies %s",enabled ? "on" : "off");
-}
-
-static void save_voice_preferences(void)
-{
-    int enabled=requested_replies;
-    if (enabled==saved_replies) return;
-    nvs_handle_t handle;
-    esp_err_t err=nvs_open("jarvis_voice",NVS_READWRITE,&handle);
-    if (err==ESP_OK) {
-        err=nvs_set_u8(handle,"replies",enabled);
-        if (err==ESP_OK) err=nvs_commit(handle);
-        nvs_close(handle);
-    }
-    if (err==ESP_OK) {
-        saved_replies=enabled;
-        ESP_LOGI(TAG,"Voice replies saved %s",enabled ? "on" : "off");
-    } else {
-        int expected=enabled;
-        atomic_compare_exchange_strong(&requested_replies,&expected,saved_replies);
-        ESP_LOGE(TAG,"Cannot save voice replies: %s",esp_err_to_name(err));
-    }
 }
 
 /* Jarvis's voice: limit peaks for this amplifier, soften hiss with a [1 2 1] low-pass, queue it. */
@@ -276,13 +241,11 @@ static void set_brightness(int percent)
     hal_lcd_set_backlight((uint8_t)(percent < 0 ? 60 : percent));     /* 60: the badge's default */
 }
 
-/* Lua runs on a PSRAM stack. Only the kernel task may persist this value. */
-static atomic_int requested_volume = -1;
+/* The speaker's volume, now. The shell keeps the wearer's (settings.lua). */
 static int speaker_volume(int percent)
 {
-    if (percent == -2) return hal_volume_before_mute();
-    if (percent >= 0) requested_volume = percent;
-    return requested_volume;
+    if (percent >= 0) hal_set_volume(percent);
+    return hal_volume();
 }
 
 static bool wake_allowed(void)
@@ -359,15 +322,13 @@ esp_err_t voice_start(void)
         .on_text = on_text, .on_wifi = on_wifi,
         .kept_read = script_kept_read, .on_script = script_on_script, .on_script_msg = script_on_message, .on_shell_msg = script_on_shell_message,
         .on_script_reply = script_on_reply,
-        .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture, .on_file = script_on_file,
+        .on_script_invoke = script_on_invoke, .on_file = script_on_file,
         .managed_file = script_managed_file,
     };
     s_client = jv_client_new(&cfg);
     if (!s_client) {
         return ESP_ERR_NO_MEM;
     }
-    load_voice_preferences();
-    requested_volume = hal_volume();
     script_hooks_t hooks2 = {.volume = speaker_volume, .wifi_retry = wifi_retry_now, .wifi_edit = wifi_edit,
                              .sound = voice_play_notes, .battery = voice_battery_percent, .brightness = set_brightness,
                              .mic_level = mic_level, .talk = voice_talk, .wake_ready = wake_word_ready, .voice_replies = voice_replies, .playback_busy = playback_busy, .gesture = on_gesture, .forget = voice_forget,
@@ -476,12 +437,6 @@ bool voice_audio_busy(void) { return s_audio_mu && tune_busy(); }
 void voice_audio_pump(void)
 {
     debug_voice_tick();
-    save_voice_preferences();
-    int pct = requested_volume;
-    if (pct >= 0 && pct != hal_volume()) {
-        hal_set_volume(pct);
-        ESP_LOGI(TAG, "Speaker volume %d%%", pct);
-    }
     if (!s_audio_mu || !tune_busy()) return;           /* (a glance: idle most frames) */
     taskENTER_CRITICAL(&s_lock);
     voice_phase_t phase = s_snap.phase;

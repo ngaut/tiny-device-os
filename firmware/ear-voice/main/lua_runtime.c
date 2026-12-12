@@ -28,7 +28,8 @@
    the network task's 16 / 8 KB. The stack is in PSRAM, so that task never touches flash: the storage
    worker loads and saves incoming code, the kernel's task does home and power. */
 #define TASK_STACK (96 * 1024)
-#define UI_EVENT_STEPS 200000  /* Keep shell actions and unattended tile previews short. */
+#define SHELL_STEPS 200000     /* the system shell's callbacks stay short: it answers every touch */
+#define APP_MEMORY (512 * 1024)                          /* an app's Lua heap (PSRAM): the ui library and its own */
 #define FRAME_STEPS BADGE_SCRIPT_FRAME_STEPS               /* VM instructions a frame may take (a few ms on the S3) */
 #ifndef SCRIPT_SCREEN_SWAP
 #define SCRIPT_SCREEN_SWAP 1            /* the display takes RGB565 high byte first */
@@ -62,6 +63,11 @@ static script_hooks_t s_hooks;
 /* The shell's frame rate (sys('frame_rate')): frames for it alone. An app on screen that draws every
    frame gets 60 a second whatever this is. Back to 30 whenever the shell starts again. */
 static atomic_int s_shell_fps = 30;
+static atomic_int s_app_fps = 60;      /* the app's, while it shows: the shell's choice (rt.sys('frame_rate')) */
+static bool s_shell_motion;                      /* the shell asked for the motion sensor (its gestures) */
+#define MOTION_MIN_MS 20                          /* the shell's motion rates (rt.sys('sensors')), held to these */
+#define MOTION_MAX_MS 2000
+static uint32_t s_motion_ms[2] = {40, 200};      /* ms between motion events: moving, still */
 typedef void (*wake_fn)(void);
 static _Atomic(wake_fn) s_kernel_wake;
 static void wake(void) { if (s_kernel_wake) s_kernel_wake(); }
@@ -88,14 +94,16 @@ static atomic_uint s_app_budget;
 static atomic_bool s_wants[N_VM];
 static volatile int s_voice_level;
 static atomic_bool s_voice_busy;
-static int (*s_text)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size);
+static int (*s_text)(uint16_t *fb, const int clip[4], int x, int y, const char *text, uint32_t rgb, int size);
+static bool (*s_has)(const char *text, int size);
 static char s_kept_hash[65];    /* of the app in the store: an unchanged one is not written again */
 static _Atomic uint32_t s_shell_reload_at;    /* 0: none due */
 
 /* ------------------------------------------------------------------ the screen's two layers */
 static uint16_t *s_layer[N_VM];                 /* SQ x SQ each, in the display's byte order (s_pixels_mu) */
 static uint16_t *s_spare;                       /* output workspace while the display borrows APP */
-static struct { int x0, y0, x1, y1; } s_dirty[N_VM];
+static int s_dirty[N_VM][SCRIPT_RECTS][4];      /* what changed in each layer: up to SCRIPT_RECTS rectangles */
+static int s_ndirty[N_VM];
 static atomic_int s_mode = SCRIPT_LAYERS_SHELL;
 static bool s_mode_new = true;                  /* the whole square again */
 static atomic_bool s_app_pending;
@@ -125,17 +133,56 @@ static void copy_pixels(uint16_t *dst, const uint16_t *src, int n)
     if (n & 1) dst[n-1] = swap16(src[n-1]);
 }
 
+static long rect_area(const int r[4]) { return (long)(r[2] - r[0]) * (r[3] - r[1]); }
+static void rect_unite(int a[4], const int b[4])
+{
+    if (b[0] < a[0]) a[0] = b[0];
+    if (b[1] < a[1]) a[1] = b[1];
+    if (b[2] > a[2]) a[2] = b[2];
+    if (b[3] > a[3]) a[3] = b[3];
+}
+/* Add r to the n rectangles in list (room for SCRIPT_RECTS + 1): rectangles that overlap or nearly touch
+   join; past SCRIPT_RECTS, the pair whose union adds least. */
+static void add_rect(int (*list)[4], int *n, const int r[4])
+{
+    if (r[0] >= r[2] || r[1] >= r[3]) return;
+    memcpy(list[(*n)++], r, sizeof(int[4]));
+    for (bool joined = true; joined;) {
+        joined = false;
+        for (int i = 0; i < *n && !joined; i++)
+            for (int j = i + 1; j < *n && !joined; j++) {
+                int u[4] = {list[i][0], list[i][1], list[i][2], list[i][3]};
+                rect_unite(u, list[j]);
+                if (rect_area(u) <= rect_area(list[i]) + rect_area(list[j]) + 1024) {
+                    memcpy(list[i], u, sizeof u);
+                    memcpy(list[j], list[--*n], sizeof u);
+                    joined = true;
+                }
+            }
+    }
+    while (*n > SCRIPT_RECTS) {
+        int bi = 0, bj = 1;
+        long best = -1;
+        for (int i = 0; i < *n; i++)
+            for (int j = i + 1; j < *n; j++) {
+                int u[4] = {list[i][0], list[i][1], list[i][2], list[i][3]};
+                rect_unite(u, list[j]);
+                long grow = rect_area(u) - rect_area(list[i]) - rect_area(list[j]);
+                if (best < 0 || grow < best) best = grow, bi = i, bj = j;
+            }
+        rect_unite(list[bi], list[bj]);
+        memcpy(list[bj], list[--*n], sizeof(int[4]));
+    }
+}
+
 static void grow(int i, int x0, int y0, int x1, int y1)     /* s_pixels_mu held */
 {
     if (i == APP) s_app_pending = true;
-    if (s_dirty[i].x0 >= s_dirty[i].x1) {
-        s_dirty[i].x0 = x0, s_dirty[i].y0 = y0, s_dirty[i].x1 = x1, s_dirty[i].y1 = y1;
-        return;
-    }
-    if (x0 < s_dirty[i].x0) s_dirty[i].x0 = x0;
-    if (y0 < s_dirty[i].y0) s_dirty[i].y0 = y0;
-    if (x1 > s_dirty[i].x1) s_dirty[i].x1 = x1;
-    if (y1 > s_dirty[i].y1) s_dirty[i].y1 = y1;
+    int list[SCRIPT_RECTS + 1][4], n = s_ndirty[i];
+    memcpy(list, s_dirty[i], sizeof s_dirty[i]);
+    add_rect(list, &n, (int[4]){x0, y0, x1, y1});
+    memcpy(s_dirty[i], list, sizeof s_dirty[i]);
+    s_ndirty[i] = n;
 }
 
 /* s_pixels_mu held. Never overwrite a frame still in use by the LCD.
@@ -241,42 +288,40 @@ bool script_screen_snapshot(uint16_t *out)
     return ready;
 }
 
-bool script_compose(uint16_t **out, int r[4])
+int script_compose(uint16_t **out, int rects[SCRIPT_RECTS][4])
 {
-    if (!s_pixels_mu) return false;
+    if (!s_pixels_mu) return 0;
     jv_lock(s_pixels_mu);
-    if (!s_layer[SHELL] || !s_layer[APP]) { jv_unlock(s_pixels_mu); return false; }
-    int mode = s_mode, x0 = SQ, y0 = SQ, x1 = 0, y1 = 0;
-    int shift = s_offset;
+    if (!s_layer[SHELL] || !s_layer[APP]) { jv_unlock(s_pixels_mu); return 0; }
+    int mode = s_mode, shift = s_offset;
     if (s_panel) mode = SCRIPT_LAYERS_SHELL;
     bool use[N_VM] = {mode != SCRIPT_LAYERS_APP,
                       mode != SCRIPT_LAYERS_SHELL || (shift && s_under_mode != SCRIPT_LAYERS_SHELL)};
-    if (s_mode_new) {
-        x0 = y0 = 0, x1 = y1 = SQ;
+    int list[SCRIPT_RECTS + 1][4], n = 0;
+    if (s_mode_new || shift) {                      /* a new arrangement, or a panel sliding: all of it */
+        add_rect(list, &n, (int[4]){0, 0, SQ, SQ});
         s_mode_new = false;
     }
     for (int i = 0; i < N_VM; i++) {
-        if (use[i] && s_dirty[i].x0 < s_dirty[i].x1) {
-            if (s_dirty[i].x0 < x0) x0 = s_dirty[i].x0;
-            if (s_dirty[i].y0 < y0) y0 = s_dirty[i].y0;
-            if (s_dirty[i].x1 > x1) x1 = s_dirty[i].x1;
-            if (s_dirty[i].y1 > y1) y1 = s_dirty[i].y1;
-        }
-        if (use[i]) s_dirty[i].x0 = s_dirty[i].x1 = 0;        /* (a hidden one: drawn whole when shown) */
+        if (!use[i]) continue;                      /* (a hidden one: drawn whole when shown) */
+        for (int k = 0; k < s_ndirty[i]; k++) add_rect(list, &n, s_dirty[i][k]);
+        s_ndirty[i] = 0;
     }
-    bool any = x0 < x1 && y0 < y1;
-    if (any && mode == SCRIPT_LAYERS_APP && !shift && x0 == 0 && y0 == 0 && x1 == SQ && y1 == SQ) {
-        s_spare = *out;
+    if (n == 1 && mode == SCRIPT_LAYERS_APP && !shift && rect_area(list[0]) == (long)SQ * SQ) {
+        s_spare = *out;                             /* the app's whole layer is the frame: no copy */
         *out = s_layer[APP];
-    } else if (any) {
-        if (shift) { x0 = y0 = 0; x1 = y1 = SQ; }
-        compose_rect(*out, mode, shift, x0, y0, x1, y1);
+    } else {
+        uint16_t *o = *out;
+        for (int k = 0; k < n; k++) {
+            compose_rect(o, mode, shift, list[k][0], list[k][1], list[k][2], list[k][3]);
+            o += rect_area(list[k]);
+        }
     }
-    if (any) { r[0] = x0; r[1] = y0; r[2] = x1; r[3] = y1; }
+    memcpy(rects, list, (size_t)n * sizeof(int[4]));
     bool consumed = use[APP] && atomic_exchange(&s_app_pending, false);
     jv_unlock(s_pixels_mu);
     if (consumed) wake();
-    return any;
+    return n;
 }
 
 void script_transfer_done(uint16_t **out)
@@ -374,10 +419,10 @@ static void h_log(const char *line, void *u) { jv_log("%s", line); }
 static void h_lock(void *u) { jv_lock(s_qmu); }
 static void h_unlock(void *u) { jv_unlock(s_qmu); }
 
-static void h_present(const uint16_t *fb, int x0, int y0, int x1, int y1, void *u)
+static void h_present(const uint16_t *fb, const int (*rects)[4], int n, void *u)
 {
     int vm = vm_of(u);
-    put(vm, fb, x0, y0, x1, y1);
+    for (int i = 0; i < n; i++) put(vm, fb, rects[i][0], rects[i][1], rects[i][2], rects[i][3]);
     if (vm == APP) s_app_screen = true;
     if (vm != APP || !s_panel || s_offset) repaint();
 }
@@ -386,6 +431,13 @@ static void h_release(void *u)
 {
     if (vm_of(u) == APP) s_app_screen = false;
 }
+
+/* Jarvis trying an app on: a new app, an edit, the saved app, or a Kept app's update. */
+static bool trial_name(const char *name)
+{
+    return !strncmp(name, "new@", 4) || !strncmp(name, "edit@", 5) || !strncmp(name, "save@", 5) || !strcmp(name, "update");
+}
+static bool h_trial(void *u) { (void)u; return true; }
 
 /* Owned by the script task under s_mu. Preview VMs must never acquire
    the sensor or consume a debug pose intended for the live application. */
@@ -432,9 +484,14 @@ static bool h_imu(float v[10], void *u)
     return true;
 }
 
-static int h_text(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size, void *u)
+static int h_text(uint16_t *fb, const int clip[4], int x, int y, const char *text, uint32_t rgb, int size, void *u)
 {
-    return s_text ? s_text(fb, x, y, text, rgb, size) : 0;
+    return s_text ? s_text(fb, clip, x, y, text, rgb, size) : 0;
+}
+
+static bool h_has(const char *text, int size, void *u)
+{
+    return !s_has || s_has(text, size);
 }
 
 /* The app's show(text) is a wish for the shell, which draws the line. */
@@ -497,22 +554,23 @@ static bool h_sound(const char *notes, void *u)
     if (ok) wake();                               /* (the kernel feeds a melody to the speaker) */
     return ok;
 }
-static int user_light = 60, current_light = 60;
+static int user_light = 60, current_light = 60;   /* the shell's level; now's (an app may set its own) */
 static void h_brightness(int pct, void *u)
 {
     current_light = pct < 0 ? user_light : pct;
     if (s_hooks.brightness) s_hooks.brightness(current_light);
 }
+int script_light(void) { return current_light; }
 static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
 static int h_voice_level(void *u) { return s_voice_level; }
 static int h_battery(void *u) { return s_hooks.battery ? s_hooks.battery() : -1; }
 static int h_store_get(const char *key, char *out, size_t cap, void *u)
 {
-    return vm_of(u) == APP ? app_state_get(key, out, cap) : -1;
+    return vm_of(u) == APP ? app_state_get(key, out, cap) : app_state_shell_get(key, out, cap);
 }
 static int h_store_set(const char *key, const char *value, size_t len, void *u)
 {
-    return vm_of(u) == APP ? app_state_set(key, value, len) : 2;
+    return vm_of(u) == APP ? app_state_set(key, value, len) : app_state_shell_set(key, value, len);
 }
 void script_voice_level(int level) { s_voice_level = level; }
 
@@ -557,18 +615,18 @@ static char *json_dup(const char *s) { return s ? strdup(s) : NULL; }
 static char *h_sys(const char *op, const char *args_json, void *u)
 {
     cJSON *a = cJSON_Parse(args_json);
-    const cJSON *a0 = cJSON_GetArrayItem(a, 0), *a1 = cJSON_GetArrayItem(a, 1), *a2 = cJSON_GetArrayItem(a, 2);
+    const cJSON *a0 = cJSON_GetArrayItem(a, 0), *a1 = cJSON_GetArrayItem(a, 1), *a2 = cJSON_GetArrayItem(a, 2),
+                *a3 = cJSON_GetArrayItem(a, 3), *a4 = cJSON_GetArrayItem(a, 4);
     char *out = NULL;
     badge_script_t *app = s_vm[APP].bs;
     if (!strcmp(op, "catalog")) {
-        if (cJSON_IsString(a0)) out = app_catalog_op(a0->valuestring, a1 ? a1->valueint : 0,
-                                                cJSON_IsNumber(a2) ? a2->valueint : -1, cJSON_GetStringValue(a2),
-                                                cJSON_IsTrue(cJSON_GetArrayItem(a,3)));
+        if (cJSON_IsString(a0)) out = app_catalog_op(a0->valuestring, cJSON_IsNumber(a1) ? a1->valueint : 0,
+                                                cJSON_IsBool(a2) ? cJSON_IsTrue(a2) : cJSON_IsNumber(a2) ? a2->valueint : -1,
+                                                cJSON_GetStringValue(a3), cJSON_GetStringValue(a4));
     } else if (!strcmp(op, "voice_replies")) {
         if (s_hooks.voice_replies) {
             int enabled=s_hooks.voice_replies(cJSON_IsBool(a0) ? cJSON_IsTrue(a0) : -1);
             out=json_dup(enabled ? "true" : "false");
-            wake();
         }
     } else if (!strcmp(op, "wake_word")) {
         out = json_dup(s_hooks.wake_ready && s_hooks.wake_ready() ? "true" : "false");
@@ -586,10 +644,8 @@ static char *h_sys(const char *op, const char *args_json, void *u)
         out = json_dup(ok ? "true" : "false");
     } else if (!strcmp(op, "volume") && s_hooks.volume) {
         int pct = cJSON_IsNumber(a0) && a0->valueint >= 0 && a0->valueint <= 100 ? a0->valueint : -1;
-        if (cJSON_IsString(a0) && !strcmp(a0->valuestring, "previous")) pct = -2;
         char value[16];
         snprintf(value, sizeof value, "%d", s_hooks.volume(pct));
-        if (pct >= 0) wake();
         out = strdup(value);
     } else if (!strcmp(op, "wifi_edit") && cJSON_IsString(a0) && cJSON_IsString(a1)) {
         bool ok = s_hooks.wifi_edit && s_hooks.wifi_edit(a0->valuestring, a1->valuestring);
@@ -635,9 +691,16 @@ static char *h_sys(const char *op, const char *args_json, void *u)
     } else if (!strcmp(op, "frame_rate") && cJSON_IsNumber(a0)) {
         int fps = a0->valueint;
         s_shell_fps = fps < 0 ? 0 : fps > 60 ? 60 : fps;
+        if (cJSON_IsNumber(a1)) s_app_fps = a1->valueint < 0 ? 0 : a1->valueint > 60 ? 60 : a1->valueint;
         wake();
     } else if (!strcmp(op, "sensors")) {              /* what the shell needs now (the app's imu: its own) */
-        if (s_hooks.sensors) s_hooks.sensors(0, cJSON_IsTrue(a0), cJSON_IsTrue(a1));
+        s_shell_motion = cJSON_IsTrue(a0);
+        const cJSON *rates[2] = {a2, a3};                /* (moving ms, still ms): optional */
+        for (int i = 0; i < 2; i++)
+            if (cJSON_IsNumber(rates[i]))
+                s_motion_ms[i] = rates[i]->valueint < MOTION_MIN_MS ? MOTION_MIN_MS :
+                                 rates[i]->valueint > MOTION_MAX_MS ? MOTION_MAX_MS : (uint32_t)rates[i]->valueint;
+        if (s_hooks.sensors) s_hooks.sensors(0, s_shell_motion, cJSON_IsTrue(a1));
     } else if (!strcmp(op, "input")) {               /* is the finger / the key down now */
         char buf[48];
         snprintf(buf, sizeof buf, "{\"finger\":%s,\"key\":%s}", s_finger_now ? "true" : "false", s_key_now ? "true" : "false");
@@ -682,6 +745,8 @@ static struct {
     char hash[65];
 } s_files[MAX_FILES];
 
+static int ui_list(char names[][JV_FILE_NAME_MAX + 1]);
+
 static void tell_files(void)        /* the effective code: the UI release, then synced libraries */
 {
     if (!s_client) return;
@@ -690,11 +755,12 @@ static void tell_files(void)        /* the effective code: the UI release, then 
     for (int i=0;i<MAX_FILES;i++) if (s_files[i].data)
         cJSON_AddStringToObject(files,s_files[i].name,s_files[i].hash);
     jv_unlock(s_files_mu);
-    for (int i=0;i<UI_COUNT;i++) {
-        char hash[65]; const char *name=ui_name(i);
-        if (script_managed_file(name,hash,NULL)) {
-            cJSON_DeleteItemFromObject(files,name);
-            cJSON_AddStringToObject(files,name,hash);
+    char names[UI_FILES][JV_FILE_NAME_MAX + 1];
+    for (int i=0, n=ui_list(names);i<n;i++) {
+        char hash[65];
+        if (script_managed_file(names[i],hash,NULL)) {
+            cJSON_DeleteItemFromObject(files,names[i]);
+            cJSON_AddStringToObject(files,names[i],hash);
         }
     }
     char *manifest=cJSON_PrintUnformatted(files);
@@ -752,77 +818,113 @@ static char *copy_library(const char *data, size_t size, size_t *len)
     return out;
 }
 
-/* Only a complete USB release can override the firmware UI. Never
-   interpret a stale, individually synced library as the trusted shell. */
+/* The system UI: the installed USB release (only a complete one: never a stale, individually synced
+   library), or, with none, the firmware's offline copy: the system UI it was built with (abi/kernel.toml
+   system_ui, marked system) and the app libraries Jarvis syncs (offline fallbacks). A release names its
+   own libraries; s_files_mu guards it. */
 static system_ui_t ui;
 static atomic_bool ui_ready;
-static char *bundled_library(const char *name, size_t *len)
-{
-    static const struct { const char *name, *code; } bundled[] = {
+static const struct { const char *name, *code; bool system; } bundled[] = {
 #include "offline_libraries.inc"
-    };
-    for (size_t i = 0; i < sizeof bundled / sizeof bundled[0]; ++i)
-        if (!strcmp(name, bundled[i].name))
-            return copy_library(bundled[i].code, strlen(bundled[i].code), len);
-    return NULL;
+};
+enum { BUNDLED = sizeof bundled / sizeof bundled[0] };
+
+static int bundled_index(const char *name)
+{
+    for (int i = 0; i < BUNDLED; ++i)
+        if (!strcmp(name, bundled[i].name)) return i;
+    return -1;
 }
 
-static char *h_lib(const char *name, size_t *len, void *u)
+/* The offline copy of `name`; any: a system one too (only while no release is installed: a release
+   that dropped a library drops it). */
+static char *bundled_library(const char *name, size_t *len, bool any)
 {
-    int index = ui_index(name);
-    if (index >= 0) {
-        jv_lock(s_files_mu);
-        const char *source = ui.code[index];
-        char *copy = source ? copy_library(source, strlen(source), len) : NULL;
-        bool installed = source != NULL;
-        jv_unlock(s_files_mu);
-        if (installed) return copy;
-        return bundled_library(name, len);
-    }
-    char *out = NULL;
+    int i = bundled_index(name);
+    if (i < 0 || (!any && bundled[i].system)) return NULL;
+    return copy_library(bundled[i].code, strlen(bundled[i].code), len);
+}
+
+static bool ui_system_locked(const char *name)
+{
+    if (ui.data) return ui_find(&ui, name) >= 0;
+    int i = bundled_index(name);
+    return i >= 0 && bundled[i].system;
+}
+
+static bool ui_system(const char *name)            /* `name` is a system UI library */
+{
     jv_lock(s_files_mu);
-    for (int i = 0; i < MAX_FILES; ++i) {
-        if (!s_files[i].data || strcmp(s_files[i].name, name)) continue;
-        out = copy_library(s_files[i].data, s_files[i].len, len);
-        break;
+    bool system = ui_system_locked(name);
+    jv_unlock(s_files_mu);
+    return system;
+}
+
+static int ui_list(char names[][JV_FILE_NAME_MAX + 1])   /* the system UI's names (copies), at most UI_FILES */
+{
+    int n = 0;
+    jv_lock(s_files_mu);
+    if (ui.data) {
+        for (int i = 0; i < ui.count; i++) snprintf(names[n++], JV_FILE_NAME_MAX + 1, "%s", ui.name[i]);
+    } else {
+        for (int i = 0; i < BUNDLED && n < UI_FILES; i++)
+            if (bundled[i].system) snprintf(names[n++], JV_FILE_NAME_MAX + 1, "%s", bundled[i].name);
     }
     jv_unlock(s_files_mu);
-    if (!out) out = bundled_library(name, len);
+    return n;
+}
+
+static char *h_lib(const char *name, size_t *len, bool *system, void *u)
+{
+    (void)u;
+    char *out = NULL;
+    jv_lock(s_files_mu);
+    bool release = ui.data != NULL;
+    int at = release ? ui_find(&ui, name) : -1;
+    *system = ui_system_locked(name);
+    if (at >= 0) {
+        out = copy_library(ui.code[at], strlen(ui.code[at]), len);
+    } else if (!*system) {
+        for (int i = 0; i < MAX_FILES; ++i) {
+            if (!s_files[i].data || strcmp(s_files[i].name, name)) continue;
+            out = copy_library(s_files[i].data, s_files[i].len, len);
+            break;
+        }
+    }
+    jv_unlock(s_files_mu);
+    if (!out && at < 0) out = bundled_library(name, len, !release);
     return out;
 }
 
 bool script_managed_file(const char *name, char hash[65], void *user)
 {
     (void)user;
-    if (ui_index(name)<0) return false;
+    if (!ui_system(name)) return false;
     if (!hash) return true; /* hello already includes the hashes published by tell_files() */
-    size_t len=0; char *code=h_lib(name,&len,NULL);
+    size_t len=0; bool system; char *code=h_lib(name,&len,&system,NULL);
     hash[0]=0;
     if (code) { jv_sha256_text(code,len,hash); free(code); }
     return true; /* Protected even if allocation failed; never overwrite it. */
 }
 
-typedef struct { uint16_t *pixels; bool drawn; } snapshot_t;
+/* The preview sandbox: the app's first scene, captured whole. */
+typedef struct { uint16_t *screen; bool drawn; } snapshot_t;
 
-static void snapshot(const uint16_t *fb, int x0, int y0, int x1, int y1, void *u)
+static void snapshot(const uint16_t *fb, const int (*rects)[4], int n, void *u)
 {
-    snapshot_t *snap=u;
-    uint16_t *capture=snap->pixels;
-    if (capture) {
-        icon_scale(fb, capture);
-        snap->drawn=true;
-        return;
-    }
-    snap->drawn=badge_script_blit(s_vm[SHELL].bs,fb,0,0,SQ,SQ,NULL,NULL);
+    snapshot_t *snap = u;
+    (void)rects, (void)n;
+    memcpy(snap->screen, fb, SQ * SQ * sizeof *fb);
+    snap->drawn = true;
 }
 
-static bool preview(const char *code, uint16_t *pixels)
+static bool preview(const char *code, uint16_t *screen)
 {
-    snapshot_t snap={.pixels=pixels};
+    snapshot_t snap = {.screen = screen};
     badge_script_host_t h = {.now_ms = h_now, .now_us = h_now_us, .lib = h_lib, .log = h_log,
-        .present = snapshot, .text = h_text, .imu = h_imu, .user = &snap,
-        .realloc = jv_realloc_slow, .mem_limit = 256 * 1024,
-        .step_limit = UI_EVENT_STEPS, .frame_step_limit = FRAME_STEPS};
+        .present = snapshot, .text = h_text, .has = h_has, .imu = h_imu, .user = &snap,
+        .realloc = jv_realloc_slow, .mem_limit = APP_MEMORY,
+        .step_limit = BADGE_SCRIPT_PREVIEW_STEPS, .frame_step_limit = FRAME_STEPS};
     badge_script_t *vm = badge_script_new(&h);
     if (!vm) return false;
     if (!badge_script_load(vm, "preview", code)) {
@@ -833,24 +935,38 @@ static bool preview(const char *code, uint16_t *pixels)
     return snap.drawn;
 }
 
-static bool icon_mask(int x, int y, void *user)
-{
-    return icon_pixel(x,y,*(const bool *)user);
-}
+/* A tile icon is ready: the shell draws its tiles again. */
+static void icon_ready(void) { script_shell_event(KABI_EVENT_ICONS, NULL); }
 
-static void paint_icon(const uint16_t *pixels, int slot, bool marked)
+/* The shell's host images: "icon:<slot>" (a tile icon, its round corners masked) and "preview" (the
+   last app preview shown: its 240 x 240 square). */
+static uint32_t h_image(const char *key, uint16_t *fb, const int clip[4], int x, int y, int w, int h, void *u)
 {
-    if (slot < 0 || slot >= 6) return;
-    int left = SQ_AT + icon_left(slot);
-    int top = SQ_AT + icon_top(slot);
-    /* A direct write to s_layer would be overwritten by the next Lua
-       publication (notably the full-rim halo). Keep one source of pixels. */
-    badge_script_blit(s_vm[SHELL].bs,pixels,left,top,ICON,ICON,icon_mask,&marked);
+    (void)u;
+    const uint16_t *pixels = NULL;
+    uint32_t rev = 0;
+    int slot = 0, at = 0, size = w;
+    int index = 0;
+    if (sscanf(key, "icon:%d", &index) == 1 && (slot = app_catalog_slot(index))) {
+        rev = app_preview_icon(slot, app_catalog_source(slot), &pixels);
+        size = ICON;
+    } else if (!strcmp(key, "preview")) {
+        rev = app_preview_screen(&pixels);
+        at = SQ_AT, size = SQ;
+    }
+    if (!rev || !fb) return rev;
+    for (int r = clip[1]; r < clip[3]; r++)
+        for (int c = clip[0]; c < clip[2]; c++) {
+            int px = c - x, py = r - y;
+            if (px >= w || py >= h || (slot && !icon_pixel(px, py, false))) continue;
+            fb[r * SQ + c] = pixels[(py + at) * size + px + at];
+        }
+    return rev;
 }
 
 const char *script_on_file(const char *name, const char *data, size_t len, void *user)
 {
-    if (ui_index(name)>=0) return NULL;
+    if (ui_system(name)) return NULL;
     if (len > MAX_FILE) return "the library is larger than the badge keeps";
     if (!hold_file(name,data,len,true)) return "Could not save library. Check badge storage.";
     tell_files();
@@ -872,6 +988,25 @@ static void replay(int vm)              /* where things stand, to one that just 
     }
 }
 
+static void no_present(const uint16_t *fb, const int (*rects)[4], int n, void *u) { (void)fb, (void)rects, (void)n, (void)u; }
+
+/* The check (badge_scripts/lib/check.lua) in a sandbox of its own, freed after: the app then starts
+   fresh, without the check's memory or anything it touched. NULL, or the flaw (a static buffer). */
+static const char *check_trial(const char *code)
+{
+    static char flaw[256];
+    badge_script_host_t h = {.now_ms = h_now, .now_us = h_now_us, .lib = h_lib, .log = h_log, .present = no_present,
+        .text = h_text, .has = h_has, .imu = h_imu, .store_get = h_store_get, .trial = h_trial,
+        .realloc = jv_realloc_slow, .mem_limit = APP_MEMORY, .step_limit = BADGE_SCRIPT_STEP_LIMIT,
+        .frame_step_limit = FRAME_STEPS};
+    badge_script_t *vm = badge_script_new(&h);
+    if (!vm) return "No memory to check this app.";
+    const char *e = badge_script_load(vm, "check", code);
+    if (e) snprintf(flaw, sizeof flaw, "%s", e);
+    badge_script_free(vm);
+    return e ? flaw : NULL;
+}
+
 static const char *load_here(int vm, const char *name, const char *code)   /* s_mu held */
 {
     if (vm == APP) {
@@ -882,7 +1017,9 @@ static const char *load_here(int vm, const char *name, const char *code)   /* s_
     }
     badge_script_t *bs = s_vm[vm].bs;
     if (vm == SHELL && s_panel) panel_position(false, 0);
-    const char *err = badge_script_load(bs, name, code);
+    const char *err = vm == APP && code && *code && trial_name(name) ? check_trial(code) : NULL;
+    if (err) return err;                           /* (the app on screen goes on as it was) */
+    err = badge_script_load(bs, name, code);
     if (vm == APP) {
         jv_script_running(!local_app && badge_script_running(bs));
         if (!badge_script_running(bs)) s_app_screen = false;
@@ -909,9 +1046,10 @@ static bool shell_from_file(void)       /* s_mu held, script task */
 {
     size_t n = 0;
     s_shell_fps = 30;
-    app_catalog_ui_loading();
+    s_app_fps = 60;
     app_preview_reset();
-    char *code = h_lib("shell", &n, NULL);
+    bool system;
+    char *code = h_lib("shell", &n, &system, NULL);
     const char *err = load_here(SHELL, "shell", code ? code : "");
     if (err) jv_log("script: the shell does not run (%s)", err);
     free(code);
@@ -946,7 +1084,14 @@ static void apply_ui(void)
     if (!ui_force && shell_busy()) ui_result = 252;
     else {
         ui_exchange(ui_request);
-        if (shell_from_file() && badge_script_wants_frames(s_vm[SHELL].bs)) ui_result = 1;
+        /* A release is taken only when its shell loads and draws a frame: the shell first shows
+           anything (ui.show, gfx.scene) in its frame callback, so loading alone proves little. */
+        bool ok = shell_from_file() && badge_script_wants_frames(s_vm[SHELL].bs);
+        if (ok) {
+            badge_script_frame(s_vm[SHELL].bs);
+            ok = badge_script_error(s_vm[SHELL].bs) == NULL;
+        }
+        if (ok) ui_result = 1;
         else {
             ui_result = 253;
             ui_exchange(ui_request);
@@ -1004,6 +1149,29 @@ static void run_load_request(int vm, const char *name, const char *code, bool sy
     }
 }
 
+/* The shell's motion events: the fused pose while it asked for the motion sensor, one every
+   s_motion_ms[0] while the badge moves and s_motion_ms[1] while it is still (rt.sys('sensors'): the
+   shell's choice, held to MOTION_MIN_MS..MOTION_MAX_MS). */
+static uint32_t s_motion_at;
+static uint32_t motion_due(void)                 /* ms until the next, UINT32_MAX when none is wanted */
+{
+    if (!s_shell_motion) return UINT32_MAX;
+    pose_state_t st;
+    uint32_t period = s_motion_ms[pose_get(&st) && !st.still ? 0 : 1];
+    int32_t left = (int32_t)(s_motion_at + period - jv_now_ms());
+    return left <= 0 ? 0 : (uint32_t)left;
+}
+static void send_motion(void)
+{
+    pose_state_t st;
+    if (motion_due() || !pose_get(&st)) return;
+    s_motion_at = jv_now_ms();
+    char args[160];
+    snprintf(args, sizeof args, "[%.2f,%.2f,%.3f,%.1f,%.1f,%.1f,%s]", st.pitch, st.roll, st.accel[2],
+             st.gyro[0], st.gyro[1], st.gyro[2], st.still ? "true" : "false");
+    post_event(s_vm[SHELL].bs, KABI_EVENT_MOTION, args);
+}
+
 static void tick_here(void)
 {
     for (int i = 0; i < N_VM; i++) {
@@ -1013,6 +1181,7 @@ static void tick_here(void)
             v->req.pending = false;
         }
     }
+    if (s_vm[SHELL].bs) send_motion();
     unsigned frames = atomic_exchange(&s_frame_due, 0);
     for (int i = 0; i < N_VM; i++) {
         badge_script_tick(s_vm[i].bs);
@@ -1080,6 +1249,8 @@ static void script_task(void *arg)
             int32_t d = (int32_t)(s_shell_reload_at - jv_now_ms());
             wait = d <= 0 ? 0 : (uint32_t)d < wait ? (uint32_t)d : wait;
         }
+        uint32_t m = motion_due();
+        if (m < wait) wait = m;
         jv_unlock(s_mu);
         if (wait) jv_event_wait(s_wake, wait);
     }
@@ -1222,13 +1393,14 @@ void script_init(jv_client_t *client)
                                  .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                                  .show = h_show, .release = h_release, .sound = h_sound, .battery = h_battery,
                                  .call = h_call, .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
-                                 .voice_level = h_voice_level, .present = h_present, .text = h_text,
+                                 .voice_level = h_voice_level, .present = h_present, .text = h_text, .has = h_has,
+                                 .image = i == SHELL ? h_image : NULL,
                                  .now_us = h_now_us, .imu = h_imu, .user = &s_vm[i],
-                                 .store_get = i == APP ? h_store_get : NULL, .store_set = i == APP ? h_store_set : NULL,
+                                 .store_get = h_store_get, .store_set = h_store_set,
                                  .sys = i == SHELL ? h_sys : NULL,
-                                 .mem_limit = i == SHELL ? BADGE_SCRIPT_SHELL_MEMORY : 256 * 1024,
-                                 .step_limit = i == SHELL ? UI_EVENT_STEPS : BADGE_SCRIPT_STEP_LIMIT,
-                                 .frame_step_limit = FRAME_STEPS, .one_picture = i == APP};
+                                 .mem_limit = i == SHELL ? BADGE_SCRIPT_SHELL_MEMORY : APP_MEMORY,
+                                 .step_limit = i == SHELL ? SHELL_STEPS : BADGE_SCRIPT_STEP_LIMIT,
+                                 .frame_step_limit = FRAME_STEPS};
         s_vm[i].bs = badge_script_new(&h);
     }
     if (!s_vm[SHELL].bs || !s_vm[APP].bs) return;
@@ -1245,14 +1417,14 @@ void script_init(jv_client_t *client)
     static char names[MAX_FILES][JV_FILE_NAME_MAX + 1];
     int nf = jv_file_list(names, MAX_FILES);
     for (int i = 0; i < nf; i++) {
-        if (ui_index(names[i])>=0) continue; /* Package or bundled recovery only. */
+        if (ui_system(names[i])) continue; /* Package or bundled recovery only. */
         char *d = NULL;
         size_t n = 0;
         if (jv_file_load(names[i], &d, &n) && n <= MAX_FILE) hold_file(names[i], d, n, false);
         free(d);
     }
     tell_files();
-    app_preview_init(s_mu, TASK_STACK, preview, paint_icon);
+    app_preview_init(s_mu, TASK_STACK, preview, icon_ready);
     s_threaded = jv_thread_start("script", script_task, NULL, TASK_STACK);
     /* The shell starts on the script task (its stack: loading facekit nests deeper than this task's
        8 KB would take), at once. */
@@ -1320,26 +1492,6 @@ static void activity(const char *code, const char *note)
     jv_client_script_hash(s_client,hash);  /* release calls after the identity update */
 }
 
-/* Watch early timers and frames before the durable source changes. Only the
-   caller waits (the storage worker or the network task): input, audio and Lua run on. */
-static const char *watch_startup(void)
-{
-    static char err[256];
-    const uint32_t startup_ms = 1200;
-    badge_script_t *bs = s_vm[APP].bs;
-    jv_lock(s_mu);
-    bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
-    if (watch && !badge_script_error(bs)) {
-        jv_unlock(s_mu);
-        jv_sleep_ms(startup_ms);
-        jv_lock(s_mu);
-    }
-    const char *failure = badge_script_error(bs);
-    if (failure) snprintf(err, sizeof err, "%s", failure);
-    jv_unlock(s_mu);
-    return failure ? err : NULL;
-}
-
 /* Jarvis's direct installs: a new app, an edit of the open one, the saved app.
    A Kept app's staged version is the catalog's (install_version). */
 static const char *install_remote(const char *name, const char *code)
@@ -1369,7 +1521,6 @@ static const char *install_remote(const char *name, const char *code)
     int previous_local=local_app;
     local_app=0;
     const char *e = load_app(create ? APP_STATE_NEW : edit ? previous : APP_STATE_NONE, name, code);
-    if (!e && *code) e = watch_startup();
     if (!e && (create || edit)) {
         int slot=app_catalog_save_generated(edit ? previous : 0,code);
         if (slot) {
@@ -1430,7 +1581,7 @@ static const char *try_version(int slot, const char *code)
     remote_active = false;
     if (local_app) jv_script_running(false);
     const char *e = load_app(slot, generated ? "update" : "local", code);
-    return e ? e : watch_startup();
+    return e;
 }
 
 static const char *check_version(const char *code)
@@ -1565,35 +1716,6 @@ void script_on_message(const char *data_json, void *user) { if (!local_app) mess
 void script_on_shell_message(const char *data_json, void *user) { message_to(SHELL, data_json); }
 
 /* A picture for the app's screen (picture()): w x h RGB565 (little endian), scaled to the square. */
-void script_on_picture(int w, int h, const char *b64, void *user)
-{
-    if (local_app) return;
-    if (w < 1 || h < 1 || w > SQ || h > SQ || !s_vm[APP].bs) return;
-    size_t want = (size_t)w * h * 2;
-    uint8_t *px = jv_alloc_big(want);
-    if (!px) return;
-    size_t n = jv_base64_decode(b64, px, want);
-    if (n == want && s_app_screen) {        /* (the app let go of the screen before it came: not now) */
-        int at, size;                       /* the app's canvas: the square, or the whole screen */
-        badge_script_canvas(s_vm[APP].bs, &at, &size);
-        jv_lock(s_pixels_mu);
-        if (!s_layer[APP]) { jv_unlock(s_pixels_mu); free(px); return; }
-        writable_app(at == 0 && size == SQ);
-        for (int y = 0; y < size; y++) {
-            const uint8_t *row = px + (size_t)(y * h / size) * w * 2;
-            uint16_t *dst = s_layer[APP] + (y + at) * SQ + at;
-            for (int x = 0; x < size; x++) {
-                const uint8_t *p = row + (x * w / size) * 2;
-                dst[x] = swap16((uint16_t)(p[0] | p[1] << 8));
-            }
-        }
-        grow(APP, at, at, at + size, at + size);
-        jv_unlock(s_pixels_mu);
-        repaint();
-    }
-    free(px);
-}
-
 /* ------------------------------------------------------------------ the kernel's loop */
 void script_finger(int state, int x, int y)
 {
@@ -1615,9 +1737,9 @@ static unsigned frame_rate(int vm)
 {
     if (vm == SHELL) return script_shell_running() ? s_shell_fps : 30;
     if (!s_wants[APP] || !app_drawable()) return 0;
-    /* A fully opaque panel needs a live app but no foreground refresh.
-       Events, timers and elapsed frame time are independent of this rate. */
-    return s_panel && s_offset == 0 ? 15 : 60;
+    /* How fast a showing app draws is the shell's (60 until it says; it slows it behind a panel and
+       stops it at rest). Events, timers and elapsed frame time are independent of this rate. */
+    return script_shell_running() ? (unsigned)s_app_fps : 60;
 }
 
 static uint32_t vm_wait(int vm, uint32_t now, bool take)
@@ -1656,7 +1778,12 @@ void script_set_wake(void (*fn)(void), void (*draw)(void))
     repaint(); /* includes frames produced before the kernel task started */
 }
 
-void script_set_text(int (*fn)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size)) { s_text = fn; }
+void script_set_font(int (*text)(uint16_t *fb, const int clip[4], int x, int y, const char *text, uint32_t rgb, int size),
+                     bool (*has)(const char *text, int size))
+{
+    s_text = text;
+    s_has = has;
+}
 
 void script_tick(void)
 {
@@ -1758,10 +1885,21 @@ char *script_debug_state(void)
     cJSON_AddNumberToObject(o,"shell_frames",s_frames[SHELL]);
     cJSON_AddNumberToObject(o,"app_frames",s_frames[APP]);
     if (s_vm[APP].bs) {
-        uint32_t call_us,screen_us;
-        badge_script_timing(s_vm[APP].bs,&call_us,&screen_us);
-        cJSON_AddNumberToObject(o,"app_last_call_ms",call_us/1000.0);      /* (a tap's handler, say) */
-        cJSON_AddNumberToObject(o,"app_present_to_screen_ms",screen_us/1000.0);
+        for (int v = 0; v < N_VM; v++) {           /* each VM's time so far, by kind: where the CPU goes */
+            if (!s_vm[v].bs) continue;
+            const badge_script_timing_t t = badge_script_timing(s_vm[v].bs);
+            cJSON *cpu=cJSON_AddObjectToObject(o,v==APP ? "app_cpu_us" : "shell_cpu_us");
+            cJSON_AddNumberToObject(cpu,"frames",t.frames_us);
+            cJSON_AddNumberToObject(cpu,"timers",t.timers_us);
+            cJSON_AddNumberToObject(cpu,"other",t.other_us);
+        }
+        const badge_script_timing_t t = badge_script_timing(s_vm[APP].bs);
+        cJSON *call=cJSON_AddObjectToObject(o,"app_last_call");     /* (a tap's handler or a timer) */
+        cJSON_AddNumberToObject(call,"ms",t.call_us/1000.0);
+        cJSON_AddNumberToObject(call,"instructions",t.call_steps);
+        cJSON_AddNumberToObject(call,"pixels",t.call_pixels);
+        cJSON_AddNumberToObject(call,"present_ms",t.call_present_us/1000.0);
+        cJSON_AddNumberToObject(o,"app_present_to_screen_ms",t.screen_us/1000.0);
     }
     cJSON *motion=cJSON_AddObjectToObject(o,"motion");
     cJSON_AddBoolToObject(motion,"app_requested",app_motion.requested);
@@ -1784,9 +1922,9 @@ char *script_debug_state(void)
         if (!app_catalog_source(slot)) continue;
         cJSON *app=cJSON_CreateObject();
         cJSON_AddNumberToObject(app,"slot",slot);
-        const char *names[]={"title","state","id","name"};
-        for (unsigned i=0;i<4;i++) {
-            char *json=app_catalog_op(names[i],slot,0,NULL,false);
+        const char *names[]={"title","kept","tag","id","name","source"};
+        for (unsigned i=0;i<6;i++) {
+            char *json=app_catalog_op(names[i],slot,0,NULL,NULL);
             cJSON *v=json ? cJSON_Parse(json) : NULL;
             if (v) cJSON_AddItemToObject(app,names[i],v);
             free(json);
@@ -1796,9 +1934,10 @@ char *script_debug_state(void)
     cJSON_AddItemToObject(o,"apps",apps);
     jv_unlock(s_mu);
     cJSON *libs=cJSON_AddObjectToObject(o,"ui_hashes");
-    for (int i=0;i<UI_COUNT;i++) {
+    char names[UI_FILES][JV_FILE_NAME_MAX + 1];
+    for (int i=0, n=ui_list(names);i<n;i++) {
         char hash[65];
-        if (script_managed_file(ui_name(i),hash,NULL)) cJSON_AddStringToObject(libs,ui_name(i),hash);
+        if (script_managed_file(names[i],hash,NULL)) cJSON_AddStringToObject(libs,names[i],hash);
     }
     char *json=cJSON_PrintUnformatted(o);
     cJSON_Delete(o);

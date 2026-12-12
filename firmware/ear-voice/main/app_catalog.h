@@ -25,7 +25,6 @@ typedef struct {
 
 void app_catalog_init(app_catalog_host_t host);
 bool app_catalog_busy(void);
-void app_catalog_ui_loading(void);
 bool app_catalog_generated(int slot);
 int app_catalog_startup_generated(void);
 void app_catalog_remember_launch(int slot);
@@ -34,8 +33,12 @@ int app_catalog_save_generated(int target, const char *code);
 struct cJSON *app_catalog_kept_json(void);
 struct cJSON *app_catalog_revision_json(const char *digest, const char **error);
 const char *app_catalog_stage(const char *digest, const char *code);
-/* Lua task only. The caller owns the returned JSON. */
-char *app_catalog_op(const char *op, int slot, int value, const char *name, bool marked);
+/* Lua task only (the shell's rt.sys('catalog', op, slot, value, name, tag)): a record's facts
+   (count, revision, pending, active, exists, kept, name, tag, source, title, id, update, paused,
+   preview) or a job (run, stop, file, delete, apply, discard). The caller owns the returned JSON. */
+char *app_catalog_op(const char *op, int slot, int value, const char *name, const char *tag);
+/* The storage slot of the shell's catalog index (the saved Jarvis app follows the Kept ones), or 0. */
+int app_catalog_slot(int index);
 
 /* Borrow source only at startup or while holding switch_lock or vm_lock. */
 const char *app_catalog_source(int slot);

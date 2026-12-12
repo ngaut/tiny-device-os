@@ -55,7 +55,7 @@ DEFAULT_GAP = 60
 PER_HOUR = 20
 TICK = 1.0
 # The tools that change the instructions: never in a turn an instruction started (turn.run_turn), so
-# carrying one out cannot add more (one gesture added three, 2026-12-01).
+# carrying one out cannot add more.
 CHANGES = ("standing_add", "standing_remove")
 # An instruction that only says something ("Say: nodded.", "说：你好"): Jarvis says it, no model turn.
 _SAY = re.compile(r"\s*(?:say|说)\s*[:：]\s*(.+?)\s*", re.I | re.S)

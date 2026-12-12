@@ -18,11 +18,13 @@ class UiSleep(unittest.TestCase):
             root=Path(tmp);files=root/'files';files.mkdir();initial=root/'initial';initial.mkdir()
             for name in NAMES:
                 code=(LIB/(name+'.lua')).read_bytes()
-                if name=='shell':code+=b"\nafter(200,function() sys('backlight',20) end)\n"
+                if name=='shell':code+=b"\nrt.after(200,function() use('prefs').set_light(20) end)\n"   # the wearer picks Low
                 (initial/(name+'.lua')).write_bytes(code)
             (files/'.system-ui').write_bytes(package(initial))
             blob=package();(files/'.update').write_bytes(blob)
-            original="show('Keep me')\n"
+            # An app whose line (its show, replayed to the shell as app state) must not wake the screen.
+            original=("local ui=use 'ui' ui.app{view=function() return ui.page{ui.title 'Keep me'} end,"
+                      "update=function(s,e,fx) if e.type=='start' then fx.show('Keep me') end end}\n")
             if app:(root/'key.lua').write_text(original)
             env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
                      JV_UI_UPDATE_AT='900',JV_UI_UPDATE_HASH=hashlib.sha256(blob).hexdigest(),
@@ -47,13 +49,48 @@ class UiSleep(unittest.TestCase):
                 marker='VOICE_WAKE' if 'JV_WAKE_AT' in wake else 'TAP ' if 'JV_TAPS' in wake else 'KEY '
                 self.assertIn(marker,after,after)
                 self.assertNotIn('BRIGHTNESS 20',after.split(marker)[0], 'UI reload woke a sleeping screen')
-                self.assertIn('BRIGHTNESS 20',after,'Wake failed to restore the native saved brightness: '+run.stdout+run.stderr)
+                self.assertIn('BRIGHTNESS 20',after,'Wake failed to restore the kept brightness: '+run.stdout+run.stderr)
             self.assertNotIn('BRIGHTNESS 0',after,'The wake went straight back to black')
             if sleep:   # the Mac's Cloud relay sleeps and wakes on these lines (usb_bridge.RestGate)
                 log=run.stdout+run.stderr
                 self.assertIn('standby: screen off',log)
                 self.assertIn('standby: screen on',log.split('standby: screen off',1)[1])
             if app:self.assertEqual((root/'key.lua').read_text(),original)
+
+    def test_kept_settings_return_at_start(self):
+        """The shell's store from an earlier boot: its brightness lights the badge (prefs.restore)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);files=root/'files';files.mkdir()
+            (files/'.system-ui').write_bytes(package())
+            (files/'.state-shell').write_bytes(b'\x05\x02\x00light35\x07\x01\x00replies0')
+            env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),JV_IP_DELAY_MS='6000',
+                     ASAN_OPTIONS='detect_leaks=0')
+            run=subprocess.run([str(SIM),'127.0.0.1','1','-','2'],env=env,capture_output=True,text=True,timeout=8)
+            self.assertEqual(run.returncode,0,run.stderr)
+            self.assertIn('BRIGHTNESS 35',run.stdout,run.stdout+run.stderr)
+            self.assertNotIn('BRIGHTNESS 60',run.stdout)
+
+    def test_app_frames_stop_at_rest(self):
+        """The shell sets a showing app's frame rate: none while the screen rests, back on wake."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);files=root/'files';files.mkdir()
+            (files/'.system-ui').write_bytes(package())
+            (root/'key.lua').write_text("local ui=use 'ui' local n=0 ui.app{tick=function() return 'frame' end,"
+                                        "view=function() return ui.page{ui.title 'Frames'} end,"
+                                        "update=function(s,e) if e.type=='frame' then n=n+1 print('APPFRAME '..n) end end}\n")
+            env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),JV_IP_DELAY_MS='6000',
+                     JV_STANDBY_AT='1200',JV_KEYS='2600:80',ASAN_OPTIONS='detect_leaks=0')
+            run=subprocess.run([str(SIM),'127.0.0.1','1','-','4'],env=env,stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT,text=True,timeout=10)
+            self.assertEqual(run.returncode,0,run.stdout)
+            log=run.stdout
+            self.assertIn('standby: screen off',log,log)
+            before,rest=log.split('standby: screen off',1)
+            self.assertIn('standby: screen on',rest,log)
+            asleep,after=rest.split('standby: screen on',1)
+            self.assertGreater(before.count('APPFRAME'),5,log)
+            self.assertLessEqual(asleep.count('APPFRAME'),1,'The app drew while the screen rested')
+            self.assertGreater(after.count('APPFRAME'),5,'App frames did not return on wake')
 
     def test_key_wakes_after_asleep_ui_update(self):self.exercise({'JV_KEYS':'1600:80'})
     def test_key_wakes_after_sleep_without_update(self):self.exercise({'JV_KEYS':'1600:80'},update=False)

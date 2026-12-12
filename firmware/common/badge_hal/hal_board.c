@@ -362,39 +362,9 @@ float hal_battery_v(void)
 }
 
 /* ------------------------------------------------------------------ the speaker's volume */
-static atomic_int s_volume = -1;
-static atomic_int s_before_mute = 30;
+/* Now's only: the shell keeps the wearer's level (settings.lua) and sets it when it starts. */
+static atomic_int s_volume = 80;
 
-int hal_volume_before_mute(void) { return s_before_mute; }
+int hal_volume(void) { return s_volume; }
 
-int hal_volume(void)
-{
-    if (s_volume >= 0) return s_volume;
-    s_volume = 80;
-    hal_nvs_ensure();
-    nvs_handle_t h;
-    if (nvs_open("badge", NVS_READONLY, &h) == ESP_OK) {
-        uint8_t v;
-        if (nvs_get_u8(h, "volume", &v) == ESP_OK && v <= 100) s_volume = v;
-        if (nvs_get_u8(h, "before_mute", &v) == ESP_OK && v > 0 && v <= 100) s_before_mute = v;
-        nvs_close(h);
-    }
-    return s_volume;
-}
-
-void hal_set_volume(int percent)
-{
-    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
-    if (!percent && s_volume > 0) s_before_mute = s_volume;
-    s_volume = percent;
-    hal_nvs_ensure();
-    nvs_handle_t h;
-    if (nvs_open("badge", NVS_READWRITE, &h) != ESP_OK) return;
-    hal_flash_window(150);
-    esp_err_t err = nvs_set_u8(h, "volume", (uint8_t)percent);
-    if (err == ESP_OK && !percent) err = nvs_set_u8(h, "before_mute", (uint8_t)s_before_mute);
-    if (err == ESP_OK) err = nvs_commit(h);
-    if (err != ESP_OK) ESP_LOGW(TAG, "Could not save speaker level");
-    hal_flash_window_end();
-    nvs_close(h);
-}
+void hal_set_volume(int percent) { s_volume = percent < 0 ? 0 : percent > 100 ? 100 : percent; }

@@ -241,7 +241,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             tool_list = [t for t in tool_list
                          if t["function"]["name"] not in standing.CHANGES]
         m["tools"] = []
-        program_failed = False        # badge_program failed this turn: not again (it was tried 4 times, 2026-12-01)
+        program_failed = False        # badge_program failed this turn: it is not tried again
         program_announced = False
         for _ in range(4):                                  # at most 4 tool rounds
             messages = [{"role": "system", "content": system}] + sess.history + [status] + new[1:]
@@ -371,8 +371,7 @@ def zh_time(hour, minute):
 
 
 def zone():
-    """The wearer's time zone as "UTC+08:00 (Asia/Shanghai)": without it the model took local time
-    for New York's and answered "what time is it in Tokyo?" wrongly (2026-12-10)."""
+    """The wearer's time zone as "UTC+08:00 (Asia/Shanghai)", so the model can convert local time."""
     offset = time.strftime("%z")
     name = ""
     with contextlib.suppress(OSError):
@@ -401,7 +400,8 @@ def on_screen(hv):
     header = scripts.APP_HEADER.match(source or "")
     title = header[2] if header else (scripts._what(source) if source else "")
     named = f"the app \u201c{title}\u201d" if title else "an app"
-    return f"on screen: {named}; a change to what the wearer sees is a badge_program edit of this app"
+    return (f"on screen: {named}; a change to this app (its look or behaviour) is a badge_program edit of it; "
+            "an app for something else is a badge_program create (its own tile; this one stays)")
 
 
 def live_status(hv, caps):

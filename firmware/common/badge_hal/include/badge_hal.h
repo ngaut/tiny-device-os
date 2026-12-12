@@ -66,7 +66,6 @@ esp_err_t hal_appdata_dir(char *out, size_t out_len);    /* mounts it, makes /ap
 /* battery and speaker */
 float hal_battery_v(void);             /* 0 = unknown */
 int hal_volume(void);                  /* percent */
-int hal_volume_before_mute(void);
 void hal_set_volume(int percent);
 
 #ifdef __cplusplus

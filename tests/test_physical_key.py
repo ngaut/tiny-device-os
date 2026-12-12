@@ -15,6 +15,28 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PhysicalKey(unittest.TestCase):
+    def test_shell_decides_one_and_two_presses(self):
+        """The real shell (shell.lua) in the simulator: a press that wakes the screen does nothing more,
+        the next sleeps it, two go Home, a hold (talking: offline here) asks for nothing."""
+        import hashlib, sys
+        sys.path.insert(0, str(ROOT))
+        from scripts.update_badge_ui import package
+        from scripts.checkout_tmp import SIM
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = root / 'files'
+            files.mkdir()
+            (files / '.system-ui').write_bytes(package())
+            env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'), JV_IP_DELAY_MS='9000',
+                       ASAN_OPTIONS='detect_leaks=0', JV_STANDBY_AT='400',
+                       JV_KEYS='1000:80,2000:80,3000:80,3150:80,4000:600')
+            run = subprocess.run([str(SIM), '127.0.0.1', '1', '-', '5'], env=env, capture_output=True,
+                                 text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            actions = [l.split()[1] for l in run.stdout.splitlines() if l.startswith('ACTION ')]
+            self.assertEqual(actions, ['sleep', 'home'], run.stdout[-2000:])     # (the hold: no action)
+
+
     def test_native_wake_and_click_handling(self):
         source = (ROOT / 'firmware/ear-voice/main/kernel.c').read_text()
         # Compile the actual private handler, not a second implementation of it.
@@ -60,44 +82,40 @@ int main(void) {
     /* A held boot/wake-from-deep-sleep key must not turn off the new screen. */
     advance(true,1000); advance(false,500);
     assert(downs==0 && sleeps==0 && light==20);
-    /* Switch bounce cannot create an extra click or wake. */
+    /* Switch bounce cannot create an extra press. */
     light=0; advance(true,5); advance(false,5);
     advance(true,8); advance(false,500);
-    assert(downs==0 && sleeps==0 && light==0);
-    /* A real wake survives release AND the 400 ms click-classification delay. */
+    assert(downs==0 && sleeps==0);
+    /* With a shell, every press goes to it (shell.lua decides what one and two presses and a hold
+       mean): the kernel neither sleeps, goes Home nor talks. */
     click(); advance(false,600);
-    assert(downs==1 && ups==1 && light==20 && sleeps==0);
-    /* The next single click while awake still means standby. */
     click(); advance(false,600);
-    assert(light==0 && sleeps==1);
-    /* Repeated wake/sleep cycles must refresh the remembered wake flag. */
-    for(unsigned i=0;i<3;i++) {
-        click(); advance(false,600); assert(light==20 && sleeps==1+i);
-        click(); advance(false,600); assert(light==0 && sleeps==2+i);
-    }
-    /* A slow Lua dispatch must not make native click handling re-sleep. */
-    click(); light=0; advance(false,600);
-    assert(sleeps==4); light=20;
-    /* Double click remains Home, including when the first press wakes. */
-    light=0; click(); click(); advance(false,600);
-    assert(homes==1 && sleeps==4 && light==20 && offs==0);
-    /* Holding to speak must not become a short single-click standby. */
+    click(); click(); advance(false,600);
     advance(true,350); advance(false,600);
-    assert(sleeps==4 && offs==0 && light==20);
-    /* Triple click retains power-off, without an intermediate standby. */
-    click(); click(); click(); assert(offs==1 && sleeps==4);
-    /* The debug key: a double click pattern goes Home by the same rules; a real press cancels it. */
+    assert(downs==5 && ups==5 && sleeps==0 && homes==0 && talks==0 && offs==0);
+    /* Three presses turn the badge off, shell or not. */
+    click(); click(); click(); assert(offs==1 && sleeps==0);
     advance(false,600);
+    /* The debug key: its presses reach the shell as the key's do; a real press cancels it. */
     s_vkey_ms[0]=80, s_vkey_ms[1]=120, s_vkey_ms[2]=80, s_vkey_n=3;
     atomic_store(&s_vkey_result,0); atomic_store(&s_vkey_ready,true);
     advance(false,800);
-    assert(homes==2 && atomic_load(&s_vkey_result)==1 && !s_vkey_active);
+    assert(downs==10 && homes==0 && atomic_load(&s_vkey_result)==1 && !s_vkey_active);
     s_vkey_ms[0]=800, s_vkey_n=1;
     atomic_store(&s_vkey_result,0); atomic_store(&s_vkey_ready,true);
     advance(false,100); advance(true,100);
     assert(atomic_load(&s_vkey_result)==2 && !s_vkey_active);
+    advance(false,600);
     (void)s_vkey_busy;                             /* (the USB side's guard: not used here) */
-    puts("Native button: boot guard, bounce, wake, standby, repeated cycles, delayed Lua, double, hold, triple, debug key passed");
+    /* Without a shell (safe mode): once sleeps unless that press woke the screen, twice goes Home,
+       a hold talks, three turn it off. */
+    shell=false; light=20; homes=sleeps=0;
+    click(); advance(false,600); assert(sleeps==1 && light==0);
+    click(); advance(false,600); assert(sleeps==1);
+    light=20; click(); click(); advance(false,600); assert(homes==1 && sleeps==1);
+    advance(true,350); advance(false,600); assert(talks==1 && sleeps==1);
+    click(); click(); click(); assert(offs==2);
+    puts("Native button: boot guard, bounce, presses to the shell, triple off, debug key, safe mode passed");
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:

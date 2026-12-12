@@ -92,8 +92,8 @@ static uint16_t crc16(const uint8_t *p, size_t n) { return crc16_more(0xFFFF, p,
 
 /* ------------------------------------------------------------------ sending */
 /* Bytes to the USB FIFO (64 bytes, the host takes a packet about every millisecond). While the host
-   is slow the sender sleeps instead of spinning (a spin with a trickle of progress held CPU 1 for
-   5 s: the task watchdog fired, 2026-12-01), and a frame that takes over a second is given up. */
+   is slow the sender sleeps instead of spinning (a spin with a trickle of progress would hold the CPU
+   until the task watchdog fires), and a frame that takes over a second is given up. */
 static bool fifo_write(const uint8_t *p, size_t n)
 {
     int64_t start = esp_timer_get_time(), last = start;

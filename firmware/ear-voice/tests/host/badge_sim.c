@@ -287,25 +287,31 @@ static void *screen(void *arg)
             script_layers(script_app_screen() ? SCRIPT_LAYERS_APP : SCRIPT_LAYERS_SHELL);
         script_tick();
         script_frame();
-        int r[4];
+        int r[SCRIPT_RECTS][4];
         if (bytes && t >= next_transfer) {
             if (memcmp(inflight, out, bytes)) abort(); /* pixels changed during DMA */
             script_transfer_done(&out);
             bytes = 0;
         }
-        if (!bytes && atomic_exchange(&repaint_pending, false) && script_compose(&out, r)) {
+        int n;
+        if (!bytes && atomic_exchange(&repaint_pending, false) && (n = script_compose(&out, r))) {
             next_transfer = t + delay;
+            size_t total = 0;
+            const uint16_t *o = out;
+            for (int k = 0; k < n; k++) {                /* each rectangle, one after another in out */
+                total += (size_t)(r[k][2] - r[k][0]) * (r[k][3] - r[k][1]);
+                for (int y = r[k][1]; y < r[k][3]; y++)
+                    for (int x = r[k][0]; x < r[k][2]; x++) mirror[y * 360 + x] = *o++;
+            }
             if (delay) {
-                bytes = (r[2] - r[0]) * (r[3] - r[1]) * sizeof *out;
+                bytes = total * sizeof *out;
                 memcpy(inflight, out, bytes);
             }
-            const uint16_t *o = out;
-            for (int y = r[1]; y < r[3]; y++)
-                for (int x = r[0]; x < r[2]; x++) mirror[y * 360 + x] = *o++;
             uint16_t v = mirror[py * 360 + px];
-            if (screens++ < 400)
-                printf("SCREEN %s %d %d %d %d %04x\n", LAYERS[script_layers_now()], r[0], r[1], r[2], r[3],
-                       (uint16_t)(v >> 8 | v << 8));
+            for (int k = 0; k < n; k++)
+                if (screens++ < 400)
+                    printf("SCREEN %s %d %d %d %d %04x\n", LAYERS[script_layers_now()], r[k][0], r[k][1], r[k][2], r[k][3],
+                           (uint16_t)(v >> 8 | v << 8));
             if (!delay) script_transfer_done(&out);
         }
         fflush(stdout);
@@ -349,6 +355,11 @@ static void *mic(void *arg)
 
 #include "journey_io.h"
 
+/* The text renderer's glyph cache: one lock for the tasks that draw text. */
+static jv_mutex_t *text_mu;
+static void text_lock(void) { jv_lock(text_mu); }
+static void text_unlock(void) { jv_unlock(text_mu); }
+
 static void *journey_network(void *arg)
 {
     jv_client_run(client);
@@ -374,7 +385,7 @@ int main(int argc, char **argv)
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_text = on_text,
         .kept_read = script_kept_read, .on_script = script_on_script, .on_script_msg = script_on_message, .on_shell_msg = script_on_shell_message,
-        .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture,
+        .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke,
         .on_file = script_on_file, .on_wifi = sim_on_wifi, .managed_file = script_managed_file,
     };
     client = jv_client_new(&cfg);
@@ -384,7 +395,9 @@ int main(int argc, char **argv)
                             .wifi_scan = sim_wifi_scan, .wifi_join = sim_wifi_join, .wifi_forget = sim_wifi_forget,
                             .jarvis_host = sim_jarvis_host};
     script_set_hooks(&hooks);
-    script_set_text(text_square);
+    text_mu = jv_mutex_new();
+    text_init(jv_realloc_slow, text_lock, text_unlock);
+    script_set_font(text_square, text_has);
     pose_init();
     script_init(client);
     const char *ui_hash = getenv("JV_TEST_UI_HASH");

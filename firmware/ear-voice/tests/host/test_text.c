@@ -38,26 +38,26 @@ int main(int argc, char **argv)
         for (int size=8;size<=48;size+=8) {
             uint16_t pixels[640*80]={0};
             assert(text_has(samples[i],size));
-            int measured=text_draw(NULL,640,80,4,4,samples[i],0xffffff,size);
+            int measured=text_draw(NULL,0,NULL,4,4,samples[i],0xffffff,size);
             assert(measured>0);
-            assert(text_draw(pixels,640,80,4,4,samples[i],0xffffff,size)==measured);
+            assert(text_draw(pixels,640,(int[4]){0,0,640,80},4,4,samples[i],0xffffff,size)==measured);
             assert(ink(pixels,640*80)>0);
         }
     }
-    int small=text_draw(NULL,0,0,0,0,"車",0,16);
-    assert(small==16 && text_draw(NULL,0,0,0,0,"車",0,32)==2*small);
-    assert(text_draw(NULL,0,0,0,0,"車",0,48)==3*small);
+    int small=text_draw(NULL,0,NULL,0,0,"車",0,16);
+    assert(small==16 && text_draw(NULL,0,NULL,0,0,"車",0,32)==2*small);
+    assert(text_draw(NULL,0,NULL,0,0,"車",0,48)==3*small);
     uint16_t pixels[64*64]={0};
     const char *missing="\xf4\x8f\xbf\xbf"; /* U+10FFFF, outside the font cmap. */
     assert(!text_has(missing,16));
-    int advance=text_draw(pixels,64,64,0,0,missing,0xffffff,16);
+    int advance=text_draw(pixels,64,(int[4]){0,0,64,64},0,0,missing,0xffffff,16);
     assert(advance>0 && ink(pixels,64*64)>0);
-    assert(text_draw(NULL,64,64,0,0,"A\xf4\x8f\xbf\xbf" "B",0,16)==
-           text_draw(NULL,64,64,0,0,"AB",0,16)+advance);
+    assert(text_draw(NULL,0,NULL,0,0,"A\xf4\x8f\xbf\xbf" "B",0,16)==
+           text_draw(NULL,0,NULL,0,0,"AB",0,16)+advance);
     /* Measurement, clipping and scratch-free rendering must agree. */
     memset(pixels,0,sizeof pixels);
-    assert(text_draw(pixels,64,64,-200,-200,"車",0xffffff,32)==32 && !ink(pixels,64*64));
-    text_draw(pixels,64,64,-12,-4,"車",0xffffff,32);
+    assert(text_draw(pixels,64,(int[4]){0,0,64,64},-200,-200,"車",0xffffff,32)==32 && !ink(pixels,64*64));
+    text_draw(pixels,64,(int[4]){0,0,64,64},-12,-4,"車",0xffffff,32);
     assert(ink(pixels,64*64)>0);
     puts("Text: full manifest lookup, all cmap formats, scaled fallback, visible missing glyphs and clipping passed.");
 }

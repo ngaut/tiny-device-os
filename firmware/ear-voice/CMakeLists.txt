@@ -11,3 +11,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # would let a deep message overflow the 8 KB network task. Nothing the badge exchanges nests past ~10.
 idf_build_set_property(COMPILE_DEFINITIONS "CJSON_NESTING_LIMIT=32" APPEND)
 project(helmet_ear_voice)
+
+# Every Lua allocation goes through the heap: -O2, like the Lua VM, though the firmware builds at -Og.
+idf_component_get_property(heap_lib heap COMPONENT_LIB)
+target_compile_options(${heap_lib} PRIVATE -O2)

@@ -4,10 +4,12 @@
   .venv/bin/python scripts/app_lab.py OUT --code DIR        (DIR's hand-written .lua apps: no model)
 
 Each case is written by the configured LLM ([llm] in config.toml: billed) with Jarvis's own
-writer prompt, lint and retries; a startup error in the simulator goes back to the model as
-the badge's would. No badge, no Jarvis server and no Vercel are involved. For each case OUT/<case>/
-holds app.lua, screen-0.png (as started), screen-1..3.png (after tapping its first, last and middle control),
-and report.json with the tap targets and any layout problems; OUT/sheet.png shows them all.
+writer prompt, lint and retries. The badge's check (check_app: its kernel, fonts and system libraries,
+as the badge runs it when Jarvis installs an app) and a startup error in the simulator go back to the
+model as the badge's install error would. No badge, no Jarvis server and no Vercel are involved. For
+each case OUT/<case>/ holds app.lua, screen-0.png (as started), screen-1..3.png (after tapping its
+first, last and middle control), and report.json with the check's verdict, the tap targets and any
+problems; OUT/sheet.png shows them all.
 Build the simulator first: firmware/ear-voice/tests/host/build.sh (tests/run_all.sh does).
 """
 import argparse
@@ -19,6 +21,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +31,7 @@ import aiohttp                                                   # noqa: E402
 from jarvis import config, scripts as S                          # noqa: E402
 from jarvis.backends import LLM                                  # noqa: E402
 from scripts.badge_screen import decode_screen, png              # noqa: E402
-from scripts.checkout_tmp import SIM                             # noqa: E402
+from scripts.checkout_tmp import SIM, TMP                        # noqa: E402
 from scripts.journeys.simulator import Simulator                 # noqa: E402
 from scripts.update_badge_ui import package, LIB                 # noqa: E402
 
@@ -52,13 +55,13 @@ CASES = {
     "idioms": ("成語接龍小遊戲：顯示一個成語，給我三個選項選出能接上的下一個成語，答對加分。", "static", ()),
     "water": ("喝水提醒：每天目標八杯，點一下記一杯，顯示進度圈，可以撤銷上一杯。", "static", ()),
     "breathe": ("呼吸練習：吸氣四秒、停住七秒、呼氣八秒，用動畫圓圈引導，可以開始和暫停。", "animated", ()),
-    # Animations and games: where a minimal app shows most (2026-12-10: "the outcome is not good quality").
+    # Animations and games: where a minimal app shows most.
     "battle": ("给我一个猪八戒大战杨戬的动画。", "animated", ()),
     "aquarium": ("An aquarium: fish swim around, bubbles rise, and a tap drops food the fish chase.", "animated", ()),
     "fireworks": ("Tap to launch fireworks that burst into colourful sparks and fade.", "animated", ()),
     "snake": ("A snake game: tap the left or right half to turn, eat the dots, show the score.", "animated", ()),
 }
-MIN = 40                  # display.lua zones.tap; hit-map boxes are screen pixels at the same scale
+MIN = 40                  # ui.zones.tap; hit-map boxes are screen pixels at the same scale
 
 
 def problems(boxes):
@@ -76,6 +79,16 @@ def problems(boxes):
     return out
 
 
+def verdict(code):
+    """What the badge's check says about code as Jarvis installs it: None, or the flaw."""
+    with tempfile.NamedTemporaryFile("w", suffix=".lua") as f:
+        f.write(code)
+        f.flush()
+        out = subprocess.run([str(TMP / "check_app"), f.name], capture_output=True, text=True, timeout=60,
+                             env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0")).stdout.strip()
+    return None if out == "ok" else out or "the check did not answer"
+
+
 class Badge:
     """One app run in a fresh native simulator."""
 
@@ -86,11 +99,7 @@ class Badge:
         files = self.folder / "files"
         files.mkdir(parents=True, exist_ok=True)
         (files / ".system-ui").write_bytes(package())
-        code = self.code
-        if S.LENIENT not in code:          # it runs as Kept, which skips the layout rules: as a try-on does
-            head, _, body = code.partition("\n")
-            code = head + "\ndisplay_strict=true -- app lab: layout flaws fail as in a try-on\n" + body
-        (files / "key.lua").write_bytes(code.encode())
+        (files / "key.lua").write_bytes(self.code.encode())
         env = {k: v for k, v in os.environ.items() if not k.startswith("JV_")}
         env.update(JV_FILES_DIR=str(files), JV_KEY_FILE=str(files / "key"), JV_JOURNEY_IO="1",
                    ASAN_OPTIONS="detect_leaks=0")
@@ -122,8 +131,6 @@ class Badge:
             head = line.split(":", 1)[0]
             if head in ("[jv] script kept", "[jv] script") and "running" not in line:
                 return line.split(": ", 1)[-1]
-            if line.startswith("[jv] [kept] display: "):          # a layout flaw after the first tap
-                return line[len("[jv] [kept] "):]
         return None
 
     def capture(self, name):
@@ -140,10 +147,11 @@ class Badge:
 
 
 def run(code, folder):
-    """Start `code` in a fresh simulator, then tap its first, last and middle control:
-    (the first error or None, the captured states)."""
+    """Check `code` as the badge does at install, start it in a fresh simulator, then tap its first,
+    last and middle control: (the check's flaw, else the first error, or None; the captured states)."""
     (folder / "app.lua").write_text(code)
     states = []
+    flaw = verdict(code)
     with Badge(code, folder) as badge:
         err = badge.error()
         if not err:
@@ -158,7 +166,7 @@ def run(code, folder):
                 states.append(badge.capture(f"screen-{n}"))
                 if (folder / f"screen-{n}.png").read_bytes() == (folder / f"screen-{n - 1}.png").read_bytes():
                     states[-1]["problems"].append(f"dead tap {box[4]!r}")   # nothing changed: a stale view?
-    return err, states
+    return flaw or err, states
 
 
 def render(sources, out):
@@ -193,8 +201,8 @@ async def make(llm, name, request, interaction, allow, out):
         if code:
             title = " ".join((S._what(code) or name).split())[:60]
             code = f"-- jarvis-app {app_id} {title}\n" + code
-        err = (S.check(code) or S.lint(code, allowed, libs, needs_screen=interaction != "background")) \
-            if code else "Return one complete Lua script and close its code block."
+        err = (S.check(code) or S.lint(code, allowed, libs)) if code else \
+            "Return one complete Lua script and close its code block."
         states = []
         if not err:
             err, states = run(code, folder)
@@ -204,17 +212,6 @@ async def make(llm, name, request, interaction, allow, out):
             break
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"The badge could not run it: {err}\nFix the cause and return the whole script."}]
-    last = report["attempts"][-1]
-    if last["error"] and (S.LAYOUT in last["error"] or last["error"].startswith("display: ")) and (folder / "app.lua").exists():
-        # As Jarvis does: install the last layout with the rules relaxed rather than nothing.
-        code = (folder / "app.lua").read_text()
-        head, _, body = code.partition("\n")
-        code = head + "\n" + S.LENIENT + body
-        with Badge(code, folder) as badge:
-            err = badge.error()
-            states = [] if err else [badge.capture("screen-0")]
-        report["relaxed"] = {"error": err, "states": states}
-        print(f"{name} relaxed: {err or 'running'}", flush=True)
     (folder / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
     return report
 
@@ -257,9 +254,7 @@ async def main():
     for n, r in zip(names, reports):
         last = r["attempts"][-1]
         flags = sorted({p for s in last["states"] for p in s["problems"]})
-        outcome = "ok" if not last["error"] else (
-            "relaxed" if r.get("relaxed") and not r["relaxed"]["error"] else last["error"])
-        print(f"{n:11} {len(r['attempts'])} tries  {outcome}  {'; '.join(flags)}")
+        print(f"{n:11} {len(r['attempts'])} tries  {last['error'] or 'ok'}  {'; '.join(flags)}")
 
 
 if __name__ == "__main__":

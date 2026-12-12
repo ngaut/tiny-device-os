@@ -9,8 +9,8 @@ local function read(path)
   return s
 end
 
--- display.zones is a flat literal so tools can read it without the badge's graphics.
-local Z = assert(load('return ' .. assert(read('badge_scripts/lib/display.lua'):match('C%.zones=(%b{})'))))()
+-- ui.zones is a flat literal so tools can read it without the badge's graphics.
+local Z = assert(load('return ' .. assert(read('badge_scripts/lib/theme.lua'):match('theme%.zones=(%b{})'))))()
 local G = assert(load(read('badge_scripts/lib/gestures.lua'), 'gestures.lua'))()
 
 local count = 0

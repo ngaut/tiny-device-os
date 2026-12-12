@@ -13,6 +13,7 @@ from aiohttp import web
 from .. import auth
 from .. import grants
 from .. import protocol as P
+from .. import vault
 from ..lua_source import compact
 
 log = logging.getLogger("jarvis.scripts")
@@ -21,9 +22,8 @@ MAX_CODE = P.LIMITS["script_code"]      # abi/kernel.toml
 MAX_FILE = P.LIMITS["file_bytes"]
 MAX_MSG = P.LIMITS["send_json"]         # what the badge's send() allows, used for script_msg too
 STATUS_WAIT = 6.0               # the badge answers within its own 5 s load timeout
-# An app install: the badge starts the app, checks it and commits it to flash before answering. That
-# took 0.6 to 2.7 s, and 6.1 s for an animation while Jarvis was speaking (2026-12-10): at a 6 s wait
-# Jarvis gave up on an app the badge was about to run.
+# An app install: the badge starts the app, checks it and commits it to flash before answering, which
+# takes seconds (longer for an animation while Jarvis speaks).
 INSTALL_WAIT = 20.0
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,31}$")
 
@@ -45,7 +45,7 @@ _FILE = re.compile(r"^[a-z][a-z0-9_]{0,%d}$" % (P.LIMITS["file_name"] - 1))   # 
 MAX_FILES = P.LIMITS["files"]
 SHELL = "shell"                 # the system shell: a library the badge runs in a Lua state of its own
 SYSTEM_UI = frozenset(P.NAMES["system_ui"])      # installed over USB, never synced
-SHELL_ONLY = frozenset(P.NAMES["shell_only"])    # the shell's own: not for apps
+APP_UI = frozenset(P.NAMES["app_ui"])            # the system UI an app may use(); the rest is the shell's or ui's own
 SHELL_CALL_BASE = P.LIMITS["shell_call_base"]    # its requests to Jarvis: ids from here (trusted)
 
 
@@ -71,11 +71,22 @@ def libs(ctx):
     return out
 
 
+def retired(ctx, names):
+    """The badge's libraries Jarvis no longer has (no lib/<name>.lua at all), to remove from it. An
+    unreadable or blank file may be transient and keeps the badge's copy; so does a library folder
+    that is missing or holds none."""
+    d = _dir(ctx) / "lib"
+    present = {p.stem for p in d.glob("*.lua")} if d.is_dir() else set()
+    if not present:
+        return []
+    return sorted(n for n in names if _FILE.match(n) and n not in present and n not in SYSTEM_UI)
+
+
 async def sync_files(sess, ctx):
-    """Sync available libraries. Absence never authorizes deletion."""
+    """Sync available libraries, and remove those Jarvis no longer has (retired)."""
     async with sess.files_lock:
         todo = [(n, d) for n, d in libs(ctx).items() if sess.files.get(n) != hashlib.sha256(d).hexdigest()]
-        # Missing or empty files may be transient. Never infer a removal.
+        todo += [(n, b"") for n in retired(ctx, sess.files) if sess.files.get(n)]     # (empty removes it)
         if not todo:
             return None
         key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
@@ -153,12 +164,11 @@ def _write(ctx, code, history=False):
     return old
 
 
-async def try_on(sess, ctx, code, settle=0.0, *, target=None, command=None):
-    """Send `code` to this badge and wait for its answer: None when it runs it, else the error.
-    settle: then watch that long for a script_error (an error in its first events or timers)."""
+async def try_on(sess, ctx, code, *, target=None, command=None):
+    """Send `code` to this badge and wait for its answer: None when it runs it, else the error (the
+    badge checks an app before it runs it: badge_scripts/DESIGN.md)."""
     async with sess.install_lock:
         fut = sess.script_waiter = asyncio.get_running_loop().create_future()
-        since = time.monotonic()
         try:
             if not await push(sess, ctx, code, target=target, command=command):
                 return sess.script_error or "this badge does not run scripts"
@@ -172,10 +182,6 @@ async def try_on(sess, ctx, code, settle=0.0, *, target=None, command=None):
             return APP_CHANGED
     if not answer.get("ok"):
         return answer.get("error") or "refused"
-    if settle and code and not answer.get("startup_checked"):
-        await asyncio.sleep(settle)                     # (an error may already be in: since, not None)
-        if sess.script_failed and sess.script_failed[0] >= since:
-            return sess.script_failed[1]
     return None
 
 
@@ -274,6 +280,7 @@ def remember_revision(ctx, code):
     tmp = dest.with_suffix(".tmp")
     tmp.write_text(code, encoding="utf-8")
     tmp.replace(dest)
+    vault.keep(ctx, code)
 
 
 def brief(err):
@@ -283,34 +290,6 @@ def brief(err):
     if "layout: " in err:
         err = err.split("\nstack traceback:", 1)[0]
     return err.strip()[:800]
-
-
-def _flaws_file(ctx):
-    return path_for(ctx).parent / ".revisions" / "flaws.json"
-
-
-def remember_flaw(ctx, digest, flaw):
-    """Revision `digest` went in with its layout rules relaxed because of `flaw`: an edit hears it."""
-    path = _flaws_file(ctx)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        flaws = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        flaws = {}
-    flaws.pop(digest, None)
-    flaws[digest] = brief(flaw)
-    flaws = dict(list(flaws.items())[-64:])                          # the latest few apps' worth
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(flaws, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
-
-
-def flaw_of(ctx, digest):
-    """The layout flaw revision `digest` was installed with, or ""."""
-    try:
-        return json.loads(_flaws_file(ctx).read_text(encoding="utf-8")).get(digest) or ""
-    except (OSError, ValueError, AttributeError):
-        return ""
 
 
 def _undo_file(ctx):
@@ -337,7 +316,6 @@ def undo_of(ctx, app_id):
         return json.loads(_undo_file(ctx).read_text(encoding="utf-8")).get(app_id)
     except (OSError, ValueError, AttributeError):
         return None
-
 
 
 def activity(sess, ctx, state):
@@ -443,7 +421,7 @@ def handle(sess, ctx, m):
             sess.script_note = m.get("note") or None
         w = getattr(sess, "script_waiter", None)
         if w is not None and not w.done():
-            w.set_result({**ev["data"], "startup_checked": m.get("startup_checked") is True})
+            w.set_result(dict(ev["data"]))
     else:
         ev = {"name": str(m.get("name") or "?")[:47], "data": m.get("data")}
         if ev["name"] == "script_error":

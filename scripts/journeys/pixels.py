@@ -14,7 +14,7 @@ PALETTE = {
     key: int(rgb, 16)
     for key, rgb in re.findall(
         r"(\w+)\s*=\s*0x([0-9a-f]{6})",
-        (ROOT / "badge_scripts/lib/display.lua").read_text().split("}")[0],
+        re.search(r"theme\.colors = \{(.*?)\}", (ROOT / "badge_scripts/lib/theme.lua").read_text(), re.S).group(1),
     )
 }
 
@@ -26,6 +26,11 @@ def color(name):
 
 def crop(screen, x, y, w, h):
     return b"".join(screen[720 * j + 2 * x : 720 * j + 2 * (x + w)] for j in range(y, y + h))
+
+
+class Value(str):
+    """A value as pen.lua draws one (pen.value): digits in cells as wide as the widest digit, each glyph
+    centred in its cell, other characters at their own width."""
 
 
 class Labels:
@@ -46,16 +51,33 @@ class Labels:
             ],
             check=True,
         )
-        self.draw = ct.CDLL(str(path)).text_draw
-        self.draw.argtypes = [ct.c_void_p, *[ct.c_int] * 4, ct.c_char_p, ct.c_uint, ct.c_int]
+        self.draw = ct.CDLL(str(path)).text_draw          # (fb, stride, clip[4], x, y, text, rgb, size)
+        self.draw.argtypes = [ct.c_void_p, ct.c_int, ct.c_void_p, ct.c_int, ct.c_int, ct.c_char_p, ct.c_uint, ct.c_int]
 
-    @lru_cache(maxsize=256)
+    def width(self, text, size):
+        return self.draw(None, 0, None, 0, 0, text.encode(), 0, size)
+
+    @lru_cache(maxsize=256, typed=True)
     def pattern(self, word, size, fg, bg):
-        w = self.draw(None, 0, 0, 0, 0, word.encode(), 0, size) + 4
+        if isinstance(word, Value):
+            digit = max(self.width(str(d), size) for d in range(10))
+            cells = [(c, digit if c.isdigit() else self.width(c, size)) for c in word]
+            w = sum(cell for _, cell in cells) + 4
+        else:
+            w = self.width(word, size) + 4
         h = size * 2
         base = color(bg)
         pixels = array("H", [base]) * (w * h)
-        self.draw(pixels.buffer_info()[0], w, h, 2, 0, word.encode(), PALETTE[fg], size)
+        clip = (ct.c_int * 4)(0, 0, w, h)
+        if isinstance(word, Value):
+            pen = 2
+            for c, cell in cells:
+                if c != " ":
+                    own = self.width(c, size)
+                    self.draw(pixels.buffer_info()[0], w, clip, pen + (cell - own) // 2, 0, c.encode(), PALETTE[fg], size)
+                pen += cell
+        else:
+            self.draw(pixels.buffer_info()[0], w, clip, 2, 0, word.encode(), PALETTE[fg], size)
         ink = [i for i, v in enumerate(pixels) if v != base]
         if not ink:
             raise ValueError("Empty label pattern")

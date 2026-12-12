@@ -1,8 +1,9 @@
 -- wifi: the shell's Wi-Fi screens, so the badge sets up its own Wi-Fi: the networks it hears (tap one),
 -- a keypad for the password (a key holds a few characters: tap it, then the one you want), joining, and
 -- the phone hotspot for those who would rather type on a phone. The kernel only scans, keeps and joins
--- (sys('wifi'), 'wifi_scan', 'wifi_join', 'wifi_forget', 'wifi_setup'); everything here is the shell's.
+-- (rt.sys('wifi'), 'wifi_scan', 'wifi_join', 'wifi_forget', 'wifi_setup'); everything here is the shell's.
 -- Coordinates are the shell's square (240 x 240).
+local _, rt = ...
 local W = {}
 
 local C = use 'chrome'
@@ -12,10 +13,8 @@ local ROWS, JOIN_MS = 4, 25000
 local keyboard=use 'keyboard'
 local st                                         -- nil: closed; else {screen, ...}
 local captions = use 'captions'                  -- the shell's lines of text
-local dirty = true
 
-local function info() local s = sys('wifi') return type(s) == 'table' and s or {} end
-local function touch() dirty = true end
+local function info() local s = rt.sys('wifi') return type(s) == 'table' and s or {} end
 local function strength(rssi)
   rssi=rssi or -100
   return rssi > -60 and 3 or rssi > -72 and 2 or 1
@@ -37,8 +36,8 @@ function W.active() return st ~= nil end
 
 function W.close(note)
   if not st then return end
-  if st.timer then cancel(st.timer) end
-  if st.hotspot then sys('wifi_setup', false) end
+  if st.timer then rt.cancel(st.timer) end
+  if st.hotspot then rt.sys('wifi_setup', false) end
   st = nil
   if note then captions.say(note, CYAN, 4000) end
 end
@@ -65,7 +64,6 @@ end
 local function saved_list(note)
   st.screen,st.error,st.note='saved',nil,note
   st.selected,st.review=nil,nil
-  touch()
 end
 local function choices()
   local ids={}
@@ -116,24 +114,15 @@ local function forget_next(s)
     end
   end
   st.ssid=r.names[r.index]
-  if not sys('wifi_forget',st.ssid) then stop_forgetting('Busy') return end
+  if not rt.sys('wifi_forget',st.ssid) then stop_forgetting('Busy') return end
   st.screen,st.since='removing',now()
-  touch()
 end
 
 local function poll()
   if not st then return end
   local s = info()
-  local before = st.seen
   st.seen = s
-  if st.screen=='list' then
-    for i,n in ipairs(s.nearby or {}) do
-      local old=(before.nearby or {})[i]
-      if not old or network_key(s,n)~=network_key(before,old) or strength(n.rssi)~=strength(old.rssi) then touch() break end
-    end
-  end
   if st.screen=='saved' or st.screen=='manage' or st.screen=='detail' then
-    local names=s.networks or {}
     if st.selected then
       for name in pairs(st.selected) do
         if in_use(s,name) or not kept(s,name) then
@@ -142,16 +131,7 @@ local function poll()
         end
       end
     end
-    if st.screen=='detail' and not kept(s,st.ssid) then
-      saved_list('List changed')
-      return
-    end
-    if #(before.networks or {})~=#names then touch() end
-    for i,name in ipairs(names) do
-      if (before.networks or {})[i]~=name or availability(before,name)~=availability(s,name) then
-        touch() break
-      end
-    end
+    if st.screen=='detail' and not kept(s,st.ssid) then saved_list('List changed') end
   elseif st.screen=='removing' then
     -- The firmware publishes the new list only after a successful write.
     if s.networks and not kept(s,st.ssid) then
@@ -163,21 +143,17 @@ local function poll()
     if s.edit=='failed' or s.edit=='storage' or now()-st.since>JOIN_MS then
       st.screen='keys'
       st.error=s.edit=='failed' and 'Join failed. Not saved.' or s.edit=='storage' and 'Could not save' or 'Check connection'
-      touch()
     end
   elseif st.screen == 'joining' then
     local waited = now() - st.since
     if s.status == 'connected' and s.ssid == st.ssid then W.close('Wi-Fi: ' .. st.ssid) return end
     if waited > JOIN_MS or (waited > 4000 and s.status ~= 'joining') then
       st.screen, st.error = st.open and 'list' or 'keys', 'Could not join. Retry?'
-      touch()
     end
   elseif st.screen == 'phone' then
     if not s.setup and now() - st.since > 3000 then W.close('Wi-Fi setup ended') return end
     if s.status == 'connected' and s.ssid ~= st.was then W.close('Wi-Fi: ' .. tostring(s.ssid)) return end
   end
-  if not before or before.scanning ~= s.scanning or #(before.nearby or {}) ~= #(s.nearby or {})
-     or before.ssid ~= s.ssid or before.status ~= s.status or before.setup ~= s.setup then touch() end
 end
 
 function W.open(view)
@@ -185,17 +161,15 @@ function W.open(view)
   local s = info()
   if s.status == nil then captions.say('No Wi-Fi on this badge', DIM, 3000) return end
   st = {screen = view=='saved' and 'saved' or 'list', parent=view, page = 1, seen = s, was = s.status == 'connected' and s.ssid or nil}
-  if not s.scanning then sys('wifi_scan') end
-  st.timer = every(500, poll)
-  touch()
+  if not s.scanning then rt.sys('wifi_scan') end
+  st.timer = rt.every(500, poll)
 end
 
 function W.phone()                               -- the hotspot, opened by the shell (left on by a shell before)
   if not st then W.open() end
   if not st then return end
   st.screen, st.hotspot, st.since = 'phone', true, now()
-  sys('wifi_setup', true)
-  touch()
+  rt.sys('wifi_setup', true)
 end
 
 -- ------------------------------------------------------------------ drawing
@@ -226,7 +200,7 @@ local function draw_list()
       if active then C.tick(185,y+18,CYAN)
       elseif tag then C.label(198,y+10,tag,DIM,14,46,'right') end
       local bars = strength(n.rssi)
-      for b = 1, 3 do gfx.rect(202+b*7,y+24-b*5,5,b*5,b<=bars and CYAN or C.edge) end
+      for b = 1, 3 do C.rect(202+b*7,y+24-b*5,5,b*5,b<=bars and CYAN or C.edge) end
     end
   end
   if #nets == 0 then
@@ -283,7 +257,7 @@ local function draw_saved()
             compact and 16 or 20,(compact and 151 or 232)-left,'left')
     if compact then C.label(235,y+11,status,color,14,78,'right')
     else C.label(left,y+34,status,color,16,204,'left') end
-    if i<#names then gfx.rect(left,y+h-1,234-left,1,C.edge) end
+    if i<#names then C.rect(left,y+h-1,234-left,1,C.edge) end
   end
   if edit then
     C.footer('exitEdit',0,201,116,39,'Cancel',nil,8,2)
@@ -341,12 +315,10 @@ local function draw_detail()
   C.footer('confirm',124,198,116,42,'Forget',RED,2,8)
 end
 
-local function draw_joining(full)
-  if full then
-    C.ring('Wi-Fi',nil)
-    C.label(120,31,st.ssid,DIM,16,226)
-    if st.screen~='removing' then C.footer('Close',62,202,116,38,'Close') end
-  end
+local function draw_joining()
+  C.ring('Wi-Fi',nil)
+  C.label(120,31,st.ssid,DIM,16,226)
+  if st.screen~='removing' then C.footer('Close',62,202,116,38,'Close') end
   if st.screen=='removing' then C.progress('Forgetting',st.review.index-1,#st.review.names)
   else C.progress(st.screen=='editing' and 'Verifying' or 'Connecting') end
 end
@@ -377,27 +349,23 @@ local function draw_page()
   else draw_phone() end
 end
 
-function W.draw(force)
-  if not st then return false end
+-- What the Wi-Fi screens show now (chrome's nodes), or nil when they are closed.
+function W.view()
+  if not st then return nil end
   local busy=st.screen=='joining' or st.screen=='editing' or st.screen=='removing'
-  local key="wifi"..st.screen..st.page..(st.group or "")..(st.mode or "")
-  local painted=C.render(key,busy and draw_joining or draw_page,force or dirty,busy and 100 or nil)
-  dirty=false
-  return painted
+  return C.build(busy and draw_joining or draw_page)
 end
 
 -- ------------------------------------------------------------------ taps
 local function join(ssid, password, open)
   st.ssid, st.open, st.error = ssid, open, nil
-  if not sys('wifi_join', ssid, password or '') then st.error = 'Badge busy. Try again.' touch() return end
+  if not rt.sys('wifi_join', ssid, password or '') then st.error = 'Badge busy. Try again.' return end
   st.reveal=false
   st.screen, st.since = 'joining', now()
-  touch()
 end
 
 function W.activate(id)
   if not st or not id then return end
-  touch()
   if id=='Close' then W.close() return end
   if st.screen=='saved' or st.screen=='manage' then
     st.error,st.note=nil,nil
@@ -406,7 +374,7 @@ function W.activate(id)
     if id=='savedBack' and not st.from_list then W.close()
     elseif id=='savedBack' or id=='nearby' then
       st.screen='list'
-      if id=='nearby' then sys('wifi_scan') end
+      if id=='nearby' then rt.sys('wifi_scan') end
     elseif id=='edit' then st.screen,st.selected='manage',{}
     elseif id=='exitEdit' then saved_list()
     elseif id=='review' and st.selected then
@@ -445,7 +413,7 @@ function W.activate(id)
   elseif st.screen=='list' then
     if id=='Saved' then st.screen,st.from_list,st.error='saved',true,nil
     elseif id=='Next' then st.page=st.page+1
-    elseif id=='Scan' then st.error=nil sys('wifi_scan')
+    elseif id=='Scan' then st.error=nil rt.sys('wifi_scan')
     elseif id=='Phone' then W.phone()
     else
       -- Resolve by the rendered row's full identity, including security mode.
@@ -470,16 +438,12 @@ function W.activate(id)
     elseif action=='submit' then
       if #st.text<8 then st.error='Use at least 8 characters'
       elseif st.edit then
-        local ok=sys('wifi_edit',st.ssid,st.text)
+        local ok=rt.sys('wifi_edit',st.ssid,st.text)
         st.reveal=false
         if ok then st.screen,st.since='editing',now()
         else st.error='Busy. Check network.' end
       else join(st.ssid,st.text,false) end
     end
   end
-end
-function W.tap(x,y)
-  W.draw(true)
-  W.activate(C.hit(x,y))
 end
 return W

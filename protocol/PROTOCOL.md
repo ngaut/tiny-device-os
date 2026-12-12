@@ -169,8 +169,8 @@ hash differs from the hello. Missing or empty server files preserve existing bad
   acknowledging it; failed writes preserve the old file. Network and audio processing continue.
   Only one upload may be pending; wait for its acknowledgement before sending another. A reply
   from an old connection is discarded after reconnect.
-- System UI libraries (abi/kernel.toml `system_ui`) are never synced: a file with one of their
-  names is refused. Install the whole UI with `scripts/update_badge_ui.py`.
+- System UI libraries (the names the installed release carries; abi/kernel.toml `system_ui` is
+  what the installer sends) are never synced: a file with one of their names is refused. Install the whole UI with `scripts/update_badge_ui.py`.
 - Jarvis sends the files before the script that uses them, and sends the script again when a
   library changed (a running script keeps the library it loaded).
 

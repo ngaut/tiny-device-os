@@ -1,0 +1,189 @@
+-- appkit: runs an app (badge_scripts/DESIGN.md, "The app model"): init / view / update / tick, events
+-- in, requests out through fx. ui.app is appkit.app. While Jarvis tries an app on, the check
+-- (check.lua) runs it instead.
+local _, rt = ...
+local theme, layout = use 'theme', use 'layout'
+local C = theme.colors
+local place, hit = layout.place, layout.hit
+local appkit = {}
+
+local SPEC = {init = true, view = true, update = true, tick = true, commands = true, full = true, name = true}
+
+local function check_spec(spec)
+  if type(spec) ~= 'table' then error('ui.app{init = , view = , update = , tick = }: give a table', 3) end
+  for k in pairs(spec) do
+    if not SPEC[k] then error(('ui.app: unknown field %q (init, view, update, tick, commands, full)'):format(tostring(k)), 3) end
+  end
+  if type(spec.view) ~= 'function' then error('ui.app: view is a function(s) that returns the screen', 3) end
+  if spec.update ~= nil and type(spec.update) ~= 'function' then error('ui.app: update is a function(s, e, fx)', 3) end
+  if spec.tick ~= nil and type(spec.tick) ~= 'function' then error('ui.app: tick is a function(s) returning ms, \'frame\' or nil', 3) end
+  if spec.init ~= nil and type(spec.init) ~= 'function' and type(spec.init) ~= 'table' then
+    error('ui.app: init is a function returning the state (or the state table)', 3)
+  end
+  if spec.commands ~= nil then
+    if type(spec.commands) ~= 'table' then error('ui.app: commands is {name = \'what it does\'}', 3) end
+    for name, d in pairs(spec.commands) do
+      if type(name) ~= 'string' or not name:match('^[a-z][a-z0-9_]*$') or type(d) ~= 'string' then
+        error('ui.app: commands is {name = \'what it does\'} (names: a-z, 0-9, _)', 3)
+      end
+    end
+  end
+end
+
+-- A deep copy of a state table (init given as a table: each run starts from it).
+local function copy(v, seen)
+  if type(v) ~= 'table' then return v end
+  seen = seen or {}
+  if seen[v] then return seen[v] end
+  local c = {}
+  seen[v] = c
+  for k, x in pairs(v) do c[copy(k, seen)] = copy(x, seen) end
+  return c
+end
+local function initial(spec)
+  if type(spec.init) == 'function' then
+    local s = spec.init()
+    if type(s) ~= 'table' then error('ui.app: init returns the state, a table', 0) end
+    return s
+  end
+  return copy(spec.init or {})
+end
+appkit.initial = initial
+
+-- What an app's tick asks for: a period of 20 ms or more, 'frame', or nil.
+local function period(spec, s)
+  if not spec.tick then return nil end
+  local p = spec.tick(s)
+  if p == nil or p == false then return nil end
+  if p == 'frame' then return 'frame' end
+  if type(p) ~= 'number' then error('tick returns milliseconds, \'frame\' or nil', 0) end
+  return math.max(20, math.floor(p))
+end
+appkit.period = period
+
+-- The runtime for one app: real requests, real ticks, real drawing.
+local function run(spec)
+  local size = spec.full and 360 or 240
+  gfx.canvas(size)
+  local sfx = use 'sfx'
+  local state, targets, pages, ticker, every_ms, framing, dragging = nil, {}, {}, nil, nil, false, nil
+  local mem = {}
+  local deliver, render, retime
+
+  local function answer(name, wrap)
+    return function(v, err)
+      local e = {type = name, ok = v ~= nil and err == nil, value = v, error = err}
+      if wrap and e.ok then e.value = wrap(v) end
+      deliver(e)
+    end
+  end
+  local function named(name, what)
+    if type(name) ~= 'string' or name == '' then error(('fx.%s: give the name of the event its answer comes back as'):format(what), 3) end
+    return name
+  end
+  local fx = {}
+  function fx.ask(prompt, name) rt.ask(prompt, answer(named(name, 'ask'))) end
+  function fx.clock(name) rt.clock(answer(named(name, 'clock'))) end
+  function fx.fetch(url, name)
+    rt.fetch(url, answer(named(name, 'fetch'), function(r) if type(r) == 'table' then return r.json ~= nil and r.json or r.body end return r end))
+  end
+  function fx.recall(key, name) rt.recall(key, answer(named(name, 'recall'))) end
+  function fx.jarvis(tool, args, name) rt.jarvis(tool, args, answer(named(name, 'jarvis'), function(r) return type(r) == 'table' and r.result or r end)) end
+  function fx.picture(url, name)
+    rt.picture(url, answer(named(name, 'picture'), function(r) return {w = r.w, h = r.h, data = gfx.decode64(r.data)} end))
+  end
+  function fx.after(ms, name) named(name, 'after') rt.after(ms, function() deliver({type = name}) end) end
+  function fx.say(t) rt.say(t) end
+  function fx.tell(t) rt.tell(t) end
+  function fx.status(t) rt.status(t) end
+  function fx.remember(k, v) rt.remember(k, v) end
+  function fx.send(name, data) rt.send(name, data) end
+  function fx.show(t, ms) rt.show(t, ms) end
+  function fx.sound(name) sfx.play(name) end
+
+  function render()
+    local out = place(spec.view(state), size, pages, nil, mem)
+    targets = out.targets
+    rt.targets(targets)
+    gfx.scene(out.nodes, C.bg)
+  end
+
+  function retime()
+    local p = period(spec, state)
+    if p == 'frame' then
+      if ticker then rt.cancel(ticker) ticker, every_ms = nil, nil end
+      framing = true
+      return
+    end
+    framing = false
+    if p ~= every_ms then
+      if ticker then rt.cancel(ticker) end
+      ticker, every_ms = nil, p
+      if p then ticker = rt.every(p, function() deliver({type = 'tick', dt = p}) end) end
+    end
+  end
+
+  function deliver(e)
+    e.now = e.now or now()
+    local result
+    if spec.update then result = spec.update(state, e, fx) end
+    render()
+    retime()
+    return result
+  end
+
+  rt.on('frame', function(dt, n)
+    if not framing then return false end
+    deliver({type = 'frame', dt = dt, n = n})
+    return framing
+  end)
+  local function tapped(kind, x, y)
+    local t = hit(targets, x, y)
+    if t and t.more then pages[t.more] = (pages[t.more] or 0) + 1 render() return end
+    local e = {type = kind, x = x, y = y}
+    if t then
+      e.tap, e.id = t[5], t[5]
+      if t.ox then e.lx, e.ly = x - t.ox, y - t.oy end
+    end
+    deliver(e)
+  end
+  rt.on('touch', tapped)
+  rt.on('finger', function(phase, x, y)
+    if phase == 'down' then
+      local t = hit(targets, x, y)
+      dragging = t and t.drag and t or nil
+    end
+    if not dragging then return end
+    local t = dragging
+    if phase == 'up' or phase == 'cancel' then dragging = nil end
+    deliver({type = 'drag', id = t[5], phase = phase, x = x, y = y, lx = x - (t.ox or 0), ly = y - (t.oy or 0)})
+  end)
+  rt.on('gesture', function(name) deliver({type = 'gesture', name = name}) end)
+  rt.on('message', function(data) deliver({type = 'message', data = data}) end)
+  rt.on('phase', function(phase) deliver({type = 'voice', phase = phase}) end)
+  rt.on('link', function(state_) deliver({type = 'link', state = state_}) end)
+  rt.on('text', function(kind, t) deliver({type = 'heard', kind = kind, text = t}) end)
+  for name, d in pairs(spec.commands or {}) do
+    rt.command(name, d, function(args) return deliver({type = 'command', name = name, args = args}) end)
+  end
+
+  state = initial(spec)
+  render()
+  retime()
+  rt.on('start', function() deliver({type = 'start'}) end)
+end
+
+-- appkit.app{init, view, update, tick, commands, full}: run an app. While Jarvis tries it on (in a
+-- sandbox of its own: lua_runtime.c check_trial), the check runs it through every event it can make up
+-- instead, and a flaw fails the install.
+function appkit.app(spec)
+  check_spec(spec)
+  if rt.trial then
+    local flaw_text = use 'check'(spec, appkit)
+    if flaw_text then error(setmetatable({}, {__tostring = function() return flaw_text end}), 0) end
+    return
+  end
+  run(spec)
+end
+
+return appkit

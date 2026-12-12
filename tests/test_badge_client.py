@@ -142,8 +142,18 @@ async def main():
     # Lua scripts (server/jarvis/scripts/, firmware/common/badge_script): a readable nonblank file selects the app
     sdir = tmp / "badge_scripts"
     ctx["cfg"]["server"]["scripts_dir"] = str(sdir)
-    demo = ('on("start", function() show("happy", 0); send("hello", {n = 1}) end)\n'
-            'on("message", function(d) show(d.mood, 0); send("got", d) end)\n')
+    demo = ("local ui = use 'ui'\n"
+            "ui.app{\n"
+            "  init = {mood = 'happy'},\n"
+            "  view = function(s) return ui.page{ui.title(s.mood)} end,\n"
+            "  update = function(s, e, fx)\n"
+            "    if e.type == 'start' then fx.show('happy', 0) fx.send('hello', {n = 1})\n"
+            "    elseif e.type == 'message' then s.mood = e.data.mood fx.show(e.data.mood, 0) fx.send('got', e.data) end\n"
+            "  end,\n"
+            "}\n")
+    # An app that shows the line "sad" when it starts (the API's pushes and a replayed signature).
+    sad = ("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Sad'} end, "
+           "update = function(s, e, fx) if e.type == 'start' then fx.show('sad', 0) end end}")
     sdir.mkdir(parents=True, exist_ok=True)
     (sdir / "badge.lua").write_text(demo)
 
@@ -185,7 +195,7 @@ async def main():
             msg_ok = r.status == 200
         await asyncio.sleep(0.4)
         cnonce, snonce = sess.nonces
-        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "badge", "show('sad', 0)")
+        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "badge", sad)
         return {"hash": sess.script_hash, "msg_ok": msg_ok, "events": events(), "sig": sig,
                 "status": await (await http.get(f"http://127.0.0.1:{JV}/api/scripts")).json()}
     s1, sout1, serr1 = await script_run(4, first)
@@ -193,7 +203,7 @@ async def main():
           s1.get("hash") == hashlib.sha256(demo.encode()).hexdigest() and "script_status" in s1.get("events", [])
           and 'SHELL app_show ["happy",0,16777215]' in sout1, (s1.get("hash"), s1.get("events"), [l for l in sout1 if "SHELL" in l]))
     check("the script's send() reaches Jarvis; a script_msg reaches its on('message') and shows it",
-          s1.get("msg_ok") and s1["events"][-2:] == ["hello", "got"] and 'SHELL app_show ["sad",0,16777215]' in sout1
+          s1.get("msg_ok") and [e for e in s1["events"] if e != "script_status"][-2:] == ["hello", "got"] and 'SHELL app_show ["sad",0,16777215]' in sout1
           and ctx["script_events"][0]["data"] == {"mood": "sad"}, (s1.get("events"), sout1[-6:]))
     st = s1.get("status", {})
     check("/api/scripts lists the file and that the badge runs it", st.get("files", [{}])[0].get("file") == "badge.lua"
@@ -205,8 +215,8 @@ async def main():
                 break
             await asyncio.sleep(0.05)
         n0 = len(ctx["script_events"])
-        await sess.send("script", name="badge", code="show('sad', 0)", sig=s1["sig"])           # old connection's
-        await sess.send("script", name="badge", code="show('sad', 0)", sig="0" * 64)
+        await sess.send("script", name="badge", code=sad, sig=s1["sig"])           # old connection's
+        await sess.send("script", name="badge", code=sad, sig="0" * 64)
         await asyncio.sleep(0.5)
         return {"new": [e for e in list(ctx["script_events"])[:len(ctx["script_events"]) - n0]][::-1],
                 "hash": sess.script_hash}
@@ -255,7 +265,7 @@ async def main():
         await asyncio.sleep(0.3)
         # refused (a syntax error): 422, the file goes back, the badge goes on with its script
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "show('sad', 0)"}) as r:
+                             json={"code": sad}) as r:
             first_ok = r.status == 200
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
                              json={"code": "this is not lua"}) as r:
@@ -265,7 +275,8 @@ async def main():
         kept_hash = sess.script_hash
         # a new script learns where things stand at its start (link, phase), not only on changes
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "on('link', function(s) send('link_now', s) end)"}) as r:
+                             json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Link'} end, "
+                                   "update = function(s, e, fx) if e.type == 'link' then fx.send('link_now', e.state) end end}"}) as r:
             sticky_ok = r.status == 200
         await asyncio.sleep(0.4)
         link_now = next((e["data"] for e in ctx["script_events"] if e["name"] == "link_now"), None)
@@ -277,13 +288,16 @@ async def main():
         refused = await asyncio.wait_for(sess.script_waiter, 2)
         assert not refused["ok"] and "explicit" in refused["error"] and sess.script_hash == good_hash
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "on('frame',function() error('bad drawing') end)"}) as r:
+                             json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Frames'} end, "
+                                   "update = function(s, e) if e.type == 'frame' then error('bad drawing') end end, "
+                                   "tick = function() return 'frame' end}"}) as r:
             assert r.status == 422 and "bad drawing" in (await r.json())["error"]
             assert sess.script_hash == good_hash
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "remember('failed_trial',1) every(50, function() oops() end)"}) as r:
+                             json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Oops'} end, "
+                                   "update = function(s, e, fx) if e.type == 'start' then fx.remember('failed_trial', 1) oops() end end}"}) as r:
             bad = await r.json()
-            assert r.status == 422 and sess.script_hash == good_hash
+            assert r.status == 422 and sess.script_hash == good_hash, (r.status, bad)
             assert hashlib.sha256((sdir / "badge.lua").read_bytes()).hexdigest() == good_hash
         await asyncio.sleep(0.5)
         assert not any(e["name"] == "call:remember" and "failed_trial" in str(e["data"])
@@ -299,7 +313,7 @@ async def main():
     s3, sout3, serr3 = await script_run(8, remove)
     check("a script the badge refuses (syntax error): 422 with its error, the file and the badge keep the previous one",
           s3.get("first_ok") and s3["syntax"][0] == 422 and "syntax error" in s3["syntax"][1].get("error", "")
-          and s3["kept_file"] == "show('sad', 0)" and s3["kept_hash"] == hashlib.sha256(b"show('sad', 0)").hexdigest()
+          and s3["kept_file"] == sad and s3["kept_hash"] == hashlib.sha256(sad.encode()).hexdigest()
           and 'SHELL app_show ["sad",0,16777215]' in sout3 and sout3.count('SHELL app_show ["sad",0,16777215]') >= 1, (s3.get("syntax"), s3.get("kept_file")))
     check("a new script gets the current link state at its start", s3.get("sticky_ok") and s3.get("link_now") == "online",
           s3.get("link_now"))
@@ -317,17 +331,32 @@ async def main():
                   and not (sdir / "badge.lua").exists(), size_error)
     # the rest of the API: the screen, sound, the battery, and what scripts ask of Jarvis
     rich = """
-show('Hello', 0, 'cyan')
-draw({{'fill', 'black'}, {'circle', 120, 120, 60, 'orange', true}, {'text', 80, 110, 'Hi', 'white'}})
-tone(880, 100)
-send('battery', battery())
-clock(function(t, err) send('clock', {hour = t and t.hour, err = err}) end)
-remember('count', 41)
-recall('count', function(v) send('recalled', v) end)
-ask('what is 2+2?', function(a, err) send('asked', {a = a, err = err}) end)
-jarvis('status_get', {}, function(r) send('status', r and r.battery) end)
-jarvis('laser_on', {}, function(r, err) send('refused', err) end)
-say('Hello from the badge')
+local ui = use 'ui'
+ui.app{
+  view = function()
+    return ui.group{w = 240, h = 240, ui.circle{x = 120, y = 120, r = 60, color = 'orange', fill = true},
+                    ui.label{x = 80, y = 110, text = 'Hi', color = 'white'}}
+  end,
+  update = function(s, e, fx)
+    if e.type == 'start' then
+      fx.show('Hello', 0)
+      tone(880, 100)
+      fx.send('battery', battery())
+      fx.clock('clock')
+      fx.remember('count', 41)
+      fx.recall('count', 'recalled')
+      fx.ask('what is 2+2?', 'asked')
+      fx.jarvis('status_get', {}, 'status')
+      fx.jarvis('laser_on', {}, 'refused')
+      fx.say('Hello from the badge')
+    elseif e.type == 'clock' then fx.send('clock', {hour = e.value and e.value.hour, err = e.error})
+    elseif e.type == 'recalled' then fx.send('recalled', e.value)
+    elseif e.type == 'asked' then fx.send('asked', {a = e.value, err = e.error})
+    elseif e.type == 'status' then fx.send('status', e.value and e.value.battery)
+    elseif e.type == 'refused' then fx.send('refused', e.error)
+    end
+  end,
+}
 """
     async def rich_run(sess):
         await asyncio.sleep(0.3)
@@ -340,7 +369,7 @@ say('Hello from the badge')
     rr, soutr, serrr = await script_run(6, rich_run)
     ev = rr.get("events", {})
     check("the screen, sound and battery from Lua: a text line, a drawing, a beep, the battery level",
-          rr.get("status") == 200 and 'SHELL app_show ["Hello",0,6607615]' in soutr
+          rr.get("status") == 200 and 'SHELL app_show ["Hello",0,16777215]' in soutr
           and any(l.startswith("SCREEN app") and l.endswith(" fce1") for l in soutr)       # the orange disc, drawn
           and "SOUND [[880,100,60]]" in soutr and ev.get("battery") == 64,
           (rr, [l for l in soutr if l.startswith(("SHELL app", "SCREEN", "SOUND"))]))
@@ -361,19 +390,43 @@ say('Hello from the badge')
     jscripts.runtime._address_ok = lambda h, ip: h == "localhost" or real_ok(h, ip)     # the fake "web" on this machine
     web_url = f"http://localhost:{FAKE}/web"
     power = f"""
-command('pomodoro', 'Start a focus timer', function(d) show('focus ' .. tostring(d), 0) return {{started = true, note = d}} end)
-fetch('{web_url}/data.json', function(r, err) send('json', r and r.json) end)
-fetch('{web_url}/page.html', function(r, err) send('html', r and r.body) end)
-fetch('http://127.0.0.1:{JV}/api/status', function(r, err) send('lan', err) end)
-fetch('{web_url}/to-lan?to=http://127.0.0.1:{JV}/api/status', function(r, err) send('redirect', err) end)
-fetch('file:///etc/passwd', function(r, err) send('file', err) end)
-fetch('{web_url}/big.txt', function(r, err) send('big', r and {{n = #r.body, head = r.body:sub(1, 2)}} or err) end)
-fetch('{web_url}/deep.json', function(r, err) send('deep', r and {{json = r.json ~= nil, n = r.body and #r.body}} or err) end)
-brightness(30)
-send('mic', mic_level())
-status('focus timer: 12 min left')
-picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
+local ui = use 'ui'
+local SENT = {{json = 'json', html = 'html', lan = 'lan', redirect = 'redirect', file = 'file'}}
+ui.app{{
+  commands = {{pomodoro = 'Start a focus timer'}},
+  view = function(s) return ui.page{{s.pic and ui.image(s.pic) or ui.title 'Power'}} end,
+  update = function(s, e, fx)
+    if e.type == 'start' then
+      fx.fetch('{web_url}/data.json', 'json')
+      fx.fetch('{web_url}/page.html', 'html')
+      fx.fetch('http://127.0.0.1:{JV}/api/status', 'lan')
+      fx.fetch('{web_url}/to-lan?to=http://127.0.0.1:{JV}/api/status', 'redirect')
+      fx.fetch('file:///etc/passwd', 'file')
+      fx.fetch('{web_url}/big.txt', 'big')
+      fx.fetch('{web_url}/deep.json', 'deep')
+      brightness(30)
+      fx.send('mic', mic_level())
+      fx.status('focus timer: 12 min left')
+      fx.picture('{web_url}/red.png', 'pic')
+    elseif e.type == 'command' then
+      fx.show('focus ' .. tostring(e.args), 0)
+      return {{started = true, note = e.args}}
+    elseif SENT[e.type] then fx.send(e.type, e.ok and e.value or e.error)
+    elseif e.type == 'big' then
+      fx.send('big', type(e.value) == 'string' and {{n = #e.value, head = e.value:sub(1, 2)}} or e.error)
+    elseif e.type == 'deep' then          -- (JSON too deep for the badge comes as its text)
+      fx.send('deep', e.ok and {{json = type(e.value) == 'table', n = type(e.value) == 'string' and #e.value or nil}} or e.error)
+    elseif e.type == 'pic' then
+      if e.ok then s.pic = e.value end
+      fx.send('pic', e.ok and {{w = e.value.w, h = e.value.h}} or e.error)
+    end
+  end,
+}}
 """
+    # An app that would show its picture; the picture answers once the app is gone.
+    late = ("local ui = use 'ui' ui.app{view = function(s) return ui.page{s.pic and ui.image(s.pic) or ui.title 'Late'} end, "
+            "update = function(s, e, fx) if e.type == 'start' then "
+            f"fx.picture('{web_url}/red.png', 'pic') elseif e.type == 'pic' and e.ok then s.pic = e.value end end}}")
     async def power_run(sess):
         await asyncio.sleep(0.3)
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
@@ -395,7 +448,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         evs = {e["name"]: e["data"] for e in list(ctx["script_events"])[:60][::-1]}
         # tell(): the script starts a turn of its own; the old program's command is gone
         t1 = ctx["turn_seq"]
-        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": "tell('hello from the badge')"}) as r:
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": (
+                "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Tell'} end, "
+                "update = function(s, e, fx) if e.type == 'start' then fx.tell('hello from the badge') end end}")}) as r:
             pass
         for _ in range(300):
             if ctx["turn_seq"] > t1:
@@ -412,16 +467,23 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         except ValueError as e:
             rebound = str(e)
         jscripts._public, jscripts.runtime._address_ok = saved
-        # removing the program takes its commands and status line from Jarvis too
+        # removing the program takes its commands and status line from Jarvis too; a picture it asked
+        # for that arrives after it is gone does not stick
+        real_picture = jscripts.runtime.picture
+
+        async def slow_picture(*args):
+            await asyncio.sleep(0.6)
+            return await real_picture(*args)
+        jscripts.runtime.picture = slow_picture
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": late}) as r:
+            pass
         sess.script_commands = [{"name": "stale", "description": "x"}]
         sess.script_status = "stale"
         async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": ""}) as r:
             pass
         removed = {"cmds": list(sess.script_commands), "status": sess.script_status}
-        # a picture that arrives after the program let go of the screen does not stick
-        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": f"picture('{web_url}/red.png') draw(nil)"}) as r:
-            pass
         await asyncio.sleep(1.0)
+        jscripts.runtime.picture = real_picture
         return {"rebound": rebound, "removed": removed, "status": st, "cmds": cmds, "turn": turn_cmd, "events": evs, "told": told, "note": note,
                 "cmds_after": list(sess.script_commands)}
     pw, soutw, serrw = await script_run(14, power_run)
@@ -448,10 +510,13 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           ev.get("big") == {"n": 15000, "head": "00"} and ev.get("deep", {}).get("json") is False
           and ev.get("deep", {}).get("n") == 600 and "not a public address" in str(pw.get("rebound")),
           (ev.get("big"), ev.get("deep"), pw.get("rebound")))
+    screens = [x for x in soutw if x.startswith("SCREEN")]
+    late_shown = [x for x in screens if x.startswith("SCREEN app")]          # (the last: the late app's)
+    late_after = screens[len(screens) - screens[::-1].index(late_shown[-1]):] if late_shown else []
     check("removing the program takes its commands and status line from Jarvis; a late picture does not stick",
-          pw.get("removed") == {"cmds": [], "status": None}
-          and all(l.startswith("SCREEN shell ") and not l.endswith(" f800") for l in [x for x in soutw if x.startswith("SCREEN")][-8:]),
-          (pw.get("removed"), [l for l in soutw if l.startswith("SCREEN")][-8:]))
+          pw.get("removed") == {"cmds": [], "status": None} and late_shown and not late_shown[-1].endswith(" f800")
+          and late_after and all(l.startswith("SCREEN shell ") and not l.endswith(" f800") for l in late_after),
+          (pw.get("removed"), late_shown[-1:], late_after[-8:]))
     check("status() puts a line in Jarvis's status note; picture() fits an image into 120 x 120 and the badge shows it",
           "badge script: focus timer: 12 min left" in pw.get("note", "")
           and ev.get("pic") == {"w": 120, "h": 120} and any(l.startswith("SCREEN app") and l.endswith(" f800") for l in soutw),
@@ -468,7 +533,15 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     shutil.copytree(ROOT / "badge_scripts" / "lib", sdir / "lib")
     files_dir = tmp / "badge_files"
     fenv = {"JV_FILES_DIR": str(files_dir)}
-    prog = ("on('message', function(d) if d.mine then draw({{'fill', 'red'}}) elseif d.release then draw(nil) end end)\n")
+    # An app whose screen turns red on the message "mine" (and back on "release").
+    prog = ("local ui = use 'ui'\n"
+            "ui.app{\n"
+            "  init = {mine = false},\n"
+            "  view = function(s)\n"
+            "    return ui.canvas{rev = s.mine and 1 or 0, draw = function() gfx.clear(s.mine and 'red' or 'black') end}\n"
+            "  end,\n"
+            "  update = function(s, e) if e.type == 'message' then s.mine = e.data.mine == true end end,\n"
+            "}\n")
     (sdir / "badge.lua").write_text(prog)
 
     async def home_run(sess):
@@ -515,10 +588,10 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     hr, south, serrh = await script_run(12, home_run, env=dict(fenv, JV_TAPS="9000"), linger=None)
     tc = hr.get("turn", {})
     msgs = [l for l in south if l.startswith("SHELL message")]
-    check("the badge gets the libraries (core, facekit, gestures, halo, motion, picker, sfx, shell); the shell starts "
-          "(it draws the face) and the program runs beside it",
-          hr.get("files") == ["apps", "captions", "chrome", "core", "display", "facekit", "gestures", "halo", "keyboard", "layout", "motion", "picker", "settings", "sfx", "shell", "stack", "widgets", "wifi"] and hr.get("hash_ok") and hr.get("shell")
-          and sorted(p.name for p in files_dir.iterdir()) == ["core", "motion", "picker"]
+    check("the badge gets the libraries (the system UI: ui, check, facekit, gestures, halo, sfx, shell...; and motion, "
+          "which Jarvis syncs); the shell starts (it draws the face) and the program runs beside it",
+          hr.get("files") == sorted(set(js.SYSTEM_UI) | {"motion"}) and hr.get("hash_ok") and hr.get("shell")
+          and sorted(p.name for p in files_dir.iterdir()) == ["motion"]
           and any(l.startswith("SCREEN shell") for l in south) and "script shell running" in serrh,
           (hr.get("files"), hr.get("hash_ok"), sorted(p.name for p in files_dir.iterdir()) if files_dir.exists() else None))
     check("badge_show: Jarvis's LLM puts a countdown on the screen (large digits in a ring); it rings, "
@@ -553,7 +626,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and any(c.get("why") == "tap" for c in hr.get("closed") or []), (hr.get("after_tap"), hr.get("closed")))
 
     # again: nothing is sent (the badge names what it keeps); a changed library is sent, and the
-    # shell keeps running; a library gone from the Mac stays on the badge
+    # shell keeps running; a library gone from the Mac (its file deleted) is removed from the badge
     def sent_files(err):
         return [l.split("jarvis: file ")[1].split(" (")[0] for l in err.splitlines() if "jarvis: file " in l]
 
@@ -567,12 +640,12 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     (sdir / "lib" / "extra.lua").unlink()
     r4, out4, err4 = await script_run(4, settle, env=fenv)
     check("a badge syncs app libraries without restarting the shell; managed UI stays unchanged; "
-          "a missing server file preserves the badge copy",
-          sent_files(err2) == [] and sorted(sent_files(err3)) == ["extra"] and sent_files(err4) == []
+          "a library deleted on the Mac is removed from the badge",
+          sent_files(err2) == [] and sorted(sent_files(err3)) == ["extra"] and sent_files(err4) == ["extra"]
           and sum("script badge running" in l for l in err3.splitlines()) == 0
           and sum("script shell running" in l for l in err3.splitlines()) == 1
-          and "extra" in r3.get("files", {}) and "extra" in r4.get("files", {})
-          and sorted(p.name for p in files_dir.iterdir()) == ["core", "extra", "motion", "picker"],
+          and "extra" in r3.get("files", {}) and "extra" not in r4.get("files", {})
+          and sorted(p.name for p in files_dir.iterdir()) == ["motion"],
           (sent_files(err2), sent_files(err3), sent_files(err4),
            [l for l in err3.splitlines() if "running" in l]))
     shutil.rmtree(sdir / "lib")
@@ -580,11 +653,20 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
 
     # Permissions (server/jarvis/grants.py): what a program may do through Jarvis
     from jarvis import grants as jgrants
-    asks_all = ("on('start', function() say('hi') fetch('https://example.com/x', function() end) "
-                "tell('hello') picture('https://example.com/p.png') "
-                "command('ping', 'answers pong', function() return 'pong' end) "
-                "ask('what is 2+2', function(a, e) send('asked', {a = a, e = e}) end) "
-                "remember('k', 1) after(600, function() send('done', {}) end) end)\n")
+    asks_all = ("local ui = use 'ui'\n"
+                "ui.app{\n"
+                "  commands = {ping = 'answers pong'},\n"
+                "  view = function() return ui.page{ui.title 'Asks'} end,\n"
+                "  update = function(s, e, fx)\n"
+                "    if e.type == 'start' then\n"
+                "      fx.say('hi') fx.fetch('https://example.com/x', 'fetched') fx.tell('hello')\n"
+                "      fx.picture('https://example.com/p.png', 'pic') fx.ask('what is 2+2', 'asked')\n"
+                "      fx.remember('k', 1) fx.after(600, 'later')\n"
+                "    elseif e.type == 'asked' then fx.send('asked', {a = e.value, e = e.error})\n"
+                "    elseif e.type == 'later' then fx.send('done', {})\n"
+                "    elseif e.type == 'command' then return 'pong' end\n"
+                "  end,\n"
+                "}\n")
 
     async def in_origin(who, allowed, fn):
         jgrants.origin.set((who, frozenset(allowed)))
@@ -617,8 +699,11 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         # a turn the program started: only its own tools (its commands only with "commands"; never
         # badge_program or standing_add)
         for label, allow in (("talk", ["converse"]), ("talkcmd", ["converse", "commands"])):
-            code = ("command('ping', 'answers pong', function() return 'pong' end) "
-                    "on('start', function() after(300, function() tell('make the badge show a happy face') end) end)\n")
+            code = ("local ui = use 'ui' ui.app{commands = {ping = 'answers pong'}, "
+                    "view = function() return ui.page{ui.title 'Talk'} end, "
+                    "update = function(s, e, fx) if e.type == 'start' then fx.after(300, 'talk') "
+                    "elseif e.type == 'talk' then fx.tell('make the badge show a happy face') "
+                    "elseif e.type == 'command' then return 'pong' end end}\n")
             seq, n = ctx["turn_seq"], len(fake["llm_requests"])
             async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": code, "allow": allow}) as r:
                 assert r.status == 200
@@ -678,7 +763,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["mem"] = sorted(p.name for p in sdir.glob("*.memory.json"))
         # badge_show's spoken end is Jarvis's own words: said even for a program without speak
         shutil.copytree(ROOT / "badge_scripts" / "lib", sdir / "lib", dirs_exist_ok=True)
-        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": "x = 1\n", "allow": []}) as r:
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Home'} end}\n", "allow": []}) as r:
             out["home_push"] = r.status
         ctx["script_events"].clear()
         out["show"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown", "seconds": 1,
@@ -688,7 +773,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         await asyncio.sleep(1.0)
         out["show_said"] = (next((e["data"] for e in ctx["script_events"] if e["name"] == "call:say"), {}) or {}).get("args")
         return out
-    NET = "on('message', function() fetch('https://example.com/y', function() end) remember('mine', 1) end)\n"
+    NET = ("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Net'} end, "
+           "update = function(s, e, fx) if e.type == 'message' then fx.fetch('https://example.com/y', 'fetched') "
+           "fx.remember('mine', 1) end end}\n")
     (sdir / "badge.lua").unlink(missing_ok=True)
     pr, pout, perr = await script_run(45, perms_run, env={"JV_FILES_DIR": str(tmp / 'perm_files')})
     check("a program granted nothing (the admin API naming none): say, fetch, a web picture, tell and "
@@ -736,10 +823,21 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     # The badge's IMU (motion): imu() for scripts; a shake (the shell sees it: gestures.lua) goes to the
     # script and to Jarvis, where a standing instruction on "shake" runs
     (sdir / "badge.lua").write_text(
-        "on('start', function() local p, r, y, gx, gy, gz, ax, ay, az, still = imu() "
-        "  send('imu', {ok = p ~= nil, p = p, r = r, g = p and math.sqrt(ax*ax + ay*ay + az*az), still = still}) end)\n"
-        "on('gesture', function(g) send('gesture', g) end)\n"
-        "on('frame', function() gfx.clear('red') gfx.present() end)\n")    # (it draws only in its frames)
+        "local ui = use 'ui'\n"
+        "ui.app{\n"
+        "  init = {frames = 0},\n"
+        "  view = function(s)\n"           # (it shows red only once its frames come)
+        "    return ui.canvas{rev = s.frames > 0 and 1 or 0, draw = function() gfx.clear(s.frames > 0 and 'red' or 'black') end}\n"
+        "  end,\n"
+        "  update = function(s, e, fx)\n"
+        "    if e.type == 'start' then\n"
+        "      local p, r, y, gx, gy, gz, ax, ay, az, still = imu()\n"
+        "      fx.send('imu', {ok = p ~= nil, p = p, r = r, g = p and math.sqrt(ax*ax + ay*ay + az*az), still = still})\n"
+        "    elseif e.type == 'gesture' then fx.send('gesture', e.name)\n"
+        "    elseif e.type == 'frame' then s.frames = s.frames + 1 end\n"
+        "  end,\n"
+        "  tick = function(s) return s.frames < 3 and 'frame' or nil end,\n"
+        "}\n")
     from jarvis import standing as jstanding
 
     async def shake_run(sess):
@@ -771,7 +869,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           "GESTURE shake" in outn and ev.get("gesture") == "shake" and nr.get("added", {}).get("ok")
           and nr.get("model_turns") == 0 and any("shaken." in l for l in outn if l.startswith("TEXT")),
           ([l for l in outn if "GESTURE" in l or l.startswith("TEXT")], ev.get("gesture"), nr.get("model_turns")))
-    check("a program that draws only in on('frame') gets its frames and shows (with the shell running)",
+    check("a program that draws only once its frames come gets them and shows (with the shell running)",
           any(l.startswith("SCREEN app") and l.endswith(" f9c6") for l in outn),         # (the named red)
           [l for l in outn if l.startswith("SCREEN")][-6:])
     check("the same instruction again is not added twice; carrying one out cannot add instructions",

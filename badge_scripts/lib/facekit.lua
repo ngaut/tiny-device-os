@@ -159,8 +159,8 @@ local function pose(mood, phase, side, mouth)
 end
 
 -- one frame of a spring (stiff enough to follow in ~0.3 s, a little bouncy) toward a pose. A spring at
--- rest on its target costs nothing: Lua's doubles are software floats on the badge, and these loops were
--- most of the face's 40 ms frame (2026-12-10).
+-- rest on its target costs nothing: Lua's doubles are software floats on the badge, so these loops are
+-- the face's main cost.
 local function spring(st, target, dt, stiff)
   local v = st.v
   local moving = false
@@ -717,6 +717,7 @@ function K.new(spec)
   end
 
   local style = {}
+  function style.background() return S.bg end   -- (around the face: the round screen's rim)
   function style.draw(s, dt)
     local t, mood, phase, level = s.t or 0, s.mood or 'neutral', s.phase or 'idle', s.level or 0
     local fdt = min(0.1, max(0, (s.dt or dt or 33) / 1000))

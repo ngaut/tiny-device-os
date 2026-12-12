@@ -18,12 +18,12 @@ int main(void)
                 s_mode_new=true; s_app_pending=true;
                 grow(SHELL,2,3,40,50); grow(APP,1,1,5,5);
                 assert(script_screen_snapshot(before));
-                assert(s_mode_new && s_app_pending && s_dirty[SHELL].x1==40 && s_dirty[APP].x1==5);
+                assert(s_mode_new && s_app_pending && s_ndirty[SHELL]==1 && s_dirty[SHELL][0][2]==40 && s_dirty[APP][0][2]==5);
                 assert(script_screen_snapshot(pixels));
                 assert(!memcmp(before,pixels,sizeof pixels));
-                uint16_t *out=lcd; int r[4];
-                assert(script_compose(&out,r));
-                assert(r[0]==0 && r[1]==0 && r[2]==SQ && r[3]==SQ);
+                uint16_t *out=lcd; int r[SCRIPT_RECTS][4];
+                assert(script_compose(&out,r)==1);
+                assert(r[0][0]==0 && r[0][1]==0 && r[0][2]==SQ && r[0][3]==SQ);
                 assert(!memcmp(before,out,sizeof pixels));
                 assert(script_screen_snapshot(pixels)); /* also while LCD borrows APP */
                 assert(!memcmp(before,pixels,sizeof pixels));
@@ -35,11 +35,17 @@ int main(void)
     s_mode=SCRIPT_LAYERS_APP_OVER; s_panel=false; s_offset=0;
     assert(script_screen_snapshot(pixels));
     assert(pixels[180*SQ+180]==swap16(0x07e0) && pixels[0]==swap16(0x001f));
-    s_dirty[SHELL].x0=s_dirty[SHELL].x1=0; s_dirty[APP].x0=s_dirty[APP].x1=0;
+    s_ndirty[SHELL]=s_ndirty[APP]=0;
     s_mode_new=false; shell[9*SQ+7]=swap16(0xffff); grow(SHELL,7,9,8,10);
     assert(script_screen_snapshot(pixels));
-    uint16_t *out=lcd; int r[4]; assert(script_compose(&out,r));
-    assert(r[0]==7 && r[1]==9 && r[2]==8 && r[3]==10 && out[0]==pixels[9*SQ+7]);
+    uint16_t *out=lcd; int r[SCRIPT_RECTS][4]; assert(script_compose(&out,r)==1);
+    assert(r[0][0]==7 && r[0][1]==9 && r[0][2]==8 && r[0][3]==10 && out[0]==pixels[9*SQ+7]);
+    script_transfer_done(&out);
+    /* Two changes far apart go as two rectangles, one after the other in out, not the box around both. */
+    shell[300*SQ+300]=swap16(0xf81f); grow(SHELL,7,9,8,10); grow(SHELL,300,300,301,301);
+    assert(script_screen_snapshot(pixels));
+    out=lcd; assert(script_compose(&out,r)==2);
+    assert(r[0][2]-r[0][0]==1 && r[1][2]-r[1][0]==1 && out[0]==pixels[r[0][1]*SQ+r[0][0]] && out[1]==pixels[r[1][1]*SQ+r[1][0]]);
     script_transfer_done(&out);
     puts("Snapshots preserve damage and DMA ownership; shell/app/keyed/sliding frames match LCD composition.");
     return 0;

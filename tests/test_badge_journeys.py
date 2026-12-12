@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from scripts.badge_journeys import CASES, selected, reliability
-from scripts.journeys.guards import Change
+from scripts.journeys.guards import Change, fields
 from scripts.journeys.simulator import Disposable
 from scripts.journeys.apps import app_recipe, recipe_steps
 from scripts.journeys.system import direct_cloud, health, internet
@@ -246,10 +246,10 @@ class GuardTests(unittest.TestCase):
 
     def test_batch_matches_exact_slots_and_folder(self):
         start = dict(
-            state(), apps=[dict(slot=1, state=0), dict(slot=2, state=1), dict(slot=7, state=0)]
+            state(), apps=[dict(slot=1, **fields(0)), dict(slot=2, **fields(1)), dict(slot=7, **fields(0))]
         )
         trash = Change("To Trash", ((1, 2), (7, 2))).expected(start)
-        self.assertEqual([a["state"] for a in trash["apps"]], [2, 1, 2])
+        self.assertEqual([a["folder"] for a in trash["apps"]], [2, 1, 2])
         self.assertEqual(Change("To Inbox", ((1, 0), (7, 0))).expected(trash), start)
         for change in (
             Change("To Trash", ((1, 2), (2, 2))),
@@ -280,11 +280,11 @@ class GuardTests(unittest.TestCase):
             Disposable.connect(None)
 
     def test_empty_refuses_extra_entries_and_running_app(self):
-        old = dict(state(), apps=[dict(slot=1, state=2), dict(slot=65, state=2)])
+        old = dict(state(), apps=[dict(slot=1, **fields(2)), dict(slot=65, **fields(2))])
         change = Change("Empty", delete=65)
         with self.assertRaises(RuntimeError):
             change.expected(old)
-        old["apps"][0]["state"] = 1
+        old["apps"][0]["folder"] = 1
         self.assertEqual(change.expected(old)["apps"], [old["apps"][0]])
         with self.assertRaises(RuntimeError):
             change.expected(dict(old, active_slot=65))

@@ -4,28 +4,67 @@ import json
 import time
 from .driver import case, require, digest
 from .guards import Change
-from .pixels import ROOT, crop
+from .pixels import Value, crop
 from ..finger import finger_path
 from .simulator import Disposable
 from .apps import tilt
 from .navigation import edit_name, character, tab, selected, HEADER, FIELD
 
+# Three stops, two of them close together: the ui runtime gives a press in both their paddings to
+# neither, and the app then asks which one.
+PICKER = """-- Stops: a tap picks the stop under the finger; a tap between two stops asks which.
+local ui = use 'ui'
+local STOPS = {{'west', 32, 80, 'West'}, {'east', 56, 80, 'East'}, {'pier', 180, 120, 'Pier'}}
+ui.app{
+  init = {selected = nil, choosing = nil},
+  view = function(s)
+    if s.choosing then
+      local items = {}
+      for _, stop in ipairs(s.choosing) do items[#items + 1] = {stop[1], stop[4]} end
+      return ui.page{ui.title 'Choose a stop', ui.choices(items, {cols = 2}),
+                     ui.buttons{{'cancel', 'Cancel', bg = ui.colors.surface}}}
+    end
+    local board = {w = 240, h = 240}
+    for _, stop in ipairs(STOPS) do
+      board[#board + 1] = ui.circle{x = stop[2], y = stop[3], r = 8, fill = true, id = stop[1], pad = 24,
+        color = stop[1] == s.selected and ui.colors.accent or ui.colors.ink}
+    end
+    board[#board + 1] = ui.label{x = 120, y = 184, text = s.selected or 'Tap a stop', size = 20, align = 'center'}
+    return ui.group(board)
+  end,
+  update = function(s, e)
+    if e.type ~= 'tap' then return end
+    if s.choosing then
+      if e.tap == 'cancel' then s.choosing = nil
+      elseif e.tap then s.selected, s.choosing = e.tap, nil end
+    elseif e.tap then s.selected = e.tap
+    else                                       -- between stops: the ones within reach
+      local near = {}
+      for _, stop in ipairs(STOPS) do
+        if (stop[2] - e.x) ^ 2 + (stop[3] - e.y) ^ 2 <= 32 * 32 then near[#near + 1] = stop end
+      end
+      if #near > 1 then s.choosing = near end
+    end
+  end,
+}
+"""
+
 
 def tick(r):
     frame = r.capture()
     for value in range(100):
-        if r.labels.find(frame, f"Tick {value}!", 16, band=(130, 162)):
+        if r.labels.find(frame, f"Tick {value}!", 16, "dim", band=(155, 190)):
             return value
     raise RuntimeError("Missing timer")
 
 
 def score(r, n):
-    r.expect(f"Score {n}!", 22, band=(88, 130))
+    r.expect(f"Score {n}!", 22, band=(115, 160))
 
 
 def add(r, n, dx=0):
     score(r, n)
-    x, y = r.expect("Add", 16, "bg", "accent", band=(200, 282))
+    x, y = r.expect("Add", 18, "bg", "accent", band=(200, 282))
     rect = (100, 224, 160, 36)
     taps = r.status()["app_taps_queued"]
     start = time.monotonic()
@@ -40,7 +79,7 @@ def fixture(r):
     """Verify exact score, advancing timer, panel continuity and tilt with the test app running."""
     require(r.status()["app_running"], "Launch the journey fixture first")
     r.wake()
-    r.expect("Journey test", 18, "dim")
+    r.expect("Journey test", 20, "dim")
     score(r, 0)
     for i, dx in enumerate((-77, 0, 77)):
         add(r, i, dx)
@@ -61,7 +100,7 @@ def fixture(r):
         require(0 < (tick(r) - start) % 100 < 15, "Timer stalled underneath panel")
     for roll, word in ((-22, "Left"), (22, "Right")):
         r.c.request("motion.tilt", pitch=90, roll=roll, ms=1900)
-        r.expect(word, timeout=1.8)
+        r.expect(word, 16, "dim", timeout=1.8)
         r.until(lambda s: not s["motion"]["override_active"], "Tilt did not expire")
     tilt(r)
     add(r, 3)
@@ -70,11 +109,10 @@ def fixture(r):
 
 @case("finger-picker", "isolated")
 def finger_picker(r):
-    """Verify a slow off-center tap, ambiguous landing, reversed drag and cell-edge choice."""
+    """Replay imperfect landings on close stops: off-center, between two, dragged away and back, a cell edge."""
     require(isinstance(r, Disposable), "Disposable simulator required")
     r.seed()
-    guide = (ROOT / "badge_scripts/README.md").read_text().split("### Dense touch targets", 1)[1]
-    r.saved.write_text(guide.split("```lua", 1)[1].split("```", 1)[0])
+    r.saved.write_text(PICKER)
     rect = (60, 245, 240, 40)
 
     def contact(points):
@@ -90,16 +128,17 @@ def finger_picker(r):
         contact([[0, 104, 140], [65, 109, 144], [230, 109, 144], [410, 106, 141]])
         r.expect("Choose a stop", 20)
         count = r.status()["app_taps_queued"]
+        # Down on East, away and back: a drag, never a tap on the choice it began on.
         contact([[0, 255, 146], [180, 190, 120], [320, 185, 125], [650, 257, 147]])
         r.expect("Choose a stop", 20)
         require(r.status()["app_taps_queued"] == count, "Reversed drag was classified as a tap")
-        contact(finger_path(275, 102, seed=5, profile="careful"))
+        contact(finger_path(272, 140, seed=5, profile="careful"))     # (lands at 283,151: East's corner)
         r.expect("east", 20)
         require(r.status()["app_taps_queued"] == count + 1, "Cell-edge press must select once")
 
 
 def kept(r):
-    return [a["slot"] for a in r.status()["apps"] if a["state"] == 1]
+    return [a["slot"] for a in r.status()["apps"] if a["folder"] == 1]
 
 
 def details(r, col):
@@ -123,7 +162,7 @@ def lifecycle(r):
     require(isinstance(r, Disposable), "Disposable simulator required")
     r.seed()
     with r.boot():
-        r.expect("Journey test", 18, "dim")
+        r.expect("Journey test", 20, "dim")
         r.commit(Change("home", active=0))
         r.details()
         r.tap("More", 22)
@@ -150,7 +189,7 @@ def lifecycle(r):
             r.commit(Change("Run", active=slot), 24, "bg", "accent")
             r.leave()
             if slot == 1:
-                r.expect("Peer app", 22)
+                r.expect("Peer app", 20)
         fixture(r)
         r.c.command("sleep")
         r.until(lambda s: not s["backlight"], "Screen did not sleep")
@@ -274,7 +313,7 @@ def update_recovery(r):
     original = current.read_bytes()
     revision = update.read_bytes()
     with r.boot():
-        r.expect("Journey test", 18, "dim")
+        r.expect("Journey test", 20, "dim")
         add(r, 0)
         r.grid()
         r.c.install(252)
@@ -377,7 +416,7 @@ def tile_offline(r):
         add(r, 1)
         r.grid()
         launch(1)
-        r.expect("Peer app", 22)
+        r.expect("Peer app", 20)
         r.grid()
         launch(65)
         add(r, 0)
@@ -429,14 +468,14 @@ def widget_readability(r):
         r.expect("再试一次", 18)
         show("counter", title="Total", value="1234567890")
         r.expect("Total", 20, "accent")
-        r.expect("1234567890", tuple(range(56, 15, -1)))
+        r.expect(Value("1234567890"), tuple(range(56, 15, -1)))          # (a value: tabular digits)
         show("progress", title="Reading", value=19, max=30)
-        r.expect("19 / 30", tuple(range(56, 15, -1)))
+        r.expect(Value("19 / 30"), tuple(range(56, 15, -1)))
         show("countdown", title="Break", seconds=3665, total=4200)
         r.expect("Break", 20, "accent")
         require(
             any(
-                r.labels.find(r.frame, word, size)
+                r.labels.find(r.frame, Value(word), size)
                 for word in ("1:01:05", "1:01:04", "1:01:03")
                 for size in range(48, 15, -1)
             ),
@@ -453,7 +492,7 @@ def fixture_preview(r):
     """Match both known swatch colors in the active app and in its reopened Kept tile."""
     r.wake()
     s = r.status()
-    kept = [app["slot"] for app in s["apps"] if app["state"] == 1]
+    kept = [app["slot"] for app in s["apps"] if app["folder"] == 1]
     require(s["active_slot"] in kept, "Launch the Kept preview swatch fixture first")
     pos = kept.index(s["active_slot"]) % 6
     colors = (bytes.fromhex("07e0"), bytes.fromhex("001f"))

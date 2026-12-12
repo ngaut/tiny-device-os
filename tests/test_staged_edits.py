@@ -57,11 +57,12 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
             header_size = len(f"-- jarvis-app {'0' * 32} {title}\n".encode())
             block = "count = count + #[[" + "\x01" * 4096 + "]]\n"
             main = "local count = 0\n" + block * 31 + f"assert(count == {31 * 4096})\n"
-            swatch = swatch.replace("gfx.canvas", main + "gfx.canvas")
+            swatch = swatch.replace("local ui", main + "local ui")
             spare = scripts.MAX_CODE - header_size - len(swatch.encode()) - len("--[[]]\n")
             self.assertGreaterEqual(spare, 0)
             swatch += "--[[" + "x" * spare + "]]\n"
-            peer = "-- " + secrets.token_hex(4) + "\ngfx.canvas(240)\ngfx.clear(0xff0000)\ngfx.present()\n"
+            peer = ("-- " + secrets.token_hex(4) + "\nlocal ui = use 'ui'\nui.app{view = function() return ui.group{w = 240, "
+                    "h = 240, ui.rect{x = 0, y = 0, w = 240, h = 240, color = 0xff0000}} end}\n")
 
             async def select(slot):
                 r.before = r.c.status()
@@ -183,10 +184,10 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     ctx["llm"].stream.assert_not_awaited()
 
                     # A candidate may pass lint and still fail during Lua startup.
-                    broken = candidate.replace("gfx.present()", "error('bad')")
+                    broken = candidate.replace("full = true", "full = 1+{}")   # (as long: the candidate is the largest app)
                     staged = await scripts.revision_request(sess, ctx["workspaces"][device], "stage",
                                                             scripts.sha(candidate), broken)
-                    self.assertEqual(staged.get("staged"), scripts.sha(broken))
+                    self.assertEqual(staged.get("staged"), scripts.sha(broken), staged)
                     previous_slot = r.c.status()["active_slot"]
 
             with r.boot():

@@ -414,7 +414,7 @@ async def _image_bytes(ctx, sess, source):
 
 async def picture(sess, ctx, source):
     """A script's picture(url): a public image, fitted into 120 x 120
-    (black bars), sent to the badge as RGB565."""
+    (black bars), answered as base64 RGB565 (the app shows it with ui.image)."""
     import base64
     import io
     from PIL import Image
@@ -438,5 +438,4 @@ async def picture(sess, ctx, source):
         b64 = await asyncio.get_running_loop().run_in_executor(None, convert)
     except Exception as e:                                            # noqa: BLE001
         raise ValueError(f"not an image: {e}")
-    await sess.send(P.SCRIPT_PICTURE, w=PICTURE, h=PICTURE, data=b64)
-    return {"w": PICTURE, "h": PICTURE}
+    return {"w": PICTURE, "h": PICTURE, "data": b64}

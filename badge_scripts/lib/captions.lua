@@ -1,10 +1,10 @@
 -- captions: the shell's lines of text over Home and over an app. A caption (the link's status, what
--- was heard, what Jarvis says), an app's show() line and a widget's line. shell.lua decides when.
+-- was heard, what Jarvis says), an app's show() line and a widget's line. shell.lua decides when;
+-- these add chrome's nodes to the screen it builds.
 local C=use 'chrome'
 local Z=C.zones
-local KEY=0xff00ff                     -- the shell layer's transparent colour over an app
 local K={}
-local caption, line, drawn             -- {text, rgb, until, status}; the app's show() line; what the overlay shows
+local caption, line                    -- {text, rgb, until, status}; the app's show() line
 
 local function over(t) return t and t['until'] and now()>t['until'] end
 
@@ -22,7 +22,6 @@ function K.tick() if over(caption) then caption=nil end if over(line) then line=
 function K.any() return caption~=nil or line~=nil end
 -- Nothing on screen that should keep the badge awake (a lasting status may stay while it rests).
 function K.idle() return (not caption or caption.status) and not line end
-function K.redraw() drawn=nil end
 
 -- Home: the status with a hint, or a caption in up to two lines, under the face; an app's line.
 function K.face(stage)
@@ -42,7 +41,7 @@ end
 -- anti-aliased edges would show as a magenta fringe, and an app's own colours could hide it.
 local function backed(cx,y,text,rgb,size,width)
   local s=C.fit(text,size,width)
-  local w=math.min(width,gfx.text(0,-400,s,0,size))
+  local w=math.min(width, (gfx.measure(s,size)))
   C.box(cx-w//2-8,y-3,w+16,size+6,C.bg,(size+6)//2)
   C.label(cx,y,s,rgb,size,width)
 end
@@ -50,21 +49,16 @@ end
 -- Over an app: only the lines it needs. widget: a widget's line and colour (above the square,
 -- below the status pill; under the breathing glow while Jarvis is active, so lower then).
 function K.overlay(widget,color,voice)
-  local key=(line and line.text or '')..'|'..(widget or '')..'|'..(caption and caption.text or '')..'|'..tostring(voice)
-  if key==drawn then return end
-  drawn=key
-  gfx.clear(KEY)
   if line then backed(120,136,line.text,line.rgb,32,222) end
   if widget then
-    gfx.canvas(360)
+    C.wide(true)
     backed(180,voice and Z.square+4 or Z.status+2,widget,color or C.accent,16,176)
-    gfx.canvas(240)
+    C.wide(false)
   end
   if caption then                      -- what was heard, then what Jarvis says: two lines
     local lines=C.lines(caption.text,16,206,2)
     for i,l in ipairs(lines) do backed(120,214-(#lines-i)*24,l,caption.rgb,16,222) end
   end
-  gfx.present()
 end
 
 return K

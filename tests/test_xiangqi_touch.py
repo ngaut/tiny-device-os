@@ -15,7 +15,7 @@ import unittest
 
 from scripts.journeys.simulator import Disposable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
-from jarvis.zones import ZONES as Z  # noqa: E402 (the screen contract, display.lua)
+from jarvis.zones import ZONES as Z  # noqa: E402 (the screen contract, theme.lua)
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "tests/fixtures/xiangqi_full.lua"  # the full-board app, as installed on the badge
@@ -120,57 +120,17 @@ class XiangqiTouch(unittest.TestCase):
                 r.c.command(f"pointer 0 {dx} {dy}")
 
 
-SNAP_APP = """local d=use 'display'
-local picked='none'
-local items={{id='go',x=120,y=180,w=20,h=20,label='Go here'},
-             {id='no',x=160,y=180,w=20,h=20,reason='Blocked piece'}}
-local s
-s=d.picker{live=true,canvas=360,area={60,120,240,120},points=items,snap=34,core=10,label=false,empty='Nothing here',
-  paint=function(full,item,message)
-    gfx.canvas(360) gfx.clear(d.bg)
-    local t,c=picked,d.ink
-    if message then t,c=message,d.warn elseif item then t,c=item.label,d.accent end
-    d.label(180,30,t,c,20,196)
-  end,
-  select=function(id) picked='Picked '..id end}
-s.draw()
-on('finger',s.finger)
-"""
-
-
-class SnapReason(unittest.TestCase):
-    def test_reason_only_under_the_finger_and_eligible_wins_nearby(self):
-        with TemporaryDirectory() as tmp:
-            r = Disposable(SimpleNamespace(screens=False, settings=False), Path(tmp), tmp)
-            r.seed()
-            r.saved.write_text(SNAP_APP)
-            with r.boot():
-                r.expect("none", 20)
-                # 14 px from the blocked item, 26 px from the eligible one: outside core, so it snaps.
-                r.c.command("pointer 1 146 180")
-                r.expect("Go here", 20, "accent")
-                r.c.command("pointer 0 146 180")
-                r.expect("Picked go", 20)
-                # Within core of the blocked item: its reason shows, and lifting picks nothing.
-                r.c.command("pointer 1 163 183")
-                r.expect("Blocked piece", 20, "warn")
-                r.c.command("pointer 0 163 183")
-                r.expect("Blocked piece", 20, "warn")
-                # 20 px from the blocked item (beyond core) and 60 px from the eligible one: the empty
-                # message, not the neighbour's reason.
-                r.c.command("pointer 1 180 180")
-                r.expect("Nothing here", 20, "warn")
-                r.c.command("pointer 0 180 180")
-                r.expect("Nothing here", 20, "warn")
-                # Off the area entirely: no message at all.
-                r.c.command("pointer 1 180 270")
-                r.expect("Picked go", 20)
-                r.c.command("pointer 0 180 270")
-
-
 # The recorded position: Black's cannon on H1 checks the General through the G1 Elephant.
-CHECK = ("setup();board[10][6]=nil;board[10][8]='c';board[3][8]=nil;"
-         "board[8][2]=nil;board[8][5]='C';ready();screen.draw()")
+START = "local s=fresh() resume(s) ready(s)"
+CHECK = ("local s=fresh() local b=s.board b[10][6]=nil b[10][8]='c' b[3][8]=nil "
+         "b[8][2]=nil b[8][5]='C' ready(s)")
+
+
+def in_check():
+    """The app starting from the recorded position instead of the store's."""
+    code = APP.read_text()
+    assert START in code, "the app's init changed: update START"
+    return code.replace(START, CHECK)
 
 
 class PieceOwnsTouch(unittest.TestCase):
@@ -212,7 +172,7 @@ class PieceOwnsTouch(unittest.TestCase):
 
     def test_in_check_every_touched_piece_answers(self):
         with TemporaryDirectory() as tmp:
-            r = self.boot(tmp, APP.read_text().replace("setup();resume();ready();screen.draw()", CHECK))
+            r = self.boot(tmp, in_check())
             with r.boot():
                 r.expect("Check! Red to play", 20)
                 # On the pawn, 12 px off centre: it owns the touch and says why it cannot move.
@@ -228,6 +188,12 @@ class PieceOwnsTouch(unittest.TestCase):
                 r.expect("General in check", 20, "warn")
                 r.c.command(f"pointer 0 {ix} {iy - 20}")
                 r.expect("General in check", 20, "warn")
+                # 16 px from the blocked D1 Advisor, beyond its own reach and 16 px from the General:
+                # the reason shows only on the piece, and the choice nearby wins.
+                r.c.command("pointer 1 167 278")
+                r.expect("General E1", 20, "accent")
+                r.c.command("pointer 0 167 278")
+                r.expect("General E1", 20)
                 # The General in danger is ringed in red on the board.
                 frame = r.capture()
                 gx, gy = point(5, 10)
@@ -276,7 +242,7 @@ class EdgeRowsAndStrips(unittest.TestCase):
 
     def test_recorded_low_contacts_take_the_checking_cannon(self):
         with TemporaryDirectory() as tmp:
-            r = self.boot(tmp, APP.read_text().replace("setup();resume();ready();screen.draw()", CHECK))
+            r = self.boot(tmp, in_check())
             with r.boot():
                 r.expect("Check! Red to play", 20)
                 rx, ry = point(9, 10)
@@ -357,13 +323,13 @@ class EdgeRowsAndStrips(unittest.TestCase):
                 r.expect("Black's Chariot", 20, "warn")
                 r.c.command(f"pointer 0 {ax} {ay - 28}")
                 r.expect("Black's Chariot", 20, "warn")
-                # Beyond edge.top (30 px past the board, 44 px above the row) nothing is chosen.
+                # Beyond the board's top padding (30 px past the wood, 50 px above the row) nothing is chosen.
                 r.c.command(f"pointer 1 {ax + 2} {ay - 50}")
                 r.c.command(f"pointer 0 {ax + 2} {ay - 50}")
                 r.expect("Red to play", 20)
 
-    def test_the_picker_places_the_magnified_preview(self):
-        """The app draws the held item (preview=); the picker places it. On the top rows there is no
+    def test_the_magnified_preview_stays_in_sight(self):
+        """While a piece is held the app shows a magnified copy of it. On the top rows there is no
         room above, so it may not rise past the board's top edge (the title is there), and it must
         stay clear of the fingertip and inside the safe circle. Lower rows keep it straight above."""
         with TemporaryDirectory() as tmp:
@@ -394,13 +360,20 @@ class EdgeRowsAndStrips(unittest.TestCase):
                     r.expect(what, 20, "warn")      # the reason stays after lift
 
 
-# Shows each finger event as the app hears it, on a 240 square or the whole 360 screen.
-FINGER_APP = """local d=use 'display'
-CANVAS
-local seen='none'
-local function draw() gfx.clear(d.bg) d.label(X,Y,seen,d.ink,20,200) gfx.present() end
-on('finger',function(s,x,y) seen=s..' '..x..' '..y draw() end)
-draw()
+# Shows each press as the app hears it (the drag events of a target over its whole canvas, its
+# padding reaching past a square's edges), on a 240 square or the whole 360 screen.
+FINGER_APP = """local ui=use 'ui'
+ui.app{
+  full=FULL,
+  init=function() return {seen='none'} end,
+  view=function(s)
+    return ui.group{w=S,h=S,ui.target{x=0,y=0,w=S,h=S,id='pad',drag=true,pad=PAD},
+      ui.label{x=X,y=Y,text=s.seen,size=20,align='center'}}
+  end,
+  update=function(s,e)
+    if e.type=='drag' then s.seen=('%s %d %d'):format(e.phase,e.x,e.y) end
+  end,
+}
 """
 
 
@@ -410,8 +383,9 @@ class StripRouting(unittest.TestCase):
     def boot(self, tmp, canvas):
         r = Disposable(SimpleNamespace(screens=False, settings=False), Path(tmp), tmp)
         r.seed()
-        app = FINGER_APP.replace("CANVAS", "gfx.canvas(360)" if canvas == 360 else "")
-        app = app.replace("X,Y", "180,170" if canvas == 360 else "120,110")
+        full = canvas == 360
+        app = FINGER_APP.replace("FULL", "true" if full else "false").replace("PAD", "0" if full else "60")
+        app = app.replace("x=X,y=Y", "x=180,y=170" if full else "x=120,y=110").replace("w=S,h=S", f"w={canvas},h={canvas}")
         r.saved.write_text(app)
         return r
 
@@ -465,9 +439,13 @@ class StripRouting(unittest.TestCase):
                 self.assertTrue(r.c.status()["panel"])
 
 
-FILL_APP = """local d=use 'display'
-CANVAS
-gfx.clear(0x205020) d.label(180,170,'filled',d.ink,20,200) gfx.present()
+FILL_APP = """local ui=use 'ui'
+ui.app{
+  full=FULL,
+  view=function()
+    return ui.canvas{draw=function(w,h) gfx.clear(0x205020) gfx.text(w//2,h//2-10,'filled',ui.colors.ink,20,'center') end}
+  end,
+}
 """
 
 
@@ -476,7 +454,7 @@ class StatusOverApps(unittest.TestCase):
     breathing ring covered a full-screen board's edge rows; it also covers a square app's corners.
     A timer line sat on the board's top row."""
 
-    GREEN = rgb565(0x205020)
+    GREEN, BG = rgb565(0x205020), rgb565(0x09111E)        # the app's canvas, and its scene's background
     # The rim band the ring would cover, a square app's corners, and the old timer line (y 80).
     _s, _q, _r = Z["size"], Z["square"], Z["ring"]
     PROBES = [(_s // 2, _s - _r // 2), (_r // 2, _s // 2), (_s - _r // 2, _s // 2), (_q + 5, _q + 5),
@@ -493,16 +471,22 @@ class StatusOverApps(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             r = Disposable(SimpleNamespace(screens=False, settings=False), Path(tmp), tmp)
             r.seed()
-            r.saved.write_text(FILL_APP.replace("CANVAS", "gfx.canvas(360)" if canvas == 360 else ""))
+            r.saved.write_text(FILL_APP.replace("FULL", "true" if canvas == 360 else "false"))
+            self.canvas = canvas
             with r.boot():
                 time.sleep(1)
                 steps(r)
+
+    def app_pixel(self, x, y):
+        """What the app paints at x, y: its canvas, or its scene's background around a square."""
+        q = self._q if self.canvas == 240 else 0
+        return self.GREEN if q <= x < self._s - q and q <= y < self._s - q else self.BG
 
     def covered(self, r, seconds=2.5):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             frame = r.capture()
-            bad = [p for p in self.PROBES if self.pixel(frame, *p) != self.GREEN]
+            bad = [p for p in self.PROBES if self.pixel(frame, *p) != self.app_pixel(*p)]
             if bad:
                 return bad
             time.sleep(0.3)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import auth, conversation, logs, pairing, scripts, standing
+from . import auth, conversation, logs, pairing, scripts, standing, vault
 from . import protocol as P
 from . import tools
 from .registry import CloudSQLiteRegistry
@@ -382,6 +382,7 @@ async def ws_badge(request):
     await sess.send(P.WELCOME, session=sess.id,
                     tools=[t["function"]["name"] for t in tools.schemas(Badge(ctx, sess).caps)])
     sess.sync_task = asyncio.create_task(scripts.sync(sess, ctx))   # (it waits for answers: not in this loop)
+    sess.vault_task = asyncio.create_task(vault.on_connect(sess, ctx))  # what it keeps, after the sync
     try:
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
@@ -399,6 +400,7 @@ async def ws_badge(request):
                 break
     finally:
         sess.sync_task.cancel()
+        sess.vault_task.cancel()
         await sess.cancel_turn()
         ctx["sessions"].pop(sess.id, None)
         root["sessions"].pop(sess.id, None)

@@ -83,33 +83,36 @@ def main():
 
     # ---- Lua: the kernel's calls
     bs = read("firmware", "common", "badge_script", "badge_script.c")
-    api = re.search(r"static const luaL_Reg api\[\] = \{(.*?)\{NULL", bs, re.S).group(1)
-    gfx = re.search(r"static const luaL_Reg gfx\[\] = \{(.*?)\{NULL", bs, re.S).group(1)
-    have_api = re.findall(r'\{"([a-z_]+)", l_', api) + re.findall(r'lua_pushcfunction\(L, l_sys\);\s*lua_setfield\(L, -2, "(sys)"\)', bs)
-    have_gfx = re.findall(r'\{"([a-z_]+)", l_', gfx)
-    check("the Lua calls badge_script.c registers are the spec's", sorted(have_api) == sorted(lua["calls"]),
-          (sorted(set(have_api) ^ set(lua["calls"]))))
-    check("the gfx calls are the spec's", sorted(have_gfx) == sorted(lua["gfx"]), sorted(set(have_gfx) ^ set(lua["gfx"])))
-    store = re.search(r"static const luaL_Reg store\[\] = \{(.*?)\{NULL", bs, re.S).group(1)
-    have_store = re.findall(r'\{"([a-z_]+)", l_', store)
-    check("the store calls are the spec's", sorted(have_store) == sorted(lua["store"]), sorted(set(have_store) ^ set(lua["store"])))
+    def registered(table):
+        body = re.search(rf"static const luaL_Reg {table}\[\] = \{{(.*?)\{{NULL", bs, re.S).group(1)
+        return sorted(re.findall(r'\{"([a-z0-9_]+)", l_', body))
+    check("the Lua calls badge_script.c registers are the spec's", registered("api") == sorted(lua["calls"]),
+          sorted(set(registered("api")) ^ set(lua["calls"])))
+    check("the gfx calls are the spec's", registered("gfx") == sorted(lua["gfx"]), sorted(set(registered("gfx")) ^ set(lua["gfx"])))
+    check("the store calls are the spec's", registered("store") == sorted(lua["store"]),
+          sorted(set(registered("store")) ^ set(lua["store"])))
+    runtime = set(registered("runtime")) - {"_call", "_hooks"}
+    runtime |= set(re.findall(r'lua_setfield\(L, -2, "(sys|trial)"\)', bs))
+    check("the runtime badge_script.c builds is the spec's (never globals)", runtime == set(lua["runtime"]),
+          sorted(runtime ^ set(lua["runtime"])))
+    kinds = re.search(r"static const char \*const KIND\[\] = \{(.*?)NULL", bs, re.S).group(1)
+    check("gfx.scene's node kinds are the spec's", sorted(re.findall(r'"([a-z]+)"', kinds)) == sorted(lua["scene"]))
 
-    # services: the prelude's function name(...) ... call('op' ...) against the spec and Jarvis
+    # services: the prelude's function rt.name(...) ... call('op' ...) against the spec and Jarvis
     prelude = re.search(r"static const char PRELUDE\[\] =(.*?);\n", bs, re.S).group(1)
     text = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', prelude))          # the Lua, without C's quotes
-    defined = set(re.findall(r"(?<!local )function ([a-z_]+)\(", text))
+    defined = set(re.findall(r"function rt\.([a-z_]+)\(", text))
     calls = set(re.findall(r"call\('([a-z_]+)'", text))
-    want_fns = set(lua["services"]) | set(lua["prelude"])
-    check("the prelude's functions are the spec's (services and Lua like draw), and the ops they call",
-          defined == want_fns and set(lua["services"].values()) | {"result"} == calls,
-          (sorted(defined ^ want_fns), sorted(calls ^ (set(lua["services"].values()) | {"result"}))))
+    check("the prelude's services are the spec's, and the ops they call",
+          defined == set(lua["services"]) and set(lua["services"].values()) | {"result"} == calls,
+          (sorted(defined ^ set(lua["services"])), sorted(calls ^ (set(lua["services"].values()) | {"result"}))))
     script_c = read("firmware", "ear-voice", "main", "lua_runtime.c")
     sys_fn = script_c[script_c.index("static char *h_sys("):script_c.index("/* ------------------------------------------------------------------ the libraries")]
     sys_ops = set(re.findall(r'!strcmp\(op, "([a-z_]+)"\)', sys_fn))
     check("the shell's sys() ops in lua_runtime.c are the spec's", sys_ops == set(lua["sys"]), sorted(sys_ops ^ set(lua["sys"])))
     shell = read("badge_scripts", "lib", "shell.lua")
     modules = "\n".join(p.read_text() for p in (ROOT / "badge_scripts/lib").glob("*.lua"))
-    used_ops = set(re.findall(r"sys\('([a-z_]+)'", modules))
+    used_ops = set(re.findall(r"rt\.sys\('([a-z_]+)'", modules))
     check("the shell uses only sys() ops the spec has", used_ops <= set(lua["sys"]), sorted(used_ops - set(lua["sys"])))
     ops = set(re.findall(r'\bop == "([a-z_]+)"', read("server", "jarvis", "scripts")))
     want_ops = set(lua["services"].values()) | {"result"}
@@ -144,17 +147,17 @@ def main():
     for k in ("phases", "links"):
         check(f"the firmware's {k} come from the spec", f"KABI_{k.upper()}" in fw)
 
-    # ---- docs: the API the LLM is shown (scripts/) and the README name every call
-    # (the prompts leave out on purpose: imu(), since programs use the motion library on top of it)
+    # ---- docs: what the writer is shown (scripts/) and the README name every call an app can make
     prompt = read("server", "jarvis", "scripts")
     readme = read("badge_scripts", "README.md")
-    public = [c for c in lua["calls"] if not c.startswith("_") and c != "sys"] + list(lua["services"]) + list(lua["prelude"])
-    for where, text, skip in (("Jarvis's prompts (scripts/)", prompt, {"imu"}),
-                              ("badge_scripts/README.md", readme, set())):
-        missing = [c for c in public if c not in skip and not re.search(rf"\b{c}\(", text)]
-        missing += [f"gfx.{c}" for c in lua["gfx"] if f"gfx.{c}" not in text]
+    device = [c for c in lua["calls"] if c not in ("use", "perf", "imu", "tone", "melody")]
+    drawing = [f"gfx.{c}" for c in lua["gfx"] if c not in ("scene", "canvas", "decode64")]
+    requests = [f"fx.{c}" for c in lua["services"] if c not in ("command",)] + ["fx.after", "fx.sound"]
+    for where, text in (("Jarvis's prompts (scripts/)", prompt), ("badge_scripts/README.md", readme)):
+        missing = [c for c in device if not re.search(rf"\b{c}\(", text)]
+        missing += [c for c in drawing + requests if c not in text]
         missing += [f"store.{c}" for c in lua["store"] if f"store.{c}(" not in text]
-        check(f"{where} name every Lua call", not missing, missing)
+        check(f"{where} name every call an app can make", not missing, missing)
 
     bad = [n for n, ok in results if not ok]
     print(f"\n{len(results) - len(bad)}/{len(results)} passed in {time.time() - t:.1f}s")

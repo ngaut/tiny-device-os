@@ -19,7 +19,7 @@ def _caps(value):
 
 class Session:
     # Max seconds of audio sent ahead of playback. The badge buffers 3 s (voice.c playback_buffer_ms);
-    # 2 s ahead rides out a stalled Wi-Fi or WAN link, which 0.6 s did not (57 dropouts in one reply).
+    # 2 s ahead rides out a stalled Wi-Fi or WAN link.
     AUDIO_LEAD = 2.0
     MAX_RECORD = 30 * P.AUDIO_RATE * 2
 
