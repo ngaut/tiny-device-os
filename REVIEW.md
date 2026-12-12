@@ -50,7 +50,7 @@ Before changing code, trace the failing operation and identify which firmware, U
 
 Background connection/idle notifications may update status, but must not wake a sleeping screen or motion sensor. Status rings share one painter and its buffers; test color changes under the production memory and frame budgets, over a running app, through recovery, and while asleep.
 Preview tests must assert the composed pixels after cached redraws and status-ring frames. A successful cache request does not prove an image survived publication; native UI drawing must share the Lua framebuffer transaction. Text editing must preserve complete UTF-8 characters.
-Install the UI while already asleep, then test key, touch and voice wake. Brightness restoration belongs to the native session state, not a Lua variable lost on reload; replayed app/mood state must not wake the screen. A framebuffer image is not proof the backlight is on.
+Install the UI while already asleep, then test key, touch and voice wake. Brightness restoration comes from the shell's store (`prefs.lua`), which survives a reload and a reboot, never from a plain Lua variable; replayed app/mood state must not wake the screen. A framebuffer image is not proof the backlight is on.
 Button checks must cover native debounce and the delayed single-click action as well as Lua wake: a wake press must not put the screen back to sleep after release. Run `tests.test_physical_key` and `tests.test_ui_sleep`; confirm the physical switch separately with key/backlight telemetry and no injected touch.
 
 Before handing off, state: the root cause, the change, the evidence that it works, and anything not yet installed or verified. Documentation-only edits need link and diff checks, not a firmware rebuild.

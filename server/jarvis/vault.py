@@ -144,7 +144,7 @@ def keep(ctx, code):
     def write():
         try:
             vault.keep(device, code)
-        except OSError as e:
+        except Exception as e:                                       # noqa: BLE001 (never the install's)
             log.warning("app vault: could not keep %s: %s", _sha(code)[:12], e)
     try:
         loop = asyncio.get_running_loop()

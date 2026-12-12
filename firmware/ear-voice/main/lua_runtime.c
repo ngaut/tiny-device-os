@@ -307,6 +307,13 @@ int script_compose(uint16_t **out, int rects[SCRIPT_RECTS][4])
         for (int k = 0; k < s_ndirty[i]; k++) add_rect(list, &n, s_dirty[i][k]);
         s_ndirty[i] = 0;
     }
+    /* They go into *out one after another: overlapping ones could add up to more than the screen. */
+    long total = 0;
+    for (int k = 0; k < n; k++) total += rect_area(list[k]);
+    if (total > (long)SQ * SQ) {
+        for (int k = 1; k < n; k++) rect_unite(list[0], list[k]);
+        n = 1;
+    }
     if (n == 1 && mode == SCRIPT_LAYERS_APP && !shift && rect_area(list[0]) == (long)SQ * SQ) {
         s_spare = *out;                             /* the app's whole layer is the frame: no copy */
         *out = s_layer[APP];
@@ -958,7 +965,8 @@ static uint32_t h_image(const char *key, uint16_t *fb, const int clip[4], int x,
     for (int r = clip[1]; r < clip[3]; r++)
         for (int c = clip[0]; c < clip[2]; c++) {
             int px = c - x, py = r - y;
-            if (px >= w || py >= h || (slot && !icon_pixel(px, py, false))) continue;
+            if (px >= w || py >= h || px + at >= size || py + at >= size || (slot && !icon_pixel(px, py, false)))
+                continue;                          /* (never past the image: a node may be larger) */
             fb[r * SQ + c] = pixels[(py + at) * size + px + at];
         }
     return rev;
@@ -1570,6 +1578,26 @@ static const char *install_remote(const char *name, const char *code)
     return err;
 }
 
+/* A USB app's new version is not tried on by the check (only Jarvis's are): watch its early timers and
+   frames before it is stored. Only the caller (the storage worker) waits: input, audio and Lua run on. */
+static const char *watch_startup(void)
+{
+    static char err[256];
+    const uint32_t startup_ms = 1200;
+    badge_script_t *bs = s_vm[APP].bs;
+    jv_lock(s_mu);
+    bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
+    if (watch && !badge_script_error(bs)) {
+        jv_unlock(s_mu);
+        jv_sleep_ms(startup_ms);
+        jv_lock(s_mu);
+    }
+    const char *failure = badge_script_error(bs);
+    if (failure) snprintf(err, sizeof err, "%s", failure);
+    jv_unlock(s_mu);
+    return failure ? err : NULL;
+}
+
 /* A Kept app's new version (app_catalog install_version, switch_lock held):
    started as the slot's app before it is stored. On an error the catalog
    restarts the previous app on its stored code. */
@@ -1581,7 +1609,7 @@ static const char *try_version(int slot, const char *code)
     remote_active = false;
     if (local_app) jv_script_running(false);
     const char *e = load_app(slot, generated ? "update" : "local", code);
-    return e;
+    return e || generated ? e : watch_startup();
 }
 
 static const char *check_version(const char *code)

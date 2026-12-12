@@ -47,6 +47,14 @@ int main(void)
     out=lcd; assert(script_compose(&out,r)==2);
     assert(r[0][2]-r[0][0]==1 && r[1][2]-r[1][0]==1 && out[0]==pixels[r[0][1]*SQ+r[0][0]] && out[1]==pixels[r[1][1]*SQ+r[1][0]]);
     script_transfer_done(&out);
+    /* Bands that overlap but do not merge add up to more than the screen: they go as one rectangle,
+       never past the end of out (the shell's top and bottom bands, the app's left and right). */
+    grow(SHELL,0,0,SQ,100); grow(SHELL,0,260,SQ,SQ); grow(APP,0,0,100,SQ); grow(APP,260,0,SQ,SQ);
+    out=lcd; int n=script_compose(&out,r);
+    long total=0;
+    for (int k=0;k<n;k++) total+=(long)(r[k][2]-r[k][0])*(r[k][3]-r[k][1]);
+    assert(total<=(long)SQ*SQ);
+    script_transfer_done(&out);
     puts("Snapshots preserve damage and DMA ownership; shell/app/keyed/sliding frames match LCD composition.");
     return 0;
 }
