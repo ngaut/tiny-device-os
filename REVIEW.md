@@ -1,134 +1,1148 @@
-# Review checklist
+# Review rules
 
-Use the [journey inventory](JOURNEYS.md) to choose repeatable USB tests.
-Report skipped and untested workflows. A gesture acknowledgement alone
-does not establish that a button, saved setting or app state changed.
+Read this before changing firmware, the Lua UI, synchronization or LLM prompts (see
+[AGENTS.md](AGENTS.md)), and apply the rules whose paths match your change. It is a checklist, not
+an approval gate: run the checks that touch the change, not unrelated tests. The rules come from
+mistakes in this project: treating missed taps as a button-size problem, leaving alternate UI paths
+in place, blocking the network with storage work, and describing local changes as though the badge
+or Cloud already had them. When a new failure exposes a missing check, add a rule.
 
-Test USB enrollment on the hardware with no certificate, an unrelated key,
-plaintext commands and an encrypted replay. Verify rapid reconnection, a
-trusted capture and input, interrupted maintenance and Cloud relay recovery.
-Check Wi-Fi association and direct Cloud reachability separately. Keep the
-generic image free of credentials. Report open hardware recovery paths.
-Check that a resting badge and a background admin tab leave Jarvis Cloud
-idle: any open connection or periodic poll keeps the Vercel instance running
-and uses up the free tier.
+Use the [journey inventory](JOURNEYS.md) to choose repeatable USB tests, and
+[USB screen capture and input](USB_DEBUG.md) (`scripts/badge.py`) to operate the badge.
+`python3 tests/run_suite.py --changed` runs the suite jobs that cover what you changed.
+
+**Format.** Each rule is a `###` heading with its ID, then a `paths:` line (globs of the tracked
+files it applies to; `*` stays within a folder, `**` crosses folders), an optional `tests:` line
+(the test files that enforce or exercise it), then the check in one or two sentences. IDs are
+`<area>-<number>` and stable: never renumber or reuse one; add a rule at the end of its area with
+the next free number, or start an area. Separate rules by a blank line so branches merge cleanly.
+`tests/test_review_rules.py` (the suite's `review_rules` job) checks the format, unique IDs, that
+each glob matches a tracked file and that each named test exists.
+
+## proc: how to work and what to report
+
+### proc-1
+- paths: `firmware/**`, `badge_scripts/lib/**`, `server/jarvis/**`, `scripts/**`
+
+Before changing code, trace the failing operation and identify which firmware, UI package and
+server version are actually running.
+
+### proc-2
+- paths: `firmware/**`, `badge_scripts/lib/**`, `server/jarvis/**`, `scripts/journeys/**`
+- tests: `tests/test_badge_journeys.py`, `tests/test_native_journeys.py`
+
+Choose repeatable USB tests from the journey inventory (`JOURNEYS.md`) and report skipped and
+untested workflows.
+
+### proc-3
+- paths: `firmware/**`, `badge_scripts/lib/**`, `server/jarvis/**`, `tests/**`
+
+Test the failure, then the workflow: cover delayed rendering, refresh during a press, slow or failed
+storage, reconnects and interrupted updates where relevant.
+
+### proc-4
+- paths: `tests/**`, `scripts/checkout_tmp.py`
+- tests: `tests/run_suite.py`
+
+Run suites that share ports sequentially. Do not edit sources or rebuild shared test binaries
+during a suite; use a fixed snapshot.
+
+### proc-5
+- paths: `**`
+- tests: `tests/run_suite.py`
+
+After an edit, rerun the affected checks (`tests/run_suite.py --changed`). Do not weaken assertions
+simply to make a changed test pass.
+
+### proc-6
+- paths: `firmware/**`, `badge_scripts/lib/**`, `server/jarvis/**`, `deploy/**`
+
+Report exactly what shipped: record the tested source, firmware and UI hashes, and distinguish
+local edits, a GitHub push, a successful Vercel deployment and installation on the badge. Check the
+deployment status for the pushed commit.
+
+### proc-7
+- paths: `firmware/**`, `badge_scripts/lib/**`
+
+Simulator gestures do not prove physical touch reliability: state when hardware testing remains.
+Respect a request to defer flashing.
+
+### proc-8
+- paths: `**`
+
+Before handing off, state the root cause, the change, the evidence that it works, and anything not
+yet installed or verified. Documentation-only edits need link and diff checks, not a firmware
+rebuild.
+
+## usb: the USB link, its owner and its tools
+
+### usb-1
+- paths: `scripts/badge*.py`, `scripts/usb_*.py`, `firmware/ear-voice/main/usb_debug.c`, `firmware/ear-voice/main/debug_*.h`
+- tests: `tests/test_badge_debug.py`
+
+Operate the actual badge over USB (`scripts/badge.py screen`, `tap`, `status`): send a single
+gesture and verify the resulting screen and state. A gesture or transport acknowledgement alone
+does not prove that a button, saved setting or app state changed.
+
+### usb-2
+- paths: `firmware/ear-voice/main/usb_debug.c`, `firmware/ear-voice/main/debug_*.h`, `firmware/ear-voice/main/system_ui.c`
+
+Keep injected input distinguishable from physical sensor evidence, and never let a screenshot
+consume display damage or interfere with an LCD transfer.
+
+### usb-3
+- paths: `firmware/ear-voice/main/usb_*.c`, `firmware/ear-voice/main/jarvis/jv_tls_usb.c`, `scripts/usb_*.py`
+- tests: `tests/test_usb_secure.py`, `tests/test_tls_usb.py`
+
+Test USB enrollment on the hardware with no certificate, an unrelated key, plaintext commands and
+an encrypted replay. Verify rapid reconnection, a trusted capture and input, interrupted
+maintenance and Cloud relay recovery.
+
+### usb-4
+- paths: `firmware/**`, `scripts/usb_identity.py`, `scripts/badge.py`
+- tests: `tests/test_usb_secure.py`
+
+Keep the generic firmware image free of credentials. Report open hardware recovery paths.
+
+### usb-5
+- paths: `scripts/badge_studio.py`, `scripts/studio_access.py`, `scripts/studio/**`, `scripts/usb_*.py`
+- tests: `tests/test_badge_studio.py`, `tests/test_studio_trust.py`
+
+Local tools add no approval step beyond the Mac account's own USB identity: Studio opens with the
+owner link and survives reloads, restarts and replugs.
+
+### usb-6
+- paths: `scripts/badge*.py`, `scripts/usb_*.py`, `scripts/update_badge_ui.py`, `scripts/send_app_to_inbox.py`
+- tests: `tests/test_usb_debug_transport.py`
+
+No tool opens the serial port itself: all go through the one owner process and wait their turn
+there instead of failing busy while Studio mirrors or an install runs.
+
+### usb-7
+- paths: `scripts/usb_*.py`, `scripts/badge_usb.py`
+- tests: `tests/test_usb_debug_transport.py`, `tests/test_usb_bridge.py`
+
+Test two tools at once, a client that disconnects mid-request, a transfer with a debug request
+racing it, the owner starting while the badge is still authenticating, flashing while the owner
+runs, and the bridge taking over from an on-demand owner.
+
+### usb-8
+- paths: `scripts/usb_bridge.py`, `scripts/usb_broker.py`, `scripts/usb_debug_transport.py`
+- tests: `tests/test_usb_debug_transport.py`, `tests/test_badge_journeys.py`
+
+The owner relays Cloud by default: check that the badge comes online over USB with Wi-Fi off, that
+unplugging ends the stream, and that `relay_paused` stops its hellos.
+
+### usb-9
+- paths: `scripts/usb_*.py`, `scripts/badge_usb.py`, `scripts/journeys/**`
+- tests: `tests/test_usb_debug_transport.py`
+
+Online USB tests share the bridge's reader: a second reader can consume encrypted Cloud frames and
+lose a pending question even during a short capture. Verify complete debug responses and Cloud
+traffic together, including a slow or disconnected debugger.
+
+### usb-10
+- paths: `scripts/usb_*.py`, `scripts/journeys/**`, `tests/test_*journeys.py`
+
+Do not pause the bridge to test popup answers. To simulate a lost USB link, pause the relay through
+the owner (`relay_paused`), never by freezing the bridge process.
+
+### usb-11
+- paths: `scripts/usb_bridge.py`, `scripts/usb_debug_transport.py`
+- tests: `tests/test_usb_bridge.py`, `tests/test_usb_debug_transport.py`
+
+Keep the debugger polling through a bridge reconnect: it never opens a second serial reader, and
+restarting the bridge closes orphaned streams so the badge reconnects.
+
+### usb-12
+- paths: `firmware/ear-voice/main/usb_link.c`, `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/wifi_retry.h`
+- tests: `firmware/ear-voice/tests/host/test_wifi_retry.c`
+
+A returning trusted USB route interrupts Wi-Fi backoff.
+
+### usb-13
+- paths: `firmware/ear-voice/main/usb_*.c`, `firmware/ear-voice/main/jarvis/jv_crypto.c`, `firmware/ear-voice/main/jarvis/jv_tls_usb.c`
+
+Exercise a complete spoken turn after USB reauthentication. A driver may log with the AES lock
+held: the log hook never encrypts or waits for USB, and queued logs belong to the authenticated
+session that produced them.
+
+## net: Wi-Fi, Cloud and retries
+
+### net-1
+- paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/wifi_retry.h`, `badge_scripts/lib/wifi.lua`
+- tests: `firmware/ear-voice/tests/host/test_wifi_retry.c`
+
+Automatic Wi-Fi joins require a visible saved network; with none nearby, back off discovery scans
+and say so on screen. Keep explicit user retries responsive and separate from automatic recovery.
+
+### net-2
+- paths: `firmware/ear-voice/main/wifi.c`, `badge_scripts/lib/wifi.lua`
+
+Selecting the unchanged current network must not disconnect it.
+
+### net-3
+- paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/jarvis/**`, `badge_scripts/lib/wifi.lua`, `scripts/journeys/**`
+
+Diagnose association, DHCP, captive-portal access, HTTPS/TLS, Jarvis authentication and completed
+requests separately, and check Wi-Fi association apart from direct Cloud reachability. A laptop on
+another Wi-Fi band is not proof of badge coverage.
+
+### net-4
+- paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/jarvis/**`, `scripts/badge_debug.py`
+
+A public-network login redirect plus a wrong-host certificate is evidence to inspect the portal
+(`badge.py network`), not a reason to disable TLS checks. Verify Internet and Jarvis connectivity
+after sign-in.
+
+### net-5
+- paths: `firmware/ear-voice/main/usb_link.c`, `firmware/ear-voice/main/jarvis/**`, `scripts/usb_bridge.py`
+
+Check USB recovery even when a direct connection fails.
+
+### net-6
+- paths: `firmware/ear-voice/main/wifi.c`, `badge_scripts/lib/wifi.lua`, `badge_scripts/lib/settings.lua`
+- tests: `tests/test_badge_journeys.py`
+
+Saved Wi-Fi records survive a missing scan result or a failed Cloud connection. Verify the exact
+names before and after a batch, protect a network that becomes active during review, and wait for
+each storage result.
+
+### net-7
+- paths: `badge_scripts/lib/wifi.lua`, `badge_scripts/lib/settings.lua`
+- tests: `tests/test_badge_journeys.py`
+
+A second tap at Review or at the first Forget location never confirms deletion.
+
+### net-8
+- paths: `server/jarvis/admin.html`, `server/jarvis/gateway.py`, `server/jarvis/session.py`, `deploy/vercel/**`, `scripts/usb_broker.py`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_usb_debug_transport.py`
+
+A resting badge and a background admin tab leave Jarvis Cloud idle: any open connection or periodic
+poll keeps the Vercel instance running and uses up the free tier.
+
+## touch: presses, replays and dense layouts
+
+### touch-1
+- paths: `badge_scripts/lib/**`, `firmware/ear-voice/main/system_ui.c`, `firmware/common/badge_hal/**`
+
+Find the cause before changing the appearance: trace touch down, capture, movement, release, action
+dispatch and completion, and tell a missing sensor event from a cancelled press or a failed
+operation. A larger-looking button is not evidence that the fault is fixed.
+
+### touch-2
+- paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/gestures.lua`
+- tests: `tests/shell_policy.lua`, `tests/test_badge_navigation.py`
+
+Keep a press attached to what the user saw: the target covers the visible button and its identity
+is captured on down. Release may tolerate small drift, but never activates a neighbour, a disabled
+control or a newly opened confirmation.
+
+### touch-3
+- paths: `badge_scripts/lib/**`, `firmware/ear-voice/main/system_ui.c`
+- tests: `tests/test_badge_navigation.py`
+
+For touch changes, include a repeatable off-center landing, a slow release and a drag that returns
+to its starting target. Check the visible selection and tap count on the native simulator and the
+badge, and record the seed or timed path of a failure.
+
+### touch-4
+- paths: `badge_scripts/lib/chrome.lua`
+- tests: `tests/test_badge_navigation.py`, `tests/test_badge_journeys.py`
+
+Footer audits include secondary text actions such as Empty Trash, not just filled buttons: they
+share `C.footer`'s touch coverage toward the rim, whatever they look like.
+
+### touch-5
+- paths: `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/rows.lua`, `badge_scripts/lib/layout.lua`
+- tests: `tests/test_recorded_touches.py`
+
+Replay missed coordinates from hardware logs through down and up: the first tap opens the
+confirmation, a repeat cannot confirm it, and Cancel preserves data. Never encode a known missed
+touch as an expected miss.
+
+### touch-6
+- paths: `badge_scripts/lib/rows.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/settings.lua`
+
+A repeated tap at any point on a destructive entry control misses the confirmation.
+
+### touch-7
+- paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/rows.lua`, `badge_scripts/lib/keyboard.lua`
+
+For dense touch layouts, replay off-center taps and taps between eligible points; check the
+enlarged choice, Cancel, and changed options while it is open. Exercise a deliberate 720 ms press at
+a chooser cell edge and a drag through it, and use a real finger to assess comfort.
+
+### touch-8
+- paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/rows.lua`
+- tests: `tests/test_recorded_touches.py`
+
+For dense touch surfaces, replay measured contacts against their original geometry. Check preview
+while held, correction across a boundary, unavailable-item feedback and cancellation without
+activation, and stationary contacts near adjacent rows apart from deliberate corrections.
+
+### touch-9
+- paths: `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/layout.lua`, `server/jarvis/scripts/prompts.py`
+- tests: `tests/test_xiangqi_touch.py`
+
+When points sit closer than a fingertip (a full game board), only legal choices are targets and a
+touch resolves to the nearest legal choice within reach (a piece owns touches close to it), with a
+short reason for a touch that reaches none: the app does this from a drag on its board canvas
+(`tests/fixtures/xiangqi_full.lua`).
+
+### touch-10
+- paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/theme.lua`, `tests/fixtures/touches/*.json`
+- tests: `tests/test_recorded_touches.py`
+
+Size the rim from recorded contacts (Badge Studio's touch reports, `~/Downloads/badge-touch-report*.html`),
+not from debug paths at the very edge: a finger on this round screen's bottom lands 28-49 px in
+from the rim.
+
+### touch-11
+- paths: `badge_scripts/lib/**`, `tests/fixtures/touches/*.json`, `scripts/touch_fixture.py`
+- tests: `tests/test_recorded_touches.py`
+
+Replay recorded low and high contacts on edge rows, not just centred ones: save each real-finger
+miss as a fixture in `tests/fixtures/touches/` (`scripts/touch_fixture.py`) so it replays on every
+run.
+
+### touch-12
+- paths: `badge_scripts/lib/apps.lua`, `badge_scripts/lib/chrome.lua`, `firmware/ear-voice/main/app_catalog.c`
+
+When investigating a grid miss, compare both touch coordinates with the occupied cells in that
+folder at that moment.
+
+## shell: the system shell over apps
+
+### shell-1
+- paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/captions.lua`, `badge_scripts/lib/halo.lua`, `badge_scripts/lib/chrome.lua`
+
+Shell status that lasts (link state, a timer or counter) never covers a running app: check a
+full-screen board's edge rows and a square app's corners (they reach under the ring's band) while
+offline and with a timer running, and look for key-colour fringes on shell text over an app.
+
+### shell-2
+- paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/check.lua`
+- tests: `tests/test_app_corpus.py`
+
+Run app control checks through the shell as well as the Lua VM: controls drawn in the top and
+bottom system gesture strips never receive app taps, so keep app targets in the central square.
+
+### shell-3
+- paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`
+- tests: `tests/shell_policy.lua`, `tests/test_shell_policy.py`
+
+While an app that takes touch is on screen, only the outer `zones.strip` px at the top and bottom
+rim can become a system swipe, after `G.PULL` px of deliberate travel or a flick; a finger low on
+the app is the app's. Home, panels and taps-only apps keep the wide strip.
+
+### shell-4
+- paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_badge_navigation.py`
+
+Check rim gestures on the badge with timed `badge.py trace` paths: a low slow drag keeps the app
+(a slow 10 px drift once opened Kept over an app whose eyes follow the finger), a long rim swipe and
+a short fast rim flick open Kept, and a short slow rim pull settles back.
+
+### shell-5
+- paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/appkit.lua`
+- tests: `tests/shell_policy.lua`
+
+An app that takes touch hears every press in its own coordinates, a square app's above and below
+its square too (a Happy Face's eyes once ignored a tap at the bottom), and a rim press until it
+becomes a pull, which cancels the app's press; an unmoved rim press is the app's tap.
+
+### shell-6
+- paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`
+- tests: `tests/shell_policy.lua`, `tests/test_ui_sleep.py`
+
+The touch that wakes a dark screen only wakes it.
+
+### shell-7
+- paths: `badge_scripts/lib/gestures.lua`, `tests/shell_policy.lua`
+- tests: `tests/shell_policy.lua`, `tests/test_shell_policy.py`
+
+Status, link and touch decisions (routing, when a press becomes a pull, commit or retract, tap or
+double tap, what a release does) are pure functions in `gestures.lua`: extend `tests/shell_policy.lua`
+(plain Lua, milliseconds) for every new case, and keep simulator runs for drawing and timing.
+
+### shell-8
+- paths: `badge_scripts/lib/shell.lua`
+
+The shell loads its panels on first use: a module it queries every frame needs an idle answer in
+its proxy, never a load.
+
+## ui: the shared UI libraries
+
+### ui-1
+- paths: `badge_scripts/lib/*.lua`, `badge_scripts/DESIGN.md`
+
+Each ui library has one job and uses only those listed before it (`badge_scripts/DESIGN.md`,
+"Libraries": theme, typeset, pen, shapes, rows, layout, appkit, ui); a widget or shape lives in
+exactly one of them.
+
+### ui-2
+- paths: `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/captions.lua`, `badge_scripts/lib/widgets.lua`, `server/jarvis/scripts/widgets.py`
+
+`chrome.lua` builds the shell's screens on the ui libraries (tiles, rows, footers, the status pill)
+and holds the shell's input over what was shown; `captions.lua` the shell's text over Home and
+apps; Jarvis's widgets are ui pages as apps are.
+
+### ui-3
+- paths: `badge_scripts/lib/*.lua`, `firmware/ear-voice/main/system_ui.c`
+
+There is one way to build a screen, a tree shown with `gfx.scene`: no compatibility layers, old
+widget paths, or a second button or hit-test implementation (the badge, its UI and Jarvis ship
+together).
+
+### ui-4
+- paths: `badge_scripts/lib/theme.lua`, `badge_scripts/lib/typeset.lua`, `badge_scripts/lib/pen.lua`, `badge_scripts/lib/shapes.lua`, `badge_scripts/lib/rows.lua`, `badge_scripts/lib/layout.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/ui.lua`
+
+Keep the ui libraries lean: every app carries them in its 512 KiB of Lua memory (about a quarter of
+it). The check (`check.lua`) loads only in the sandbox that checks an app.
+
+### ui-5
+- paths: `badge_scripts/lib/*.lua`
+- tests: `tests/test_app_corpus.py`
+
+`gfx.measure` returns two values (the width, whether the font has every letter): pass it to
+`math.max`/`math.min` or as a call's last argument only in parentheses, or the boolean leaks in
+(twice an "attempt to compare number with boolean", caught only by running the writer's examples).
+
+### ui-6
+- paths: `badge_scripts/lib/*.lua`
+
+When moving code within a library, a function that names a local declared further down reads a
+global instead, silently.
+
+### ui-7
+- paths: `badge_scripts/lib/*.lua`
+
+Audit every affected screen, including dialogs, keyboards and configuration pages.
+
+### ui-8
+- paths: `badge_scripts/lib/*.lua`, `server/jarvis/scripts/prompts.py`
+
+Keep the rows of a screen the same across its states so it does not jump.
+
+### ui-9
+- paths: `badge_scripts/lib/theme.lua`, `server/jarvis/zones.py`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_shell_policy.py`
+
+Screen zones live once in `ui.zones`; a number repeated elsewhere (shell, guide, docs, tests) is a
+bug.
+
+### ui-10
+- paths: `badge_scripts/lib/rows.lua`, `badge_scripts/lib/ui.lua`, `badge_scripts/lib/settings.lua`
+- tests: `tests/test_app_preview_pixels.py`
+
+Run public row and switch controls in an app VM as well as in the shell; check the label, the
+switch and both ends of each row.
+
+### ui-11
+- paths: `badge_scripts/lib/rows.lua`, `badge_scripts/lib/typeset.lua`, `firmware/ear-voice/main/text.c`
+
+Compare actual widget pixels for ten-digit numbers, hours, Chinese text and long choices.
+
+### ui-12
+- paths: `badge_scripts/lib/keyboard.lua`, `firmware/ear-voice/main/text.c`
+- tests: `firmware/common/badge_script/tests/test_badge_script.c`
+
+Text editing preserves complete UTF-8 characters, and an answer rejected by the send queue stays
+editable.
+
+## gfx: drawing, previews and status rings
+
+### gfx-1
+- paths: `badge_scripts/lib/halo.lua`, `firmware/ear-voice/main/system_ui.c`
+- tests: `tests/test_halo_mask.py`
+
+Status rings share one painter and its buffers: test colour changes under the production memory
+and frame budgets, over a running app, through recovery, and while asleep.
+
+### gfx-2
+- paths: `firmware/ear-voice/main/app_preview.c`, `firmware/ear-voice/main/system_ui.c`, `firmware/ear-voice/main/thumbnail.h`
+- tests: `tests/test_app_preview_pixels.py`, `firmware/ear-voice/tests/host/test_app_preview.c`
+
+Preview tests assert the composed pixels after cached redraws and status-ring frames: a successful
+cache request does not prove an image survived publication. Native UI drawing shares the Lua
+framebuffer transaction.
+
+### gfx-3
+- paths: `firmware/common/badge_script/**`, `firmware/ear-voice/main/system_ui.c`, `firmware/ear-voice/main/lua_runtime.c`
+- tests: `firmware/common/badge_script/tests/test_badge_script.c`, `firmware/ear-voice/tests/host/test_screen_snapshot.c`
+
+Graphics tests use the production call and frame limits: exercise a complete board with more than
+64 commands, native clipping at extreme coordinates, resource exhaustion through pcall/coroutines,
+and pixel output after composition.
+
+### gfx-4
+- paths: `firmware/common/badge_script/**`, `firmware/ear-voice/main/system_ui.c`, `firmware/ear-voice/tests/host/*.c`
+
+Native drawing needs its own bounded work budget. Long input simulations yield between samples
+rather than silently raising the test VM's limit.
+
+### gfx-5
+- paths: `firmware/common/badge_script/**`, `badge_scripts/lib/layout.lua`, `badge_scripts/lib/shapes.lua`
+
+Shared drawing primitives publish incremental changes without an unrelated region or dirty call.
+Check composed pixels, clearing of old marks, rapid successive taps, and unchanged paints that
+should stay idle.
+
+### gfx-6
+- paths: `badge_scripts/lib/layout.lua`, `firmware/common/badge_script/**`, `firmware/ear-voice/main/system_ui.c`
+- tests: `tests/test_ui_performance.py`
+
+A screen updated with only a value changed repaints only that value's box: read the rectangles a
+scene repainted (the simulator's SCREEN lines, `gfx.scene`'s return) and compare against a fresh
+full repaint pixel for pixel.
+
+### gfx-7
+- paths: `firmware/ear-voice/main/app_preview.c`, `badge_scripts/lib/apps.lua`
+
+A Kept tile draws the app's first screen under `BADGE_SCRIPT_PREVIEW_STEPS`; when a tile shows only
+its initial, read the badge log for the preview's error.
+
+### gfx-8
+- paths: `badge_scripts/lib/apps.lua`, `badge_scripts/lib/chrome.lua`, `firmware/ear-voice/main/app_preview.c`
+
+Force a grid repaint while a tile is held: cached thumbnails wait for the grid to paint, and
+release restores the running or selected marker.
+
+## text: fonts and glyphs
+
+### text-1
+- paths: `firmware/ear-voice/main/text.c`, `firmware/ear-voice/main/fonts/*.c`, `firmware/ear-voice/tools/gen_zh16.py`, `server/jarvis/data/badge_builtin16.txt`
+- tests: `tests/test_text.py`, `firmware/ear-voice/tests/host/test_text.c`
+
+Missing text needs font evidence: compare each code point's lookup, measured advance and painted
+pixels. Generate coverage from the font cmap rather than application-specific lists, and keep the
+server manifest paired with the firmware.
+
+### text-2
+- paths: `firmware/ear-voice/main/text.c`, `badge_scripts/lib/typeset.lua`
+- tests: `firmware/ear-voice/tests/host/test_text.c`
+
+Test fallback sizing, supplementary characters and visible replacements for unsupported glyphs.
+Verify the same stored Lua app before and after a renderer fix, without replacing its labels.
+
+### text-3
+- paths: `firmware/ear-voice/main/text.c`, `badge_scripts/lib/typeset.lua`, `badge_scripts/lib/pen.lua`
+- tests: `tests/test_badge_journeys.py`
+
+Clip nothing to a text's advance width: glyphs overhang it (a final "e" lost its last column until
+the text box took the overhang, caught by the journeys' label matching).
+
+### text-4
+- paths: `server/jarvis/scripts/writer.py`, `server/jarvis/check.py`
+- tests: `tests/test_app_corpus.py`
+
+Text the badge's font cannot draw (emoji) is refused by the writer's lint, never shown as boxes.
+
+## perf: measuring cost
+
+### perf-1
+- paths: `firmware/**`, `badge_scripts/lib/**`, `abi/kernel.toml`
+- tests: `tests/test_ui_performance.py`
+
+Measure rendering against the production budget before raising limits. Performance changes need a
+workload measurement (frame callbacks, paints, font measurements or transport wakeups), not just a
+lower requested frame rate.
+
+### perf-2
+- paths: `badge_scripts/lib/**`, `firmware/ear-voice/main/*.c`
+
+Keep caches bounded by entry count and source size. Compare visible Wi-Fi state rather than raw
+RSSI jitter, and preserve immediate input, moving-panel cadence and sleep/wake behaviour.
+
+### perf-3
+- paths: `badge_scripts/lib/**`, `firmware/common/badge_script/**`, `firmware/ear-voice/main/lua_runtime.c`
+
+Measure Lua cost on the badge, not the Mac: a tight loop there runs at ~5 M instructions a second,
+but real code (many functions, the string and table libraries, the font) misses the 16 KB
+instruction cache and runs ~10x slower, so a Mac benchmark or an
+instruction count understates it (a 425-instruction layout took 3.5 ms).
+
+### perf-4
+- paths: `badge_scripts/lib/**`, `firmware/common/badge_script/**`, `firmware/ear-voice/main/lua_runtime.c`
+
+Time pieces with an app that prints `now()` deltas, pushed with `scripts/badge.py app-send --replace`
+(a changed byte relaunches it). The Lua heap's small blocks come from the kernel's pool, not the
+PSRAM allocator (100 us a table before).
+
+### perf-5
+- paths: `badge_scripts/lib/**`, `firmware/common/badge_script/**`, `firmware/ear-voice/main/system_ui.c`
+
+Measure drawing cost on the badge (a Lua benchmark pushed with local Jarvis's `POST /api/script`,
+`print` lines in the badge log): scaled text, a full-screen clear and present, and Lua allocation
+each cost milliseconds there.
+
+### perf-6
+- paths: `firmware/ear-voice/main/*.c`, `badge_scripts/lib/**`
+
+A per-task CPU share over 100% is a broken report, not load. When a tap feels slow, read the tap's
+handler and present time (status `app_last_call`) and the rectangles it repainted.
+
+## sleep: sleep, wake and the key
+
+### sleep-1
+- paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/halo.lua`, `firmware/ear-voice/main/kernel.c`, `firmware/ear-voice/main/imu.c`
+- tests: `tests/test_ui_sleep.py`
+
+Background connection or idle notifications may update status, but never wake a sleeping screen
+or motion sensor.
+
+### sleep-2
+- paths: `badge_scripts/lib/shell.lua`, `firmware/ear-voice/main/system_ui.c`, `scripts/update_badge_ui.py`
+- tests: `tests/test_ui_sleep.py`
+
+Install the UI while already asleep, then test key, touch and voice wake.
+
+### sleep-3
+- paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/prefs.lua`
+- tests: `tests/test_ui_sleep.py`
+
+Brightness restoration comes from the shell's store (`prefs.lua`), which survives a reload and a
+reboot, never from a plain Lua variable; replayed app or mood state never wakes the screen. A
+framebuffer image is not proof the backlight is on.
+
+### sleep-4
+- paths: `firmware/ear-voice/main/kernel.c`, `firmware/common/badge_hal/**`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`
+- tests: `tests/test_physical_key.py`, `tests/test_ui_sleep.py`
+
+Button checks cover native debounce and the delayed single-click action as well as Lua wake: a
+wake press never puts the screen back to sleep after release. Confirm the physical switch
+separately with key/backlight telemetry and no injected touch.
+
+### sleep-5
+- paths: `firmware/ear-voice/main/main.c`, `firmware/ear-voice/main/kernel.c`, `firmware/ear-voice/sdkconfig*`
+
+Check the CPU retention allocation at boot before assessing sleep power.
+
+## motion
+
+### motion-1
+- paths: `firmware/common/motion/**`, `firmware/ear-voice/main/pose.c`, `firmware/ear-voice/main/imu.c`, `badge_scripts/lib/motion.lua`
+- tests: `firmware/common/motion/tests/test_motion_fusion.c`, `firmware/ear-voice/tests/host/test_motion_api.c`
+
+Test flat and upright gravity vectors, stale samples, sensor restart, library-only consumers and
+previews.
+
+### motion-2
+- paths: `firmware/common/motion/**`, `firmware/ear-voice/main/pose.c`, `firmware/ear-voice/main/imu.c`, `badge_scripts/lib/motion.lua`
+
+Compare the live sensor with Lua reads over USB (`badge.py motion`) and verify both directions and
+recovery in the saved app. Tell injected tilts from physical motion, and check gyro calibration at
+rest on hardware.
+
+## voice: turns, speech and conversation
+
+### voice-1
+- paths: `server/jarvis/turn.py`, `server/jarvis/conversation.py`, `firmware/ear-voice/main/voice.c`
+- tests: `tests/test_turn_ack.py`, `tests/test_clarification.py`
+
+Interrupt a voice turn and a question, reconnect, and check the next turn for stale text.
+
+### voice-2
+- paths: `firmware/ear-voice/main/voice.c`, `firmware/ear-voice/main/jarvis/jv_ws.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
+- tests: `tests/test_voice_uplink.py`
+
+A continuously producing microphone never monopolizes the network loop: bound each upload burst,
+seal the sample boundary at stop, and test slower-than-real-time uplinks with the mic still
+running. Verify that stop reaches the server and that replies and pings still run.
+
+### voice-3
+- paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`, `server/jarvis/badge_tools.py`
+- tests: `tests/test_turn_ack.py`
+
+Long-running app generation acknowledges the user's request before starting, including silent
+tool calls. Test actual audio ordering, a model-supplied acknowledgement, retries, cancellation and
+TTS failure.
+
+### voice-4
+- paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`, `server/jarvis/badge_tools.py`
+- tests: `tests/test_turn_ack.py`
+
+Confirm success only after the tool succeeds; keep fast resets quiet until their result. Preserve
+the badge's voice-reply preference.
+
+### voice-5
+- paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`
+- tests: `tests/test_clarification.py`
+
+Clarification popups get the same voice check before waiting for input: test silent question tool
+calls and later question rounds, not just speech after the user answers. Keep a model-supplied
+question without adding a duplicate acknowledgement.
+
+### voice-6
+- paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`, `server/jarvis/scripts/**`
+- tests: `tests/test_clarification.py`
+
+For clarification before app generation, verify that the popup waits, a single answer reaches the
+next model round and the generated app uses that choice. Test cancellation and stale popup answers.
+
+### voice-7
+- paths: `server/jarvis/audio.py`, `server/jarvis/turn.py`, `firmware/ear-voice/main/voice.c`
+
+For multi-sentence speech, delay audio delivery and verify that synthesis can advance while
+playback and popup acknowledgements stay ordered.
+
+### voice-8
+- paths: `server/jarvis/audio.py`, `firmware/ear-voice/main/voice.c`, `firmware/ear-voice/main/jarvis/**`, `firmware/ear-voice/sdkconfig*`
+
+Judge speech on the badge's own Wi-Fi to Cloud too, not only over USB (status `last_reply_underruns`
+after plugging back in): underruns stay near zero, the audio sent ahead fits the playback buffer,
+and the TCP window ÷ the round trip to Cloud exceeds the stream's rate (speech is ~33 KB/s; 5760
+bytes at 205 ms gave 28 KB/s).
+
+### voice-9
+- paths: `firmware/ear-voice/main/voice.c`, `firmware/ear-voice/main/debug_voice.c`, `firmware/ear-voice/main/wake_word.c`, `scripts/quiet_voice.py`
+- tests: `tests/test_quiet_voice.py`, `tests/test_wake_word.py`
+
+After a hardware debugger pause, check that microphone blocks advance in standby. Use a quiet USB
+voice turn (`badge.py quiet-voice`) to verify wake detection, transcription and reply samples at
+the muted output; cancellation and USB loss release the test mute before the next ordinary turn.
+
+### voice-10
+- paths: `badge_scripts/lib/captions.lua`, `badge_scripts/lib/halo.lua`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/facekit.lua`
+
+Watch the screen through a voice turn (`badge.py screen` every second, over an app and on Home):
+listening, thinking and speaking look different at a glance, what was heard and what Jarvis says
+are readable with the sound off, and an answer Jarvis shows (a card or list) is readable over an
+app, not reduced to a title under the glow.
+
+### voice-11
+- paths: `server/jarvis/conversation.py`, `server/jarvis/session.py`, `server/jarvis/scripts/writer.py`
+- tests: `tests/test_clarification.py`
+
+For conversational follow-ups, inspect the actual message lists sent to both the chat model and the
+Lua writer. Carry a specific request and a clarification through a direct reconnect and a fresh
+Cloud worker.
+
+### voice-12
+- paths: `server/jarvis/conversation.py`, `server/jarvis/session.py`, `server/jarvis/registry.py`
+
+Return to a worker with older history and verify every choice from a full popup. Check a second
+badge with different context and permissions. USB diagnostics may report prior turn counts but
+never record conversation text.
+
+## gen: generated apps, the writer and its prompts
+
+### gen-1
+- paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`, `badge_scripts/lib/ui.lua`, `badge_scripts/README.md`
+- tests: `tests/test_script_sync.py`, `tests/test_app_corpus.py`
+
+Update `server/jarvis/scripts/prompts.py`, examples and documentation together with public library
+changes: `tests/test_script_sync.py` holds the guide to ui.lua's builders and `tests/test_app_corpus.py`
+runs every example under the check.
+
+### gen-2
+- paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`
+- tests: `tests/test_script_sync.py`
+
+Do not invent graphics calls or revive removed screen gestures in prompts or examples.
+
+### gen-3
+- paths: `server/jarvis/scripts/**`, `badge_scripts/lib/**`, `server/jarvis/check.py`
+
+Fix a generated app that failed on the badge in the library, the check or the prompt's general
+rules, never with app-specific advice.
+
+### gen-4
+- paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`, `scripts/app_lab.py`
+
+Check a prompt or library change for generated apps with `scripts/app_lab.py` (billed model calls;
+no badge or Vercel): compare its sheet before and after, and look at the screens, not only the pass
+count.
+
+### gen-5
+- paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`
+
+Name the app's on-screen language explicitly (left alone, the writer picked Spanish for English
+requests), and ask the writer for complete, polished apps.
+
+### gen-6
+- paths: `server/jarvis/scripts/prompts.py`, `badge_scripts/lib/ui.lua`, `badge_scripts/lib/layout.lua`
+
+Generated screens are pages of rows, groups of shapes and canvases, never coordinates added up for
+a whole screen (when the writer added up pixels, about half its tries failed on arithmetic). Extend
+`ui` when a screen it cannot express keeps coming up.
+
+### gen-7
+- paths: `server/jarvis/scripts/**`, `server/jarvis/check.py`, `badge_scripts/lib/motion.lua`
+- tests: `tests/test_app_corpus.py`
 
 Run the selected motion prompt example under `check_app` and in the simulator with a tap and a
-moving object. Repeat the spoken request after deployment and check the install's check result.
-Fail generation before sending and in the check (an error, a layout rule, a dead control). Check the
-badge's saved app with a missing or stale server copy.
-Test a signed empty update separately from an explicit reset. Interrupt a
-voice turn and a question, reconnect, and check the next turn for stale text.
-Keep the debugger polling through a bridge reconnect. Check that it never
-opens a second serial reader and that a returning trusted route interrupts
-Wi-Fi backoff. Reject a failed app's startup calls and check permissions
-when switching between apps with different grants.
+moving object; repeat the spoken request after deployment and check the install's check result.
 
-These checks come from mistakes in this project: treating missed taps as a button-size problem, leaving alternate UI paths in place, blocking the network with storage work, and describing local changes as though the badge or Cloud already had them.
+### gen-8
+- paths: `server/jarvis/scripts/**`, `server/jarvis/check.py`, `badge_scripts/lib/check.lua`
+- tests: `tests/test_app_corpus.py`
 
-Before changing code, trace the failing operation and identify which firmware, UI package and server version are actually running. Apply the checks relevant to the change.
+Generation fails before sending and in the check on an error, a layout rule or a dead control.
 
-1. **Find the cause before changing the appearance.** Trace touch down, capture, movement, release, action dispatch and completion. Distinguish a missing sensor event from a cancelled press or failed operation. A larger-looking button is not evidence that the fault is fixed.
+### gen-9
+- paths: `server/jarvis/scripts/prompts.py`, `badge_scripts/lib/check.lua`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_app_corpus.py`
 
-2. **Use the shared UI components.** The ui libraries own the screen, one job each (badge_scripts/DESIGN.md, "Libraries"): `theme.lua` colours and zones, `typeset.lua` text fitting, `pen.lua` what a layout records, `shapes.lua` and `rows.lua` the shapes and widgets, `layout.lua` the engine and hit testing, `appkit.lua` the app runtime, and `ui.lua` the builders apps and the shell use; a library uses only those before it, and a widget or shape lives in exactly one of them. `chrome.lua` builds the shell's screens on it (tiles, rows, footers, the status pill) and holds the shell's input over what was shown; `captions.lua` the shell's text over Home and apps; Jarvis's widgets are ui pages as apps are. There is one way to build a screen, a tree shown with `gfx.scene`: no compatibility layers or old widget paths (the badge, its UI and Jarvis ship together). Keep the ui libraries lean: every app carries them in its 512 KiB of Lua memory (about a quarter of it); the check (`check.lua`) loads only in the sandbox that checks an app. `gfx.measure` returns two values (the width, whether the font has every letter): pass it to `math.max`/`math.min` or a call's last argument only in parentheses, or the boolean leaks in (twice an "attempt to compare number with boolean" from a page's layout, caught only by running the writer's examples). When moving code within a library, a function that names a local declared further down reads a global instead, silently. Audit every affected screen, including dialogs, keyboards and configuration pages. Do not copy a second button or hit-test implementation.
+Prompt guidance and shared controls agree on app bounds: reject unreachable app controls during
+generation with actionable errors, and preserve the shell's own edge controls.
 
-3. **Keep a press attached to what the user saw.** The touch target must cover the visible button. Capture its identity on down; release may tolerate small drift, but must not activate a neighbour, a disabled control or a newly opened confirmation. A fingertip covers about 60px of the screen: an app's controls are at least `ui.zones.tap` px each way and do not overlap, and its text overlaps neither other text nor a control's edge (a mark wholly inside its control is its own). The check enforces this on every screen an app can reach before it is installed. A rule that refuses a good app is as wrong as one that passes a bad one: run the writer's examples and the corpus under `check_app` after changing a rule (a won game's idle cells once read as dead controls; a right answer shown in the accent colour once read as a second main button). A prompt or library change for generated apps is checked with `scripts/app_lab.py` (billed model calls, no badge or Vercel): compare its sheet before and after, and look at the screens, not only the pass count. Name the app's on-screen language explicitly; left alone the writer picked Spanish for English requests. Ask the writer for complete, polished apps. Generated screens are pages of rows, groups of shapes and canvases, never coordinates added up for a whole screen: when the writer added up pixels itself, about half its tries failed on arithmetic. Extend `ui` when a screen it cannot express keeps coming up; keep the rows of a screen the same across its states so it does not jump.
+### gen-10
+- paths: `server/jarvis/scripts/**`, `deploy/**`
 
-4. **Keep input and networking responsive.** Do not run flash writes or thumbnail generation inline on those paths. Bound queued work, acknowledge storage only after it succeeds, preserve the old data on failure, and discard replies belonging to disconnected sessions. A continuously producing microphone must not monopolize the network loop: bound each upload burst, seal the sample boundary at stop, and test slower-than-real-time uplinks with the mic still running. Verify that stop reaches the server and replies/pings still run. Check protected UI ownership before writing anything.
+Test the unchanged spoken request again through deployed Jarvis, not a hand-edited replacement
+app.
 
-5. **Update one complete UI package.** Include its dependencies and report hashes of the code actually used. Keep recovery working. Remove obsolete implementations and compatibility branches when replacing them; do not leave a blocking fallback reachable. Never remove the user's apps or Mac originals as cleanup. Lua-only design changes should use the installer; native changes need firmware.
+### gen-11
+- paths: `server/jarvis/scripts/**`, `badge_scripts/lib/check.lua`, `scripts/app_lab.py`
 
-6. **Make retries reflect current conditions.** Automatic Wi-Fi joins require a visible saved network. If none is nearby, back off discovery scans and say so on screen. Keep explicit user retries responsive and separate from automatic recovery. Selecting an unchanged current network must not disconnect it. Diagnose association, DHCP, captive-portal access and TLS separately; a laptop on another Wi-Fi band is not proof of badge coverage. A public-network login redirect plus a wrong-host certificate is evidence to inspect the portal, not a reason to disable TLS checks. Verify Internet and Jarvis connectivity after sign-in.
+When reading a generation failure, replay the stored revisions (`badge_scripts/.revisions`) with
+`check_app` and `scripts/app_lab.py OUT --code DIR`.
 
-7. **Keep the prompt honest.** Update `server/jarvis/scripts/prompts.py`, examples and documentation together with public library changes; `tests/test_script_sync.py` holds the guide to ui.lua's builders and `tests/test_app_corpus.py` runs every example under the check. Do not invent graphics calls or revive removed screen gestures. Fix a generated app that failed on the badge in the library, the check or the prompt's general rules, never with app-specific advice. A check that passes while the screen shows nothing the request asked for is a missing rule: an unchanged edit goes back to the writer once. A check is done when the screen shows the request, not when the check rejects the bad version: look at the installed screen. When reading such a failure, replay the stored revisions (`badge_scripts/.revisions`) with `check_app` and `scripts/app_lab.py OUT --code DIR`.
+### gen-12
+- paths: `server/jarvis/scripts/**`, `badge_scripts/lib/check.lua`, `badge_scripts/UX.md`, `tests/apps/*.lua`
+- tests: `tests/test_app_corpus.py`
 
-8. **Test the failure, then the workflow.** Cover delayed rendering, refresh during a press, slow/failed storage, reconnects and interrupted updates where relevant. Measure rendering against the production budget before raising limits. Run suites sharing ports sequentially. Do not edit sources or rebuild shared test binaries during a suite; use a fixed snapshot. After an edit, rerun the affected checks. Do not weaken assertions simply to make a changed test pass.
+For any app UX problem follow `badge_scripts/UX.md`: name a rule, add the app to `tests/apps`
+expecting it, fix the platform or the writer, and run the corpus and `scripts/ux_check.py` on the
+badge.
 
-9. **Report exactly what shipped.** Record the tested source, firmware and UI hashes. Distinguish local edits, a GitHub push, a successful Vercel deployment, and installation on the badge. Check deployment status for the pushed commit. Simulator gestures do not prove physical touch reliability; state when hardware testing remains. Respect a request to defer flashing.
+### gen-13
+- paths: `server/jarvis/scripts/**`, `badge_scripts/lib/**`
 
-10. **Inspect and operate the actual badge.** Use [USB screen capture and input](USB_DEBUG.md) to inspect the rendered UI, send a single gesture, and verify the resulting screen and state. A transport acknowledgement is not proof that a control acted. Keep injected input distinguishable from physical sensor evidence, and never let a screenshot consume display damage or interfere with an LCD transfer. Local tools must not add approval steps beyond the Mac account's own USB identity: Studio opens with the owner link and survives reloads, restarts and replugs. No tool opens the serial port itself: all go through the one owner process and wait their turn there instead of failing busy while Studio mirrors or an install runs. Test two tools at once, a client that disconnects mid-request, a transfer with a debug request racing it, the owner starting while the badge is still authenticating, flashing while the owner runs, and the bridge taking over from an on-demand owner. The owner relays Cloud by default: check the badge comes online over USB with Wi-Fi off, that unplugging ends the stream, and that `relay_paused` stops its hellos.
+An interactive app changes state, not merely draws its controls: test a selection and a following
+action on the actual saved source. Inspect the result's visible values as well as its buttons (a
+running timer with truncated digits is not a readable app).
 
-Background connection/idle notifications may update status, but must not wake a sleeping screen or motion sensor. Status rings share one painter and its buffers; test color changes under the production memory and frame budgets, over a running app, through recovery, and while asleep.
-Preview tests must assert the composed pixels after cached redraws and status-ring frames. A successful cache request does not prove an image survived publication; native UI drawing must share the Lua framebuffer transaction. Text editing must preserve complete UTF-8 characters.
-Install the UI while already asleep, then test key, touch and voice wake. Brightness restoration comes from the shell's store (`prefs.lua`), which survives a reload and a reboot, never from a plain Lua variable; replayed app/mood state must not wake the screen. A framebuffer image is not proof the backlight is on.
-Button checks must cover native debounce and the delayed single-click action as well as Lua wake: a wake press must not put the screen back to sleep after release. Run `tests.test_physical_key` and `tests.test_ui_sleep`; confirm the physical switch separately with key/backlight telemetry and no injected touch.
+### gen-14
+- paths: `server/jarvis/scripts/**`, `badge_scripts/lib/*.lua`, `firmware/ear-voice/main/lua_runtime.c`
 
-Before handing off, state: the root cause, the change, the evidence that it works, and anything not yet installed or verified. Documentation-only edits need link and diff checks, not a firmware rebuild.
+A local-app ownership rejection is not a code error: check it before generation and installation,
+and never regenerate or roll back over it.
 
-For motion, test flat and upright gravity vectors, stale samples, sensor restart,
-library-only consumers and previews. Compare the live sensor with Lua reads over
-USB. Verify both directions and recovery in the saved app. Distinguish injected
-tilts from physical motion and check gyro calibration at rest on hardware.
+## check: the app check
 
-Long-running app generation must acknowledge the user's request before starting, including silent tool calls. Test actual audio ordering, a model-supplied acknowledgement, retries, cancellation and TTS failure. Confirm success only after the tool succeeds; keep fast resets quiet until their result. Preserve the badge's voice-reply preference.
-Clarification popups need the same voice check before waiting for input. Test silent question tool calls and later question rounds, not just speech after the user answers. Keep a model-supplied question without adding a duplicate acknowledgement.
+### check-1
+- paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/theme.lua`, `firmware/ear-voice/tests/host/check_app.c`
+- tests: `tests/test_app_corpus.py`
 
-Graphics tests must use the production call and frame limits. Exercise a complete board with more than 64 commands, native clipping at extreme coordinates, resource exhaustion through pcall/coroutines, and pixel output after composition. Native drawing needs its own bounded work budget. Long input simulations must yield between samples rather than silently increasing the test VM limit. Bump the kernel interface when lowering limits, and prevent sending new libraries to firmware lacking their native API.
+A fingertip covers about 60 px: an app's controls are at least `ui.zones.tap` px each way and do not
+overlap, and its text overlaps neither other text nor a control's edge (a mark wholly inside its
+control is its own). The check enforces this on every screen an app can reach before install.
 
-Footer audits must include secondary text actions such as Empty Trash, not just filled buttons. They share `C.footer`'s touch coverage toward the rim; appearance is independent. Replay missed coordinates from hardware logs through down/up and check that the first tap opens confirmation, a repeat cannot confirm it, and Cancel preserves data. Do not encode a known missed touch as an expected miss.
+### check-2
+- paths: `badge_scripts/lib/check.lua`, `server/jarvis/check.py`
+- tests: `tests/test_app_corpus.py`
 
-Performance changes need a workload measurement: frame callbacks, paints, font measurements or transport wakeups, not just a lower requested frame rate. Keep caches bounded by entry count and source size. Compare visible Wi-Fi state rather than raw RSSI jitter. Preserve immediate input, moving-panel cadence and sleep/wake behavior. A local-app ownership rejection is not a code error: check before generation and installation, and never regenerate or roll back over it.
+A rule that refuses a good app is as wrong as one that passes a bad one: after changing a rule, run
+the writer's examples and the corpus under `check_app` (a won game's idle cells once read as dead
+controls; a right answer in the accent colour once read as a second main button).
 
-Missing text needs font evidence: compare each code point's lookup, measured advance and painted pixels. Generate coverage from the font cmap rather than application-specific lists; keep the server manifest paired with the firmware. Test fallback sizing, supplementary characters and visible replacements for unsupported glyphs. Verify the same stored Lua app before and after a renderer fix, without replacing its labels.
+### check-3
+- paths: `badge_scripts/lib/check.lua`, `server/jarvis/check.py`, `server/jarvis/scripts/writer.py`
 
-An interactive app must change state, not merely draw its controls. Test selection and a subsequent action on the actual saved source. Shared drawing primitives must publish incremental changes without requiring an unrelated region/dirty call. Check composed pixels, clearing of old marks, rapid successive taps, and unchanged paints that should remain idle.
-For dense touch layouts, replay off-center taps and taps between eligible points. Check the enlarged choice, Cancel, and changed options while it is open. Exercise a deliberate 720 ms press at a chooser cell edge and a drag through it. Use a real finger to assess comfort.
-Shell status that lasts (link state, a timer or counter) must never cover a running app: check a full-screen board's edge rows and a square app's corners (they reach under the ring's band) while offline and with a timer running, and look for key-colour fringes on shell text over an app. Run app control checks through the shell as well as the Lua VM: controls drawn in the top/bottom system gesture strips never receive app taps. Keep app targets in the central square. While an app that takes touch is on screen, only the outer `zones.strip` px at the top and bottom rim can become a system swipe (as a phone's edge), and only after `G.PULL` px of deliberate travel or a flick; a finger low on the app is the app's (a slow 10 px drift once opened Kept over an app whose eyes follow the finger). Home, panels and taps-only apps keep the wide strip. Check on the badge with timed `badge_debug.py trace` paths: a low slow drag keeps the app, a long rim swipe and a short fast rim flick open Kept, a short slow rim pull settles back. An app that takes touch hears every press on the screen in its own coordinates, a square app's above and below its square too (it paints the whole screen: a Happy Face's eyes once ignored a tap at the bottom), and a rim press until it becomes a pull, which cancels the app's press; an unmoved rim press is the app's tap. The touch that wakes a dark screen only wakes it. Size the rim from recorded contacts (Badge Studio's touch reports, `~/Downloads/badge-touch-report*.html`), not from debug paths at the very edge: a finger on this round screen's bottom lands 28-49 px in from the rim. Replay recorded low and high contacts on edge rows, not just centred ones: save each real-finger miss as a fixture in `tests/fixtures/touches/` (`scripts/touch_fixture.py`) so it replays on every run. Screen zones live once in `ui.zones`; a number repeated elsewhere (shell, guide, docs, tests) is a bug. Status, link and touch decisions (routing, when a press becomes a pull, commit or retract, tap or double tap, what a release does) are pure functions in `gestures.lua`: extend `tests/shell_policy.lua` (plain Lua, milliseconds) for every new case, and keep simulator runs for drawing and timing. The shell loads its panels on first use: a module it queries every frame needs an idle answer in its proxy, never a load.
-Prompt guidance and shared controls must agree on app bounds. Reject unreachable app controls during generation with actionable errors; preserve the shell's own edge controls. Test the unchanged spoken request again through deployed Jarvis, not a hand-edited replacement app.
-Online USB tests must share the bridge's reader. A second reader can consume encrypted Cloud frames and lose a pending question even during a short capture. Verify complete debug responses and Cloud traffic together, including a slow or disconnected debugger; do not pause the bridge to test popup answers. To simulate a lost USB link, pause the relay through the owner (`relay_paused`), never by freezing the bridge process.
-For clarification before app generation, verify the popup waits, a single answer reaches the next model round, and the generated app uses that choice. Test cancellation and stale popup answers. Inspect the result's visible values as well as its buttons; a running timer with truncated digits is not a readable app. Restarting the USB bridge must close orphaned streams so the badge reconnects.
+A check that passes while the screen shows nothing the request asked for is a missing rule; an
+unchanged edit goes back to the writer once. A check is done when the installed screen shows the
+request, not when it rejects the bad version.
 
-Run new journeys through the shared input guards. Declare the exact catalog
-transition before any confirmation and keep permanent actions in disposable
-storage. Stop after uncertain delivery. Separate unattempted cases from misses.
+### check-4
+- paths: `badge_scripts/lib/check.lua`, `firmware/ear-voice/tests/host/check_app.c`
+- tests: `tests/test_app_corpus.py`
+
+The check answers every request an app makes and fails it once, so code that runs only when a reply
+arrives is tried: a crash there that reaches the badge is a missing event in the check.
+
+### check-5
+- paths: `badge_scripts/lib/check.lua`, `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/tests/host/check_app.c`
+
+The check runs in a sandbox of its own before an app loads (`check_trial`): `check_app` passing
+proves the app passes the check, not that it fits its memory while it runs, so run a heavy app in
+the simulator or on the badge too.
+
+## apps: Kept apps, versions, stores and sources
+
+### apps-1
+- paths: `firmware/ear-voice/main/app_*.c`, `firmware/ear-voice/main/kernel.c`, `firmware/common/app_data_store/**`
+- tests: `firmware/ear-voice/tests/host/test_app_state.c`
+
+Keep input and networking responsive: never run flash writes or thumbnail generation inline on
+those paths. Bound queued work, acknowledge storage only after it succeeds, preserve the old data
+on failure, and discard replies belonging to disconnected sessions.
+
+### apps-2
+- paths: `firmware/ear-voice/main/app_*.c`, `firmware/ear-voice/main/system_ui.c`
+
+Check protected UI ownership before writing anything.
+
+### apps-3
+- paths: `firmware/ear-voice/main/app_*.c`, `server/jarvis/badge.py`, `server/jarvis/vault.py`
+
+Check the badge's saved app with a missing or stale server copy.
+
+### apps-4
+- paths: `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/app_state.c`, `badge_scripts/lib/apps.lua`
+- tests: `firmware/ear-voice/tests/host/test_app_state.c`
+
+Change the catalog revision in the middle of a batch, including while a write is pending: count
+acknowledged writes, check the result shown in the original folder, and verify that the UI never
+submits another old slot after the change.
+
+### apps-5
+- paths: `server/jarvis/scripts/install.py`, `firmware/ear-voice/main/app_*.c`, `server/jarvis/grants.py`
+- tests: `tests/test_staged_edits.py`
+
+For an app edit, switch to a second app during generation, replace the Cloud worker and check the
+pixels after applying from the original tile. Exercise a stale revision, duplicate names and a
+failed candidate.
+
+### apps-6
+- paths: `firmware/ear-voice/main/app_*.c`, `server/jarvis/scripts/install.py`, `server/jarvis/badge.py`
+- tests: `tests/test_staged_edits.py`
+
+A storage acknowledgement never changes which app Cloud treats as running.
+
+### apps-7
+- paths: `firmware/ear-voice/main/app_*.c`, `server/jarvis/scripts/install.py`, `server/jarvis/grants.py`
+- tests: `tests/test_staged_edits.py`
+
+Submit malformed Lua to Kept and verify that the badge rejects it before saving. A corrected edit
+waits for Apply, and an identical edit reports the permissions actually recorded for that revision.
+
+### apps-8
+- paths: `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/app_state.c`, `server/jarvis/scripts/install.py`
+- tests: `tests/test_staged_edits.py`, `tests/test_native_journeys.py`
+
+A Kept app gets new versions through one catalog job (`install_version`): a staged network version
+applied from Kept, or the owner's USB version applied directly.
+
+### apps-9
+- paths: `server/jarvis/scripts/install.py`, `server/jarvis/scripts/writer.py`, `server/jarvis/tools.py`, `server/jarvis/grants.py`
+- tests: `tests/test_staged_edits.py`, `tests/test_script_sync.py`
+
+Jarvis stages only an edit of an app that is not on screen (or that the wearer left while it was
+written); an edit of the app on screen installs in place with `edit@`, tried on and retried like a
+new app, and identical bytes never grant a newly asked permission.
+
+### apps-10
+- paths: `server/jarvis/scripts/writer.py`, `server/jarvis/scripts/prompts.py`, `server/jarvis/tools.py`
+- tests: `tests/test_native_journeys.py`, `tests/test_staged_edits.py`
+
+An edit is only a change to that app: a request for an app with another purpose, even while one is
+open, is a new app with its own tile and name; check that the writer's NEW APP answer turns an edit
+into a create.
+
+### apps-11
+- paths: `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/app_source_store.c`, `firmware/ear-voice/main/usb_debug.c`
+- tests: `firmware/ear-voice/tests/host/test_app_state.c`
+
+An in-place USB replace changes a content-addressed app's identity in one slot: write the new
+identity's folder and name records before the source swap and erase the old ones after it, so an
+interruption leaves one complete app. Never let two slots hold one identity.
+
+### apps-12
+- paths: `firmware/ear-voice/main/app_*.c`, `firmware/ear-voice/main/usb_debug.c`, `scripts/send_app_to_inbox.py`
+- tests: `tests/test_badge_debug.py`
+
+Refuse Inbox, Trash and Jarvis-generated apps over USB. A version that will run starts before it is
+written; one that will not is compiled.
+
+### apps-13
+- paths: `firmware/ear-voice/main/app_*.c`, `firmware/ear-voice/main/lua_runtime.c`, `scripts/send_app_to_inbox.py`
+
+Replace a running app and check that it restarts on the new code and that a version failing at
+startup leaves the old one stored and running; repeat the same file and check that it answers the
+same slot.
+
+### apps-14
+- paths: `firmware/ear-voice/main/app_*.c`, `badge_scripts/lib/apps.lua`
+- tests: `tests/test_staged_edits.py`
+
+Apply a staged update from Kept, including one that fails at startup. Reboot and read back the
+folder, title, name and the app's store.
+
+### apps-15
+- paths: `firmware/common/app_data_store/**`, `firmware/ear-voice/main/app_*.c`
+- tests: `firmware/ear-voice/tests/host/test_app_data_store.c`
+
+An app's store (`store.get` / `store.set`) belongs to its slot: it survives a reboot, a Jarvis edit,
+an applied update and a USB replace; a new app in a reused slot starts empty; deleting from Trash
+erases it first (a failed erase keeps the app in Trash).
+
+### apps-16
+- paths: `firmware/common/app_data_store/**`, `firmware/ear-voice/main/lua_runtime.c`
+- tests: `firmware/ear-voice/tests/host/test_app_data_store.c`
+
+The Lua task never waits for a store write (the storage worker writes it, at once after a switch
+and at most once a second while the app keeps saving). A damaged store file is never overwritten.
+
+### apps-17
+- paths: `firmware/ear-voice/main/app_*.c`, `server/jarvis/scripts/install.py`
+- tests: `tests/test_native_journeys.py`
+
+A Jarvis `new@` naming a running local app replaces it: the local app stays in Kept, its store
+returns when it runs again, a request naming another hash is refused with "App changed", and a
+failed new app restores the local app (still local: no Jarvis calls).
+
+### apps-18
+- paths: `server/jarvis/vault.py`, `server/jarvis/registry.py`
+- tests: `tests/test_vault.py`
+
+Jarvis keeps every version of its apps that it installs or finds in Kept (`server/jarvis/vault.py`;
+`vault.sqlite3` beside the device registry, the shared database in the Cloud), so emptying Trash
+never loses one.
+
+### apps-19
+- paths: `server/jarvis/vault.py`, `server/jarvis/tools.py`
+- tests: `tests/test_vault.py`
+
+Empty Trash on the badge, reconnect, and check that `app_restore` lists the app as removed and
+brings it back to Kept and open with its permissions, that an app still in Trash is refused rather
+than duplicated, and that a version gone for under 30 days is still there.
+
+### apps-20
+- paths: `server/jarvis/grants.py`, `firmware/ear-voice/main/lua_runtime.c`
+- tests: `tests/test_grants.py`
+
+Reject a failed app's startup calls, and check permissions when switching between apps with
+different grants.
+
+### apps-21
+- paths: `firmware/ear-voice/main/app_source_store.c`, `firmware/common/app_data_store/**`
+- tests: `firmware/ear-voice/tests/host/test_app_data_store.c`
+
+Exercise a maximum-size script with PSRAM allocations denied during flash verification: a source
+read preserves the file and reports failure when PSRAM is exhausted.
+
+### apps-22
+- paths: `firmware/ear-voice/main/app_source_store.c`, `server/jarvis/badge.py`, `server/jarvis/scripts/install.py`
+
+Verify source retrieval from a cold Cloud worker, and launch the saved app after reconnecting.
+
+### apps-23
+- paths: `firmware/ear-voice/main/app_source_store.c`, `firmware/ear-voice/main/usb_debug.c`, `server/jarvis/protocol.py`, `abi/kernel.toml`
+- tests: `tests/test_badge_debug.py`
+
+Count the signed header and UTF-8 bytes at the source limit, exercise JSON escaping in both
+directions, and reject a one-byte overflow on USB and Cloud.
+
+### apps-24
+- paths: `firmware/common/badge_hal/appdata_mount.c`, `firmware/ear-voice/main/app_*.c`, `server/jarvis/pairing.py`
+- tests: `firmware/ear-voice/tests/host/test_appdata_mount.c`
+
+After a factory erase, verify registration and the first app creation: use the production library
+sync, save an app to Inbox, then reboot and read back its identity and source.
+
+### apps-25
+- paths: `firmware/common/badge_hal/appdata_mount.c`, `firmware/ear-voice/main/app_*.c`
+- tests: `firmware/ear-voice/tests/host/test_appdata_mount.c`
+
+An online session and an empty Inbox can both occur when app storage failed to mount: exercise
+blank, populated and unreadable storage separately.
+
+## release: UI packages, the kernel interface and firmware builds
+
+### release-1
+- paths: `scripts/update_badge_ui.py`, `badge_scripts/lib/**`, `firmware/ear-voice/main/system_ui.c`
+- tests: `tests/test_badge_ui_update.py`
+
+Update one complete UI package: include its dependencies, report hashes of the code actually used,
+and keep recovery working.
+
+### release-2
+- paths: `badge_scripts/lib/**`, `firmware/**`, `server/jarvis/**`
+
+Remove obsolete implementations and compatibility branches when replacing them; never leave a
+blocking fallback reachable.
+
+### release-3
+- paths: `badge_scripts/lib/**`, `firmware/ear-voice/main/app_*.c`, `scripts/**`, `server/jarvis/**`
+
+Never remove the user's apps or Mac originals as cleanup.
+
+### release-4
+- paths: `badge_scripts/lib/**`, `firmware/**`
+
+Lua-only design changes ship with the installer (`badge.py ui-install`); native changes need
+firmware.
+
+### release-5
+- paths: `firmware/ear-voice/main/system_ui.c`, `scripts/update_badge_ui.py`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_badge_ui_update.py`
+
+A system UI release is taken only when its shell loads and draws a frame: test a release whose
+shell fails only on its first frame.
+
+### release-6
+- paths: `firmware/**`, `scripts/update_badge_ui.py`
+- tests: `tests/test_badge_ui_update.py`
+
+Test a signed empty update separately from an explicit reset.
+
+### release-7
+- paths: `abi/kernel.toml`, `scripts/gen_abi.py`, `server/jarvis/badge.py`
+- tests: `tests/test_abi.py`, `tests/test_release_inputs.py`
+
+Bump the kernel interface when lowering limits, and never send new libraries to firmware that lacks
+their native API.
+
+### release-8
+- paths: `firmware/ear-voice/main/CMakeLists.txt`, `firmware/common/*/CMakeLists.txt`, `firmware/ear-voice/sdkconfig*`
+
+Optimize per component (the Lua VM, badge_script, text.c and the heap build at -O2), and check a
+compiler-level change over USB for minutes before it stays: the whole firmware at -O2 hangs its USB
+TLS link.
+
+## journey: scripted journeys
+
+### journey-1
+- paths: `scripts/journeys/**`, `scripts/badge_journeys.py`
+- tests: `tests/test_badge_journeys.py`
+
+Run new journeys through the shared input guards (`scripts/journeys/guards.py`). Declare the exact
+catalog transition before any confirmation, and keep permanent actions in disposable storage.
+
+### journey-2
+- paths: `scripts/journeys/**`, `scripts/badge_journeys.py`
+- tests: `tests/test_badge_journeys.py`
+
+Stop after uncertain delivery, and separate unattempted cases from misses.
+
+### journey-3
+- paths: `scripts/journeys/**`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_native_journeys.py`
+
 Verify panel continuity with a changing value and one score increment per tap.
-Track Wi-Fi association, HTTPS, Jarvis authentication and completed requests
-separately. Check USB recovery even when a direct connection fails.
 
-Saved Wi-Fi records must survive a missing scan result or a failed Cloud
-connection. Verify the exact names before and after a batch, protect a network
-that becomes active during review and wait for each storage result. A second
-tap at Review or the first Forget location must never confirm deletion.
+## game: game apps
 
-Run public row and switch controls in an app VM as well as in the shell.
-Check the label, switch and both ends of each row. A repeated tap at any
-point on a destructive entry control must miss the confirmation. Compare
-actual widget pixels for ten-digit numbers, hours, Chinese text and long
-choices. An answer rejected by the send queue must stay editable.
+### game-1
+- paths: `server/jarvis/scripts/**`, `tests/test_chess_app.py`
+- tests: `tests/test_chess_app.py`
 
-Force a grid repaint while a tile is held. Check that cached thumbnails wait
-for the grid to paint and that release restores the running or selected marker.
-Change the catalog revision in the middle of a batch, including while a write
-is pending. Count acknowledged writes, check the result shown in the original
-folder, and verify that the UI never submits another old slot after the change.
+When testing a generated opponent, play a legal move and verify the reply on the board. For a local
+neural opponent, inspect the installed Lua for the forward pass and move selection, then repeat
+with Jarvis unreachable.
 
+### game-2
+- paths: `server/jarvis/scripts/**`, `server/jarvis/tools.py`
+- tests: `tests/test_chess_app.py`
 
-For conversational follow-ups, inspect the actual message lists sent to both the chat model and the Lua writer. Carry a specific user request and a clarification through a direct reconnect and a fresh Cloud worker. Return to a worker with older history and verify every choice from a full popup. Check a second badge with different context and permissions. USB diagnostics can report prior turn counts without recording conversation text.
+Validate a Cloud opponent's response against the current legal moves. Include move generation and
+input callbacks when measuring Lua budgets.
 
-For an app edit, switch to a second app during generation, replace the Cloud worker and check the pixels after applying from the original tile. Exercise a stale revision, duplicate names and a failed candidate. A storage acknowledgement must never change which app Cloud treats as running.
-Submit malformed Lua to Kept and verify that the badge rejects it before saving. A corrected edit should wait for Apply. An identical edit must report the permissions actually recorded for that revision.
+### game-3
+- paths: `badge_scripts/lib/**`, `tests/test_xiangqi_touch.py`
+- tests: `tests/test_xiangqi_touch.py`
 
-Check the CPU retention allocation at boot before assessing sleep power. For any app UX problem follow badge_scripts/UX.md: name a rule, add the app to tests/apps expecting it, fix the platform or the writer, and run the corpus and scripts/ux_check.py on the badge. Measure Lua cost on the badge, not the Mac: a tight loop there runs at ~5 M instructions a second, but real code (many functions, the string and table libraries, the font) misses the 16 KB instruction cache and runs ~10x slower, so a Mac benchmark or an instruction count understates it (a 425-instruction layout took 3.5 ms). Time pieces with an app that prints `now()` deltas, pushed with `scripts/send_app_to_inbox.py --replace` (a changed byte relaunches it). The Lua heap's small blocks come from the kernel's pool, not the PSRAM allocator (100 us a table before). Measure drawing cost on the badge, not the Mac (a Lua benchmark pushed with local Jarvis's POST /api/script, `print` lines in the badge log): scaled text, a full-screen clear and present, and Lua allocation each cost milliseconds there. A screen updated with only a value changed must repaint only that value's box: read the rectangles a scene repainted (the simulator's SCREEN lines, `gfx.scene`'s return) and compare against a fresh full repaint pixel for pixel. Clip nothing to a text's advance width: glyphs overhang it (a final "e" lost its last column until the text box took the overhang), which the journeys' label matching caught. Optimize per component (the Lua VM, badge_script, text.c and the heap build at -O2), and check a compiler-level change over USB for minutes before it stays: the whole firmware at -O2 hangs its USB TLS link. Text the badge's font cannot draw (emoji) is refused by the writer's lint, never shown as boxes. The check answers every request an app makes and fails it once, so code that runs only when a reply arrives is tried: a crash there that reaches the badge is a missing event in the check. A Kept tile draws the app's first screen under BADGE_SCRIPT_PREVIEW_STEPS; when a tile shows only its initial, read the badge log for the preview's error. A per-task CPU share over 100% is a broken report, not load. When a tap feels slow, read the tap's handler and present time (status `app_last_call`) and the rectangles it repainted. For multi-sentence speech, delay audio delivery and verify that synthesis can advance while playback and popup acknowledgements stay ordered. Judge speech on the badge's own Wi-Fi to Cloud too, not only over USB (status `last_reply_underruns` after plugging back in): it must stay near zero, the audio sent ahead must fit the badge's playback buffer, and the badge's TCP window ÷ the round trip to Cloud must exceed the stream's rate (speech is ~33 KB/s; 5760 bytes at 205 ms gave 28 KB/s). When investigating a grid miss, compare both touch coordinates with the occupied cells in that folder at that moment.
-Exercise a complete spoken turn after USB reauthentication. A driver may emit a log with the AES lock held. The log hook must never perform encryption or wait for USB, and queued logs belong to the authenticated session that produced them.
+For a gameplay complaint, read the active slot, app title and installed ui-library hash before
+choosing a replay, and record which version each result covers.
 
-After a hardware debugger pause, check that microphone blocks advance in standby. Use a quiet USB voice turn to verify wake detection, transcription and reply samples at the muted output. Watch the screen through that turn too (`badge_debug.py screen` every second, over an app and on Home): listening, thinking and speaking must look different at a glance, what was heard and what Jarvis says must be readable with the sound off, and an answer Jarvis shows (a card or list) must be readable over an app, not reduced to a title under the glow. Check that cancellation and USB loss release the test mute before the next ordinary turn.
+### game-4
+- paths: `badge_scripts/lib/**`, `tests/test_xiangqi_touch.py`
+- tests: `tests/test_xiangqi_touch.py`
 
-When testing a generated opponent, play a legal move and verify the reply on the board. For a local neural opponent, inspect the installed Lua for the forward pass and move selection, then repeat with Jarvis unreachable. For a Cloud opponent, confirm its response is validated against the current legal moves. Include move generation and input callbacks when measuring Lua budgets.
-
-Exercise a maximum-size script with PSRAM allocations denied during flash verification. A source read must preserve the file and report failure when PSRAM is exhausted. Verify source retrieval from a cold Cloud worker and launch the saved app after reconnecting. Count the signed header and UTF-8 bytes at the source limit, exercise JSON escaping in both directions, and reject a one-byte overflow on USB and Cloud.
-
-After a factory erase, verify both registration and first app creation. Use the production library sync, save an app to Inbox, then reboot and read back its identity and source. An online session and an empty Inbox can both occur when app storage failed to mount. Exercise blank, populated and unreadable storage separately.
-
-A Kept app gets new versions through one catalog job (`install_version`): a staged network version applied from Kept, or the owner's USB version applied directly. Jarvis stages only an edit of an app that is not on screen (or that the wearer left while it was written); an edit of the app on screen installs in place with `edit@` (only a change to that app: a request for an app with another purpose, even while one is open, is a new app with its own tile and name; check the writer's NEW APP answer turns an edit into a create), tried on and retried like a new app, and identical bytes never grant a newly asked permission. An in-place USB replace changes a content-addressed app's identity in one slot. Write the new identity's folder and name records before the source swap and erase the old ones after it, so an interruption leaves one complete app. Never let two slots hold one identity. Refuse Inbox, Trash and Jarvis-generated apps over USB. A version that will run starts before it is written; one that will not is compiled. Replace a running app and check that it restarts on the new code, and that a version failing at startup leaves the old one stored and running; repeat the same file and check that it answers the same slot. Apply a staged update from Kept, including one that fails at startup. Reboot and read back the folder, title, name and the app's store.
-
-An app's store (`store.get` / `store.set`) belongs to its slot. Check that it survives a reboot, a Jarvis edit, an applied update and a USB replace; that a new app in a reused slot starts empty; that deleting from Trash erases it first (a failed erase keeps the app in Trash); and that the Lua task never waits for its write (the storage worker writes it, at once after a switch and at most once a second while the app keeps saving). A damaged store file is never overwritten. A Jarvis `new@` naming a running local app replaces it: check the local app stays in Kept, its store returns when it runs again, a request naming another hash is refused with "App changed", and a failed new app restores the local app (still local: no Jarvis calls).
-
-Jarvis keeps every version of its apps it installs or finds in Kept (`server/jarvis/vault.py`; vault.sqlite3 beside the device registry, the shared database in the Cloud), so emptying Trash never loses one. Empty Trash on the badge, reconnect, and check that `app_restore` lists the app as removed and brings it back to Kept and open with its permissions; that an app still in Trash is refused rather than duplicated; and that a version gone for under 30 days is still there.
-
-For touch changes, include a repeatable off-center landing, a slow release, and a drag that returns to its starting target. Check the visible selection and tap count on both the native simulator and the badge. Record the seed or the timed path of a failure.
-
-For a gameplay complaint, read the active slot, app title and installed ui-library hash before choosing a replay. Record which version each result covers. Replay the same seeded landings from a reset board, including adjacent pieces and sparse destinations. Count success only when the intended piece was selected, it reached the intended square, and the opponent replied. A different legal move can also change the board and trigger a reply. Report the numerator and denominator separately from any physical-finger observations.
-
-For dense touch surfaces, replay measured contacts against their original geometry. Check preview while held, correction across a boundary, unavailable-item feedback and cancellation without activation. Check stationary contacts near adjacent rows separately from deliberate corrections. When points sit closer than a fingertip (a full game board), make only legal choices targets and resolve a touch to the nearest legal choice within reach (a piece owns touches close to it), with a short reason for a touch that reaches none; the app does this from a drag on its board canvas (`tests/fixtures/xiangqi_full.lua`).
-
-The check runs in a sandbox of its own before an app loads (`check_trial`): `check_app` passing proves the app passes the check, not that it fits its memory while it runs; run a heavy app in the simulator or on the badge too. A system UI release is taken only when its shell loads and draws a frame: test a release whose shell fails only on its first frame.
+Replay the same seeded landings from a reset board, including adjacent pieces and sparse
+destinations. Count a success only when the intended piece was selected, reached the intended
+square and the opponent replied (a different legal move also changes the board and triggers a
+reply); report the numerator and denominator apart from physical-finger observations.
