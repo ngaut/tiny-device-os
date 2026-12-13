@@ -1,9 +1,20 @@
-"""Inspect and flash the Sugarat badge over USB (macOS) with Jarvis's badge firmware (firmware/ear-voice).
+"""One command for the badge on USB (macOS): firmware, status, screen, input, logs, UI and apps.
 
-  python scripts/badge.py inspect        read-only: chip, flash, partition table, installed app
-  python scripts/badge.py flash          Jarvis's face, microphone and speaker (USB or Wi-Fi)
+  python3 scripts/badge.py inspect               read-only: chip, flash, partition table, installed app
+  python3 scripts/badge.py flash                 Jarvis's firmware (firmware/ear-voice): plan, confirm, back up
+  python3 scripts/badge.py status                the badge's status as JSON (apps, link, screen, memory)
+  python3 scripts/badge.py screen /tmp/b.png     save the screen; tap X Y, swipe X Y X2 Y2, key double ...
+  python3 scripts/badge.py logs --seconds 10     the badge's log
+  python3 scripts/badge.py ui-install            install badge_scripts/lib as the system UI
+  python3 scripts/badge.py app-send app.lua      send an app to Inbox (--replace: a Kept app in place)
+  python3 scripts/badge.py COMMAND --help        each command's options
 
-Nothing is written without a typed confirmation. A badge running the multi-app launcher needs a
+Commands that return data print JSON on stdout (progress goes to stderr). inspect and flash need
+esptool (.venv-flash, made by 7-badge-inspect.command), the others pyserial (.venv-usb, made by
+27-usb-badge.command, or .venv-flash): run from another Python, this re-runs itself under that venv.
+The older tools (badge_debug.py, update_badge_ui.py, send_app_to_inbox.py) still work as before.
+
+Flashing writes nothing without a typed confirmation. A badge running the multi-app launcher needs a
 second, explicit confirmation, because writing a full firmware replaces the launcher and its
 partition table (the apps it installed stop being reachable; their data partition is untouched).
 Backups are private (they can hold Wi-Fi credentials): logs/backups/, never commit them.
@@ -13,6 +24,9 @@ import contextlib
 import datetime
 import glob
 import hashlib
+import importlib
+import importlib.util
+import json
 import os
 import re
 import struct
@@ -279,19 +293,113 @@ def port_released(port):
         owner.close()               # the owner reconnects when the badge is back
 
 
-def main():
+# ---------------------------------------------------------------- the command line
+def _module(name):
+    """A sibling script's module, whether this runs as scripts/badge.py or python -m scripts.badge."""
+    return importlib.import_module(f"{__package__}.{name}" if __package__ else name)
+
+
+# The Python each command needs: esptool lives in .venv-flash (7-badge-inspect.command makes it),
+# pyserial in .venv-usb (27-usb-badge.command) and in .venv-flash.
+VENVS = {"esptool": (".venv-flash",), "serial": (".venv-usb", ".venv-flash")}
+MADE_BY = {".venv-flash": "7-badge-inspect.command", ".venv-usb": "27-usb-badge.command"}
+
+
+def need(module, command):
+    """Run on: this Python if it has the module, else re-run this command under the venv that has it."""
+    if importlib.util.find_spec(module) is not None:
+        return
+    if not os.environ.get("BADGE_VENV"):                # (once: no loop if the venv lacks it too)
+        for venv in VENVS[module]:
+            python = os.path.join(ROOT, venv, "bin", "python")
+            if os.path.exists(python):
+                os.environ["BADGE_VENV"] = venv
+                os.execv(python, [python, os.path.abspath(__file__), *sys.argv[1:]])
+    venv = VENVS[module][0]
+    sys.exit(f"`badge.py {command}` needs {module}: open {MADE_BY[venv]} once (it makes {venv}), "
+             f"or run it as {venv}/bin/python scripts/badge.py {command}")
+
+
+def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=["inspect", "flash"])
-    ap.add_argument("--port")
-    ap.add_argument("--skip-backup", action="store_true", help="do not save a full flash backup first")
-    a = ap.parse_args()
-    port = pick_port(a.port)
-    with port_released(port):
-        if a.action == "inspect":
-            inspect(port)
-        else:
-            flash(port, a.skip_backup)
+    ap.add_argument("--port", help="inspect/flash: the serial port (default: the only badge)")
+    ap.add_argument("--skip-backup", action="store_true", help="flash: do not save a full flash backup first")
+    ap.add_argument("--badge", default="", help="USB commands: badge ID or suffix, e.g. A1:B2 (default: the only badge)")
+    sub = ap.add_subparsers(dest="command", required=True, metavar="command")
+    port = argparse.ArgumentParser(add_help=False)
+    port.add_argument("--port", default=argparse.SUPPRESS, help="the serial port (default: the only badge)")
+    badge = argparse.ArgumentParser(add_help=False)
+    badge.add_argument("--badge", default=argparse.SUPPRESS,
+                       help="badge ID or suffix, e.g. A1:B2 (default: the only badge on USB)")
+
+    p = sub.add_parser("inspect", parents=[port], help="Read-only: chip, flash, partition table, installed app (.venv-flash)")
+    p.add_argument("--json", action="store_true", help="print the result as JSON (the progress goes to stderr)")
+    p = sub.add_parser("flash", parents=[port], help="Write Jarvis's firmware: shows the plan, asks, backs up first (.venv-flash)")
+    p.add_argument("--skip-backup", action="store_true", default=argparse.SUPPRESS,
+                   help="do not save a full flash backup first")
+    _module("badge_debug").add_commands(sub, parents=[badge])
+    p = sub.add_parser("ui-install", parents=[badge],
+                       help="Install badge_scripts/lib as the badge's system UI (update_badge_ui.py)")
+    _module("update_badge_ui").add_arguments(p)
+    p = sub.add_parser("app-send", parents=[badge], help="Send Lua apps to the badge's Inbox, or --replace "
+                       "a Kept app in its slot (send_app_to_inbox.py)")
+    _module("send_app_to_inbox").add_arguments(p)
+    sub.add_parser("keep-online", parents=[badge],
+                   help="Keep a USB owner running for the plugged-in badge, relaying Jarvis Cloud (badge_usb.py)")
+    return ap
+
+
+def run(args, ap):
+    """One parsed command; returns its result as data (None: it printed its own output)."""
+    if args.command in ("inspect", "flash"):
+        need("esptool", args.command)
+        port = pick_port(args.port)
+        with port_released(port):
+            if args.command == "flash":
+                flash(port, args.skip_backup)
+                return None
+            if not args.json:
+                inspect(port)
+                return None
+            with contextlib.redirect_stdout(sys.stderr):
+                return inspect(port)
+    need("serial", args.command)
+    usb = _module("badge_usb")
+    if args.command == "keep-online":
+        try:
+            usb.keep_online(args.badge)
+        except KeyboardInterrupt:
+            pass
+        return None
+    if args.command == "ui-install":
+        digest = _module("update_badge_ui").update(args.badge, args.recover)
+        return {"recovered": True} if args.recover else {"installed": True, "sha256": digest}
+    if args.command == "app-send":
+        inbox = _module("send_app_to_inbox")
+        inbox.check(args, ap.error)
+        with usb.connection(args.badge) as device:
+            return inbox.send(device, args, say=lambda _: None)
+    tools = _module("badge_debug")
+    tools.check(args, ap.error)
+    with usb.connection(args.badge) as device:
+        return tools.run(args, usb.Client(device), say=lambda _: None, note=print)
+
+
+def main(argv=None):
+    ap = parser()
+    args = ap.parse_args(argv)
+    out = sys.stdout
+    # Progress goes to stderr, so stdout holds only the result: JSON, or the text of `logs`.
+    with contextlib.redirect_stdout(sys.stderr) if args.command not in ("inspect", "flash") else contextlib.nullcontext():
+        result = run(args, ap)
+    if isinstance(result, str):
+        print(result, file=out)
+    elif result is not None:
+        print(json.dumps(result, indent=2, ensure_ascii=False), file=out)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, RuntimeError, TimeoutError) as error:
+        raise SystemExit(str(error))

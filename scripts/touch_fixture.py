@@ -1,6 +1,6 @@
 """Turn a physical touch recording into a regression fixture that replays in the native simulator.
 
-  .venv-usb/bin/python scripts/badge_debug.py record-touches /tmp/rec --seconds 30
+  python3 scripts/badge.py record-touches /tmp/rec --seconds 30
   .venv-usb/bin/python -m scripts.touch_fixture /tmp/rec --app tests/fixtures/xiangqi_full.lua \\
       --expect "1=Chariot A1" --expect "2=Chariot A1 to A2" -o tests/fixtures/touches/low-chariot.json
 
