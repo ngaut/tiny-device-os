@@ -467,12 +467,14 @@ def setup(app, ctx_key):
             ctx.pop("admin_app", None)            # not open: a new app (its old id may be in Kept)
         app = as_app(ctx, code, b.get("title"))
         if app:
-            remember_revision(ctx, app)
+            remember_revision(ctx, app, keep=False)        # the vault keeps it once a badge accepts it
             grants.set_program(ctx, app, allow, "badge")
         errors = [e for e in await asyncio.gather(*(install_app(s, ctx, app) for s in sessions)) if e]
         sent = [s.id for s in sessions]
         if errors:
             return web.json_response({"ok": False, "error": errors[0], "sent": sent}, status=422)
+        if app:
+            vault.keep(ctx, app)
         return web.json_response({"ok": True, "hash": sha(app), "sent": sent})
 
     async def api_script_msg(request):

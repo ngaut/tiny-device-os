@@ -78,7 +78,16 @@ def lint(code, allowed, libraries):
     for perm, pattern, what in _NEEDS:
         if perm not in allowed and pattern.search(src):
             return f"this app has no permission for {what}: remove it and show on the screen what it would have done."
+    # A drag reaches update only from a group or canvas with drag = true: handled without one, it never
+    # comes (a draggable level bubble that could not be dragged, 2026-12-13).
+    if _DRAG_EVENT.search(src) and not _DRAG_ON.search(src):
+        return ("update handles 'drag', but no group or canvas has drag = true, so a drag never arrives: give the "
+                "group or canvas to drag id = '...' and drag = true.")
     return None
+
+
+_DRAG_EVENT = re.compile(r"""e\.type\s*==\s*['"]drag['"]""")
+_DRAG_ON = re.compile(r"\bdrag\s*=\s*true\b")
 
 
 _LUA = re.compile(r"```(?:lua)?\s*\n(.*?)```", re.S)

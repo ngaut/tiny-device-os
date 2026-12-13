@@ -13,7 +13,7 @@ local size = spec.full and 360 or 240
 local EVENT, TICKS_PER_S, FRAME = 1500000, 1200000, 50000
 
 -- The app's world while it is checked: a scratch store over the real one, a made-up clock, no sound.
-local real = {store = store, now = now, tone = tone, melody = melody}
+local real = {store = store, now = now, tone = tone, melody = melody, imu = imu, mic_level = mic_level}
 local scratch, clock_ms = {}, 1000000
 local fake_store = {
   get = function(k)
@@ -123,7 +123,11 @@ local function judge(out, facts)
       local x0, y0 = 0, 0
       local x1, y1 = size, size
       if size == 360 then y0, y1 = Z.strip, size - Z.strip end
-      if t[1] < x0 or t[2] < y0 or t[1] + t[3] > x1 or t[2] + t[4] > y1 then
+      -- (A drawing that takes drags or taps, an area, may reach into the system's strips, whose presses
+      -- the shell keeps anyway; it only needs some of the touch area. A control needs all of it.)
+      local outside = t[1] < x0 or t[2] < y0 or t[1] + t[3] > x1 or t[2] + t[4] > y1
+      if t.area then outside = t[1] >= x1 or t[2] >= y1 or t[1] + t[3] <= x0 or t[2] + t[4] <= y0 end
+      if outside then
         fail('ux-layout', 'control %s %s is outside the touch area (x %d..%d, y %d..%d): %s', tostring(t[5]), span(t),
           x0, x1, y0, y1, size == 360 and 'the round screen keeps its top and bottom strips for the system'
             or 'the app\'s square is 240 x 240 px, so a group in it is at most 240 tall (full = true gives 360 x 360)')
@@ -166,7 +170,9 @@ local function render()
   local tree = spec.view(state)
   local out = layout.place(tree, size, pages, facts)
   judge(out, facts)
-  last = {targets = out.targets, sig = signature(out.nodes)}
+  local first = ''
+  for _, n in ipairs(out.nodes) do if n[1] == 'text' then first = tostring(n[4]) break end end
+  last = {targets = out.targets, sig = signature(out.nodes), first = first}
   return last
 end
 
@@ -228,7 +234,7 @@ local function tick()
   end
 end
 
-local live = {}
+local live, areas = {}, {}   -- areas: drawings that take a press (a canvas or group with an id)
 local function tap(t)
   local x, y = t[1] + t[3] // 2, t[2] + t[4] // 2
   local h = layout.hit(last.targets, x, y)
@@ -245,6 +251,7 @@ local function tap(t)
   deliver(e, ('tap %s'):format(type(h[5]) == 'string' and ("'" .. h[5] .. "'") or tostring(h[5])))
   local changed = requested ~= asked or (last.sig .. '\0' .. snapshot()) ~= before
   live[h[5]] = live[h[5]] or changed
+  if h.area then areas[h[5]] = true end
   answer(true)
   tick()
 end
@@ -260,6 +267,40 @@ local function round()
     end
   end
   for _, t in ipairs(last.targets) do if t.more then tap(t) break end end
+end
+
+-- Then explore: on each screen (named by its controls) tap a control not tried there yet, so every
+-- screen the controls lead to is judged. Rounds tap in a fixed order, where Prev undoes Next: an app's
+-- third and fourth screens went unjudged, their labels cut short. When the screen in front has nothing
+-- left to try, its controls are tapped in turn to move on, while some screen still has.
+local function control(t) return t.more and 'more' or t[5] end
+local function screen_key()             -- its first text (a title) and its controls
+  local ids = {last.first or ''}
+  for _, t in ipairs(last.targets) do ids[#ids + 1] = tostring(control(t)) end
+  return table.concat(ids, ',')
+end
+local function explore(budget)
+  local tried, left, cursor = {}, {}, {}      -- per screen: controls tried, whether any is not, turn
+  for _ = 1, budget do
+    local key = screen_key()
+    local here = tried[key] or {}
+    tried[key] = here
+    local pick
+    for _, t in ipairs(last.targets) do
+      if not here[control(t)] then pick = t break end
+    end
+    if not pick then
+      if not next(left) or #last.targets == 0 then return end
+      cursor[key] = (cursor[key] or 0) % #last.targets + 1
+      pick = last.targets[cursor[key]]
+    end
+    here[control(pick)] = true
+    left[key] = nil
+    for _, t in ipairs(last.targets) do if not here[control(t)] then left[key] = true break end end
+    tap(pick)
+    local after = screen_key()
+    if not tried[after] and #last.targets > 0 then tried[after], left[after] = {}, true end
+  end
 end
 
 local function replay()
@@ -295,10 +336,12 @@ local function replay()
   answer(true)
   round()
   round()
+  explore(48)
   -- A control that changed nothing in the rounds may only be idle in that state (the cells of a game
   -- already won): it is dead when it does nothing as the first tap of a fresh start too.
   local idle = {}
-  for id, ok in pairs(live) do if not ok then idle[#idle + 1] = id end end
+  -- (A drawing that takes drags may ignore a press at its middle: the paddle is already there.)
+  for id, ok in pairs(live) do if not ok and not areas[id] then idle[#idle + 1] = id end end
   table.sort(idle, function(a, b) return tostring(a) < tostring(b) end)
   for _, id in ipairs(idle) do
     step('a fresh start')
@@ -343,9 +386,20 @@ local function replay()
   answer(true)
 end
 
+-- The badge in a hand that sways and a room that gets louder and quieter, the same on every badge and
+-- on the Mac: a motion app's Center then changes something (a still, sensorless Mac called it dead,
+-- while the badge's sensor noise let the same app pass), and the time passing below moves it.
+local function fake_imu()
+  local t = clock_ms / 1000
+  local pitch, roll = 12 * math.sin(t * 0.9), 20 * math.sin(t * 1.3)
+  return pitch, roll, 0, 0, 0, 0, math.sin(math.rad(roll)), 0, math.cos(math.rad(roll)), false
+end
+local function fake_mic() return 35 + (math.floor(clock_ms / 1000) % 4) * 15 end
 store, now, tone, melody = fake_store, function() return clock_ms end, function() return true end, function() return true end
+if real.imu then imu = fake_imu end
+if real.mic_level then mic_level = fake_mic end
 local ok, err = pcall(replay)
-store, now, tone, melody = real.store, real.now, real.tone, real.melody
+store, now, tone, melody, imu, mic_level = real.store, real.now, real.tone, real.melody, real.imu, real.mic_level
 if ok then return nil end
 if getmetatable(err) == Flaw then return err.text end
 return ('ux-error: %s. After: %s'):format(tostring(err), where())

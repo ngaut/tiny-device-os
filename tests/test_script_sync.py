@@ -512,6 +512,19 @@ class Prompt(unittest.TestCase):
         self.assertIsNone(scripts.lint(APP % "update = function(s, e, fx) fx.clock('t') fx.ask('q', 'a') end,", [], self.LIBS))
         self.assertIn("gfx.star does not exist", scripts.lint(APP % "" + "gfx.star(1, 2)", [], self.LIBS))
 
+    def test_a_drag_needs_a_target_that_takes_it(self):
+        drag = "update = function(s, e) if e.type == 'drag' then s.n = e.x end end,"
+        self.assertIn("drag = true", scripts.lint(APP % drag, [], self.LIBS))
+        self.assertIsNone(scripts.lint(APP.replace("ui.big(tostring(s.n))", "ui.canvas{h = 100, id = 'c', drag = true, "
+                                                   "draw = function() end}") % drag, [], self.LIBS))
+
+    def test_the_motion_guide_is_the_librarys_own(self):
+        guide = scripts.prompts.LIBRARY_GUIDES["motion"]
+        self.assertIn("degrees", guide)                    # a level read every tilt as 90 without it
+        for api in ("motion.pose()", "motion.center()", "motion.steer(", "motion.available()"):
+            self.assertIn(api, guide)
+        self.assertIn(guide, scripts.gen_system(set()))
+
     def test_budget_and_limits(self):
         prompt = scripts.gen_system(set())
         self.assertIn(f"Source limit: {scripts.MAX_CODE} UTF-8 bytes", prompt)

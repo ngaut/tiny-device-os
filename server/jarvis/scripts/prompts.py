@@ -24,6 +24,19 @@ def ui_reference(kind, source=None):
     return "\n".join("  " + m[1] for m in re.finditer(rf"^--@ {kind}\+? (.*)$", text, re.M))
 
 
+def library_guide(name, source=None):
+    """A system library's guide for the writer: its header comment (badge_scripts/lib/<name>.lua), the
+    API as the library documents it, units included. A hand-written summary dropped that motion.pose()
+    is in degrees, and a level read every tilt as 90 (2026-12-13)."""
+    text = (UI_LUA.parent / f"{name}.lua").read_text(encoding="utf-8") if source is None else source
+    lines = []
+    for line in text.splitlines()[1:]:
+        if not line.startswith("--"):
+            break
+        lines.append(line[2:].rstrip())
+    return f"local {name} = use '{name}': " + "\n".join(lines).strip()
+
+
 def _zoned(text):
     z = ZONES                                        # badge_scripts/lib/theme.lua (ui.zones)
     for token, value in (("@SAFE@", z["safe"]), ("@TOP@", z["strip"]), ("@BOTTOM@", z["size"] - z["strip"]),
@@ -138,8 +151,11 @@ punctuation and Chinese, Japanese and Korean, no emoji or pictographs (they show
 draw an icon (a drop, a star, a heart) with shapes. Text sizes 8 to 200; 16 for labels, up to 32
 for Chinese. Swiping up opens Kept, down the quick controls; holding the button talks to Jarvis; do
 not add a Home or talk button.
-battery(), mic_level(), voice_level() give percent or nil; brightness(5..100); imu() the tilt
-(the motion library is easier); now() is milliseconds; print(...) logs. Lua: the safe base, math,
+battery(), mic_level(), voice_level() give percent or nil, read at the moment you call them: read
+them on a tick or in view, not once at start (ask the clock again for a clock that stays right).
+mic_level() is 0 below -60 dBFS to 100 at full scale: a quiet room reads about 35, a clap close by 75
+or more. brightness(5..100); imu() the tilt (the motion library is easier); now() is milliseconds;
+print(...) logs. Lua: the safe base, math,
 string, table, utf8 and coroutine; no os, io, require, load or debug.
 
 Before installing, the badge runs the app through made-up events (start, every request answered and
@@ -167,9 +183,7 @@ PERMISSION_API = {
 }
 
 LIBRARY_GUIDES = {
-    "motion": "local motion = use 'motion': motion.steer('tilt') and motion.steer('tip') give -1..1 for steering "
-              "(read them in update on each 'frame'); motion.center() makes the pose now the middle; "
-              "motion.pose() is {tilt, tip, turn, still, face_down} or nil.",
+    "motion": library_guide("motion"),
     "facekit": "A face with life, in a canvas: local face = use 'facekit'.new(spec), then in draw "
                "face.draw({mood = m, phase = p, level = voice_level(), t = now()}, dt) on a 240 x 240 canvas, "
                "tick 'frame' (or 200 ms when calm); moods: neutral, happy, sad, angry, surprised, sleepy, "
@@ -264,7 +278,7 @@ ui.app{
     return {x = 180, stars = {}, score = 0, frame = 0, spawn = 0, last = 0, over = false}
   end,
   view = function(s)
-    return ui.canvas{w = 360, h = 360, rev = s.frame, draw = function(w, h)
+    return ui.canvas{w = 360, h = 360, rev = s.frame, id = 'field', drag = true, draw = function(w, h)
       gfx.clear('#070b1c')
       gfx.circle(180, 180, 170, '#0f1733', true)
       for _, st in ipairs(s.stars) do

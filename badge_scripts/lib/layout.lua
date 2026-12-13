@@ -51,9 +51,15 @@ function place_group(g, x, y, w, h, mem, row)
         end
         local bx, by, bw, bh = f(s, x, y)
         if row and (bx < -3 or by < -3 or bx + bw > w + 3 or by + bh > h + 3) then
-          flaw('ux-layout', 'a %s (x %d..%d, y %d..%d) spills out of its %d x %d group onto other rows: draw inside it; a game '..
-            'field fits as a ui.canvas without h, which takes the room left',
-            k, bx // 1, (bx + bw) // 1, by // 1, (by + bh) // 1, w // 1, h // 1)
+          -- Say which edge and by how much: told only "draw inside it", a model kept a label at the
+          -- group's bottom and shrank the group three times. A game field far outside wants a canvas.
+          local over = {{'top', -by}, {'bottom', by + bh - h}, {'left', -bx}, {'right', bx + bw - w}}
+          table.sort(over, function(a, b) return a[2] > b[2] end)
+          local far = over[1][2] > math.max(40, h // 2)
+          flaw('ux-layout', 'a %s (x %d..%d, y %d..%d) is %d px past the %s of its %d x %d group: %s',
+            k, bx // 1, (bx + bw) // 1, by // 1, (by + bh) // 1, over[1][2] // 1, over[1][1], w // 1, h // 1,
+            far and 'a game field fits as a ui.canvas without h, which takes the room left'
+              or ('move it in, or make the group bigger' .. (k == 'label' and ' (a label is as tall as its size)' or '')))
         end
         if s.id ~= nil and k ~= 'button' and k ~= 'target' then target(x + bx, y + by, bw, bh, s.id, s.pad, {drag = s.drag, ox = x, oy = y}) end
       end

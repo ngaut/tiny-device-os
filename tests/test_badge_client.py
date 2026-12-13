@@ -300,15 +300,23 @@ async def main():
         assert not any(e["name"] == "call:remember" and "failed_trial" in str(e["data"])
                        for e in ctx["script_events"])
         err = next((e["data"] for e in ctx["script_events"] if e["name"] == "script_error"), None)
+        # The vault keeps what the badge accepted, never a refused install (it lists apps to restore).
+        from jarvis import vault as vault_mod
+        store_ = vault_mod.store(ctx)
+        codes = [store_.code(sess.device, v["digest"]) or "" for v in store_.versions(sess.device)] if store_ else None
+        vault_seen = None if codes is None else (any("bad drawing" in c for c in codes), any("ui.title 'Sad'" in c for c in codes))
         _, gone = await install("")
         await asyncio.sleep(0.4)
         return {"bad": bad, "err": err, "gone": gone, "hash": sess.script_hash, "first": (first_status, first_answer),
+                "vault_seen": vault_seen,
                 "syntax": syntax, "kept_hash": kept_hash, "sticky_status": sticky_status, "link_now": link_now}
     s3, sout3, serr3 = await script_run(8, remove)
     check("an app the badge refuses (syntax error): 422 with its error, the badge keeps the app it ran",
           (s3.get("first") or [0])[0] == 200 and s3["syntax"][0] == 422 and "syntax error" in s3["syntax"][1].get("error", "")
           and s3["kept_hash"] == s3["first"][1].get("hash") != demo_hash
           and 'SHELL app_show ["sad",0,16777215]' in sout3, (s3.get("syntax"), s3.get("first")))
+    check("the vault keeps an app the badge accepted and never one it refused",
+          s3.get("vault_seen") == (False, True), s3.get("vault_seen"))
     check("an app gets the current link state at its start", s3.get("sticky_status") == 200 and s3.get("link_now") == "online",
           s3.get("link_now"))
     check("an app that fails as it starts is refused by the badge's check, with the error and its line",

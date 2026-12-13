@@ -182,6 +182,15 @@ its reason, and the broker logs the error that ended its USB session (a dropped 
 badge's link and log with it, so the badge cannot report that one). Sixty-three silent drops were
 in the broker's log before this.
 
+### usb-16
+- paths: `scripts/usb_secure.py`, `scripts/usb_broker.py`, `firmware/ear-voice/main/usb_link.c`
+- tests: `tests/test_usb_secure.py`
+
+The Mac's reader never waits on a write. The badge cannot read while it sends (one TLS context, one
+lock) and cuts a packet short after 0.2 s without the Mac reading; a reader blocked on the write
+lock (its ping) while another thread sent an app left both sides waiting, and the cut packet ended
+the session ("Corrupt USB packet") and cancelled the turn. Writes go out from a writer thread.
+
 ## net: Wi-Fi, Cloud and retries
 
 ### net-1
@@ -901,6 +910,15 @@ A tool's instructions to the model say whose words they are for: "call the user 
 for a description reached the app's screen ("Choose one answer, user."). A template is used only
 when it does everything asked; a counter that "resets each day" needed `daily`, not a promise.
 
+### gen-19
+- paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`, `badge_scripts/lib/motion.lua`
+- tests: `tests/test_script_sync.py`, `tests/test_writer_tape.py`
+
+A library's guide for the writer is the library's own header, units included (a summary without
+"degrees" made a level read every tilt as 90). What the text alone shows is wrong is the lint's: a
+'drag' handled with nothing drag = true. The writer's examples pass the lint and the check; the
+seed tape keeps a copy of each, updated with it.
+
 ## check: the app check
 
 ### check-1
@@ -971,6 +989,17 @@ the tape (`scripts/writer_replay.py`) after changing a refusal's wording.
 
 The check lets time pass (about 12 s of ticks, or 24 frames) before it judges the screen: a circle
 that grew over the title after the first second passed when only the first 300 ms were laid out.
+
+### check-10
+- paths: `badge_scripts/lib/check.lua`
+- tests: `tests/test_app_corpus.py`
+
+The check judges every screen the controls reach, the same on the badge and the Mac: after the
+rounds it taps, on each screen (its title and controls), a control not tried there yet; and it
+feeds a swaying pose and a varying microphone level instead of the real sensors. A Sensor Lab's
+third screen went unjudged (Prev undid Next) with its labels cut short, and a motion app's Center
+was dead on the sensorless Mac but passed on the badge on sensor noise. A drawing that takes drags
+may ignore a press at its middle and may reach into the system's strips.
 
 ## apps: Kept apps, versions, stores and sources
 
@@ -1169,6 +1198,13 @@ asks alone, never the old code or the conversation.
 
 The vault keeps only versions the badge accepted: it lists apps to restore, and a refused writer
 attempt is not one. The attempt's source is still written for the badge to ask back.
+
+### apps-28
+- paths: `server/jarvis/scripts/install.py`
+- tests: `tests/test_badge_client.py`
+
+Every install path keeps a version in the vault only after a badge accepts it: the admin install
+(`/api/script`) kept refused code as an app to restore, as the writer once did (apps-27).
 
 ## release: UI packages, the kernel interface and firmware builds
 

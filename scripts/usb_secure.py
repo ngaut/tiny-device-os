@@ -1,4 +1,5 @@
 """Authenticated serial adapter shared by the Cloud bridge and exclusive USB tools."""
+import queue
 import ssl
 import secrets
 import threading
@@ -45,6 +46,33 @@ class SecurePort:
         if self.tls.getpeercert(binary_form=True)!=ssl.PEM_cert_to_DER_cert(pair["badge"]["cert"]):
             raise PermissionError("Wrong badge identity")
         self.last=self.ping=time.monotonic()
+        self._start_writer()
+
+    # Writes go out from a thread of their own, in order, so the reader never waits on one. The badge
+    # cannot read while it sends (one TLS context, one lock), and it gives a packet up when the Mac
+    # takes nothing for 0.2 s. A reader that waited on the write lock (its ping) while another thread
+    # wrote a large app to the badge left both sides waiting: the badge cut a packet short, the Mac
+    # read it as corrupt and the session ended, cancelling a Jarvis turn (2026-12-13).
+    def _start_writer(self):
+        self.outbox=queue.Queue(maxsize=512)
+        self.write_error=None
+        self.writer=threading.Thread(target=self._writer,daemon=True)
+        self.writer.start()
+
+    def _writer(self):
+        while True:
+            raw=self.outbox.get()
+            if raw is None:
+                return
+            try:
+                with self.write_lock:
+                    with self.lock:
+                        self.tls.write(raw)
+                        encrypted=self.tx.read()
+                    self._emit(encrypted)
+            except Exception as err:            # the session is gone: the next write or read says so
+                self.write_error=OSError(f"USB write failed: {err}")
+                return
 
     def _emit(self, data):
         for i in range(0,len(data),DATA_MAX):
@@ -76,12 +104,12 @@ class SecurePort:
     def write(self, data):
         if not data.startswith(b"\xc0J") or not data.endswith(b"\xc0"):
             raise ValueError("Expected one application frame")
-        raw=unescape(data[1:-1])
-        with self.write_lock:
-            with self.lock:
-                self.tls.write(raw)
-                encrypted=self.tx.read()
-            self._emit(encrypted)
+        if self.write_error:
+            raise self.write_error
+        try:
+            self.outbox.put(unescape(data[1:-1]),timeout=3)
+        except queue.Full:
+            raise OSError("USB writes are not getting out") from None
         return len(data)
 
     @property
@@ -93,6 +121,8 @@ class SecurePort:
             self.write(frame(b'X',0))
         except OSError:
             pass  # USB may already be detached
+        self.outbox.put(None)
+        self.writer.join(timeout=2)     # what was written goes out before the port closes
 
     def read(self, n=1):
         if not self.output:
@@ -117,6 +147,8 @@ class SecurePort:
                         self.output.extend(frame(f[1:2],f[2],f[4:-2],f[3]))
             if now-self.last>10:
                 raise TimeoutError("Encrypted USB session ended")
+            if self.write_error:
+                raise self.write_error
         result=bytes(self.output[:n])
         del self.output[:n]
         return result
