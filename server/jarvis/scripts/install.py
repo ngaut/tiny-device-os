@@ -246,14 +246,17 @@ async def revision_request(sess, ctx, operation, digest="", code=""):
             sess.revision_waiter = None
 
 
-def remember_revision(ctx, code):
+def remember_revision(ctx, code, keep=True):
+    """The revision's source, for the badge to ask back and for undo. keep: into the vault too, which
+    lists apps to restore; the writer passes False for an attempt the badge has not accepted yet."""
     folder = app_dir(ctx) / ".revisions"
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / sha(code)
     tmp = dest.with_suffix(".tmp")
     tmp.write_text(code, encoding="utf-8")
     tmp.replace(dest)
-    vault.keep(ctx, code)
+    if keep:
+        vault.keep(ctx, code)
 
 
 def brief(err):

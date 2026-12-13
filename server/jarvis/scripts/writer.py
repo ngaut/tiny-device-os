@@ -390,9 +390,10 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
                 elif not reply.get("ok") or reply.get("staged") != install.sha(code):
                     return {"ok": False, "error": reply.get("error") or "The badge did not confirm this update.", "retryable": False}
             if not last_err:
-                install.remember_revision(ctx, code)
+                install.remember_revision(ctx, code, keep=False)      # the vault keeps it once the badge accepts it
                 grants.set_program(ctx, code, allowed, "badge")
                 if stage:
+                    vault.keep(ctx, code)
                     asked(code)
                     return {"ok": True, "done": f"Update ready for {app_title or header[2]}. Tap its tile in Kept, then Apply & open.",
                             "permissions": grants.clean(allowed)}
@@ -404,6 +405,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
                                  "error": last_err, "bytes": len(code)},
                                  "t": time.strftime("%H:%M:%S")})
         if not last_err:
+            vault.keep(ctx, code)
             asked(code)
             if live:
                 install.remember_undo(ctx, app_id, current)

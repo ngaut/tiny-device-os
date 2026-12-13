@@ -26,8 +26,9 @@ end
 
 local place_group, place_canvas, page
 
--- mem: what this group's children made last time (reuse, above), or nil.
-function place_group(g, x, y, w, h, mem)
+-- mem: what this group's children made last time (reuse, above), or nil. row: the group is a page row,
+-- so a shape outside its box would land on the other rows (the check refuses that).
+function place_group(g, x, y, w, h, mem, row)
   local old, kids = mem and mem.x == x and mem.y == y and mem.kids, mem and {}
   for i, s in ipairs(g) do
     local k = type(s) == 'table' and s.k
@@ -48,6 +49,11 @@ function place_group(g, x, y, w, h, mem)
             'a canvas or a page'):format(i), 0)
         end
         local bx, by, bw, bh = f(s, x, y)
+        if row and (bx < -3 or by < -3 or bx + bw > w + 3 or by + bh > h + 3) then
+          flaw('ux-layout', 'a %s (x %d..%d, y %d..%d) spills out of its %d x %d group onto other rows: draw inside it, '..
+            'or give a game field its own screen (view returns the group; full = true is 360 x 360)',
+            k, bx // 1, (bx + bw) // 1, by // 1, (by + bh) // 1, w // 1, h // 1)
+        end
         if s.id ~= nil and k ~= 'button' and k ~= 'target' then target(x + bx, y + by, bw, bh, s.id, s.pad, {drag = s.drag, ox = x, oy = y}) end
       end
       if kids then
@@ -74,7 +80,7 @@ local KINDS = 'title, text, note, big, stat, buttons, choices, checks, segments,
 
 ROW.group = {
   measure = function(r) if not (r.w and r.h) then error('ui.group{w = , h = , ...}: give its w and h', 0) end return {h = r.h} end,
-  draw = function(r, m, x, y, w, h) place_group(r, x + (w - r.w) // 2, y, r.w, r.h) end,
+  draw = function(r, m, x, y, w, h) place_group(r, x + (w - r.w) // 2, y, r.w, r.h, nil, true) end,
 }
 ROW.canvas = {
   measure = function(r) if r.h then return {h = r.h} end return {flex = true, nat = 240, min = 40} end,
@@ -137,9 +143,17 @@ local function plan(list, top, bottom, measured)
       parts[#parts + 1] = ('%s %d'):format(list[i].k, h)
       if (list[i].k == 'group' or list[i].k == 'canvas') and (not tall or h > tall.h) then tall = {k = list[i].k, h = h} end
     end
-    -- A drawing taller than its room is the usual cause: say how tall it may be here.
-    local hint = tall and over < tall.h and ('; here a %s may be at most %d px tall'):format(tall.k, tall.h - over) or ''
-    flaw('ux-layout', 'the page needs %d px and the screen has %d (%s)%s: show less on this screen, or split it into screens',
+    -- A drawing taller than its room is the usual cause: say how tall it may be here, or, when that
+    -- would squeeze it to a strip (a game field), that it wants a screen of its own. (Short: the badge
+    -- passes at most 255 bytes of a refusal.)
+    local room = tall and tall.h - over
+    local hint = ': show less on this screen, or split it into screens'
+    if room and room >= 100 then
+      hint = ('; here a %s may be at most %d px tall, or split the screen'):format(tall.k, room)
+    elseif tall then
+      hint = (': give the %s its own screen, not a smaller size (view returns it; full = true is 360 x 360)'):format(tall.k)
+    end
+    flaw('ux-layout', 'the page needs %d px and the screen has %d (%s)%s',
       bottom - top + over, bottom - top, table.concat(parts, ', '), hint)
     for _, i in ipairs(live) do
       local m = ms[i]

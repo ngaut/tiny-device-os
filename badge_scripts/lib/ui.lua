@@ -20,10 +20,28 @@ local function node(k, t, ...)
   for i = 1, args.n do n[i] = args[i] end
   return n
 end
+-- A child that is a plain list (no k), as in ui.group{w = 240, h = 240, shapes}, gives its items in its
+-- place: a list built in a loop is the natural way to write a drawing.
+local LISTS = {page = true, group = true, row = true}
 local function children(k, t)
   if type(t) ~= 'table' then error(('ui.%s{...}: give a table of children'):format(k), 3) end
-  local n = {k = k}
-  for key, v in pairs(t) do n[key] = v end
+  local n, max = {k = k}, 0
+  for key, v in pairs(t) do
+    if math.type(key) == 'integer' and LISTS[k] then
+      if key > max then max = key end
+    else
+      n[key] = v
+    end
+  end
+  local j = 0
+  for i = 1, max do
+    local v = t[i]
+    if type(v) == 'table' and v.k == nil and (v[1] ~= nil or next(v) == nil) then
+      for _, item in ipairs(v) do j = j + 1 n[j] = item end
+    elseif v ~= nil then
+      j = j + 1 n[j] = v
+    end
+  end
   return n
 end
 
@@ -60,6 +78,7 @@ function ui.chart(t) return children('chart', t) end
 --@ row ui.image(picture)              a picture from fx.picture
 function ui.image(picture, o) return node('image', o, picture) end
 --@ row ui.group{...} and ui.canvas{...} as rows (give their h); ui.row{a, b} puts rows side by side
+--@ row+                                A list built in a loop may be one child: ui.group{w = 240, h = 240, shapes}
 function ui.canvas(t) return children('canvas', t) end
 --@ row ui.gap(px)
 function ui.gap(px) return {k = 'gap', px} end

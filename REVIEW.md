@@ -930,6 +930,15 @@ A layout refusal names the limit the writer needs, not only the clash: the squar
 a drawing may be on that page. A model fed only "outside the touch area" kept a 270 px group for three
 tries.
 
+### check-8
+- paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/ui.lua`
+- tests: `tests/test_app_corpus.py`
+
+What the check passes must look right on the badge. A shape drawn outside its page-row group lands on
+the rows around it, so the check refuses it; and a hint must not lead the model to a degenerate fix
+(told "a group may be at most 34 px tall", it squeezed a game field to a strip and passed). Replay
+the tape (`scripts/writer_replay.py`) after changing a refusal's wording.
+
 ## apps: Kept apps, versions, stores and sources
 
 ### apps-1
@@ -1120,6 +1129,13 @@ blank, populated and unreadable storage separately.
 An app's intent (`vault.py` `jarvis_specs`) is its source: every successful create, edit, undo and
 rebuild adds its ask, an undo takes its edit back out of the asks, and a rebuild sends the model the
 asks alone, never the old code or the conversation.
+
+### apps-27
+- paths: `server/jarvis/scripts/writer.py`, `server/jarvis/scripts/install.py`, `server/jarvis/vault.py`
+- tests: `tests/test_script_sync.py`
+
+The vault keeps only versions the badge accepted: it lists apps to restore, and a refused writer
+attempt is not one. The attempt's source is still written for the badge to ask back.
 
 ## release: UI packages, the kernel interface and firmware builds
 

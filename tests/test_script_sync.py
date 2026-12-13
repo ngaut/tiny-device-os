@@ -164,6 +164,15 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result["retryable"], False)
         self.assertIn("do not say you will try again", result["note"])
 
+    async def test_the_vault_keeps_only_what_the_badge_accepted(self):
+        # The vault lists apps to restore: a refused attempt is not one (refused tries were listed, 2026-12-13).
+        self.install.side_effect = ['load: ux-layout: the texts "a" and "b" overlap. After: start', None]
+        with patch.object(scripts.writer.vault, "keep") as keep:
+            result = await scripts.program(self.badge, "make a quiz")
+        self.assertTrue(result["ok"], result)
+        keep.assert_called_once()
+        self.assertEqual(scripts.sha(keep.call_args.args[1]), scripts.sha(self.install.await_args.args[2]))
+
     async def test_failed_generation_sends_only_its_own_tries(self):
         self.sess.script_hash = scripts.sha("show('On badge')")
         self.install.return_value = "first frame failed"
