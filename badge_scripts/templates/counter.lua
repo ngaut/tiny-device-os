@@ -1,6 +1,6 @@
 -- Counter: one to four named counts, kept on the badge (a template: Jarvis fills P)
 local ui = use 'ui'
-local P = {} -- PARAMS: title, counters = {name, ...}, goal (optional), language
+local P = {} -- PARAMS: title, counters = {name, ...}, goal (optional), daily (optional), language
 local L = P.language == 'zh' and {of = '目标 '} or {of = 'of '}
 
 local function load()
@@ -10,8 +10,18 @@ local function load()
   return counts
 end
 
+local function save(s)
+  local out = {}
+  for i = 1, #P.counters do out[i] = tostring(s.counts[i]) end
+  store.set('counts', table.concat(out, ','))
+end
+
+-- daily: the counts are for today. Each change asks the clock; a new day zeroes the counts first and
+-- keeps only the changes made since the question (an app left open overnight starts the day at 0).
+local function ask_day(fx) if P.daily then fx.clock('day') end end
+
 ui.app{
-  init = function() return {pick = 1, counts = load()} end,
+  init = function() return {pick = 1, counts = load(), since = {}} end,
   view = function(s)
     local segs = {}
     for i, name in ipairs(P.counters) do segs[i] = {i, name} end
@@ -24,19 +34,29 @@ ui.app{
     }
   end,
   update = function(s, e, fx)
-    if e.tap == 'up' then
-      s.counts[s.pick] = s.counts[s.pick] + 1
-      fx.sound(P.goal and s.counts[s.pick] == P.goal and 'win' or 'tick')
-    elseif e.tap == 'down' then
-      s.counts[s.pick] = math.max(0, s.counts[s.pick] - 1)
-    elseif type(e.tap) == 'number' and P.counters[e.tap] then
-      s.pick = e.tap
+    if e.type == 'start' then
+      ask_day(fx)
       return
-    else
+    elseif e.type == 'day' then
+      if not e.ok then return end
+      local today = ('%04d-%02d-%02d'):format(e.value.year, e.value.month, e.value.day)
+      if store.get('day') ~= today then
+        for i = 1, #P.counters do s.counts[i] = math.max(0, s.since[i] or 0) end
+        store.set('day', today)
+        save(s)
+      end
+      s.since = {}
       return
     end
-    local out = {}
-    for i = 1, #P.counters do out[i] = tostring(s.counts[i]) end
-    store.set('counts', table.concat(out, ','))
+    local delta = e.tap == 'up' and 1 or e.tap == 'down' and (s.counts[s.pick] > 0 and -1 or 0) or nil
+    if delta then
+      s.counts[s.pick] = s.counts[s.pick] + delta
+      s.since[s.pick] = (s.since[s.pick] or 0) + delta
+      if delta > 0 then fx.sound(P.goal and s.counts[s.pick] == P.goal and 'win' or 'tick') end
+      save(s)
+      ask_day(fx)
+    elseif type(e.tap) == 'number' and P.counters[e.tap] then
+      s.pick = e.tap
+    end
   end,
 }

@@ -178,7 +178,10 @@ class Owner:
                     break
                 try:
                     data = device.read(device.in_waiting or 1)
-                except (OSError, serial.SerialException, ValueError):
+                except (OSError, serial.SerialException, ValueError) as err:
+                    # Say why: a dropped session takes the badge's Jarvis link and its log with it,
+                    # so the badge itself cannot report this.
+                    print(f'{time.strftime("%H:%M:%S")} USB session dropped: {type(err).__name__}: {err}', flush=True)
                     self.drop()
                     break
                 if data:

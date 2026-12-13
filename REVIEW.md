@@ -174,6 +174,14 @@ A tool that mirrors the badge costs the badge its CPU: each 259 KB screen read i
 badge. Read the screen only when it can have changed (Studio keeps a resting badge's last frame), and
 check the badge log's `cpu:` lines with the tool open.
 
+### usb-15
+- paths: `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/main/jarvis/jv_ws.c`, `scripts/usb_broker.py`
+
+A dropped link says why, on the side that dropped it: every way out of the badge's Jarvis loop logs
+its reason, and the broker logs the error that ended its USB session (a dropped session takes the
+badge's link and log with it, so the badge cannot report that one). Sixty-three silent drops were
+in the broker's log before this.
+
 ## net: Wi-Fi, Cloud and retries
 
 ### net-1
@@ -473,6 +481,16 @@ Compare actual widget pixels for ten-digit numbers, hours, Chinese text and long
 
 Text editing preserves complete UTF-8 characters, and an answer rejected by the send queue stays
 editable.
+
+### ui-13
+- paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/rows.lua`, `badge_scripts/lib/pen.lua`, `badge_scripts/lib/check.lua`
+- tests: `tests/test_app_corpus.py`
+
+A page too tall even shrunk pages itself (at most three screens, its title on each) instead of
+being refused; page overflow was the writer's most common refusal. Paging must not hide what the
+screen is for: the main button on another screen is a working button in the bottom row, up to four
+choices never page one at a time, and a page that fits again forgets its paging. Try a paged app on
+the badge: an answer and its Next, a keypad and its value.
 
 ## gfx: drawing, previews and status rings
 
@@ -875,6 +893,14 @@ A failed tool result says what happens next. After badge_program's tries are spe
 it again, so the result tells the model not to promise another try; read the final reply of a failed
 turn in `logs/turns.jsonl`.
 
+### gen-18
+- paths: `server/jarvis/tools.py`, `server/jarvis/scripts/templates.py`, `badge_scripts/templates/**`
+- tests: `tests/test_templates.py`
+
+A tool's instructions to the model say whose words they are for: "call the user 'the user'" meant
+for a description reached the app's screen ("Choose one answer, user."). A template is used only
+when it does everything asked; a counter that "resets each day" needed `daily`, not a promise.
+
 ## check: the app check
 
 ### check-1
@@ -938,6 +964,13 @@ What the check passes must look right on the badge. A shape drawn outside its pa
 the rows around it, so the check refuses it; and a hint must not lead the model to a degenerate fix
 (told "a group may be at most 34 px tall", it squeezed a game field to a strip and passed). Replay
 the tape (`scripts/writer_replay.py`) after changing a refusal's wording.
+
+### check-9
+- paths: `badge_scripts/lib/check.lua`
+- tests: `tests/test_app_corpus.py`
+
+The check lets time pass (about 12 s of ticks, or 24 frames) before it judges the screen: a circle
+that grew over the title after the first second passed when only the first 300 ms were laid out.
 
 ## apps: Kept apps, versions, stores and sources
 

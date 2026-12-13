@@ -401,6 +401,7 @@ int jv_ws_poll(jv_ws_t *ws, uint32_t timeout_ms, int *opcode, uint8_t **data, si
             if (op == JV_WS_PING) {
                 if (jv_ws_send(ws, JV_WS_PONG, payload, plen) < 0) return -1;
             } else if (op == JV_WS_CLOSE) {
+                jv_log("ws: Jarvis closed the connection");
                 return -1;
             } else if (op == JV_WS_TEXT || op == JV_WS_BINARY) {
                 if (op == JV_WS_TEXT) {

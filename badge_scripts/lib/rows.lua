@@ -139,7 +139,8 @@ ROW.choices = {
     local rows = (n + cols - 1) // cols
     if n == 0 then return {h = 0, cols = cols} end
     local pad = cols >= 3 and n <= cols * 4                  -- a key pad never pages: hidden keys are lost
-    local least = pad and rows or math.min(rows, cols > 1 and 1 or 2)
+    -- Nor do up to four answers: one at a time behind "1/4 ›", a quiz hides the choice it asks for.
+    local least = (pad or n <= 4) and rows or math.min(rows, cols > 1 and 1 or 2)
     return {cols = cols, flex = true, nat = rows * 48 + (rows - 1) * 6, min = least * 40 + (least - 1) * 6, pad = pad}
   end,
   draw = function(r, m, x, y, w, h, primary, key) choices(r[1], x, y, w, h, r.size, m.cols, key) end,

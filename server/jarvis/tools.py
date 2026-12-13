@@ -18,7 +18,8 @@ SPECS = {
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "Describe the app fully in the user's terms: what it shows, how things "
                                                          "look and move, what taps do, and every detail the user gave in this "
-                                                         "conversation. Call yourself 'Jarvis' and the user 'the user'"},
+                                                         "conversation. In this description call yourself 'Jarvis' and the wearer "
+                                                         "'the user'; the app's own words never call the wearer 'user'"},
             "action": {"type": "string", "enum": ["create", "edit", "undo", "rebuild"],
                        "description": "create: a new app, its own tile in Kept, the open one stays (any request for "
                                       "an app with another purpose, even while one is open); edit: change the app open "
@@ -39,8 +40,9 @@ SPECS = {
     "badge_template": {
         "cap": "script",
         "description": "Put a ready-made app on the badge at once (about a second, nothing written): "
-                       + templates.describe() + " Use it when one of these fits a lasting app the user asks "
-                       "for; badge_show is for a card shown now; badge_program writes anything else.",
+                       + templates.describe() + " Use it when one of these does everything the user asks for in a "
+                       "lasting app (anything more, even one feature, is badge_program); badge_show is for a "
+                       "card shown now; badge_program writes anything else.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "the user's words for the app"},
             "template": {"type": "string", "enum": list(templates.TEMPLATES)},
@@ -50,6 +52,7 @@ SPECS = {
             "items": {"type": "array", "items": {"type": "string"}, "description": "checklist: up to 20"},
             "counters": {"type": "array", "items": {"type": "string"}, "description": "counter: 1 to 4 names"},
             "goal": {"type": "number", "description": "counter: an optional goal"},
+            "daily": {"type": "boolean", "description": "counter: back to zero each day"},
             "cards": {"type": "array", "items": {"type": "array", "items": {"type": "string"}},
                       "description": "flashcards: [front, back] pairs, up to 50"}},
             "required": ["request", "template", "title"]},
@@ -192,7 +195,7 @@ async def _jarvis_side(session, name, args):
         from . import vault
         return await vault.restore(session, args.get("title") or "")
     if name == "badge_template":
-        params = {k: args[k] for k in ("presets", "items", "counters", "goal", "cards", "language") if k in args}
+        params = {k: args[k] for k in ("presets", "items", "counters", "goal", "daily", "cards", "language") if k in args}
         return await templates.install(session, str(args["request"]), args["template"], str(args["title"]), params)
     if name == "badge_program":
         return await scripts.program(session, str(args["request"]), reset=bool(args.get("reset")),

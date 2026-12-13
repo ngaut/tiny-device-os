@@ -89,8 +89,14 @@ store.get(key) and store.set(key, value) keep strings on the badge (below); call
 
 The screen. A view returns one of:
 - ui.page{rows...}: rows stacked top to bottom inside the round glass. The library measures every
-  row, shares out the space, shrinks text that does not fit and keeps controls finger-sized: never
-  add up pixels for a page. A nil or false row is skipped, so `cond and ui.note('...')` works.
+  row, shares out the space, shrinks text that does not fit and keeps controls finger-sized, but a
+  page is only 236 px tall. At their smallest a title, stat or line of text takes 22 (a two-line
+  note 36), buttons 44, a big value 28, each line of choices 44 (three a line: a 12-key keypad is
+  178), and 4 between rows. So a page holds about six short rows, or a keypad with a title and one
+  value (put its OK key among the keys); more goes on another screen (a screen field in the state).
+  A page still too tall pages itself into up to three screens with a "1/2 ›" pill: fine for
+  settings or results, clumsy for a keypad apart from the value it types, so keep those together.
+  A nil or false row is skipped, so `cond and ui.note('...')` works.
 - ui.group{w = , h = , shapes...}: shapes placed freely (the whole screen: w = 240, h = 240, or 360 with
   full = true).
 - ui.canvas{w = , h = , rev = , draw = function(w, h) ... end}: your own drawing.

@@ -19,8 +19,9 @@ TEMPLATES = {
               {"presets": ("numbers", 1, 4, 1, 600)}),
     "checklist": ("A checklist of up to 20 items to tick off, kept on the badge, with Start over.",
                   {"items": ("texts", 1, 20, 60)}),
-    "counter": ("One to four named counts with +1 and -1, kept on the badge, and an optional goal.",
-                {"counters": ("texts", 1, 4, 16), "goal": ("number?", 1, 100000)}),
+    "counter": ("One to four named counts with +1 and -1, kept on the badge, an optional goal, and "
+                "optionally back to zero each day (daily).",
+                {"counters": ("texts", 1, 4, 16), "goal": ("number?", 1, 100000), "daily": ("bool?",)}),
     "flashcards": ("Up to 50 cards: the front, tap to see the back, then Known or Again.",
                    {"cards": ("pairs", 1, 50, 120)}),
 }
@@ -48,6 +49,13 @@ def check(name, params):
     out = {"language": "zh" if params.get("language") == "zh" else "en"}   # the labels: English or Chinese
     for key, rule in TEMPLATES[name][1].items():
         kind, v = rule[0], params.get(key)
+        if kind == "bool?":
+            if v is None:
+                continue
+            if not isinstance(v, bool):
+                raise ValueError(f"{key} is true or false")
+            out[key] = v
+            continue
         if kind == "number?":
             if v is None:
                 continue

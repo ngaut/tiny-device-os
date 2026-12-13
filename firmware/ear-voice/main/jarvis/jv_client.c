@@ -409,7 +409,7 @@ static int send_json(jv_client_t *c, cJSON *j)
 {
     char *s = cJSON_PrintUnformatted(j);
     cJSON_Delete(j);
-    if (!s) return -1;
+    if (!s) { jv_log("jarvis: no memory to send a message"); return -1; }
     int r = jv_ws_send(&c->ws, JV_WS_TEXT, s, strlen(s));
     free(s);
     return r;
@@ -968,6 +968,7 @@ static session_end_t session(jv_client_t *c)
     uint32_t idle_since = online_since;
     bool first = true;
 
+    const char *why = NULL;               /* each way out of the loop says why, in the log */
     for (;;) {
         /* UI requests */
         jv_lock(c->mu);
@@ -986,6 +987,7 @@ static session_end_t session(jv_client_t *c)
         if (!c->talking && !c->voice_active && c->port==443 &&
             (bool)c->ws.usb!=jv_usb_cloud_up(c->host)) {
             jv_log("switching Cloud transport to %s",c->ws.usb ? "Wi-Fi" : "USB");
+            why = "switching transport";
             break;
         }
         if (!c->talking && !c->voice_active && c->c.server) {   /* the wearer chose another Jarvis */
@@ -993,6 +995,7 @@ static session_end_t session(jv_client_t *c)
             c->c.server(want,sizeof want,c->c.user);
             if (!want[0]!=c->key_local || (want[0] && strcmp(want,c->host))) {
                 jv_log("switching to Jarvis %s",want[0] ? want : "on this Mac");
+                why = "switching Jarvis";
                 break;
             }
         }
@@ -1000,22 +1003,23 @@ static session_end_t session(jv_client_t *c)
             free(c->resume_token); c->resume_token=NULL;
             jv_key_erase();
             c->device[0] = c->key[0] = 0;
+            why = "pairing again";
             break;
         }
-        if (flush_outbox(c, first) < 0) break;
+        if (flush_outbox(c, first) < 0) { why = "sending the badge's state or events failed"; break; }
         first = false;
         if (start) {
-            if (send_turn(c, "start") < 0) break;
+            if (send_turn(c, "start") < 0) { why = "starting a voice turn failed"; break; }
         }
         int pumped = c->talking ? pump_mic(c) : 0;
-        if (pumped < 0) break;
+        if (pumped < 0) { why = "sending the microphone failed"; break; }
         if (pumped > 0) {
             jv_lock(c->mu);
             uint32_t stopped_ms = jv_now_ms() - c->stop_at;
             c->talking = false;
             c->stop_pending = false;
             jv_unlock(c->mu);
-            if (send_turn(c, "end") < 0) break;
+            if (send_turn(c, "end") < 0) { why = "ending a voice turn failed"; break; }
             jv_log("uplink: turn ended after %u ms drain", (unsigned)stopped_ms);
             idle_since = jv_now_ms();
         }
@@ -1028,10 +1032,10 @@ static session_end_t session(jv_client_t *c)
         uint32_t quiet = jv_now_ms() - idle_since;
         int wait = c->talking ? 5 : quiet > 10000 ? 100 : quiet > 2000 ? 40 : 10;
         int r = jv_ws_poll(&c->ws, (uint32_t)wait, &op, &d, &n);
-        if (r < 0) break;
+        if (r < 0) { why = "reading from Jarvis failed, or Jarvis closed the connection"; break; }
         if (r > 0) {
             if (op == JV_WS_TEXT) {
-                if (handle_text(c, (char *)d) < 0) break;
+                if (handle_text(c, (char *)d) < 0) { why = "handling a message from Jarvis failed"; break; }
             } else {
                 handle_audio(c, d, n);
             }
@@ -1039,9 +1043,11 @@ static session_end_t session(jv_client_t *c)
         }
         if (c->run_until && (int32_t)(jv_now_ms() - c->run_until) > 0 && !c->talking
             && jv_now_ms() - idle_since > 1500) {
+            why = "stopped";
             break;
         }
     }
+    jv_log("jarvis: connection ended: %s", why ? why : "?");
     if (c->replaced) {
         report(c, JV_OFFLINE, "replaced");
     } else if (c->online) {

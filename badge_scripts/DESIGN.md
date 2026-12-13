@@ -215,7 +215,11 @@ jitter as it counts and a tick repaints only the digits that changed.
 
 The tree is laid out into scene nodes and hit targets. `ui.app` keeps the targets: a tap goes to
 the topmost box under it, else to the one control whose padding holds it. A list too long for its
-space pages by itself (its "2/3 ›" control is the runtime's, never the app's).
+space pages by itself (its "2/3 ›" control is the runtime's, never the app's); up to four choices
+never page. A page too tall even shrunk pages its rows the same way, into at most three screens with
+its title on each; when the screen's main button is on another screen, the bottom row is that button
+(it acts) and a small "›". A page that fits again opens on its first screen. A row taller than a
+screen, or a page of more than three screens, is still the check's refusal.
 
 ## 5. The check: before install
 

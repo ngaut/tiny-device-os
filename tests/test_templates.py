@@ -23,7 +23,8 @@ LIBS = writer.program_libraries({"cfg": {"server": {"scripts_dir": str(ROOT / "b
 SHAPES = {
     "timer": [("Tea", {"presets": [3]}), ("番茄钟", {"presets": [25, 5, 15, 50], "language": "zh"})],
     "checklist": [("Morning", {"items": ["Brush teeth"]}), ("早上", {"items": [f"事情 {i}" for i in range(20)], "language": "zh"})],
-    "counter": [("Water", {"counters": ["Water"]}), ("喝水", {"counters": ["水", "茶", "咖啡", "果汁"], "goal": 8, "language": "zh"})],
+    "counter": [("Water", {"counters": ["Water"]}), ("喝水", {"counters": ["水", "茶", "咖啡", "果汁"], "goal": 8, "language": "zh"}),
+                ("Push-ups", {"counters": ["Push-ups"], "goal": 50, "daily": True})],
     "flashcards": [("Hiragana", {"cards": [["あ", "a"]]}), ("首都", {"cards": [[f"国家 {i}", f"城市 {i}"] for i in range(50)], "language": "zh"})],
 }
 
@@ -59,6 +60,7 @@ class Templates(unittest.TestCase):
         bad = [("timer", {"presets": []}), ("timer", {"presets": [0]}), ("timer", {"presets": [1, 2, 3, 4, 5]}),
                ("timer", {"presets": ["5"]}), ("checklist", {"items": [""]}), ("checklist", {"items": ["x" * 61]}),
                ("counter", {"counters": ["a"], "goal": 0}), ("counter", {"counters": ["a"], "goal": True}),
+               ("counter", {"counters": ["a"], "daily": "yes"}),
                ("flashcards", {"cards": [["only a front"]]}), ("nope", {}), ("checklist", None)]
         for name, params in bad:
             with self.subTest(name=name, params=params), self.assertRaises(ValueError):

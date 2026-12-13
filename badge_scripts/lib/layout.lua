@@ -2,7 +2,8 @@
 -- A page stacks rows (rows.lua) in the round 240 square; a group places shapes (shapes.lua) where it
 -- says; a canvas draws itself. Everything is recorded through pen. layout.place lays out a tree;
 -- layout.hit names the control under a finger.
-local pen, shapes, rows = use 'pen', use 'shapes', use 'rows'
+local pen, shapes, rows, theme, typeset = use 'pen', use 'shapes', use 'rows', use 'theme', use 'typeset'
+local C, Z = theme.colors, theme.zones
 local emit, target, flaw = pen.emit, pen.target, pen.flaw
 local layout = {}
 
@@ -50,8 +51,8 @@ function place_group(g, x, y, w, h, mem, row)
         end
         local bx, by, bw, bh = f(s, x, y)
         if row and (bx < -3 or by < -3 or bx + bw > w + 3 or by + bh > h + 3) then
-          flaw('ux-layout', 'a %s (x %d..%d, y %d..%d) spills out of its %d x %d group onto other rows: draw inside it, '..
-            'or give a game field its own screen (view returns the group; full = true is 360 x 360)',
+          flaw('ux-layout', 'a %s (x %d..%d, y %d..%d) spills out of its %d x %d group onto other rows: draw inside it; a game '..
+            'field fits as a ui.canvas without h, which takes the room left',
             k, bx // 1, (bx + bw) // 1, by // 1, (by + bh) // 1, w // 1, h // 1)
         end
         if s.id ~= nil and k ~= 'button' and k ~= 'target' then target(x + bx, y + by, bw, bh, s.id, s.pad, {drag = s.drag, ox = x, oy = y}) end
@@ -117,8 +118,9 @@ local function half(y0, y1)
 end
 
 -- The rows of a page placed in top..bottom: {rows = {{y, h, i}}, ms, g}. Too tall: tighter gaps, two
--- columns of choices, smaller big values, then smaller text; still too tall is a flaw.
-local function plan(list, top, bottom, measured)
+-- columns of choices, smaller big values, then smaller text; still too tall, split(live, ms) may page
+-- it (page, below), else it is a flaw.
+local function plan(list, top, bottom, measured, split)
   local shrink, ms, live, g = {}, {}, {}, 8
   local fixed, least
   local function total()
@@ -136,6 +138,10 @@ local function plan(list, top, bottom, measured)
   if over > 0 then shrink.cols = true over = total() end
   if over > 0 then shrink.big = over over = total() end
   if over > 0 then shrink.text = true over = total() end
+  if over > 0 and split then
+    local paged = split(live, ms)
+    if paged then return paged end
+  end
   if over > 0 then
     local parts, tall = {}, nil
     for _, i in ipairs(live) do
@@ -144,15 +150,17 @@ local function plan(list, top, bottom, measured)
       if (list[i].k == 'group' or list[i].k == 'canvas') and (not tall or h > tall.h) then tall = {k = list[i].k, h = h} end
     end
     -- A drawing taller than its room is the usual cause: say how tall it may be here, or, when that
-    -- would squeeze it to a strip (a game field), that it wants a screen of its own. (Short: the badge
-    -- passes at most 255 bytes of a refusal.)
+    -- would squeeze it to a strip (a game field), how it takes the room left without dropping the
+    -- page's other rows ("its own screen" made a model return the field alone, with no Start button).
+    -- (Short: the badge passes at most 255 bytes of a refusal.)
     local room = tall and tall.h - over
     local hint = ': show less on this screen, or split it into screens'
     if room and room >= 100 then
       hint = ('; here a %s may be at most %d px tall, or split the screen'):format(tall.k, room)
     elseif tall then
-      hint = (': give the %s its own screen, not a smaller size (view returns it; full = true is 360 x 360)'):format(tall.k)
+      hint = ': a ui.canvas without h takes the room left (or full = true, score and buttons drawn inside)'
     end
+    if #parts > 8 then parts = {parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7], ('%d more'):format(#parts - 7)} end
     flaw('ux-layout', 'the page needs %d px and the screen has %d (%s)%s',
       bottom - top + over, bottom - top, table.concat(parts, ', '), hint)
     for _, i in ipairs(live) do
@@ -210,10 +218,72 @@ function page(p, ox, oy, mem)
     local o = old and old[i]
     keep[i] = o and same(r, o.snap, 0) and o or false
   end
-  local placed = plan(list, top, bottom, function(i, r, shrink)
+  local function measure(i, r, shrink)
     if keep[i] and next(shrink) == nil then return keep[i].m end
     return ROW[r.k].measure(r, shrink, 196)
-  end)
+  end
+  -- Too tall even shrunk: the rows page by themselves, as a long list does, up to 3 screens with a
+  -- "1/2 ›" pill at the bottom (the runtime's, never the app's); a leading title stays on each. A row
+  -- taller than a screen, or more than 3 screens, is still a flaw: paging cannot help it, or the page
+  -- tries to hold a whole app. (Page overflow was the writer's most common refusal by far.)
+  local room = bottom - top - Z.tap - Z.gap
+  local function parts_of(live, ms, pin)
+    local pin_h = pin and (ms[pin].h or ms[pin].min) + 4 or 0
+    local parts, cur, used = {}, {}, 0
+    for _, i in ipairs(live) do
+      if i ~= pin then
+        local h = ms[i].h or ms[i].min
+        if h + pin_h > room then return nil end
+        local need = (#cur > 0 and used + 4 or 0) + h
+        if #cur > 0 and need + pin_h > room then parts[#parts + 1], cur, need = cur, {}, h end
+        cur[#cur + 1], used = i, need
+      end
+    end
+    if #cur > 0 then parts[#parts + 1] = cur end
+    if #parts < 2 or #parts > 3 then return nil end
+    return parts
+  end
+  local function split(live, ms)
+    local pin = list[live[1]].k == 'title' and live[1] or nil
+    local parts = pin and parts_of(live, ms, pin)
+    if not parts then pin, parts = nil, parts_of(live, ms, nil) end
+    if not parts then return nil end
+    local key = ('page %d,%d'):format(ox, oy)
+    local at = (pen.page(key) or 0) % #parts + 1
+    local sub = {pin}
+    for _, i in ipairs(parts[at]) do sub[#sub + 1] = i end
+    local rows_at = {}
+    for j, i in ipairs(sub) do rows_at[j] = list[i] end
+    local paged = plan(rows_at, top, bottom - Z.tap - Z.gap, function(j, r, shrink) return measure(sub[j], r, shrink) end)
+    local ms_at = {}
+    for j, m in pairs(paged.ms) do ms_at[sub[j]] = m end
+    for _, row in ipairs(paged.rows) do row.i = sub[row.i] end
+    -- The screen's main action on another screen stays at hand: the bottom row is that button (it
+    -- acts) and a small "›" to the rest. A quiz's Next behind a plain "1/2 ›" was lost, and a Pause
+    -- the wearer asked to keep in sight was a pager labelled Pause.
+    local action
+    for j, part in ipairs(parts) do
+      for _, i in ipairs(j == at and {} or part) do
+        if list[i].k == 'buttons' then
+          for _, it in ipairs(list[i][1] or {}) do
+            if type(it) == 'table' and it.main and not it.disabled and not action then
+              local id = it.id
+              if id == nil then id = it[1] end
+              action = {id = id, label = tostring(it.label or it[2] or '')}
+            end
+          end
+        end
+      end
+    end
+    for _, i in ipairs(parts[at]) do
+      if list[i].k == 'buttons' then
+        for _, it in ipairs(list[i][1] or {}) do if type(it) == 'table' and it.main then action = nil end end
+      end
+    end
+    paged.ms, paged.pager = ms_at, {key = key, at = at, n = #parts, action = action and action.id ~= nil and action or nil}
+    return paged
+  end
+  local placed = plan(list, top, bottom, measure, split)
   local made = {}
   for _, row in ipairs(placed.rows) do
     local r, o, key = list[row.i], keep[row.i], tostring(row.i)
@@ -230,6 +300,19 @@ function page(p, ox, oy, mem)
                      page = pen.page(key), nodes = nodes, targets = targets}
     end
     if r.k == 'buttons' then main = false end
+  end
+  local pg = placed.pager
+  if not pg then pen.unpage(('page %d,%d'):format(ox, oy)) end
+  if pg then
+    local y = oy + bottom - Z.tap
+    if pg.action then
+      local x = ox + 120 - 94
+      pen.pill(pg.action.id, x, y, 126, Z.tap, typeset.fit(pg.action.label, 18, 118), nil, C.accent, 18, nil, true)
+      pen.pill({more = pg.key}, x + 132, y, 56, Z.tap, '›', C.dim, nil, 20)
+    else
+      pen.pill({more = pg.key}, ox + 120 - 55, y, 110, Z.tap, ('%d/%d ›'):format(pg.at, pg.n), C.dim, nil, 18)
+    end
+    pen.last_target().more = pg.key
   end
   if mem then mem.top, mem.bottom, mem.ox, mem.oy, mem.rows = top, bottom, ox, oy, made end
 end

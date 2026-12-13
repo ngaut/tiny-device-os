@@ -22,6 +22,8 @@ function pen.finish()
 end
 
 function pen.page(key) return L.pages[key] end
+-- A list or page that fits again forgets its paging, so it opens on its first screen next time.
+function pen.unpage(key) L.pages[key] = nil end
 
 local function flaw(rule, msg, ...)
   if not L.facts then return end

@@ -270,6 +270,22 @@ local function replay()
   answer(true)
   for _ = 1, 3 do tick() end
   answer(true)
+  -- Time passes: a drawing that grows or moves with the clock (a breathing circle, a falling piece)
+  -- is judged at its later sizes too, not only at its first frames (a circle grown over the title
+  -- passed when only the first 300 ms were laid out). About 12 s of ticks, or 24 frames of 50 ms.
+  step('time passing')
+  for _ = 1, 24 do
+    local p = appkit.period(spec, state)
+    if not p then break end
+    if p == 'frame' then
+      clock_ms = clock_ms + 50
+      deliver({type = 'frame', dt = 50, n = 1}, 'frame', FRAME)
+    else
+      clock_ms = clock_ms + math.max(p, 500)
+      deliver({type = 'tick', dt = p}, 'tick')
+    end
+  end
+  answer(true)
   -- What the world does to an app before anyone taps it (so a Reset has something to reset).
   deliver({type = 'gesture', name = 'shake'}, 'gesture shake')
   deliver({type = 'message', data = {}}, 'message')
@@ -290,8 +306,20 @@ local function replay()
     render()
     deliver({type = 'start'}, 'start')
     answer(true)
-    for _, t in ipairs(last.targets) do if t[5] == id then tap(t) break end end
-    if not live[id] then
+    -- (A page that pages itself may show the control on a later screen: step there first. A control
+    -- a fresh start does not show at all, as a keypad opened by another tap, cannot be judged here.)
+    local tapped = false
+    for _ = 1, 3 do
+      local found, more
+      for _, t in ipairs(last.targets) do
+        if t[5] == id and not t.more then found = t break end
+        if t.more then more = more or t end
+      end
+      if found then tap(found) tapped = true break end
+      if not more then break end
+      tap(more)
+    end
+    if tapped and not live[id] then
       fail('ux-dead', 'tapping %s changes nothing on screen and asks for nothing: make it do something, or leave it out',
         type(id) == 'string' and ("'" .. id .. "'") or tostring(id))
     end
