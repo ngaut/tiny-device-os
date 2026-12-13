@@ -1,6 +1,8 @@
 """What the app writer is told: the app model (badge_scripts/DESIGN.md), the ui library's rows,
 shapes and canvas, the requests, examples, gen_system()."""
 import logging
+import re
+from pathlib import Path
 
 from ..zones import ZONES
 from .. import protocol as P
@@ -9,6 +11,17 @@ log = logging.getLogger("jarvis.scripts")
 from . import writer
 
 # ---------------------------------------------------------------- written by Jarvis's LLM
+
+
+UI_LUA = Path(__file__).resolve().parents[3] / "badge_scripts" / "lib" / "ui.lua"
+
+
+def ui_reference(kind, source=None):
+    """The writer's reference to the ui library's rows or shapes: the `--@ row` / `--@ shape` lines
+    beside each builder in ui.lua (a `+` continues the line before), written once, where the builder is.
+    Whole-line comments, so the badge's copy (lua_source.compact) carries none of it."""
+    text = UI_LUA.read_text(encoding="utf-8") if source is None else source
+    return "\n".join("  " + m[1] for m in re.finditer(rf"^--@ {kind}\+? (.*)$", text, re.M))
 
 
 def _zoned(text):
@@ -83,23 +96,7 @@ The screen. A view returns one of:
 - ui.canvas{w = , h = , rev = , draw = function(w, h) ... end}: your own drawing.
 
 Rows of a page (options last, as a table):
-  ui.title(text)                 size 20
-  ui.text(text, {size =, lines =, color =})   wraps, size 18, up to 3 lines
-  ui.note(text)                  small and dim, up to 2 lines
-  ui.big(value, {color =, size =})   a large value (56 px, smaller when wide)
-  ui.stat(label, value)          a label on the left, its value on the right
-  ui.buttons{{id, label, main = true, disabled = true, bg =, color =}, ...}   one row of up to 3 buttons
-  ui.choices(items, {cols =})    answers, menus, lists, keypads: items {id, label, bg =} or plain labels
-                                 (ids 1, 2, 3...). A long list pages by itself.
-  ui.checks{{id, label, done = true}, ...}    a checklist; flip done on its tap
-  ui.segments({{id, label}, ...}, selected_index)   one mode of a few
-  ui.dots({true, false, ...})    marks (days done); not tappable
-  ui.ring(fraction, text, {note =, color =})   a progress ring, its value inside
-  ui.bar(fraction)               a progress bar
-  ui.chart{values = {...}, labels = {...}, kind = 'bar' or 'line', max =}   a chart
-  ui.image(picture)              a picture from fx.picture
-  ui.group{...} and ui.canvas{...} as rows (give their h); ui.row{a, b} puts rows side by side
-  ui.gap(px)
+@ROWS@
 The screen's main action is the button with main = true; there is one main button per screen (two
 leave the wearer guessing). A button that cannot act now is disabled = true (Pause before Start),
 never a button that does nothing. Keep the same rows from one state to the next, changing labels,
@@ -108,11 +105,7 @@ ui.colors.accent or ui.colors.rose) in rows that were already there.
 
 Shapes in a group, in its own coordinates (x, y from its top left corner; colours default to the
 theme):
-  ui.rect{x, y, w, h, color =, radius =}   ui.circle{x, y, r, color =, fill = true, width =}
-  ui.arc{x, y, r, from = 0, to = 360, color =, width =}   degrees clockwise from 12 o'clock
-  ui.line{x1, y1, x2, y2, color =, width =}   ui.path{points = {x1, y1, x2, y2, ...}, color =, width =}
-  ui.label{x, y, text =, size =, align = 'left'|'center'|'right', color =, w =}   (w: cut to fit)
-  ui.button{x, y, w, h, id =, label =, main = true}   a pill button
+@SHAPES@
 Any shape with an id is tappable as that id; a whole group with id = is tappable too (e.lx, e.ly
 say where). Use groups for dials, custom charts, diagrams, boards: each shape repaints only when it
 changes. A component is a Lua function returning a group or rows: write one for anything drawn twice.
@@ -385,7 +378,7 @@ ui.app{
 }
 ```"""
 
-GEN_SYSTEM = _zoned(GEN_SYSTEM)
+GEN_SYSTEM = _zoned(GEN_SYSTEM).replace("@ROWS@", ui_reference("row")).replace("@SHAPES@", ui_reference("shape"))
 EXAMPLES = {"static": PAGE_EXAMPLE, "picker": BOARD_EXAMPLE, "motion": MOTION_EXAMPLE, "animated": FRAME_EXAMPLE,
             "background": BACKGROUND_EXAMPLE}
 

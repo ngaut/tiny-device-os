@@ -30,29 +30,51 @@ end
 function ui.page(t) return children('page', t) end
 function ui.row(t) return children('row', t) end
 function ui.group(t) return children('group', t) end
+--@ row ui.title(text)                 size 20
 function ui.title(text, o) return node('title', o, text) end
+--@ row ui.text(text, {size =, lines =, color =})   wraps, size 18, up to 3 lines
 function ui.text(text, o) return node('text', o, text) end
+--@ row ui.note(text)                  small and dim, up to 2 lines
 function ui.note(text, o) return node('note', o, text) end
+--@ row ui.big(value, {color =, size =})   a large value (56 px, smaller when wide)
 function ui.big(value, o) return node('big', o, value) end
+--@ row ui.stat(label, value)          a label on the left, its value on the right
 function ui.stat(label, value, o) return node('stat', o, label, value) end
+--@ row ui.buttons{{id, label, main = true, disabled = true, bg =, color =}, ...}   one row of up to 3 buttons
 function ui.buttons(items, o) return node('buttons', o, items) end
+--@ row ui.choices(items, {cols =})    answers, menus, lists, keypads: items {id, label, bg =} or plain labels
+--@ row+                                (ids 1, 2, 3...). A long list pages by itself.
 function ui.choices(items, o) return node('choices', o, items) end
+--@ row ui.checks{{id, label, done = true}, ...}    a checklist; flip done on its tap
 function ui.checks(items, o) return node('checks', o, items) end
+--@ row ui.segments({{id, label}, ...}, selected_index)   one mode of a few
 function ui.segments(items, selected, o) return node('segments', o, items, selected) end
+--@ row ui.dots({true, false, ...})    marks (days done); not tappable
 function ui.dots(marks, o) return node('dots', o, marks) end
+--@ row ui.ring(fraction, text, {note =, color =})   a progress ring, its value inside
 function ui.ring(fraction, text, o) return node('ring', o, fraction, text) end
+--@ row ui.bar(fraction)               a progress bar
 function ui.bar(fraction, o) return node('bar', o, fraction) end
-function ui.gap(px) return {k = 'gap', px} end
+--@ row ui.chart{values = {...}, labels = {...}, kind = 'bar' or 'line', max =}   a chart
 function ui.chart(t) return children('chart', t) end
+--@ row ui.image(picture)              a picture from fx.picture
 function ui.image(picture, o) return node('image', o, picture) end
+--@ row ui.group{...} and ui.canvas{...} as rows (give their h); ui.row{a, b} puts rows side by side
 function ui.canvas(t) return children('canvas', t) end
+--@ row ui.gap(px)
+function ui.gap(px) return {k = 'gap', px} end
 -- Shapes, in a group's own coordinates.
+--@ shape ui.rect{x, y, w, h, color =, radius =}   ui.circle{x, y, r, color =, fill = true, width =}
 function ui.rect(t) return children('rect', t) end
 function ui.circle(t) return children('circle', t) end
+--@ shape ui.arc{x, y, r, from = 0, to = 360, color =, width =}   degrees clockwise from 12 o'clock
 function ui.arc(t) return children('arc', t) end
+--@ shape ui.line{x1, y1, x2, y2, color =, width =}   ui.path{points = {x1, y1, x2, y2, ...}, color =, width =}
 function ui.line(t) return children('line', t) end
 function ui.path(t) return children('path', t) end
+--@ shape ui.label{x, y, text =, size =, align = 'left'|'center'|'right', color =, w =}   (w: cut to fit)
 function ui.label(t) return children('label', t) end
+--@ shape ui.button{x, y, w, h, id =, label =, main = true}   a pill button
 function ui.button(t) return children('button', t) end
 function ui.target(t) return children('target', t) end
 -- A picture the firmware keeps (the shell's tile icons and app previews), by its key.
