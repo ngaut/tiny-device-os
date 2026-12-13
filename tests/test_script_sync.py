@@ -235,6 +235,39 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.llm.stream.return_value = ("```lua\nshow('A longer song')\n```", [])
         return code, requests
 
+    async def test_each_success_joins_the_apps_intent(self):
+        with patch.object(scripts.writer.vault, "remember_ask") as remember:
+            result = await scripts.program(self.badge, "a song player", interaction="animated", allow=["speak"])
+        self.assertTrue(result["ok"], result)
+        code, action, words, interaction, _ = remember.call_args.args[1:]
+        self.assertEqual((action, words, interaction), ("create", "a song player", "animated"))
+        self.assertTrue(code.startswith("-- jarvis-app "))
+
+    async def test_rebuild_writes_the_app_again_from_its_asks_not_its_code(self):
+        code, _ = self.generated_app_on_screen()
+        spec = {"app": "a" * 32, "title": "Song", "interaction": "animated", "allow": [],
+                "asks": [{"action": "create", "words": "a song player"}, {"action": "edit", "words": "make it longer"}]}
+        with patch.object(scripts.writer.vault, "intent", return_value=spec), \
+             patch.object(scripts.writer.vault, "remember_ask") as remember:
+            result = await scripts.program(self.badge, "rebuild the song app", action="rebuild")
+        self.assertTrue(result["ok"], result)
+        messages = self.llm.stream.await_args.args[0]
+        self.assertEqual(len(messages), 2)                                  # the system prompt and the asks
+        self.assertIn("1. (create) a song player\n2. (edit) make it longer", messages[1]["content"])
+        self.assertNotIn("show('Song')", str(messages))                     # not its old code
+        self.assertEqual(self.install.await_args.kwargs["command"], "edit@" + scripts.sha(code))   # the same app
+        self.assertTrue(self.install.await_args.args[2].startswith("-- jarvis-app " + "a" * 32 + " Song"))
+        self.assertEqual(remember.call_args.args[2:4], ("rebuild", ""))
+
+    async def test_rebuild_without_a_record_asks_for_the_change_instead(self):
+        self.generated_app_on_screen()
+        with patch.object(scripts.writer.vault, "intent", return_value=None):
+            result = await scripts.program(self.badge, "rebuild it", action="rebuild")
+        self.assertFalse(result["ok"])
+        self.assertIn("no record", result["error"])
+        self.llm.stream.assert_not_awaited()
+        self.install.assert_not_awaited()
+
     async def test_editing_the_app_on_screen_replaces_it_in_place(self):
         code, requests = self.generated_app_on_screen()
         result = await scripts.program(self.badge, "make the song longer", action="edit")

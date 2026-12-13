@@ -98,6 +98,45 @@ class Store(unittest.TestCase):
         self.assertEqual([v["digest"] for v in vault.candidates(pills)], [scripts.sha(good)])
 
 
+class Intent(unittest.TestCase):
+    """Each app's asks, kept beside its versions: what badge_program's rebuild writes it again from."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.vault = vault.Vault(LocalSQL(Path(folder.name) / "vault.sqlite3", "app vault"))
+
+    def ask(self, action, words, digest="d"):
+        self.vault.add_ask(DEVICE, "1", "Pills", "static" if action != "undo" else None,
+                           ["speak"] if action != "undo" else None, {"action": action, "words": words, "digest": digest})
+
+    def test_asks_in_order_and_an_undo_takes_one_back(self):
+        self.ask("create", "a medicine log")
+        self.ask("edit", "make it blue")
+        self.ask("edit", "add a reminder at 9")
+        spec = self.vault.spec(DEVICE, "1")
+        self.assertEqual([a["words"] for a in spec["asks"]], ["a medicine log", "make it blue", "add a reminder at 9"])
+        self.assertEqual((spec["title"], spec["interaction"], spec["allow"]), ("Pills", "static", ["speak"]))
+        self.assertIn("1. (create) a medicine log\n2. (edit) make it blue\n3. (edit) add a reminder at 9",
+                      vault.as_request(spec))
+        self.ask("undo", "")                                   # the reminder is taken back
+        spec = self.vault.spec(DEVICE, "1")
+        self.assertEqual(spec["interaction"], "static")        # an undo keeps what the app is
+        self.assertNotIn("reminder", vault.as_request(spec))
+        self.ask("undo", "")                                   # undo again: redo
+        self.assertIn("3. (edit) add a reminder at 9", vault.as_request(self.vault.spec(DEVICE, "1")))
+        self.assertIsNone(self.vault.spec(DEVICE, "another app"))
+        self.assertIsNone(self.vault.spec("another-badge", "1"))
+
+    def test_bounded_and_the_create_stays(self):
+        self.ask("create", "a medicine log")
+        for i in range(vault.MAX_ASKS + 10):
+            self.ask("edit", f"change {i}")
+        asks = self.vault.spec(DEVICE, "1")["asks"]
+        self.assertEqual(len(asks), vault.MAX_ASKS)
+        self.assertEqual(asks[0]["words"], "a medicine log")
+        self.assertEqual(asks[-1]["words"], f"change {vault.MAX_ASKS + 9}")
+
+
 class Titles(unittest.TestCase):
     def test_matches(self):
         self.assertEqual(vault.score("吃药提醒", "吃药提醒"), 4)
@@ -362,8 +401,9 @@ class Cloud(unittest.TestCase):
         self.assertEqual(paths, {("/v2/pipeline", "Bearer fixture")})
         first = FakeLibSQL.requests[0][2]["requests"]
         self.assertTrue(first[0]["stmt"]["sql"].startswith("CREATE TABLE IF NOT EXISTS jarvis_vault"))
+        self.assertTrue(first[1]["stmt"]["sql"].startswith("CREATE TABLE IF NOT EXISTS jarvis_specs"))
         self.assertEqual(sum("CREATE TABLE" in r["stmt"]["sql"] for _, _, b in FakeLibSQL.requests
-                             for r in b["requests"] if r["type"] == "execute"), 1)
+                             for r in b["requests"] if r["type"] == "execute"), 2)    # each table once, first
         self.assertTrue(all("?" in r["stmt"]["sql"] or not r["stmt"]["args"] for _, _, b in FakeLibSQL.requests
                             for r in b["requests"] if r["type"] == "execute"))
 

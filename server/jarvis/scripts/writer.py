@@ -1,4 +1,5 @@
 """Writing apps: lint, the generation loop with retries (program), languages, permissions."""
+import asyncio
 import contextlib
 import logging
 import re
@@ -8,6 +9,7 @@ import time
 
 from .. import conversation
 from .. import grants
+from .. import vault
 from .. import protocol as P
 from ..lua_source import compact
 from .widgets import undrawable
@@ -209,6 +211,7 @@ async def _undo(sess, ctx, target):
     if err:
         return {"ok": False, "error": err}
     grants.set_program(ctx, earlier, grants.recorded(ctx, earlier) or set(), "badge")
+    vault.remember_ask(ctx, earlier, "undo", "", None, None)       # (as_request takes its edit back out)
     install.remember_undo(ctx, header[1], current)
     return {"ok": True, "done": f"{header[2]} is back as it was before its last change"}
 
@@ -241,7 +244,8 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     before_sync = (sess.script_hash, getattr(sess, "script_note", None))
     await install.settled(sess)
     snapshot = getattr(hv, "app_at_request", before_sync)
-    if app_title and action == "edit" and not reset:
+    editing = action in ("edit", "rebuild")      # rebuild: the same app, written again from its asks
+    if app_title and editing and not reset:
         directory = await install.revision_request(sess, ctx, "catalog")
         if not directory.get("ok") or not isinstance(directory.get("apps"), list):
             return {"ok": False, "error": "Could not read Kept on this badge."}
@@ -254,8 +258,8 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     running = (sess.script_hash, getattr(sess, "script_note", None))
     # An edit of the app on screen replaces it in place (tried on, retried, rolled back by the badge
     # on failure). An edit of another Kept app, or one switched away from meanwhile, waits in Kept.
-    live = action == "edit" and not reset and snapshot == running and running[1] == "generated" and bool(running[0])
-    stage = action == "edit" and not reset and snapshot[1] == "generated" and not live
+    live = editing and not reset and snapshot == running and running[1] == "generated" and bool(running[0])
+    stage = editing and not reset and snapshot[1] == "generated" and not live
     creating = action == "create" and not reset
     blocked = None if stage else program_blocked(sess, creating)
     if blocked:
@@ -263,7 +267,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     target = (sess.script_hash, getattr(sess, "script_note", None))
     if stage:
         target = snapshot
-    elif (action in ("edit", "undo") or reset) and target != snapshot:
+    elif (editing or action == "undo" or reset) and target != snapshot:
         return {"ok": False, "error": APP_CHANGED, "retryable": False}
     if reset:
         err = await install.try_on(sess, ctx, "", target=target, command="reset@" + target[0])
@@ -272,12 +276,12 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         return {"ok": True, "done": "the badge is back to its normal behaviour"}
     if action == "undo":
         return await _undo(sess, ctx, target)
-    if action not in ("create", "edit"):
-        return {"ok": False, "error": "Choose create, edit or undo."}
+    if action not in ("create", "edit", "rebuild"):
+        return {"ok": False, "error": "Choose create, edit, undo or rebuild."}
     current = ""
-    if action == "edit":
+    if editing:
         current = await _source(sess, ctx, target[0]) if stage or live else install.revision_source(ctx, sess, target[0])
-    if action == "edit" and not current:
+    if editing and not current:
         return {"ok": False, "error": "The source for the requested revision is unavailable. The badge has kept its copy.",
                 "retryable": False}
     header = APP_HEADER.match(current or "")
@@ -285,7 +289,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         return {"ok": False, "error": "Missing identity for the requested revision."}
     # Jarvis edits in place only an app it wrote (its header names it); a change to any other app
     # becomes a new Jarvis app beside it.
-    in_place = action == "edit" and target[1] == "generated" and bool(header)
+    in_place = editing and target[1] == "generated" and bool(header)
     app_id = header[1] if in_place or stage else secrets.token_hex(16)
     command = ("edit@" if in_place else "new@") + target[0]
     asked = set(grants.clean(allow))
@@ -293,6 +297,13 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         log.warning("badge: badge_program asked for %s outside a user's turn: not granted", ", ".join(sorted(asked)))
         asked = set()
     allowed = asked | (grants.recorded(ctx, current) or set())
+    rebuild = action == "rebuild"
+    if rebuild:
+        spec = await asyncio.to_thread(vault.intent, ctx, sess, header[1]) if header else None
+        if not spec or not any(a.get("words") for a in spec.get("asks", [])):
+            return {"ok": False, "error": "Jarvis has no record of what this app was asked to do (it is older than "
+                    "that record). Ask for the change itself instead.", "retryable": False}
+        request, interaction = vault.as_request(spec), spec.get("interaction") or interaction
     llm = ctx["llm"]
     libraries = program_libraries(ctx)
     system = prompts.gen_system(allowed, interaction=interaction)
@@ -304,15 +315,22 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         f"only {NEW_APP} and no code: it is then made as a separate app."
         if current else "Create a separate app."
     )
-    messages = [{"role": "system", "content": system + "\n" + instruction}, *program_dialogue(hv)]
-    if current:
+    if rebuild:      # from its asks alone: neither its old code nor this conversation
+        instruction = ("Write this app from the user's requests below. It replaces an earlier version of the "
+                       "same app, which is not shown; keep its purpose and every behaviour the requests ask for.")
+    messages = [{"role": "system", "content": system + "\n" + instruction}, *([] if rebuild else program_dialogue(hv))]
+    if current and not rebuild:
         source = current[header.end():] if header else current
         messages.append({"role": "user", "content": "Source of the requested app revision:\n" + source})
         seen = reported(sess, ctx, target[0], live)
         if seen:
             messages.append({"role": "user", "content": seen})
     messages.append({"role": "user", "content": str(request)[:8000] + "\n\n"
-                     + language_note(request, program_dialogue(hv), editing=bool(current))})
+                     + language_note(request, () if rebuild else program_dialogue(hv), editing=bool(current) and not rebuild)})
+
+    def asked(code_):
+        """The wearer's ask joins the app's intent (vault.py); a rebuild adds no new words."""
+        vault.remember_ask(ctx, code_, action, "" if rebuild else request, interaction, allowed)
     t0 = time.monotonic()
     last_err = None
     code = description = ""  # the last try's app and what it says it is
@@ -321,6 +339,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     for attempt in range(GEN_TRIES):
         if attempt and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
             # The badge answered after Jarvis stopped waiting: it runs this try after all.
+            asked(code)
             return {"ok": True, "done": description or "the app is running on the badge",
                     "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
         if attempt:
@@ -374,6 +393,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
                 install.remember_revision(ctx, code)
                 grants.set_program(ctx, code, allowed, "badge")
                 if stage:
+                    asked(code)
                     return {"ok": True, "done": f"Update ready for {app_title or header[2]}. Tap its tile in Kept, then Apply & open.",
                             "permissions": grants.clean(allowed)}
                 last_err = await install.try_on(sess, ctx, code, target=target, command=command)
@@ -384,6 +404,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
                                  "error": last_err, "bytes": len(code)},
                                  "t": time.strftime("%H:%M:%S")})
         if not last_err:
+            asked(code)
             if live:
                 install.remember_undo(ctx, app_id, current)
             return {"ok": True, "done": description or "the app is running on the badge",

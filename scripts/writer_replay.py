@@ -36,6 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "server")]
 
+from jarvis.grants import PERMS                                  # noqa: E402
 from jarvis.scripts import tape                                  # noqa: E402
 from jarvis.scripts.install import APP_HEADER, check as size_check  # noqa: E402
 from jarvis.scripts.writer import _code_of, _what, lint, program_libraries  # noqa: E402
@@ -83,13 +84,23 @@ def verdict(then, now):
 
 
 def vault_records(file):
+    """Every version a vault kept (each passed the badge's check when installed), with how many asks
+    its app's intent holds: a REGRESSED version with asks can be rebuilt (badge_program rebuild)."""
     db = sqlite3.connect(f"file:{file}?mode=ro", uri=True)
     try:
-        rows = db.execute("SELECT title, code, allow FROM jarvis_vault ORDER BY first_seen").fetchall()
+        rows = db.execute("SELECT device, app, title, code, allow FROM jarvis_vault ORDER BY first_seen").fetchall()
+        try:
+            specs = {(d, a): json.loads(spec) for d, a, spec in db.execute("SELECT device, app, spec FROM jarvis_specs")}
+        except (sqlite3.Error, ValueError):
+            specs = {}                                        # a vault from before intents were kept
     finally:
         db.close()
-    return [{"request": f"(vault) {title}", "text": code, "allow": [a for a in (allow or "").split(",") if a],
-             "outcome": "ok", "source": str(file)} for title, code, allow in rows]
+    # Permissions not recorded yet (NULL until the badge's Kept was read): not judged, so every one.
+    return [{"request": f"(vault) {title}", "text": code,
+             "allow": list(PERMS) if allow is None else [a for a in allow.split(",") if a],
+             "outcome": "ok", "source": str(file),
+             "asks": sum(1 for a in specs.get((device, app), {}).get("asks", []) if a.get("words"))}
+            for device, app, title, code, allow in rows]
 
 
 def sources(args):
@@ -130,7 +141,7 @@ def main():
         v = verdict(rec.get("outcome", "ok"), now)
         counts[v] = counts.get(v, 0) + 1
         results.append({"n": i, "verdict": v, "request": rec.get("request", "")[:120], "then": rec.get("outcome", "ok"),
-                        "now": now, "source": rec.get("source")})
+                        "now": now, "source": rec.get("source"), "asks": rec.get("asks")})
     if args.json:
         print(json.dumps({"counts": counts, "results": results}, ensure_ascii=False, indent=1))
     else:
@@ -138,6 +149,9 @@ def main():
             line = f"{r['n']:4} {r['verdict']:9} {r['request'][:70]}"
             if r["verdict"] in ("REGRESSED", "failing", "judged") and r["now"] != "ok":
                 line += f"\n          now: {r['now'][:200]}"
+            if r["verdict"] == "REGRESSED" and r.get("asks") is not None:
+                line += (f"\n          rebuild: ask Jarvis to rebuild it ({r['asks']} asks kept)" if r["asks"]
+                         else "\n          no asks kept: it can only be edited")
             print(line)
         print(", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "nothing recorded")
     sys.exit(1 if counts.get("REGRESSED") else 0)

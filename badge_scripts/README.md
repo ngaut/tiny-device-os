@@ -39,7 +39,10 @@ app goes through every event the check can make up and every screen is judged ag
 ([UX.md](UX.md)). A refusal names the rule and the events that led there; it goes back to the LLM to
 fix, three tries at most. Jarvis keeps every version the badge took in `.revisions/` and its app
 vault (`server/jarvis/vault.py`), so "bring back the medicine app" works after the badge's Trash was
-emptied. Every answer the model gave, with what came of it, goes on the writer's tape
+emptied. The vault also keeps each app's intent: every ask that made or changed it (create, edits, undo),
+with its interaction and permissions. "Rebuild the medicine app" (badge_program's `rebuild`) writes it
+again from those asks alone, without its old code or the conversation, as the same app: for an app a
+platform change broke, or one the wearer wants made afresh. Every answer the model gave, with what came of it, goes on the writer's tape
 (`.evals/writer.jsonl`, local: `server/jarvis/scripts/tape.py`). `scripts/writer_replay.py` replays
 recorded answers, the vault's versions and the tracked seed (`tests/writer_tape/`) through today's lint
 and the badge's check with no model: an answer that passed then and fails now is a regression of the

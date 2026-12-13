@@ -18,11 +18,13 @@ SPECS = {
             "request": {"type": "string", "description": "Describe the app fully in the user's terms: what it shows, how things "
                                                          "look and move, what taps do, and every detail the user gave in this "
                                                          "conversation. Call yourself 'Jarvis' and the user 'the user'"},
-            "action": {"type": "string", "enum": ["create", "edit", "undo"],
+            "action": {"type": "string", "enum": ["create", "edit", "undo", "rebuild"],
                        "description": "create: a new app, its own tile in Kept, the open one stays (any request for "
                                       "an app with another purpose, even while one is open); edit: change the app open "
                                       "when the wearer started speaking (its look or behaviour, as 'make it bigger'); "
-                                      "undo: put that app back as it was before its last change."},
+                                      "undo: put that app back as it was before its last change; rebuild: write that "
+                                      "app again from everything the user asked of it, not from its code (it stopped "
+                                      "working after an update, or the user wants it made afresh)."},
             "app_title": {"type": "string", "description": "For an edit to a named app, use its Kept title. Omit for this app."},
             "reset": {"type": "boolean", "description": "True only to stop the app and return Home."},
             "interaction": {"type": "string", "enum": ["static", "picker", "animated", "motion", "background"],

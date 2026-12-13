@@ -7,9 +7,15 @@ version the vault lacks (read from the badge over the signed "source@" request).
 longer lists is marked gone. An app's newest version is never deleted; an older version gone for
 more than KEEP_GONE is.
 
+Each app's intent is kept beside its versions (jarvis_specs): what the wearer asked for, in order
+(create, each edit, an undo or rebuild), with its interaction, permissions and the version each ask
+produced. The code is what the model made of it; the asks are the source (badge_program's rebuild
+writes the app again from them, after a platform change broke it: scripts/writer_replay.py --vault).
+
 Stored like the device registry: vault.sqlite3 next to server.devices_file on the Mac, and the
 shared libSQL database (TURSO_DATABASE_URL) in the Cloud, where workers keep nothing.
 """
+import json
 import asyncio
 import logging
 import re
@@ -25,6 +31,10 @@ SCHEMA = ("CREATE TABLE IF NOT EXISTS jarvis_vault (device TEXT NOT NULL, digest
           "title TEXT NOT NULL, code TEXT NOT NULL, allow TEXT, first_seen REAL NOT NULL, last_seen_on_badge REAL, "
           "gone_at REAL, PRIMARY KEY (device, digest))")
 COLUMNS = ("digest", "app", "title", "first_seen", "last_seen_on_badge", "gone_at", "allow")
+SPECS = ("CREATE TABLE IF NOT EXISTS jarvis_specs (device TEXT NOT NULL, app TEXT NOT NULL, spec TEXT NOT NULL, "
+         "updated REAL NOT NULL, PRIMARY KEY (device, app))")
+MAX_ASKS = 30                   # the newest asks of an app (its create stays: it says what the app is)
+MAX_WORDS = 2000
 # Superseded versions only: some newer version of the same app exists.
 PRUNE = ("DELETE FROM jarvis_vault WHERE device=? AND gone_at < ? AND EXISTS (SELECT 1 FROM jarvis_vault AS newer "
          "WHERE newer.device=jarvis_vault.device AND newer.app=jarvis_vault.app "
@@ -51,13 +61,13 @@ class Vault:
         """The rows of each statement; the first call also creates the table, in the same request."""
         first = not self.ready
         if first:
-            statements = [(SCHEMA, ()), *statements]
+            statements = [(SCHEMA, ()), (SPECS, ()), *statements]
         if isinstance(self.db, LocalSQL):
             rows = self.db.run(statements, check_header=first)
         else:
             rows = self.db.run(statements)
         self.ready = True
-        return rows[1:] if first else rows
+        return rows[2:] if first else rows
 
     def keep(self, device, code, now=None):
         """Keep a Jarvis app's code (it has a jarvis-app header); the same code is kept once."""
@@ -93,6 +103,29 @@ class Vault:
         statements.append((gone, (now, device, asked, *reported)))
         statements.append((PRUNE, (device, now - KEEP_GONE)))
         self.run(statements)
+
+    def spec(self, device, app):
+        """What app `app` was asked to be ({app, title, interaction, allow, asks}), or None."""
+        rows = self.run([("SELECT spec FROM jarvis_specs WHERE device=? AND app=?", (device, app))])[0]
+        try:
+            return json.loads(rows[0][0]) if rows else None
+        except ValueError:
+            return None
+
+    def add_ask(self, device, app, title, interaction, allow, ask, now=None):
+        """Add one ask ({action, words, digest}) to app's intent; the newest MAX_ASKS stay, the create first."""
+        now = now or time.time()
+        spec = self.spec(device, app) or {"app": app, "asks": []}
+        asks = spec["asks"] + [dict(ask, t=round(now))]
+        if len(asks) > MAX_ASKS:
+            first = [a for a in asks[:1] if a.get("action") == "create"]
+            asks = first + asks[len(asks) - (MAX_ASKS - len(first)):]
+        spec.update(title=title, asks=asks)
+        if interaction is not None:                  # (an undo keeps what the app was asked to be)
+            spec["interaction"], spec["allow"] = interaction, sorted(allow or ())
+        self.run([("INSERT INTO jarvis_specs (device, app, spec, updated) VALUES (?, ?, ?, ?) "
+                   "ON CONFLICT (device, app) DO UPDATE SET spec=excluded.spec, updated=excluded.updated",
+                   (device, app, json.dumps(spec, ensure_ascii=False), now))])
 
     def present(self, device, digest, now=None):
         """The badge took this version again (a restore)."""
@@ -155,6 +188,56 @@ def keep(ctx, code):
     _writes.add(future)
     future.add_done_callback(_writes.discard)
     return future
+
+
+def remember_ask(ctx, code, action, words, interaction, allow):
+    """The wearer's ask that produced `code` (a Jarvis app) joins its intent. Off the event loop, like keep."""
+    vault, device, header = store(ctx), device_of(ctx), _header(code)
+    if vault is None or not device or not header:
+        return None
+    ask = {"action": action, "words": str(words or "")[:MAX_WORDS], "digest": _sha(code)}
+
+    def write():
+        try:
+            vault.add_ask(device, header[1], header[2].strip(), interaction, allow, ask)
+        except Exception as e:                                       # noqa: BLE001 (never the install's)
+            log.warning("app vault: could not keep the ask for %s: %s", header[1][:8], e)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        write()
+        return None
+    future = loop.run_in_executor(None, write)
+    _writes.add(future)
+    future.add_done_callback(_writes.discard)
+    return future
+
+
+def intent(ctx, sess, app):
+    """App `app`'s intent for this badge, or None (no vault, or an app from before intents were kept)."""
+    vault, device = store(ctx), getattr(sess, "device", None) or device_of(ctx)
+    if vault is None or not device:
+        return None
+    return vault.spec(device, app)
+
+
+def as_request(spec):
+    """An app's asks as one request for the writer: what it is, then each change, in order. An undo
+    takes the ask before it back out, and an undo right after an undo (redo) puts it back."""
+    kept, undone, last = [], [], None
+    for a in spec.get("asks", []):
+        if a.get("action") == "undo":
+            if last == "undo" and undone:
+                kept.append(undone.pop())
+            elif kept:
+                undone.append(kept.pop())
+        elif a.get("words"):
+            kept.append(a)
+            undone.clear()
+        last = a.get("action")
+    lines = [f"{i}. ({a.get('action')}) {a['words']}" for i, a in enumerate(kept, 1)]
+    return ("Write this app again from what the user asked for, in order (a later ask changes an earlier "
+            "one):\n" + "\n".join(lines))
 
 
 async def reconcile(sess, ctx):
