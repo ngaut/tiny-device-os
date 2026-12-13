@@ -789,8 +789,10 @@ static int l_brightness(lua_State *L)
         pct = p < 0 ? 0 : p > 100 ? 100 : (int)p;          /* (how dark an app may go: the embedder's) */
     }
     s->held_brightness = pct >= 0;
-    if (s->h.brightness) s->h.brightness(pct, s->h.user);
-    return 0;
+    int now = s->h.brightness ? s->h.brightness(pct, s->h.user) : -1;
+    if (now < 0) lua_pushnil(L);
+    else lua_pushinteger(L, now > 100 ? 100 : now);
+    return 1;
 }
 
 static int l_voice_level(lua_State *L)

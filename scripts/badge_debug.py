@@ -41,6 +41,9 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+MOVES = ('shake', 'tilt_left', 'tilt_right', 'tip_forward', 'tip_back', 'face_down')
+
+
 def add_commands(sub, parents=()):
     """Add every debug command to an argparse subparsers object; returns their names."""
     parents = list(parents)
@@ -61,6 +64,11 @@ def add_commands(sub, parents=()):
     p.add_argument('pitch', type=int)
     p.add_argument('roll', type=int)
     p.add_argument('--ms', type=int, default=1000, help='0 to cancel, maximum 5000')
+    p = command('move', help='Feed a made-up gesture motion (1.6 s) to the shell\'s detector and the app')
+    p.add_argument('name', choices=MOVES)
+    p = command('mic', help='Feed a made-up microphone level to the app (a clap: 85 for 150 ms)')
+    p.add_argument('level', type=int, help='0..100')
+    p.add_argument('--ms', type=int, default=150, help='how long, maximum 5000')
     p = command('network', help='Check Internet access/captive portal from the badge')
     p.add_argument('--url', help='Explicit URL to inspect; redirects are never followed automatically')
     p.add_argument('--data-stdin', action='store_true', help='Explicitly submit a form body from stdin')
@@ -146,10 +154,17 @@ def run(args, client, say=print, note=print):
         result = quiet_voice.finish(client, quiet_voice.start(client, pcm))
         say(json.dumps(result, indent=2, ensure_ascii=False))
         return result
-    if args.command in ('motion', 'tilt'):
+    if args.command == 'mic':
+        client.request('mic.level', level=args.level, ms=args.ms)
+        say(json.dumps({'injected_mic_level': args.level, 'ms': args.ms}))
+        return {'level': args.level}
+    if args.command in ('motion', 'tilt', 'move'):
         if args.command == 'tilt':
             client.request('motion.tilt', pitch=args.pitch, roll=args.roll, ms=args.ms)
             time.sleep(.1)
+        elif args.command == 'move':
+            client.request('motion.move', name=args.name)
+            time.sleep(1.7)                  # the whole move, so the status shows what it left
         motion = client.status().get('motion')
         if motion is None:
             raise RuntimeError('Motion diagnostics require updated badge firmware')

@@ -13,8 +13,10 @@ local size = spec.full and 360 or 240
 local EVENT, TICKS_PER_S, FRAME = 1500000, 1200000, 50000
 
 -- The app's world while it is checked: a scratch store over the real one, a made-up clock, no sound.
-local real = {store = store, now = now, tone = tone, melody = melody, imu = imu, mic_level = mic_level}
-local scratch, clock_ms = {}, 1000000
+local real = {store = store, now = now, tone = tone, melody = melody, imu = imu, mic_level = mic_level, battery = battery,
+  brightness = brightness}
+local T0 = 1000000                      -- now() when the check starts: 09:05:00 on its clock
+local scratch, clock_ms = {}, T0
 local fake_store = {
   get = function(k)
     local v = scratch[k]
@@ -45,12 +47,17 @@ end
 -- Requests: recorded, answered by the check.
 local ANSWER = {
   ask = 'Here is an answer from Jarvis.',
-  clock = {year = 2026, month = 12, day = 12, hour = 9, min = 5, sec = 0, wday = 7},
   fetch = {},
   recall = nil,
   jarvis = {},
   picture = {w = 120, h = 120, data = string.rep('\0', 120 * 120 * 2)},
 }
+-- The made-up clock's time of day (it runs with now()) and battery (87%, 1% less every 30 s).
+local function clock_now()
+  local t = 9 * 3600 + 5 * 60 + (clock_ms - T0) // 1000
+  return {year = 2026, month = 12, day = 12, hour = t // 3600 % 24, min = t // 60 % 60, sec = t % 60, wday = 7}
+end
+local function fake_battery() return 87 - (clock_ms - T0) // 30000 end
 local fx = {}
 local function named(name, what)
   if type(name) ~= 'string' or name == '' then
@@ -172,7 +179,7 @@ local function render()
   judge(out, facts)
   local first = ''
   for _, n in ipairs(out.nodes) do if n[1] == 'text' then first = tostring(n[4]) break end end
-  last = {targets = out.targets, sig = signature(out.nodes), first = first}
+  last = {targets = out.targets, sig = signature(out.nodes), first = first, nodes = out.nodes}
   return last
 end
 
@@ -211,7 +218,7 @@ local function answer(ok)
     local p = table.remove(pending, 1)
     n = n + 1
     if p.kind == 'after' then deliver({type = p.name}, p.name)
-    elseif ok then deliver({type = p.name, ok = true, value = ANSWER[p.kind]}, p.name .. ' answered')
+    elseif ok then deliver({type = p.name, ok = true, value = p.kind == 'clock' and clock_now() or ANSWER[p.kind]}, p.name .. ' answered')
     else deliver({type = p.name, ok = false, error = 'offline'}, p.name .. ' failed') end
   end
   pending = {}
@@ -279,10 +286,90 @@ local function screen_key()             -- its first text (a title) and its cont
   for _, t in ipairs(last.targets) do ids[#ids + 1] = tostring(control(t)) end
   return table.concat(ids, ',')
 end
+-- A screen that shows the time or the battery shows it right a minute later too: the check lets a
+-- minute pass there (the ticks the app asks for, or none) and looks again. A Sensor Lab read both
+-- once at start and showed them stale; its Status screen asked for no ticks at all.
+local function texts()
+  local out = {}
+  for _, n in ipairs(last.nodes) do if n[1] == 'text' and #tostring(n[4]) <= 24 then out[#out + 1] = tostring(n[4]) end end
+  return out
+end
+-- A clock is a time standing alone (a clock face, a stat's value), not one in a sentence or under a
+-- label that names when something happened ("Started 09:05" stays: the writer's own timer shows it).
+local EVENT = {'start', 'since', 'last', 'set', 'alarm', 'began', 'update', 'until', 'due', 'end', 'next', 'wake',
+  'remind', 'at', 'from', 'by', '开始', '上次', '闹钟', '提醒', '结束', '下次'}
+local function names_event(label)
+  label = label:lower()
+  for _, w in ipairs(EVENT) do if label:find(w, 1, true) then return true end end
+  return false
+end
+local function times()                  -- the clocks on screen, as minutes of a 12-hour dial
+  local out, label = {}, ''
+  for _, s in ipairs(texts()) do
+    local h, m = s:match('^%s*(%d%d?):(%d%d)')
+    if h and s:match('^%s*%d%d?:%d%d:?%d*%s*[AaPp]?%.?[Mm]?%.?%s*$') and not names_event(label) then
+      out[#out + 1] = (tonumber(h) * 60 + tonumber(m)) % 720
+    end
+    label = s
+  end
+  return out
+end
+local function percents()
+  local out = {}
+  for _, s in ipairs(texts()) do
+    for v in s:gmatch('%f[%d](%d+)%s*%%') do out[tonumber(v)] = true end
+  end
+  return out
+end
+local function hhmm(m) return ('%02d:%02d'):format(m // 60, m % 60) end
+local probed = {}
+local function minute_later(key)
+  if probed[key] then return end
+  probed[key] = true
+  local c = clock_now()
+  local now_m = (c.hour * 60 + c.min) % 720
+  local shown_m, b0
+  for _, m in ipairs(times()) do if m == now_m or m == (now_m + 719) % 720 then shown_m = m end end
+  if percents()[fake_battery()] then b0 = fake_battery() end
+  if not shown_m and not b0 then return end
+  step('a minute later')
+  local start, n = clock_ms, 0
+  while clock_ms - start < 65000 and n < 80 do
+    n = n + 1
+    local p = appkit.period(spec, state)
+    if not p then clock_ms = start + 65000 break end
+    local dt = p == 'frame' and 1000 or math.max(p, 1000)
+    clock_ms = clock_ms + dt
+    deliver({type = p == 'frame' and 'frame' or 'tick', dt = dt, n = 1}, p == 'frame' and 'frame' or 'tick', p == 'frame' and FRAME or nil)
+    answer(true)
+  end
+  if shown_m then
+    local c2 = clock_now()
+    local now2, fresh, still = (c2.hour * 60 + c2.min) % 720, false, false
+    for _, m in ipairs(times()) do
+      if m == shown_m then still = true elseif (now2 - m) % 720 <= 2 then fresh = true end
+    end
+    if still and not fresh then
+      fail('ux-stale', 'the time %s still shows a minute later (the clock says %s): ask fx.clock again on a tick (tick returns a period on this screen, e.g. 30000) and show the answer',
+        hhmm(shown_m), hhmm(now2))
+    end
+  end
+  if b0 then
+    local shown = percents()
+    local fresh = false
+    for v in pairs(shown) do if v < b0 and v >= fake_battery() then fresh = true end end
+    if shown[b0] and not fresh then
+      fail('ux-stale', 'battery %d%% still shows a minute later while battery() reads %d%%: read battery() on a tick (tick returns a period on this screen, e.g. 30000), not once',
+        b0, fake_battery())
+    end
+  end
+end
+
 local function explore(budget)
   local tried, left, cursor = {}, {}, {}      -- per screen: controls tried, whether any is not, turn
   for _ = 1, budget do
     local key = screen_key()
+    minute_later(key)
     local here = tried[key] or {}
     tried[key] = here
     local pick
@@ -395,11 +482,16 @@ local function fake_imu()
   return pitch, roll, 0, 0, 0, 0, math.sin(math.rad(roll)), 0, math.cos(math.rad(roll)), false
 end
 local function fake_mic() return 35 + (math.floor(clock_ms / 1000) % 4) * 15 end
+-- The wearer's brightness is 60; brightness(n) holds n, brightness() gives it back.
+local function fake_brightness(p) return p or 60 end
 store, now, tone, melody = fake_store, function() return clock_ms end, function() return true end, function() return true end
 if real.imu then imu = fake_imu end
 if real.mic_level then mic_level = fake_mic end
+if real.battery then battery = fake_battery end
+if real.brightness then brightness = fake_brightness end
 local ok, err = pcall(replay)
 store, now, tone, melody, imu, mic_level = real.store, real.now, real.tone, real.melody, real.imu, real.mic_level
+battery, brightness = real.battery, real.brightness
 if ok then return nil end
 if getmetatable(err) == Flaw then return err.text end
 return ('ux-error: %s. After: %s'):format(tostring(err), where())

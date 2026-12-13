@@ -123,9 +123,17 @@ and clears on app replacement. `override_active` describes the current override,
 while `last_simulated` describes the last successful read. The shell and
 sensor telemetry remain physical. Replay cannot verify physical axis alignment.
 
+`move NAME` (`shake`, `tilt_left`, `tilt_right`, `tip_forward`, `tip_back`, `face_down`) feeds a
+made-up motion for 1.6 s where the fused pose comes in: the grip it starts from (the live pose when
+the badge is held within 45° of upright, else upright) for 400 ms, the move for 800 ms, the grip
+again. The shell's gesture detector sees it as a wearer's, so the app gets the gesture event; the
+screen must be awake (the shell reads motion only then). `mic LEVEL --ms 150` makes `mic_level()`
+read LEVEL for that long: a clap close by is about 85. Status shows `motion.injected_move` and
+`injected_mic_level` while either runs; neither proves the real sensors (proc-7).
+
 ### Transport
 
-`Q` requests use this inner frame inside the authenticated channel, `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `touch.trace`, `motion.tilt`, `voice.test`, `wifi.scan`, `wifi.join`, `network.probe`, `jarvis.host` (`host`: a Cloud host name, or `""` for a local Jarvis; used from the next connection). Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
+`Q` requests use this inner frame inside the authenticated channel, `J Q cid 0 JSON CRC16`. Requests are UTF-8 JSON, at most 1,024 bytes, with a nonzero connection ID. Supported `op` values: `status`, `screen`, `gesture`, `touch.trace`, `motion.tilt`, `motion.move` (`name`: `shake`, `tilt_left`, `tilt_right`, `tip_forward`, `tip_back` or `face_down`: a made-up 1.6 s motion where the fused pose comes in, so the shell's gesture detector and the app both see it), `mic.level` (`level` 0..100 for `ms` 0..5000: what `mic_level()` reads), `voice.test`, `wifi.scan`, `wifi.join`, `network.probe`, `jarvis.host` (`host`: a Cloud host name, or `""` for a local Jarvis; used from the next connection). Gesture fields are integer `x0,y0,x1,y1` in `0..359` and `duration_ms` in `40..5000`.
 
 A successful `q` header contains `ok`, `protocol:1`, `format`, `bytes` and the body's SHA-256. Numbered `B` frames carry at most 1,024 bytes each, starting at sequence 0; an empty final frame completes the response. The body is bounded to 259,200 bytes. Errors are a single `q` frame with `ok:false,error`. CRC, sequence, total length and SHA-256 must all match. No mutation is retried automatically. A timeout may mean an action happened but its reply was lost: inspect state before trying again.
 

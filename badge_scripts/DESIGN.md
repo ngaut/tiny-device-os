@@ -233,7 +233,8 @@ simulator, the same code, without drawing and without waiting:
 4. every request it made, answered with an error; more gestures, the link going and coming back;
    a drag on what is draggable; every command.
 
-Answers are made up and deterministic (the clock answers 09:05 on 2026-12-12, `ask` answers text,
+Answers are made up and deterministic (the clock runs from 09:05 on 2026-12-12 with `now()`, the
+battery from 87% down 1% every 30 s, `brightness()` reads 60, `ask` answers text,
 `fetch` answers `{}`). The store is a scratch copy, so the check never writes the real one.
 Requests are never sent.
 
@@ -248,6 +249,7 @@ After every event the view is laid out and judged:
 | `ux-layout` | two controls overlap, a control is under 40 px or outside the touch area, a page is too tall, text runs past the glass, overlaps text or crosses a control's edge |
 | `ux-dead` | a control whose taps never change the screen or the state or ask for anything, in the rounds and as the first tap of a fresh start |
 | `ux-slow` | an event takes more than 1.5 M instructions, or ticks need more than 25% of a core |
+| `ux-stale` | a screen showing the time or the battery % shows the same a minute later (only the ticks the app asks for run) |
 
 A failure returns as the install error, naming the rule, the events that led there and what to
 change. The writer fixes the app and tries again. The wearer never sees a broken app. The check

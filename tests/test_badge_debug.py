@@ -208,6 +208,19 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(device.writes,0)
         self.assertEqual(Client.KEY_PRESSES['double'],[80,120,80])      # Home: a double click
 
+    def test_made_up_moves_and_mic_levels_are_named_before_send(self):
+        # move feeds a gesture motion the shell's detector sees; mic a level mic_level() reads.
+        import argparse
+        from scripts.badge_debug import add_commands, MOVES
+        parser=argparse.ArgumentParser(); add_commands(parser.add_subparsers(dest='command'))
+        self.assertEqual(parser.parse_args(['move','face_down']).name,'face_down')
+        self.assertEqual(set(MOVES),{'shake','tilt_left','tilt_right','tip_forward','tip_back','face_down'})
+        with self.assertRaises(SystemExit): parser.parse_args(['move','spin'])
+        args=parser.parse_args(['mic','85'])
+        self.assertEqual((args.level,args.ms),(85,150))
+        source=(ROOT/'firmware/ear-voice/main/lua_runtime.c').read_text()
+        for name in MOVES: self.assertIn(f'"{name}"',source)
+
     def test_rle_bounds_and_png(self):
         raw=b'\xf8\x00'*(360*360)
         runs=struct.pack('>H',65535)+b'\xf8\x00'+struct.pack('>H',64065)+b'\xf8\x00'

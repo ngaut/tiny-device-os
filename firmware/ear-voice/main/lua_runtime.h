@@ -117,6 +117,10 @@ char *script_debug_state(void);
 /* USB debug: {"slot":n,"source":...} for the app on screen (its Lua source), or NULL with none. */
 char *script_debug_source(void);
 bool script_debug_tilt(int pitch,int roll,int ms);
+/* USB debug: a made-up gesture motion (shake, tilt_left, tilt_right, tip_forward, tip_back, face_down) for the
+   shell's detector and the app, 1.6 s; a made-up microphone level (0..100) for ms (0..5000). */
+bool script_debug_move(const char *name);
+bool script_debug_mic(int level, int ms);
 /* Safe mode draws the shell's layer itself: the rectangle of fb (360 x 360 RGB565) to that layer. */
 void script_safe_present(const uint16_t *fb, int x0, int y0, int x1, int y1);
 /* The scripts' font: text draws (gfx.text: text_square), has tells whether it draws every letter (gfx._has). */

@@ -67,9 +67,10 @@ typedef struct {
     bool (*sound)(const char *notes_json, void *user);
     int (*battery)(void *user);
     bool (*call)(int id, const char *op, const char *args_json, void *user);
-    /* brightness: the screen's backlight in percent, -1 = given back (the embedder decides what that means). mic_level: how
-       loud the microphone hears it now, 0..100 (-1 unknown). */
-    void (*brightness)(int percent, void *user);
+    /* brightness: the screen's backlight in percent, -1 = given back (the embedder decides what that means); returns the
+       level the screen shows the app now, 0..100 (-1 unknown: an app reads its wearer's level instead of guessing one).
+       mic_level: how loud the microphone hears it now, 0..100 (-1 unknown). */
+    int (*brightness)(int percent, void *user);
     int (*mic_level)(void *user);
     /* voice_level: how loud Jarvis's voice is now, 0..100 (0 when it does not speak). */
     int (*voice_level)(void *user);

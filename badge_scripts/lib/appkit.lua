@@ -68,7 +68,7 @@ local function run(spec)
   local sfx = use 'sfx'
   local state, targets, pages, ticker, every_ms, framing, dragging = nil, {}, {}, nil, nil, false, nil
   local mem = {}
-  local deliver, render, retime
+  local deliver, render, retime, watch_drag
 
   local function answer(name, wrap)
     return function(v, err)
@@ -119,7 +119,7 @@ local function run(spec)
     if p ~= every_ms then
       if ticker then rt.cancel(ticker) end
       ticker, every_ms = nil, p
-      if p then ticker = rt.every(p, function() deliver({type = 'tick', dt = p}) end) end
+      if p then ticker = rt.every(p, function() watch_drag() deliver({type = 'tick', dt = p}) end) end
     end
   end
 
@@ -134,6 +134,7 @@ local function run(spec)
 
   rt.on('frame', function(dt, n)
     if not framing then return false end
+    watch_drag()
     deliver({type = 'frame', dt = dt, n = n})
     return framing
   end)
@@ -148,15 +149,35 @@ local function run(spec)
     deliver(e)
   end
   rt.on('touch', tapped)
+  -- Every drag an app is given ends, with 'up' or 'cancel': an app that waits for the end stops its
+  -- own work meanwhile (a Sensor Lab stopped reading motion, its drag never ended). A drag still open
+  -- when the next finger comes down, or 300 ms after the finger has left, is cancelled here.
+  local lifted
+  local function drag_event(t, phase, x, y)
+    deliver({type = 'drag', id = t[5], phase = phase, x = x, y = y, lx = x - (t.ox or 0), ly = y - (t.oy or 0)})
+  end
+  local function close_drag(why, x, y)
+    local t = dragging
+    dragging, lifted = nil, nil
+    print('App: a drag ended without its release (' .. why .. '): cancelled')
+    drag_event(t, 'cancel', x or t[1], y or t[2])
+  end
+  function watch_drag()
+    if not dragging then return end
+    if rt.touch() then lifted = nil return end
+    local t = now()
+    if not lifted then lifted = t elseif t - lifted >= 300 then close_drag('the finger left') end
+  end
   rt.on('finger', function(phase, x, y)
     if phase == 'down' then
+      if dragging then close_drag('a new press', x, y) end
       local t = hit(targets, x, y)
-      dragging = t and t.drag and t or nil
+      dragging, lifted = t and t.drag and t or nil, nil
     end
     if not dragging then return end
     local t = dragging
     if phase == 'up' or phase == 'cancel' then dragging = nil end
-    deliver({type = 'drag', id = t[5], phase = phase, x = x, y = y, lx = x - (t.ox or 0), ly = y - (t.oy or 0)})
+    drag_event(t, phase, x, y)
   end)
   rt.on('gesture', function(name) deliver({type = 'gesture', name = name}) end)
   rt.on('message', function(data) deliver({type = 'message', data = data}) end)

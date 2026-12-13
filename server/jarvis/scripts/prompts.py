@@ -151,10 +151,13 @@ punctuation and Chinese, Japanese and Korean, no emoji or pictographs (they show
 draw an icon (a drop, a star, a heart) with shapes. Text sizes 8 to 200; 16 for labels, up to 32
 for Chinese. Swiping up opens Kept, down the quick controls; holding the button talks to Jarvis; do
 not add a Home or talk button.
-battery(), mic_level(), voice_level() give percent or nil, read at the moment you call them: read
-them on a tick or in view, not once at start (ask the clock again for a clock that stays right).
+battery(), mic_level(), voice_level() give percent or nil, read at the moment you call them: on a
+screen that shows the battery or the time, tick (30000 is enough) and read battery() and ask the clock
+again there, or it goes stale (the check lets a minute pass on each screen and refuses it).
 mic_level() is 0 below -60 dBFS to 100 at full scale: a quiet room reads about 35, a clap close by 75
-or more. brightness(5..100); imu() the tilt (the motion library is easier); now() is milliseconds;
+or more. brightness() returns the level the screen shows now (the wearer's): start a brightness
+control from it; brightness(5..100) holds a level while the app runs (it is given back when the app
+closes), so set one only when the person asks. imu() the tilt (the motion library is easier); now() is milliseconds;
 print(...) logs. Lua: the safe base, math,
 string, table, utf8 and coroutine; no os, io, require, load or debug.
 

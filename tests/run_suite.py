@@ -57,6 +57,7 @@ JOBS = [
     ("review_rules", "quick", "python3 tests/test_review_rules.py"),        # REVIEW.md's format
     ("suite_map", "quick", "python3 tests/test_run_suite.py"),              # --changed's table
     ("shell_policy", "quick", f"{PY} -m unittest tests.test_shell_policy"),
+    ("appkit_drag", "quick", f"{PY} -m unittest tests.test_appkit_drag"),
     ("script_sync", "quick", f"{PY} tests/test_script_sync.py"),
     ("turn", "quick", f"{PY} -m unittest tests.test_turn_ack tests.test_clarification tests.test_text"),
     ("jarvis_units", "quick", f"{PY} -m unittest tests.test_device_approval tests.test_staged_edits"),
@@ -155,6 +156,7 @@ CHANGED = [
     ("tests/fixtures/xiangqi.lua", ("chess_app",)),
     ("tests/fixtures/preview_swatch.lua", ("native_journeys", "jarvis_units")),
     ("tests/shell_policy.lua", ("shell_policy",)),
+    ("tests/appkit_drag.lua", ("appkit_drag",)),
     ("tests/writer_tape/*.jsonl", ("writer_replay",)),
     ("badge_scripts/templates/*.lua", ("templates", "release_inputs", "cloud")),
     ("tests/check_usb_owner.py", ()),                  # run by hand against a real badge

@@ -262,6 +262,16 @@ static void execute(uint8_t cid,cJSON *o)
         if (!integer(o,"pitch",&p) || !integer(o,"roll",&r) || !integer(o,"ms",&ms) ||
             !script_debug_tilt(p,r,ms)) error(cid,"Invalid tilt or no motion app");
         else reply(cid,"json","{}",2);
+    } else if (!strcmp(op->valuestring,"motion.move")) {      /* a made-up gesture motion: shake, tilt_left... */
+        const cJSON *name=cJSON_GetObjectItemCaseSensitive(o,"name");
+        if (!cJSON_IsString(name) || !script_debug_move(name->valuestring))
+            error(cid,"name: shake, tilt_left, tilt_right, tip_forward, tip_back or face_down");
+        else reply(cid,"json","{}",2);
+    } else if (!strcmp(op->valuestring,"mic.level")) {        /* a made-up microphone level for ms */
+        int level,ms;
+        if (!integer(o,"level",&level) || !integer(o,"ms",&ms) || !script_debug_mic(level,ms))
+            error(cid,"level 0..100, ms 0..5000");
+        else reply(cid,"json","{}",2);
     } else if (!strcmp(op->valuestring,"key")) {            /* the key pressed: ms = down, up, down... */
         const cJSON *ms=cJSON_GetObjectItemCaseSensitive(o,"ms");
         uint16_t pattern[KERNEL_DEBUG_KEY_MAX];

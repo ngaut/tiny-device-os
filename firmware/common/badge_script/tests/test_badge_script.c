@@ -47,7 +47,7 @@ static char *sy(const char *op, const char *args, void *u)
 static bool so(const char *j, void *u) { (void)u; snprintf(sounded, sizeof sounded, "%s", j); return true; }
 static int bt(void *u) { (void)u; return battery_pct; }
 static int bright = -9;
-static void br(int p, void *u) { (void)u; bright = p; }
+static int br(int p, void *u) { (void)u; bright = p; return p >= 0 ? p : 64; }
 static int ml(void *u) { (void)u; return 42; }
 static bool ca(int id, const char *op, const char *a, void *u)
 {
@@ -441,6 +441,10 @@ static void test_runtime(badge_script_t *s, badge_script_host_t h)
     CHECK(bright == -1, "brightness given back: %d", bright);
     e = badge_script_load(s, "dim", "brightness(2)");
     CHECK(!e && bright == 2, "a low brightness passes through (the embedder keeps a floor): %d", bright);
+    badge_script_load(s, NULL, "");
+    reset();
+    e = badge_script_load(s, "read", "print('level', brightness(), brightness(30))");
+    CHECK(!e && strstr(logbuf, "level\t64\t30"), "brightness() returns the level shown now: %s", logbuf);
     badge_script_load(s, NULL, "");
 
     /* requests to Jarvis: the services, answers, errors, timeouts, 8 waiting */

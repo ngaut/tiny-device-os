@@ -439,6 +439,65 @@ static bool trial_name(const char *name)
 }
 static bool h_trial(void *u) { (void)u; return true; }
 
+/* USB debug (badge.py move / mic): a made-up hand and a made-up room, fed where the fused pose and the
+   microphone level come in, so the shell's gesture detector and the app both see them as they would a
+   wearer's. Status reports them (usb-2: injected input stays distinguishable from the sensors). A move:
+   the grip it starts from for 400 ms (the detector's base), the move for 800 ms, the grip again for
+   400 ms (it re-arms the detector). Written by the USB task (since, then kind), read by the script task. */
+enum { MOVE_NONE, MOVE_SHAKE, MOVE_TILT_LEFT, MOVE_TILT_RIGHT, MOVE_TIP_FORWARD, MOVE_TIP_BACK, MOVE_FACE_DOWN, MOVE_KINDS };
+static const char *const MOVE_NAMES[MOVE_KINDS] = {"", "shake", "tilt_left", "tilt_right", "tip_forward", "tip_back",
+                                                    "face_down"};
+#define MOVE_MS 1600
+static volatile int dbg_move, dbg_mic = -1;
+static volatile uint32_t dbg_move_since, dbg_mic_until;
+static volatile float dbg_grip[2];                /* pitch, roll the move starts from (upright when the badge lies flat) */
+
+static bool debug_move_pose(pose_state_t *st)
+{
+    int kind = dbg_move;
+    if (!kind) return false;
+    uint32_t t = jv_now_ms() - dbg_move_since;
+    if (t >= MOVE_MS) { dbg_move = MOVE_NONE; return false; }
+    bool in = t >= 400 && t < 1200;
+    float pitch = dbg_grip[0], roll = dbg_grip[1], g[3] = {0, 0, 0};
+    bool still = true;
+    if (in) switch (kind) {
+        case MOVE_SHAKE: g[2] = 300.0f * sinf(6.2831853f * 4.0f * (t - 400) / 1000.0f); still = false; break;
+        case MOVE_TILT_LEFT: roll -= 40; break;
+        case MOVE_TILT_RIGHT: roll += 40; break;
+        case MOVE_TIP_FORWARD: pitch += 40; break;
+        case MOVE_TIP_BACK: pitch -= 40; break;
+        case MOVE_FACE_DOWN: pitch = -90, roll = 0; break;
+    }
+    float p = pitch * 0.01745329252f, r = roll * 0.01745329252f;
+    *st = (pose_state_t){.pitch = pitch, .roll = roll, .accel = {-sinf(r), cosf(r) * cosf(p), cosf(r) * sinf(p)},
+                         .gyro = {g[0], g[1], g[2]}, .still = still, .at_ms = jv_now_ms()};
+    return true;
+}
+static bool pose_now(pose_state_t *st) { return debug_move_pose(st) || pose_get(st); }
+
+bool script_debug_move(const char *name)
+{
+    int kind = MOVE_NONE;
+    for (int i = 1; i < MOVE_KINDS; i++) if (name && !strcmp(name, MOVE_NAMES[i])) kind = i;
+    if (!kind) return false;
+    pose_state_t st;
+    bool held = pose_get(&st) && fabsf(st.pitch) < 45 && fabsf(st.roll) < 45;
+    dbg_grip[0] = held ? st.pitch : 0, dbg_grip[1] = held ? st.roll : 0;
+    dbg_move_since = jv_now_ms();
+    dbg_move = kind;
+    return true;
+}
+
+bool script_debug_mic(int level, int ms)
+{
+    if (level < 0 || level > 100 || ms < 0 || ms > 5000) return false;
+    dbg_mic_until = jv_now_ms() + ms;
+    dbg_mic = level;
+    return true;
+}
+static bool debug_mic_on(void) { return dbg_mic >= 0 && (int32_t)(dbg_mic_until - jv_now_ms()) > 0; }
+
 /* Owned by the script task under s_mu. Preview VMs must never acquire
    the sensor or consume a debug pose intended for the live application. */
 static struct {
@@ -468,7 +527,7 @@ static bool h_imu(float v[10], void *u)
         app_motion.injected++;
     } else {
         if (app) app_motion.until=0;
-        if (!pose_get(&st)) {
+        if (!pose_now(&st)) {
             if (app) app_motion.missing++;
             return false;
         }
@@ -540,23 +599,28 @@ static bool h_sound(const char *notes, void *u)
     return ok;
 }
 static int current_light = 60;                    /* the backlight now: the shell sets it */
+static int wearer_light = 60;                     /* the level it last lit at while no app held one */
+static atomic_int app_light_want = -1;
+static int app_light_told = -1;
 static void set_light(int pct)
 {
     current_light = pct;
+    if (pct > 0 && app_light_want < 0 && app_light_told < 0) wearer_light = pct;
     if (s_hooks.brightness) s_hooks.brightness(pct);
 }
 /* An app's brightness() is a wish for the shell, which knows the wearer's level and whether the screen
    rests (app_light; null: given back). The shell's own brightness() sets the light. A fading app calls
-   it every frame: only its latest level reaches the shell, once per tick (tell_app_light). */
-static atomic_int app_light_want = -1;
-static int app_light_told = -1;
-static void h_brightness(int pct, void *u)
+   it every frame: only its latest level reaches the shell, once per tick (tell_app_light). It returns
+   the level the app is shown: its own while it holds one, else the wearer's (lit, even while the
+   screen rests), so a brightness control starts from the truth instead of a level it makes up. */
+static int h_brightness(int pct, void *u)
 {
     if (vm_of(u) == SHELL) {
         if (pct >= 0) set_light(pct);
-        return;
+        return current_light;
     }
     app_light_want = pct < 0 ? -1 : pct;
+    return pct >= 0 ? pct : wearer_light;
 }
 static void tell_app_light(void)           /* the script task; a full queue retries next tick */
 {
@@ -569,7 +633,7 @@ static void tell_app_light(void)           /* the script task; a full queue retr
     if (to_shell(KABI_EVENT_APP_LIGHT, args)) app_light_told = want;
 }
 int script_light(void) { return current_light; }
-static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
+static int h_mic_level(void *u) { return debug_mic_on() ? dbg_mic : s_hooks.mic_level ? s_hooks.mic_level() : -1; }
 static int h_voice_level(void *u) { return s_voice_level; }
 static int h_battery(void *u) { return s_hooks.battery ? s_hooks.battery() : -1; }
 static int h_store_get(const char *key, char *out, size_t cap, void *u)
@@ -1155,14 +1219,14 @@ static uint32_t motion_due(void)                 /* ms until the next, UINT32_MA
 {
     if (!s_shell_motion) return UINT32_MAX;
     pose_state_t st;
-    uint32_t period = s_motion_ms[pose_get(&st) && !st.still ? 0 : 1];
+    uint32_t period = s_motion_ms[pose_now(&st) && !st.still ? 0 : 1];
     int32_t left = (int32_t)(s_motion_at + period - jv_now_ms());
     return left <= 0 ? 0 : (uint32_t)left;
 }
 static void send_motion(void)
 {
     pose_state_t st;
-    if (motion_due() || !pose_get(&st)) return;
+    if (motion_due() || !pose_now(&st)) return;
     s_motion_at = jv_now_ms();
     char args[160];
     snprintf(args, sizeof args, "[%.2f,%.2f,%.3f,%.1f,%.1f,%.1f,%s]", st.pitch, st.roll, st.accel[2],
@@ -1624,6 +1688,8 @@ char *script_debug_state(void)
     if (app_motion.reads) debug_pose(motion,"last_app",&app_motion.last);
     pose_state_t st;
     if (pose_get(&st)) debug_pose(motion,"sensor",&st);
+    if (dbg_move) cJSON_AddStringToObject(motion,"injected_move",MOVE_NAMES[dbg_move]);
+    if (debug_mic_on()) cJSON_AddNumberToObject(o,"injected_mic_level",dbg_mic);
     if (s_panel) cJSON_AddItemToArray(busy,cJSON_CreateString("panel"));
     if (s_finger_now) cJSON_AddItemToArray(busy,cJSON_CreateString("finger"));
     if (s_key_now) cJSON_AddItemToArray(busy,cJSON_CreateString("key"));

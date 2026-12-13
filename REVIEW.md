@@ -191,6 +191,15 @@ lock) and cuts a packet short after 0.2 s without the Mac reading; a reader bloc
 lock (its ping) while another thread sent an app left both sides waiting, and the cut packet ended
 the session ("Corrupt USB packet") and cancelled the turn. Writes go out from a writer thread.
 
+### usb-17
+- paths: `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/main/usb_debug.c`, `scripts/badge_debug.py`
+- tests: `tests/test_badge_debug.py`
+
+A sensor an app uses can be fed over USB, so it is tested on the badge and not left for a hand to
+try: `tilt` (an app's pose), `move` (a gesture motion where the fused pose comes in, so the shell's
+detector sees it) and `mic` (what `mic_level()` reads). Status names what is injected (usb-2). A
+Sensor Lab's gestures and clap counter went untested until these existed.
+
 ## net: Wi-Fi, Cloud and retries
 
 ### net-1
@@ -335,6 +344,14 @@ run.
 
 When investigating a grid miss, compare both touch coordinates with the occupied cells in that
 folder at that moment.
+
+### touch-13
+- paths: `badge_scripts/lib/appkit.lua`
+- tests: `tests/test_appkit_drag.py`
+
+Every drag an app is given ends, with `up` or `cancel`: one still open when the next finger comes
+down, or 300 ms after the finger has left (`rt.touch()`), is cancelled and logged. A Sensor Lab that
+waited for the end of a drag stopped reading motion; its release was lost once and never found.
 
 ## shell: the system shell over apps
 
@@ -919,6 +936,14 @@ A library's guide for the writer is the library's own header, units included (a 
 'drag' handled with nothing drag = true. The writer's examples pass the lint and the check; the
 seed tape keeps a copy of each, updated with it.
 
+### gen-20
+- paths: `server/jarvis/scripts/prompts.py`, `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/lua_runtime.c`
+- tests: `firmware/common/badge_script/tests/test_badge_script.c`
+
+Give an app the truth it would otherwise make up. `brightness()` returns the level the app is
+shown (its own while it holds one, else the wearer's): without it a Sensor Lab invented 50%,
+showed it and set it on every start.
+
 ## check: the app check
 
 ### check-1
@@ -1000,6 +1025,15 @@ feeds a swaying pose and a varying microphone level instead of the real sensors.
 third screen went unjudged (Prev undid Next) with its labels cut short, and a motion app's Center
 was dead on the sensorless Mac but passed on the badge on sensor noise. A drawing that takes drags
 may ignore a press at its middle and may reach into the system's strips.
+
+### check-11
+- paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/prompts.py`
+- tests: `tests/test_app_corpus.py`
+
+A screen showing the time (a time standing alone, not under a label like Started) or the battery %
+shows it right a minute later: the check's clock and battery move on, only the ticks the app asks
+for run, and an unchanged one is `ux-stale`. A Sensor Lab read both once at start, and its Status
+screen asked for no ticks.
 
 ## apps: Kept apps, versions, stores and sources
 

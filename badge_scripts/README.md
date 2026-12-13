@@ -139,7 +139,7 @@ ui.app{
 | `gfx.measure(text, size)` | a text's width, and whether the font has every letter |
 | `fx.remember(key, value)` / `fx.recall(key, name)` | JSON values kept on the Mac (`memory.json`, namespace `apps`), shared by every app of the badge; 64 keys and 16 KB in all, 60 writes a minute; `nil` forgets a key. Apps never see what Jarvis keeps of the user |
 | `store.get(key)`, `store.set(key, value)` | the app's own strings, kept on the badge through restarts and updates of the app, erased when it is deleted from Trash; 4 KB in all, keys 1 to 32 of `A-Z a-z 0-9 _ . -` |
-| `now()`, `print(...)`, `battery()`, `mic_level()`, `voice_level()`, `brightness(pct)`, `imu()` | the device (`imu()` is easier through the `motion` library) |
+| `now()`, `print(...)`, `battery()`, `mic_level()`, `voice_level()`, `brightness(pct?)`, `imu()` | the device (`imu()` is easier through the `motion` library; `brightness()` returns the level shown now) |
 
 Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
 `require`, `load` or `debug`: a script cannot touch files, the network, keys or audio. The runtime
@@ -335,7 +335,8 @@ Swipe down from the top rim for quick controls. Tap Jarvis status for diagnostic
 or Wi-Fi to choose a network. Low, Mid and High set brightness to 20%, 60% and
 100%, kept across restarts. An app's `brightness(pct)` is a wish the shell
 honours (at least 5%) while the app runs and the screen is lit; choosing a level here wins
-over it until the app asks again. Swipe up to return. Both panels track the drag.
+over it until the app asks again. `brightness()` gives the wish back and returns the level
+the app is shown: its own while it holds one, else the wearer's. Swipe up to return. Both panels track the drag.
 Pull back before lifting your finger to cancel.
 
 Tap Speaker to adjust output in 10% steps. Mute and Unmute remember the previous
