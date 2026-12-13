@@ -37,9 +37,13 @@ selects the example. For an edit the model also receives the verified source of 
 writes an app, and the badge checks it before it runs it (`lib/check.lua`, [DESIGN.md](DESIGN.md)): the
 app goes through every event the check can make up and every screen is judged against the UX rules
 ([UX.md](UX.md)). A refusal names the rule and the events that led there; it goes back to the LLM to
-fix, three tries at most. Only an app the badge took is saved here; the one before goes to
-`.history/` (the last 20), and Jarvis keeps every version in its app vault (`server/jarvis/vault.py`),
-so "bring back the medicine app" works after the badge's Trash was emptied. When none works, the
+fix, three tries at most. Jarvis keeps every version the badge took in `.revisions/` and its app
+vault (`server/jarvis/vault.py`), so "bring back the medicine app" works after the badge's Trash was
+emptied. Every answer the model gave, with what came of it, goes on the writer's tape
+(`.evals/writer.jsonl`, local: `server/jarvis/scripts/tape.py`). `scripts/writer_replay.py` replays
+recorded answers, the vault's versions and the tracked seed (`tests/writer_tape/`) through today's lint
+and the badge's check with no model: an answer that passed then and fails now is a regression of the
+platform, not of the model. When none works, the
 badge keeps what it had. An explicit reset stops a generated app and keeps it in Kept. Going Home
 preserves the installed sources. The prompt is `GEN_SYSTEM` in `server/jarvis/scripts/prompts.py`.
 

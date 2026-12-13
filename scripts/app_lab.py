@@ -29,6 +29,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "server")]
 
 import aiohttp                                                   # noqa: E402
 from jarvis import config, scripts as S                          # noqa: E402
+from jarvis.scripts import tape                                  # noqa: E402
 from jarvis.backends import LLM                                  # noqa: E402
 from scripts.badge_screen import decode_screen, png              # noqa: E402
 from scripts.checkout_tmp import SIM, TMP                        # noqa: E402
@@ -62,6 +63,7 @@ CASES = {
     "fireworks": ("Tap to launch fireworks that burst into colourful sparks and fade.", "animated", ()),
     "snake": ("A snake game: tap the left or right half to turn, eat the dots, show the score.", "animated", ()),
 }
+TAPE = LIB.parent / ".evals" / "writer.jsonl"   # the local writer tape (jarvis/scripts/tape.py)
 MIN = 40                  # ui.zones.tap; hit-map boxes are screen pixels at the same scale
 
 
@@ -208,6 +210,8 @@ async def make(llm, name, request, interaction, allow, out):
         if not err:
             err, states = run(code, folder)
         report["attempts"].append({"error": err, "seconds": round(time.monotonic() - t0, 1), "states": states})
+        tape.append(TAPE, tape.entry(request, interaction, allowed, "create", attempt + 1, messages[0]["content"],
+                                     text, err))                 # replayable for free (writer_replay.py)
         print(f"{name} attempt {attempt + 1}: {err or 'running'}", flush=True)
         if not err:
             break

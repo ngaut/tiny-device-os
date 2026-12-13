@@ -15,6 +15,7 @@ from .widgets import undrawable
 log = logging.getLogger("jarvis.scripts")
 from . import install
 from . import prompts
+from . import tape
 from .install import APP_CHANGED, APP_HEADER, APP_UI, SYSTEM_UI
 
 # Requests that need a permission (grants.PERMS), as the writer may write them; and use().
@@ -377,6 +378,8 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
                             "permissions": grants.clean(allowed)}
                 last_err = await install.try_on(sess, ctx, code, target=target, command=command)
         log.info("badge: program attempt %d for %r: %s", attempt + 1, request[:80], last_err or "running")
+        tape.record(ctx, request=request, interaction=interaction, allowed=allowed, action=action,
+                    attempt=attempt + 1, system=messages[0]["content"], text=text, outcome=last_err)
         install._events(ctx).appendleft({"name": "program", "data": {"request": request[:200], "attempt": attempt + 1,
                                  "error": last_err, "bytes": len(code)},
                                  "t": time.strftime("%H:%M:%S")})

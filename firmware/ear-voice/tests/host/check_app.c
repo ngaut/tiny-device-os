@@ -64,7 +64,7 @@ int main(int argc, char **argv)
     char *code = read_all(argv[1], NULL);
     if (!code) { fprintf(stderr, "check_app: cannot read %s\n", argv[1]); return 2; }
     badge_script_host_t h = {.now_ms = now_ms, .log = log_line, .lib = lib, .text = text, .has = has,
-                             .present = present, .trial = trial, .mem_limit = 256 * 1024,
+                             .present = present, .trial = trial, .mem_limit = BADGE_SCRIPT_APP_MEMORY,
                              .step_limit = BADGE_SCRIPT_STEP_LIMIT, .frame_step_limit = BADGE_SCRIPT_FRAME_STEPS};
     badge_script_t *s = badge_script_new(&h);
     const char *e = s ? badge_script_load(s, "new@check", code) : "no memory";

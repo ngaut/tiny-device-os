@@ -30,7 +30,7 @@
    worker loads and saves incoming code, the kernel's task does home and power. */
 #define TASK_STACK (96 * 1024)
 #define SHELL_STEPS 200000     /* the system shell's callbacks stay short: it answers every touch */
-#define APP_MEMORY (512 * 1024)                          /* an app's Lua heap (PSRAM): the ui library and its own */
+#define APP_MEMORY BADGE_SCRIPT_APP_MEMORY
 #define FRAME_STEPS BADGE_SCRIPT_FRAME_STEPS               /* VM instructions a frame may take (a few ms on the S3) */
 #define LOAD_WAIT_MS 5000
 #define SHELL_RELOAD_MS 300             /* after the last file came: libraries come one after another */
