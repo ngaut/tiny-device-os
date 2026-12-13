@@ -40,7 +40,7 @@ static void on_link(jv_link_t l, const char *d, void *u)
     char a[160];
     snprintf(a, sizeof a, "[\"%s\",\"%.100s\"]", L[l], strchr(d, '"') ? "" : d);
     script_event("link", a);
-    if (l == JV_OFFLINE && strstr(d, "does not know") && getenv("JV_AUTO_FORGET")) {
+    if (l == JV_OFFLINE && !strcmp(d, "unregistered") && getenv("JV_AUTO_FORGET")) {
         jv_client_forget(client);            /* the wearer holding the dot */
     }
     if (l == JV_ONLINE && !online) {

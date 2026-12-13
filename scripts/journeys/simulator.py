@@ -1,5 +1,6 @@
 """Private, process-local adapter to the native host build. No USB fallback."""
 
+import hashlib
 import json
 import os
 import socket
@@ -19,6 +20,33 @@ FIXTURE = ROOT / "tests/fixtures/journey.lua"
 PEER = (
     b"local ui=use 'ui' ui.app{view=function() return ui.page{ui.title('Peer app')} end}\n"
 )
+
+
+class JarvisApp:
+    """A Jarvis app in Kept slot `slot` that starts at boot, as the badge stores one (app_catalog.c):
+    its record (.jarvis-NN, with its -- jarvis-app line) and the startup selection (.launch, its
+    identity). Read and written as the app's own code."""
+    ID = "a" * 32
+
+    def __init__(self, files, slot=1):
+        self.slot = slot
+        self.record, self.launch = Path(files) / f".jarvis-{slot:02d}", Path(files) / ".launch"
+
+    def write_bytes(self, code):
+        self.record.write_bytes(f"-- jarvis-app {self.ID} Test app\n".encode() + code)
+        self.launch.write_text(hashlib.sha256(f"generated:{self.ID}".encode()).hexdigest())
+
+    def write_text(self, code):
+        self.write_bytes(code.encode())
+
+    def read_bytes(self):
+        return self.record.read_bytes().partition(b"\n")[2]
+
+    def read_text(self):
+        return self.read_bytes().decode()
+
+    def exists(self):
+        return self.record.exists()
 
 
 class Simulator:
@@ -104,9 +132,9 @@ class Disposable(Runner):
         raise RuntimeError("A disposable journey cannot open USB")
 
     def seed(self, peers=1):
-        self.saved = self.tmp / "key.lua"
+        require(1 <= peers <= 63, "Invalid fixture count")
+        self.saved = JarvisApp(self.tmp, peers + 1)          # the Jarvis app follows the USB peers
         self.saved.write_bytes(FIXTURE.read_bytes())
-        require(1 <= peers <= 64, "Invalid fixture count")
         self.peers = {}
         for n in range(1, peers + 1):
             path = self.tmp / f".peer{n}"

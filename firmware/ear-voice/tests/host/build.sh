@@ -12,13 +12,13 @@ O="$T/badge_sim_lua_b"; mkdir -p "$O"
 for f in "$COMMON"/lua/*.c; do                       # Lua itself: built once, its warnings are not ours
   o="$O/$(basename "$f" .c).o"; [ "$o" -nt "$f" ] || cc -O1 -g -w $SAN -DLUAI_MAXCCALLS=40 -DLUA_BADGE -I"$COMMON/lua" -c "$f" -o "$o"
 done
-MAIN="$HERE/badge_sim.c"; RUNTIME="$FW/main/lua_runtime.c"; OUT="$T/badge_sim"
+MAIN="$HERE/badge_sim.c"; RUNTIME="$FW/main/lua_runtime.c $FW/main/app_host.c"; OUT="$T/badge_sim"
 if [ "${1:-}" = "--studio" ]; then
   mkdir -p "$ROOT/output/simulator"; OUT="$ROOT/output/simulator/StudioSimulator"
 elif [ "${1:-}" = "--screen-test" ]; then
-  MAIN="$HERE/test_screen_snapshot.c"; RUNTIME=""; OUT="$T/badge_screen_test"
+  MAIN="$HERE/test_screen_snapshot.c"; RUNTIME="$FW/main/app_host.c"; OUT="$T/badge_screen_test"  # (it includes lua_runtime.c)
 elif [ "${1:-}" = "--motion-test" ]; then
-  MAIN="$HERE/test_motion_api.c"; RUNTIME=""; OUT="$T/badge_motion_test"
+  MAIN="$HERE/test_motion_api.c"; RUNTIME="$FW/main/app_host.c"; OUT="$T/badge_motion_test"
 fi
 cc -O1 -ffp-contract=off -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread -DLUAI_MAXCCALLS=40 -DLUA_BADGE -DJV_TEST_TRANSPORT \
   -I"$T" -I"$FW/main/jarvis" -I"$FW/main" -I"$CJSON" -I"$COMMON/badge_script/include" -I"$COMMON/kernel_abi/include" -I"$COMMON/lua" -I"$COMMON/motion" -I"$FW/main/fonts" \

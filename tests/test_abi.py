@@ -63,8 +63,10 @@ def main():
     used_c = set(re.findall(r"KABI_MSG_([A-Z_]+)", client))
     used_py = set(re.findall(r"\bP\.([A-Z_]+)\b", server))
     up, down = [m.upper() for m in wire["up"]], [m.upper() for m in wire["down"]]
-    check("every badge -> Jarvis message is one the badge sends", not [m for m in up if m not in used_c],
-          [m for m in up if m not in used_c])
+    typed = {"TEXT"}                       # (test clients only: tests/fake_badge.py)
+    check("every badge -> Jarvis message is one the badge sends (but typed text)",
+          not [m for m in up if m not in used_c and m not in typed], [m for m in up if m not in used_c and m not in typed])
+    check("the badge never sends typed text", "TEXT" not in used_c)
     check("every badge -> Jarvis message is one Jarvis knows", not [m for m in up if m not in used_py],
           [m for m in up if m not in used_py])
     unread = {"METRICS", "AUDIO_END"}
@@ -114,6 +116,8 @@ def main():
     modules = "\n".join(p.read_text() for p in (ROOT / "badge_scripts/lib").glob("*.lua"))
     used_ops = set(re.findall(r"rt\.sys\('([a-z_]+)'", modules))
     check("the shell uses only sys() ops the spec has", used_ops <= set(lua["sys"]), sorted(used_ops - set(lua["sys"])))
+    check("every sys() op in the spec is used by the shell (no dead kernel ops)", set(lua["sys"]) <= used_ops,
+          sorted(set(lua["sys"]) - used_ops))
     ops = set(re.findall(r'\bop == "([a-z_]+)"', read("server", "jarvis", "scripts")))
     want_ops = set(lua["services"].values()) | {"result"}
     check("Jarvis answers every service op (and result)", want_ops <= ops, sorted(want_ops - ops))
@@ -144,6 +148,25 @@ def main():
           P.GESTURES == tuple(names["gestures"])
           and "P.GESTURES" in read("server", "jarvis", "standing.py")
           and 'P.LIMITS["script_code"]' in read("server", "jarvis", "scripts"))
+    # why it is offline, why Wi-Fi failed: the codes C reports are the spec's, and the shell words each one
+    client = read("firmware", "ear-voice", "main", "jarvis", "jv_client.c")
+    offline = set(re.findall(r'"([a-z_]+)"', " ".join(re.findall(r"report\(c, JV_OFFLINE,[^;]*;", client, re.S))))
+    offline |= set(re.findall(r'failure = (?:[^;]*?)"([a-z_]+)"', client))
+    offline |= set(re.findall(r'[?:] "([a-z_]+)"', client[client.index("static bool pair("):client.index("/* -------", client.index("static bool pair("))]))
+    check("jv_client.c reports the spec's offline reasons", offline == set(names["offline_reasons"]),
+          sorted(offline ^ set(names["offline_reasons"])))
+    wifi_c = read("firmware", "ear-voice", "main", "wifi.c")
+    problems = set(re.findall(r'retry\((?:[a-z_]+ \? )?"([a-z_]+)"(?: : "([a-z_]+)")?', wifi_c))
+    problems = {p for pair in problems for p in pair if p} | set(re.findall(r's_problem="([a-z_]+)"', wifi_c))
+    check("wifi.c reports only the spec's Wi-Fi problems", problems == set(names["wifi_problems"]),
+          sorted(problems ^ set(names["wifi_problems"])))
+    status = read("badge_scripts", "lib", "gestures.lua")
+    def worded(table):
+        return set(re.findall(r"([a-z_]+) = '", re.search(table + r" = \{(.*?)\}", status, re.S).group(1)))
+    check("gestures.lua words every offline reason", worded("G.OFFLINE") == set(names["offline_reasons"]),
+          sorted(worded("G.OFFLINE") ^ set(names["offline_reasons"])))
+    check("gestures.lua words every Wi-Fi problem", worded("G.WIFI_PROBLEMS") == set(names["wifi_problems"]),
+          sorted(worded("G.WIFI_PROBLEMS") ^ set(names["wifi_problems"])))
     for k in ("phases", "links"):
         check(f"the firmware's {k} come from the spec", f"KABI_{k.upper()}" in fw)
 

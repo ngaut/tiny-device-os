@@ -36,7 +36,7 @@ CLOUD = {
         "host": "0.0.0.0", "port": 8080, "discovery_port": 0, "device_key": "@DEVICE_KEY@",
         "shared_registry_required": True, "workspace_dir": "/tmp/jarvis/badges", "devices_file": "/tmp/jarvis/devices.sqlite3", "log_dir": "/tmp/jarvis/logs", "log_cap_mb": 40,
         "standing_file": "/tmp/jarvis/standing.json", "grants_file": "/tmp/jarvis/grants.json",
-        "scripts_dir": "/tmp/jarvis/badge_scripts", "face_dir": "/tmp/jarvis/face_styles",
+        "scripts_dir": "/tmp/jarvis/badge_scripts",
     },
     "asr": {"backend": "openai", "url": "https://api.openai.com/v1", "model": "gpt-transcribe",
             "language": "", "timeout": 30},

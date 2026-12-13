@@ -6,6 +6,7 @@ verify the following screen/status. No command is retried automatically.
 """
 import argparse
 import json
+import secrets
 from pathlib import Path
 import sys
 import time

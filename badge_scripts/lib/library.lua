@@ -30,7 +30,7 @@ function L.name(i) local v = cat('name', i) return type(v) == 'string' and v or 
 function L.title(i) return cat('title', i) or {} end         -- its title, as lines
 function L.id(i) return cat('id', i) end
 function L.update(i) return cat('update', i) == true end     -- a staged version waits (Kept only)
-function L.paused(i) return cat('paused', i) == true end     -- its startup is paused after a failure
+function L.paused(i) return cat('paused', i) == true end     -- its start at boot is paused (it crashed)
 function L.preview(i) return cat('preview', i) == true end   -- shows its first screen as 'preview'
 
 -- Jobs: one at a time, run by the kernel's storage worker. start(op, i, value) returns true when it

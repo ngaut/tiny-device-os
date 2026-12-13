@@ -64,7 +64,7 @@ typedef struct {
     bool (*sound)(const char *notes_json, void *user);
     int (*battery)(void *user);
     bool (*call)(int id, const char *op, const char *args_json, void *user);
-    /* brightness: the screen's backlight in percent, -1 = back to the firmware's. mic_level: how
+    /* brightness: the screen's backlight in percent, -1 = given back (the embedder decides what that means). mic_level: how
        loud the microphone hears it now, 0..100 (-1 unknown). */
     void (*brightness)(int percent, void *user);
     int (*mic_level)(void *user);
@@ -158,15 +158,12 @@ const char *badge_script_error(badge_script_t *s);
 /* Calling touch() or registering a touch handler claims presses on the app canvas. */
 bool badge_script_reads_touch(badge_script_t *s);
 /* How long the last presented frame took from there to the screen (the host measures it). */
-void badge_script_shown(badge_script_t *s, uint32_t present_to_screen_us);
 
 char *badge_script_hit_map(badge_script_t *s, bool shell, int offset); /* caller frees */
 bool badge_script_running(const badge_script_t *s);
 /* The script's canvas in the frame buffer: its corner (60 for the square, 0 for the whole screen)
    and size (240 or 360). */
 void badge_script_canvas(const badge_script_t *s, int *origin, int *size);
-const char *badge_script_name(const badge_script_t *s);
-size_t badge_script_memory(const badge_script_t *s);   /* bytes the script's Lua state holds */
 
 void badge_script_free(badge_script_t *s);
 /* Where a script's time goes, for debugging. Totals wrap. */
@@ -175,7 +172,6 @@ typedef struct {
     uint32_t call_steps;        /* Lua instructions, */
     uint32_t call_pixels;       /* pixels drawn, */
     uint32_t call_present_us;   /* and its scenes' repaint and present */
-    uint32_t screen_us;         /* its last present's time to the screen */
     uint32_t frames_us, timers_us, other_us;   /* all its time: frames, timers, everything else */
 } badge_script_timing_t;
 badge_script_timing_t badge_script_timing(const badge_script_t *s);

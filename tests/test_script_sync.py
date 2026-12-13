@@ -13,11 +13,11 @@ from jarvis import scripts
 
 
 class Sync(unittest.IsolatedAsyncioTestCase):
+    """On connect Jarvis learns what the badge runs and syncs the libraries; it never sends an app."""
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.ctx = {"cfg": {"server": {"scripts_dir": directory.name}}}
-        self.file = scripts.path_for(self.ctx)
         self.badge = SimpleNamespace(script_hash=scripts.sha("old"), files={}, programs={})
         self.libs = self.enterContext(patch.object(scripts.install, "sync_files", return_value=None))
         self.send_app = scripts.push
@@ -26,39 +26,29 @@ class Sync(unittest.IsolatedAsyncioTestCase):
     async def sync(self):
         await scripts.sync(self.badge, self.ctx)
 
-    async def test_unavailable(self):
-        await self.sync()
-        for data in (b"", b" \n", b"\xff"):
-            self.file.write_bytes(data)
+    async def test_never_sends_an_app(self):
+        for note in (None, "generated", "local app", "parked"):
+            self.badge.script_note = note
             await self.sync()
-        with patch.object(Path, "read_text", side_effect=PermissionError):
-            await self.sync()
-        self.assertEqual(self.libs.await_count, 5)
-        self.push.assert_not_awaited()
-        self.assertEqual(self.badge.programs, {})
-
-    async def test_disappears_during_sync(self):
-        self.file.write_text("new")
-        self.libs.side_effect = lambda *_: self.file.unlink()
-        await self.sync()
+        self.assertEqual(self.libs.await_count, 4)
         self.push.assert_not_awaited()
 
-    async def test_readable(self):
-        self.file.write_text("old")
+    async def test_learns_a_kept_revision(self):
+        app = "-- jarvis-app " + "a" * 32 + " Song\nshow('Song')\n"
+        scripts.remember_revision(self.ctx, app)
+        self.badge.script_hash, self.badge.script_note = scripts.sha(app), "generated"
         await self.sync()
-        self.push.assert_not_awaited()
-        self.file.write_text("new")
-        await self.sync()
-        self.push.assert_awaited_once_with(self.badge, self.ctx, "new")
+        self.assertEqual(self.badge.programs, {scripts.sha(app): app})
 
     async def test_explicit_stop(self):
         self.badge.node = self.badge.device = "badge"
         self.badge.nonces = ("client", "server")
         self.badge.send = AsyncMock()
         self.ctx["devices"] = SimpleNamespace(key_for=lambda _: "test")
-        self.assertTrue(await self.send_app(self.badge, self.ctx, ""))
+        self.assertTrue(await self.send_app(self.badge, self.ctx, "", command="reset"))
         self.badge.send.assert_awaited_once()
         self.assertEqual(self.badge.send.await_args.kwargs["code"], "")
+        self.assertEqual(self.badge.send.await_args.kwargs["name"], "reset")
 
     async def test_cancel_only_current_question(self):
         self.badge.send = AsyncMock()
@@ -78,29 +68,6 @@ class Sync(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.badge.asking)
         self.assertIsNone(self.badge.widget)
 
-    async def test_local_launch(self):
-        self.file.write_text("new")
-        self.badge.script_note = "local app"
-        await self.sync()
-        self.libs.assert_not_awaited()
-        self.push.assert_not_awaited()
-
-    async def test_home(self):
-        # Home on the badge parks the app: Jarvis keeps the server copy and sends nothing.
-        self.file.write_text("old")
-        scripts.activity(self.badge, self.ctx, {"hash": "", "note": "parked"})
-        self.assertEqual(self.badge.script_hash, "")
-        await self.sync()
-        self.assertEqual(self.file.read_text(), "old")
-        self.push.assert_not_awaited()
-
-    async def test_home_during_reconnect(self):
-        self.file.write_text("new")
-        self.libs.side_effect = lambda *_: scripts.activity(self.badge, self.ctx, {"hash": "", "note": "parked"})
-        await self.sync()
-        self.assertEqual(self.file.read_text(), "new")
-        self.push.assert_not_awaited()
-
 
 class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -109,9 +76,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.llm = SimpleNamespace(stream=AsyncMock(return_value=("```lua\nshow('Ready')\n```", [])))
         self.ctx = {"cfg": {"server": {"scripts_dir": directory.name}}, "llm": self.llm}
-        self.file = scripts.path_for(self.ctx)
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        self.file.write_text("show('Keep me')")
+        self.on_screen = "show('Keep me')"     # an app the badge runs that Jarvis did not write
         self.sess = SimpleNamespace(script_hash="", script_note=None, files={})
         self.badge = Badge(self.ctx, self.sess)
         self.install = self.enterContext(patch.object(scripts.install, "try_on", new=AsyncMock(return_value=None)))
@@ -129,7 +94,6 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(result["retryable"])
         self.llm.stream.assert_not_awaited()
         self.install.assert_not_awaited()
-        self.assertEqual(self.file.read_text(), "show('Keep me')")
 
     async def test_new_app_replaces_a_local_app_naming_it(self):
         # The badge stops the local app (it stays in Kept) only for a request naming the app it runs.
@@ -148,7 +112,6 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(self.llm.stream.await_count, 1)
         self.install.assert_not_awaited()
-        self.assertEqual(self.file.read_text(), "show('Keep me')")
 
     async def test_native_rejection_stops_retries_and_rollback(self):
         self.install.return_value = scripts.LOCAL_APP_ACTIVE
@@ -156,7 +119,6 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["retryable"])
         self.assertEqual(self.llm.stream.await_count, 1)
         self.assertEqual(self.install.await_count, 1)
-        self.assertEqual(self.file.read_text(), "show('Keep me')")
 
     async def test_program_error_still_retries_and_saves_success(self):
         self.install.side_effect = ["bad script: unknown function", None]
@@ -164,7 +126,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(self.llm.stream.await_count, 2)
         self.assertEqual(self.install.await_count, 2)
-        self.assertIn("Ready", self.file.read_text())
+        self.assertIn("Ready", self.install.await_args.args[2])
 
     async def test_a_late_answer_for_the_same_app_is_success_not_a_changed_app(self):
         # The badge answered after Jarvis stopped waiting (6.1 s to commit an animation): its hello
@@ -176,7 +138,6 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         result = await scripts.program(self.badge, "an animation")
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.llm.stream.await_count, 1)               # no second, needless try
-        self.assertIn("Ready", self.file.read_text())
 
     async def test_the_badge_shows_what_jarvis_is_doing_while_it_writes(self):
         self.sess.send = AsyncMock()
@@ -192,7 +153,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         result = await scripts.program(self.badge, "make a game")
         self.assertTrue(result["ok"])
         self.install.assert_awaited_once()
-        self.assertIn("Complete", self.file.read_text())
+        self.assertIn("Complete", self.install.await_args.args[2])
 
     async def test_an_app_the_check_refuses_is_never_installed(self):
         self.install.side_effect = ['load: ux-layout: the texts "a" and "b" overlap. After: start'] * scripts.GEN_TRIES
@@ -200,21 +161,15 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
 
-    async def test_failed_generation_never_resends_an_unverified_server_copy(self):
+    async def test_failed_generation_sends_only_its_own_tries(self):
         self.sess.script_hash = scripts.sha("show('On badge')")
         self.install.return_value = "first frame failed"
-        for old in (None, b"\xff", b"show('Stale')"):
-            with self.subTest(old=old):
-                self.file.unlink(missing_ok=True)
-                if old is not None:
-                    self.file.write_bytes(old)
-                self.install.reset_mock()
-                result = await scripts.program(self.badge, "make a game")
-                self.assertFalse(result["ok"])
-                self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
-                for call in self.install.await_args_list:
-                    self.assertIn("Ready", call.args[2])
-                self.assertEqual(self.file.read_bytes() if self.file.exists() else None, old)
+        result = await scripts.program(self.badge, "make a game")
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
+        for call in self.install.await_args_list:
+            self.assertIn("Ready", call.args[2])
+            self.assertTrue(call.kwargs["command"].startswith("new@"))
 
     async def test_writer_receives_referenced_game_and_answers(self):
         self.sess.history = [{"role": "user", "content": "Let's play Chinese chess."},
@@ -237,7 +192,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
 
     async def test_switch_during_conversational_model_keeps_new_app(self):
         self.badge.app_at_request = (scripts.sha("original"), None)
-        self.sess.script_hash = scripts.sha(self.file.read_text())
+        self.sess.script_hash = scripts.sha(self.on_screen)
         result = await scripts.program(self.badge, "make these pieces larger", action="edit")
         self.assertEqual(result["error"], scripts.APP_CHANGED)
         self.llm.stream.assert_not_awaited()
@@ -247,7 +202,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         result = await scripts.program(self.badge, "Default")
         self.assertTrue(result["ok"])
         self.assertTrue(self.install.await_args.args[2])
-        self.sess.script_hash = scripts.sha(self.file.read_text())
+        self.sess.script_hash = scripts.sha(self.install.await_args.args[2])
         self.badge.app_at_request = (self.sess.script_hash, self.sess.script_note)
         result = await scripts.program(self.badge, "volver al inicio", reset=True)
         self.assertTrue(result["ok"])
@@ -258,7 +213,8 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         result = await scripts.program(self.badge, "change the color", action="edit")
         self.assertFalse(result["ok"])
         self.llm.stream.assert_not_awaited()
-        self.sess.script_hash = scripts.sha(self.file.read_text())
+        self.sess.script_hash = scripts.sha(self.on_screen)
+        self.sess.programs = {self.sess.script_hash: self.on_screen}     # Jarvis knows its source
         async def switch(*args, **kwargs):
             self.sess.script_hash = scripts.sha("switched")
             return "show('Ready')", []
@@ -365,7 +321,6 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.install.await_args.args[2], code)
         self.assertEqual(self.install.await_args.kwargs["command"], "edit@" + scripts.sha(edited))
-        self.assertEqual(self.file.read_text(), code)
         self.sess.script_hash = scripts.sha(code)
         await scripts.program(self.badge, "undo that", action="undo")
         self.assertEqual(self.install.await_args.args[2], edited)       # undo again: the edit is back
@@ -419,7 +374,6 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             result = await scripts.program(self.badge, "make chess")
         self.assertEqual(result["error"], scripts.APP_CHANGED)
         self.assertEqual(self.install.await_count, 1)
-        self.assertEqual(self.file.read_text(), "show('Keep me')")
 
 
 class LibrarySync(unittest.IsolatedAsyncioTestCase):

@@ -80,7 +80,7 @@ standing instructions can run on them.
 
 The badge runs one sandboxed Lua 5.4 script that can draw on the screen, play sounds, react to taps,
 to the badge being tilted or shaken, to Jarvis's phases and replies, run timers and talk to Jarvis.
-Ask Jarvis for a game or a clock to add an app to Kept. A follow-up edit modifies the verified revision of the open app. Each signed app lives in writable storage across restarts. Administrators can also install a script in a separate slot with `POST /api/script`. Libraries in `badge_scripts/lib/` are kept on the badge too (sent
+Ask Jarvis for a game or a clock to add an app to Kept. A follow-up edit modifies the verified revision of the open app. Each signed app lives in writable storage across restarts, and the one that ran last starts again at boot. `POST /api/script` (local admin) installs code as a Jarvis app the same way. Libraries in `badge_scripts/lib/` are kept on the badge too (sent
 when they change; `motion` reads the badge's pose for games), the system shell among them, which runs
 beside the script: Jarvis's `badge_show` tool puts a card, a countdown, a counter, a list or a
 progress bar on the badge at once, with no script. What a script may do through Jarvis (speak, start a
@@ -200,7 +200,7 @@ abi/             kernel.toml: the badge kernel's interface (wire messages, Lua c
 firmware/        ear-voice: the badge's kernel (USB or Wi-Fi to Jarvis, two Lua states, safe mode)
                  common/: the hardware (badge_hal, sugarat_imu), the data store (app_data_store), the
                    motion fusion (motion), the Lua sandbox (badge_script, lua: Lua 5.4.7), kernel_abi
-badge_scripts/   the badge's Lua: the system shell and libraries (lib/), the app (badge.lua, local data)
+badge_scripts/   the badge's Lua: the system shell and libraries (lib/); app versions Jarvis installed (.revisions/, local data)
 server/jarvis/   gateway (WebSocket + admin page), turn pipeline, tools, backends (ASR / LLM / TTS), self-check
 protocol/        protocol description
 tests/           fake services, a fake badge, the test suites

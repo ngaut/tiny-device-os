@@ -18,16 +18,13 @@ void jv_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
 /* The SHA-256 of `data` as 64 lowercase hex characters and a NUL. */
 void jv_sha256_text(const void *data, size_t len, char out[65]);
 
-/* The same in pieces (a file as it arrives). */
+/* SHA-256 running state (jv_crypto.c). */
 typedef struct {
     uint32_t h[8];
     uint8_t buf[64];
     size_t used;
     uint64_t total;
 } jv_sha256_t;
-void jv_sha256_init(jv_sha256_t *s);
-void jv_sha256_update(jv_sha256_t *s, const void *data, size_t len);
-void jv_sha256_final(jv_sha256_t *s, uint8_t out[32]);
 
 /* HMAC-SHA256(key, msg) as 64 lowercase hex characters and a NUL. */
 void jv_hmac_hex(const char *key, const char *msg, char out[65]);

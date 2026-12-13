@@ -70,7 +70,7 @@ def _rate_ok(sess, kind):
 
 def _memory_path(ctx, sess):
     """The programs Jarvis writes for a badge share the badge's memory."""
-    return install.path_for(ctx).with_suffix(".memory.json")
+    return install.app_dir(ctx) / "badge.memory.json"
 
 
 def _memory(ctx, sess):

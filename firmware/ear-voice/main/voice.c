@@ -348,11 +348,6 @@ esp_err_t voice_start(void)
     return ESP_OK;
 }
 
-bool voice_started(void)
-{
-    return s_client != NULL;
-}
-
 void voice_talk(bool down)
 {
     if (!s_client) return;
@@ -475,11 +470,6 @@ void voice_battery(int percent)
 void voice_wifi(const char *state_json)
 {
     if (s_client) jv_client_state(s_client, "wifi", state_json);
-}
-
-void voice_text(const char *text)
-{
-    if (s_client) jv_client_text(s_client, text);
 }
 
 void voice_forget(void)

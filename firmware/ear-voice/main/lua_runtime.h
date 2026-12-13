@@ -5,8 +5,8 @@
  *   - The system shell owns sys(), routes button and touch events and draws system panels.
  *     Firmware supplies a recovery UI if no writable release is usable. Safe mode in kernel.c
  *     handles input if the shell fails.
- *   - The app runs in a separate sandbox. A local launch preserves the saved Jarvis app.
- *     A crash pauses automatic startup until a manual retry.
+ *   - The app runs in a separate sandbox: a Kept app, from Jarvis or USB. The Jarvis app that ran
+ *     last starts at boot; a crash pauses that until a manual retry.
  *   - Each VM draws into its own layer. script_compose() combines them for the screen.
  *   - Both VMs share one task. app_catalog runs storage jobs on an internal-RAM stack.
  *     app_preview uses a separate task for grid images. Only the shell paints the grid.

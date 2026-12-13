@@ -83,10 +83,6 @@ static void final(sha256_t *s, uint8_t out[32])
     }
 }
 
-void jv_sha256_init(jv_sha256_t *s) { init(s); }
-void jv_sha256_update(jv_sha256_t *s, const void *data, size_t len) { update(s, data, len); }
-void jv_sha256_final(jv_sha256_t *s, uint8_t out[32]) { final(s, out); }
-
 void jv_sha256(const uint8_t *data, size_t len, uint8_t out[32])
 {
     sha256_t s;

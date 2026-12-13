@@ -139,7 +139,8 @@ async def main():
             ender.cancel()
         return out, err
 
-    # Lua scripts (server/jarvis/scripts/, firmware/common/badge_script): a readable nonblank file selects the app
+    # Lua apps (server/jarvis/scripts/, firmware/common/badge_script): every app Jarvis installs is a
+    # Kept app (its "-- jarvis-app" line); POST /api/script installs one (the admin's, all permissions)
     sdir = tmp / "badge_scripts"
     ctx["cfg"]["server"]["scripts_dir"] = str(sdir)
     demo = ("local ui = use 'ui'\n"
@@ -155,7 +156,11 @@ async def main():
     sad = ("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Sad'} end, "
            "update = function(s, e, fx) if e.type == 'start' then fx.show('sad', 0) end end}")
     sdir.mkdir(parents=True, exist_ok=True)
-    (sdir / "badge.lua").write_text(demo)
+
+    async def install(code, **body):
+        """POST /api/script: (HTTP status, its answer)."""
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": code, **body}) as r:
+            return r.status, await r.json()
 
     async def script_run(seconds, during=None, env=None, linger=0.5):
         """Run the badge with `during`; once it has what it needs, the badge stops `linger` s later
@@ -186,28 +191,35 @@ async def main():
 
     async def first(sess):
         for _ in range(60):
-            if sess.script_hash:
+            if sess.sync_task and sess.sync_task.done():
                 break
             await asyncio.sleep(0.05)
+        connected_with = sess.script_hash
+        status, answer = await install(demo)
         await asyncio.sleep(0.3)
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
                              json={"data": {"mood": "sad"}}) as r:
             msg_ok = r.status == 200
         await asyncio.sleep(0.4)
         cnonce, snonce = sess.nonces
-        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "badge", sad)
-        return {"hash": sess.script_hash, "msg_ok": msg_ok, "events": events(), "sig": sig,
-                "status": await (await http.get(f"http://127.0.0.1:{JV}/api/scripts")).json()}
-    s1, sout1, serr1 = await script_run(4, first)
-    check("connect: Jarvis pushes the signed script from badge_scripts/badge.lua and the badge runs it",
-          s1.get("hash") == hashlib.sha256(demo.encode()).hexdigest() and "script_status" in s1.get("events", [])
-          and 'SHELL app_show ["happy",0,16777215]' in sout1, (s1.get("hash"), s1.get("events"), [l for l in sout1 if "SHELL" in l]))
-    check("the script's send() reaches Jarvis; a script_msg reaches its on('message') and shows it",
+        replay = "new@" + sess.script_hash
+        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, replay, sad_app)
+        return {"connected_with": connected_with, "status": status, "answer": answer, "hash": sess.script_hash,
+                "note": sess.script_note, "msg_ok": msg_ok, "events": events(), "sig": sig, "replay": replay,
+                "scripts": await (await http.get(f"http://127.0.0.1:{JV}/api/scripts")).json()}
+    sad_app = "-- jarvis-app " + "c" * 32 + " Sad\n" + sad
+    s1, sout1, serr1 = await script_run(5, first)
+    demo_hash = (s1.get("answer") or {}).get("hash")
+    check("connect: Jarvis sends no app; POST /api/script installs a signed Jarvis app in Kept and the badge runs it",
+          s1.get("connected_with") == "" and s1.get("status") == 200 and s1.get("hash") == demo_hash
+          and s1.get("note") == "generated" and "script_status" in s1.get("events", [])
+          and 'SHELL app_show ["happy",0,16777215]' in sout1, (s1.get("answer"), s1.get("events"), [l for l in sout1 if "SHELL" in l]))
+    check("the app's send() reaches Jarvis; a script_msg reaches its on('message') and shows it",
           s1.get("msg_ok") and [e for e in s1["events"] if e != "script_status"][-2:] == ["hello", "got"] and 'SHELL app_show ["sad",0,16777215]' in sout1
           and ctx["script_events"][0]["data"] == {"mood": "sad"}, (s1.get("events"), sout1[-6:]))
-    st = s1.get("status", {})
-    check("/api/scripts lists the file and that the badge runs it", st.get("files", [{}])[0].get("file") == "badge.lua"
-          and st.get("online", [{}])[0].get("current") is True, st)
+    st = s1.get("scripts", {})
+    check("/api/scripts says what the badge runs", (st.get("online") or [{}])[0].get("runs") == demo_hash
+          and st["online"][0].get("note") == "generated", st)
 
     async def again(sess):
         for _ in range(40):
@@ -215,21 +227,35 @@ async def main():
                 break
             await asyncio.sleep(0.05)
         n0 = len(ctx["script_events"])
-        await sess.send("script", name="badge", code=sad, sig=s1["sig"])           # old connection's
-        await sess.send("script", name="badge", code=sad, sig="0" * 64)
+        await sess.send("script", name=s1["replay"], code=sad_app, sig=s1["sig"])     # old connection's
+        await sess.send("script", name=s1["replay"], code=sad_app, sig="0" * 64)
         await asyncio.sleep(0.5)
         return {"new": [e for e in list(ctx["script_events"])[:len(ctx["script_events"]) - n0]][::-1],
-                "hash": sess.script_hash}
+                "hash": sess.script_hash, "note": sess.script_note}
     s2, sout2, serr2 = await script_run(3, again)
     statuses = [e["data"] for e in s2.get("new", []) if e["name"] == "script_status"]
-    check("restart: the badge keeps the script and runs it at once; its hello names it, so nothing is resent",
-          'SHELL app_show ["happy",0,16777215]' in sout2 and len(statuses) == 2, (statuses, [l for l in sout2 if "SHELL" in l]))
-    check("a script signed for an earlier connection (a replay) or with a wrong signature is refused, the old one stays",
-          [s.get("error") for s in statuses] == ["bad signature", "bad signature"] and s2.get("hash") == s1.get("hash")
+    check("restart: the badge starts the Jarvis app that ran last by itself; Jarvis sends nothing",
+          'SHELL app_show ["happy",0,16777215]' in sout2 and s2.get("note") == "generated" and len(statuses) == 2,
+          (statuses, [l for l in sout2 if "SHELL" in l]))
+    check("an install signed for an earlier connection (a replay) or with a wrong signature is refused, the app stays",
+          [s.get("error") for s in statuses] == ["bad signature", "bad signature"] and s2.get("hash") == demo_hash
           and 'SHELL app_show ["sad",0,16777215]' not in sout2, statuses)
 
-    # a crash while the script ran (JV_SCRIPT_CRASHED plays the restart): the badge pauses its kept
-    # script, says why in hello, and Jarvis does not send it again by itself
+    # Home stops the app; it stays in Kept, and starts again at the next boot.
+    async def went_home(sess):
+        for _ in range(60):
+            if any(e["name"] == "home" for e in list(ctx["script_events"])[:5]):
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        return {"hash": sess.script_hash, "note": sess.script_note}
+    sh, kouth, _ = await script_run(4, went_home, env={"JV_HOME_AT": "1500"})
+    check("Home parks the running app",
+          "HOME" in kouth and "GESTURE home" not in kouth and sh.get("hash") == "" and sh.get("note") == "parked",
+          (sh, [l for l in kouth if "HOME" in l or "SHELL" in l][:6]))
+
+    # a crash while the app ran (JV_SCRIPT_CRASHED plays the restart): the badge pauses its start,
+    # and Jarvis does not send it again by itself
     async def crashed(sess):
         await asyncio.sleep(1.0)
         return {"hash": sess.script_hash, "note": sess.script_note,
@@ -237,98 +263,62 @@ async def main():
     n_before = len(ctx["script_events"])
     sc, soutc, serrc = await script_run(3, crashed, env={"JV_SCRIPT_CRASHED": "1"})
     new = [e["name"] for e in list(ctx["script_events"])[:len(ctx["script_events"]) - n_before]]
-    check("after a crash while the script ran: the badge preserves it, tells Jarvis why, and Jarvis does not resend it",
-          sc.get("hash") == "" and "crash" in str(sc.get("note")) and "script_status" not in new
-          and "script_note" in new and "script_error" in new
-          and Path(str(key_file) + ".lua").read_text() == demo and 'SHELL app_show ["happy",0,16777215]' not in soutc, (sc, new))
-
-    # Home stops the app without changing the stored source.
-    hist_before = set((sdir / ".history").glob("badge-*.lua")) if (sdir / ".history").is_dir() else set()
-
-    async def went_home(sess):
-        for _ in range(60):
-            if any(e["name"] == "home" for e in list(ctx["script_events"])[:5]):
-                break
-            await asyncio.sleep(0.05)
-        await asyncio.sleep(0.3)
-        return {"hash": sess.script_hash, "file": (sdir / "badge.lua").exists()}
-    sh, kouth, _ = await script_run(4, went_home, env={"JV_HOME_AT": "1500"})
-    hist_after = set((sdir / ".history").glob("badge-*.lua")) if (sdir / ".history").is_dir() else set()
-    new_hist = sorted(hist_after - hist_before)
-    check("Home parks the running app and preserves the server copy",
-          "HOME" in kouth and "GESTURE home" not in kouth and sh.get("file") is True
-          and sh.get("hash") == "" and not new_hist and (sdir / "badge.lua").read_text() == demo,
-          (sh, [l for l in kouth if "HOME" in l or "SHELL" in l][:6], [p.name for p in new_hist]))
-    (sdir / "badge.lua").write_text(demo)
+    check("after a crash while the app ran: the badge does not start it (it stays in Kept), and Jarvis does not send it",
+          sc.get("hash") == "" and sc.get("note") == "parked" and "script_status" not in new
+          and 'SHELL app_show ["happy",0,16777215]' not in soutc, (sc, new))
 
     async def remove(sess):
         await asyncio.sleep(0.3)
-        # refused (a syntax error): 422, the file goes back, the badge goes on with its script
-        async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": sad}) as r:
-            first_ok = r.status == 200
-        async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "this is not lua"}) as r:
-            syntax = (r.status, await r.json())
+        # a new app (the paused one is not open); then one refused (a syntax error): 422, the badge
+        # goes on with the app it ran
+        first_status, first_answer = await install(sad)
+        syntax = await install("this is not lua")
         await asyncio.sleep(0.3)
-        kept_file = (sdir / "badge.lua").read_text()
         kept_hash = sess.script_hash
-        # a new script learns where things stand at its start (link, phase), not only on changes
-        async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Link'} end, "
-                                   "update = function(s, e, fx) if e.type == 'link' then fx.send('link_now', e.state) end end}"}) as r:
-            sticky_ok = r.status == 200
+        # an app learns where things stand at its start (link, phase), not only on changes
+        sticky_status, _ = await install("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Link'} end, "
+                                         "update = function(s, e, fx) if e.type == 'link' then fx.send('link_now', e.state) end end}")
         await asyncio.sleep(0.4)
         link_now = next((e["data"] for e in ctx["script_events"] if e["name"] == "link_now"), None)
         good_hash = sess.script_hash
         cnonce, snonce = sess.nonces
         sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "badge", "")
         sess.script_waiter = asyncio.get_running_loop().create_future()
-        await sess.send("script", name="badge", code="", sig=sig)
+        await sess.send("script", name="badge", code="", sig=sig)        # no longer an install
         refused = await asyncio.wait_for(sess.script_waiter, 2)
-        assert not refused["ok"] and "explicit" in refused["error"] and sess.script_hash == good_hash
-        async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Frames'} end, "
-                                   "update = function(s, e) if e.type == 'frame' then error('bad drawing') end end, "
-                                   "tick = function() return 'frame' end}"}) as r:
-            assert r.status == 422 and "bad drawing" in (await r.json())["error"]
-            assert sess.script_hash == good_hash
-        async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Oops'} end, "
-                                   "update = function(s, e, fx) if e.type == 'start' then fx.remember('failed_trial', 1) oops() end end}"}) as r:
-            bad = await r.json()
-            assert r.status == 422 and sess.script_hash == good_hash, (r.status, bad)
-            assert hashlib.sha256((sdir / "badge.lua").read_bytes()).hexdigest() == good_hash
+        assert not refused["ok"] and "Unknown app request" in refused["error"] and sess.script_hash == good_hash, refused
+        status, answer = await install("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Frames'} end, "
+                                       "update = function(s, e) if e.type == 'frame' then error('bad drawing') end end, "
+                                       "tick = function() return 'frame' end}")
+        assert status == 422 and "bad drawing" in answer["error"] and sess.script_hash == good_hash, (status, answer)
+        status, bad = await install("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Oops'} end, "
+                                    "update = function(s, e, fx) if e.type == 'start' then fx.remember('failed_trial', 1) oops() end end}")
+        bad["sent"] = bad.get("sent")
+        assert status == 422 and sess.script_hash == good_hash, (status, bad)
         await asyncio.sleep(0.5)
         assert not any(e["name"] == "call:remember" and "failed_trial" in str(e["data"])
                        for e in ctx["script_events"])
         err = next((e["data"] for e in ctx["script_events"] if e["name"] == "script_error"), None)
-        async with http.post(f"http://127.0.0.1:{JV}/api/script",
-                             json={"code": ""}) as r:
-            gone = await r.json()
+        _, gone = await install("")
         await asyncio.sleep(0.4)
-        return {"bad": bad, "err": err, "gone": gone, "hash": sess.script_hash, "first_ok": first_ok,
-                "syntax": syntax, "kept_file": kept_file, "kept_hash": kept_hash, "sticky_ok": sticky_ok,
-                "link_now": link_now}
+        return {"bad": bad, "err": err, "gone": gone, "hash": sess.script_hash, "first": (first_status, first_answer),
+                "syntax": syntax, "kept_hash": kept_hash, "sticky_status": sticky_status, "link_now": link_now}
     s3, sout3, serr3 = await script_run(8, remove)
-    check("a script the badge refuses (syntax error): 422 with its error, the file and the badge keep the previous one",
-          s3.get("first_ok") and s3["syntax"][0] == 422 and "syntax error" in s3["syntax"][1].get("error", "")
-          and s3["kept_file"] == sad and s3["kept_hash"] == hashlib.sha256(sad.encode()).hexdigest()
-          and 'SHELL app_show ["sad",0,16777215]' in sout3 and sout3.count('SHELL app_show ["sad",0,16777215]') >= 1, (s3.get("syntax"), s3.get("kept_file")))
-    check("a new script gets the current link state at its start", s3.get("sticky_ok") and s3.get("link_now") == "online",
+    check("an app the badge refuses (syntax error): 422 with its error, the badge keeps the app it ran",
+          (s3.get("first") or [0])[0] == 200 and s3["syntax"][0] == 422 and "syntax error" in s3["syntax"][1].get("error", "")
+          and s3["kept_hash"] == s3["first"][1].get("hash") != demo_hash
+          and 'SHELL app_show ["sad",0,16777215]' in sout3, (s3.get("syntax"), s3.get("first")))
+    check("an app gets the current link state at its start", s3.get("sticky_status") == 200 and s3.get("link_now") == "online",
           s3.get("link_now"))
-    check("a script that fails at run time reports the error to Jarvis (script_error, with the line)",
-          s3.get("bad", {}).get("sent") and "oops" in str(s3.get("err")) and ":1:" in str(s3.get("err")), s3.get("err"))
-    check("POST /api/script with empty code removes it: the file goes, the badge stops and forgets it",
-          s3.get("gone", {}).get("ok") and s3.get("hash") == "" and not (sdir / "badge.lua").exists()
-          and "SHELL app_show [null,0,0]" in sout3, (s3, sout3[-4:]))
+    check("an app that fails as it starts is refused by the badge's check, with the error and its line",
+          s3.get("bad", {}).get("sent") and "oops" in s3["bad"].get("error", "") and ":2:" in s3["bad"]["error"], s3.get("bad"))
+    check("POST /api/script with empty code goes Home: the badge stops the app (it stays in Kept)",
+          s3.get("gone", {}).get("ok") and s3.get("hash") == "" and "SHELL app_show [null,0,0]" in sout3, (s3, sout3[-4:]))
     from jarvis.scripts import MAX_CODE
     for code in ("x" * (MAX_CODE + 1), "棋" * (MAX_CODE // 3 + 1)):
-        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": code}) as r:
-            size_error = (await r.json()).get("error", "")
-            check(f"{len(code.encode())} source bytes refused before saving",
-                  r.status == 400 and f"at most {MAX_CODE}" in size_error
-                  and not (sdir / "badge.lua").exists(), size_error)
+        status, answer = await install(code)
+        check(f"{len(code.encode())} source bytes refused before sending",
+              status == 400 and f"at most {MAX_CODE}" in answer.get("error", ""), answer)
     # the rest of the API: the screen, sound, the battery, and what scripts ask of Jarvis
     rich = """
 local ui = use 'ui'
@@ -542,15 +532,23 @@ ui.app{{
             "  end,\n"
             "  update = function(s, e) if e.type == 'message' then s.mine = e.data.mine == true end end,\n"
             "}\n")
-    (sdir / "badge.lua").write_text(prog)
+
+    def kept_files():
+        """The libraries the badge keeps (its apps' records are dot files beside them)."""
+        return sorted(p.name for p in files_dir.iterdir() if not p.name.startswith(".")) if files_dir.exists() else None
 
     async def home_run(sess):
         for _ in range(100):
-            if sess.script_hash == js.sha(prog) and "shell" in (sess.files or {}):
+            if sess.sync_task and sess.sync_task.done():
+                break
+            await asyncio.sleep(0.05)
+        _, answer = await install(prog)
+        for _ in range(100):
+            if sess.script_hash == answer.get("hash") and "shell" in (sess.files or {}):
                 break
             await asyncio.sleep(0.05)
         await asyncio.sleep(0.8)                                    # (the shell starts, says so)
-        out = {"files": sorted(sess.files or {}), "hash_ok": sess.script_hash == js.sha(prog),
+        out = {"files": sorted(sess.files or {}), "hash_ok": bool(answer.get("hash")) and sess.script_hash == answer.get("hash"),
                "shell": "shell" in (sess.files or {})}
         seq = ctx["turn_seq"]
         async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": "show a countdown"}):
@@ -591,9 +589,9 @@ ui.app{{
     check("the badge gets the libraries (the system UI: ui, check, facekit, gestures, halo, sfx, shell...; and motion, "
           "which Jarvis syncs); the shell starts (it draws the face) and the program runs beside it",
           hr.get("files") == sorted(set(js.SYSTEM_UI) | {"motion"}) and hr.get("hash_ok") and hr.get("shell")
-          and sorted(p.name for p in files_dir.iterdir()) == ["motion"]
+          and kept_files() == ["motion"]
           and any(l.startswith("SCREEN shell") for l in south) and "script shell running" in serrh,
-          (hr.get("files"), hr.get("hash_ok"), sorted(p.name for p in files_dir.iterdir()) if files_dir.exists() else None))
+          (hr.get("files"), hr.get("hash_ok"), kept_files()))
     check("badge_show: Jarvis's LLM puts a countdown on the screen (large digits in a ring); it rings, "
           "Jarvis says what it was given, and the badge tells Jarvis",
           any(t["name"] == "badge_show" and t["ok"] for t in tc.get("tools") or [])
@@ -645,11 +643,10 @@ ui.app{{
           and sum("script badge running" in l for l in err3.splitlines()) == 0
           and sum("script shell running" in l for l in err3.splitlines()) == 1
           and "extra" in r3.get("files", {}) and "extra" not in r4.get("files", {})
-          and sorted(p.name for p in files_dir.iterdir()) == ["motion"],
+          and kept_files() == ["motion"],
           (sent_files(err2), sent_files(err3), sent_files(err4),
            [l for l in err3.splitlines() if "running" in l]))
     shutil.rmtree(sdir / "lib")
-    (sdir / "badge.lua").unlink()
 
     # Permissions (server/jarvis/grants.py): what a program may do through Jarvis
     from jarvis import grants as jgrants
@@ -738,6 +735,7 @@ ui.app{{
             await asyncio.sleep(0.2)
         async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": NET, "allow": ["internet", "speak"]}) as r:
             out["net_push"] = r.status
+            net_app = (sess.programs or {}).get((await r.json()).get("hash"))     # NET as installed
         await asyncio.sleep(0.5)
         ctx["script_events"].clear()
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg", json={"data": {}}) as r:
@@ -754,12 +752,12 @@ ui.app{{
         out["grant_by_program"] = await asyncio.create_task(in_origin("program", ["internet"], lambda: execute(
             hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))))
         out["grant_asked"] = await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
-        out["grant_pending"] = sorted(jgrants.recorded(ctx, NET))
+        out["grant_pending"] = sorted(jgrants.recorded(ctx, net_app) or ())
         await wearer_says("不行")
-        out["after_no"] = sorted(jgrants.recorded(ctx, NET))
+        out["after_no"] = sorted(jgrants.recorded(ctx, net_app) or ())
         await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
         await wearer_says("yes, go ahead")
-        out["grant_back"] = sorted(jgrants.recorded(ctx, NET))
+        out["grant_back"] = sorted(jgrants.recorded(ctx, net_app) or ())
         out["mem"] = sorted(p.name for p in sdir.glob("*.memory.json"))
         # badge_show's spoken end is Jarvis's own words: said even for a program without speak
         shutil.copytree(ROOT / "badge_scripts" / "lib", sdir / "lib", dirs_exist_ok=True)
@@ -776,7 +774,6 @@ ui.app{{
     NET = ("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Net'} end, "
            "update = function(s, e, fx) if e.type == 'message' then fx.fetch('https://example.com/y', 'fetched') "
            "fx.remember('mine', 1) end end}\n")
-    (sdir / "badge.lua").unlink(missing_ok=True)
     pr, pout, perr = await script_run(45, perms_run, env={"JV_FILES_DIR": str(tmp / 'perm_files')})
     check("a program granted nothing (the admin API naming none): say, fetch, a web picture, tell and "
           "commands are refused; ask() and remember() are free",
@@ -818,11 +815,10 @@ ui.app{{
           {k: pr.get(k) for k in ("home_push", "show", "show_denied", "show_said")})
     check("no memory errors with permissions", "ERROR: AddressSanitizer" not in perr and "runtime error" not in perr,
           perr[-400:])
-    (sdir / "badge.lua").unlink(missing_ok=True)
 
     # The badge's IMU (motion): imu() for scripts; a shake (the shell sees it: gestures.lua) goes to the
     # script and to Jarvis, where a standing instruction on "shake" runs
-    (sdir / "badge.lua").write_text(
+    imu_app = (
         "local ui = use 'ui'\n"
         "ui.app{\n"
         "  init = {frames = 0},\n"
@@ -842,6 +838,8 @@ ui.app{{
 
     async def shake_run(sess):
         hv = Badge(ctx, sess)
+        await js.settled(sess)
+        _, installed = await install(imu_app)
         added = await execute(hv, "standing_add", json.dumps({"instruction": "Say: shaken.", "on": "shake"}))
         again = await execute(hv, "standing_add", json.dumps({"instruction": "say: shaken.", "on": "shake"}))
         jgrants.origin.set(("standing", frozenset()))                 # as in a turn an instruction started
@@ -857,7 +855,7 @@ ui.app{{
         items = len(jstanding.store(ctx).items)
         jstanding.store(ctx).items.clear()
         return {"added": added, "again": again, "from_standing": from_standing, "items": items,
-                "model_turns": ctx["turn_seq"] - seq, "events": evs}
+                "model_turns": ctx["turn_seq"] - seq, "events": evs, "hash": installed.get("hash")}
     nr, outn, errn = await script_run(8, shake_run, env={"JV_SHAKE_AT": "2000"})
     ev = nr.get("events", {})
     check("the badge's IMU: imu() for scripts (held upright and still: pitch and roll 0, 1 g)",
@@ -875,15 +873,14 @@ ui.app{{
     check("the same instruction again is not added twice; carrying one out cannot add instructions",
           (nr.get("again") or {}).get("already") and nr.get("items") == 1
           and not (nr.get("from_standing") or {}).get("ok"), (nr.get("again"), nr.get("items"), nr.get("from_standing")))
-    imu_hash = js.sha((sdir / "badge.lua").read_text())
-    (sdir / "badge.lua").unlink()
+    imu_hash = nr.get("hash")
 
     # Wi-Fi: Jarvis keeps and forgets networks on the badge (the admin page); swiping down opens Quick Controls and Wi-Fi opens the
     # setup hotspot (the shell asks the kernel: sys('wifi_setup')), and a tap closes it
     async def wifi_run(sess):
         await js.settled(sess)
-        check("reconnect without a server file keeps the IMU app", sess.script_hash == imu_hash)
-        error = await js.try_on(sess, ctx, "")
+        check("reconnect: the badge starts the IMU app again by itself", bool(imu_hash) and sess.script_hash == imu_hash)
+        error = await js.install_app(sess, ctx, "")
         check("explicit stop exposes the Wi-Fi controls", error is None, error)
         out = {}
         for key, body in [("set", {"ssid": "Home net", "password": "correct horse"}), ("forget", {"forget": "Home net"}),
@@ -924,13 +921,13 @@ ui.app{{
                 if ctx["turn_seq"] > t0:
                     break
                 await asyncio.sleep(0.05)
-            f = sdir / "badge.lua"
+            code = (sess.programs or {}).get(sess.script_hash) if sess.script_hash else None
             pending = list((tmp / "libraries").glob(".update-*"))
             out[key] = {"tools": ctx["turns"][0].get("tools") if ctx["turn_seq"] > t0 else None,
                         "staged": [p.read_text().partition("\n")[2] for p in pending],
                         "reply": ctx["turns"][0].get("reply") if ctx["turn_seq"] > t0 else None,
                         "attempts": len(fake["program_requests"]) - n0,
-                        "file": f.read_text() if f.exists() else None, "hash": sess.script_hash}
+                        "file": code, "hash": sess.script_hash}
         return out
     fake["program_requests"].clear()
     pg, soutp, serrp = await script_run(60, programmed)
@@ -953,10 +950,11 @@ ui.app{{
     check("a program that keeps failing: three tries, then the old one stays (file and badge) and Jarvis says so",
           fl.get("attempts") == 3 and fl.get("file") == br.get("file") and fl.get("hash") == br.get("hash")
           and fl["tools"][0]["ok"] is False and "did not work" in (fl.get("reply") or ""), fl)
-    hist = sorted((sdir / ".history").glob("badge-*.lua")) if (sdir / ".history").exists() else []
-    check("'back to normal': the program is removed; the ones before are kept in .history",
+    kept = sorted((sdir / ".revisions").glob("[0-9a-f]" * 64)) if (sdir / ".revisions").exists() else []
+    check("'back to normal': the badge goes Home (the app stays in Kept); Jarvis keeps every version it installed",
           rs.get("tools") and rs["tools"][0]["ok"] and rs.get("file") is None and rs.get("hash") == ""
-          and len(hist) >= 1, (rs, [h.name for h in hist]))
+          and any(k.name == hp.get("hash") for k in kept) and any(k.name == br.get("hash") for k in kept),
+          (rs, [k.name[:12] for k in kept]))
     check("no memory errors with scripts", all("ERROR: AddressSanitizer" not in e and "runtime error" not in e
                                                for e in (serr1, serr2, serr3, serrc, serrp, serrr, serrw, errw)), (serr1 + serr2 + serr3 + serrc + serrp + serrr + serrw + errw)[-600:])
 
@@ -965,7 +963,7 @@ ui.app{{
         assert r.status == 200
     out2, _ = await run_badge(4)
     check("revoked: the badge reports it, keeps its key and does not pair again by itself",
-          any("does not know this badge" in l for l in out2) and not any(l.startswith("LINK PAIRING") for l in out2)
+          any(l == "LINK OFFLINE unregistered" for l in out2) and not any(l.startswith("LINK PAIRING") for l in out2)
           and key_file.read_text() == stored, out2[:5])
     out3, _ = await run_badge(12, env={"JV_AUTO_FORGET": "1"})
     dev3, _, key3 = key_file.read_text().partition(":")
@@ -1011,7 +1009,7 @@ ui.app{{
           and len(hello.get("cnonce", "")) == 32, hello)
     check("its fake proof is refused: no auth, no audio, nothing more is sent to it",
           not [t for t in seen["after"] if t not in ("CLOSE", "CLOSED", "CLOSING")]
-          and any("pretends to be Jarvis" in l for l in out4)
+          and any(l == "LINK OFFLINE impostor" for l in out4)
           and not any(l.startswith("LINK ONLINE") for l in out4), (seen["after"], out4[:5]))
     seen.update(hello=None, after=[])
     rd.real = True

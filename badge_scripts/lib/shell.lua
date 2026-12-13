@@ -275,6 +275,11 @@ rt.on('app_show', function(text, ms, rgb)
   used()
   captions.show(text, ms, rgb)
 end)
+-- The app's brightness(): lit at once unless the screen rests (then it lights at it on waking).
+rt.on('app_light', function(pct)
+  prefs.app_light(pct)
+  if not resting then rt.sys('backlight', prefs.light()) end
+end)
 rt.on('app', function(st)
   if restoring_sleep then restoring_sleep=false else used() end
   -- An app taking the screen takes it from an answer shown before it (that answer becomes a line).
@@ -517,7 +522,7 @@ local function draw_frame(dt)
     (link=='online' and 'Ask again' or interrupted and 'Link lost' or 'Offline')
   local line=full_line(v)
   local status=G.status{view=v,panel=system_view(v),voice=voice_state,retry=retry,link=G.signal(connection),
-    why=link=='offline' and detail=='no Wi-Fi' and 'No Wi-Fi' or nil,
+    why=link=='offline' and detail=='no_wifi' and 'No Wi-Fi' or nil,
     alert=widgets.alert(),line=line and widgets.line(line)}
   local flag=(status.ring or status.pill) and (status.ring or '')..'|'..(status.pill or '') or nil
   if v~=owner then

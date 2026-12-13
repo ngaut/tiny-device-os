@@ -21,7 +21,6 @@ function pen.finish()
   return out
 end
 
-function pen.judging() return L.facts ~= nil end
 function pen.page(key) return L.pages[key] end
 
 local function flaw(rule, msg, ...)

@@ -32,6 +32,7 @@ from jarvis import config, scripts as S                          # noqa: E402
 from jarvis.backends import LLM                                  # noqa: E402
 from scripts.badge_screen import decode_screen, png              # noqa: E402
 from scripts.checkout_tmp import SIM, TMP                        # noqa: E402
+from scripts.journeys.simulator import JarvisApp  # noqa: E402 (a Kept Jarvis app that starts at boot)
 from scripts.journeys.simulator import Simulator                 # noqa: E402
 from scripts.update_badge_ui import package, LIB                 # noqa: E402
 
@@ -99,7 +100,7 @@ class Badge:
         files = self.folder / "files"
         files.mkdir(parents=True, exist_ok=True)
         (files / ".system-ui").write_bytes(package())
-        (files / "key.lua").write_bytes(self.code.encode())
+        JarvisApp(files).write_bytes(self.code.encode())
         env = {k: v for k, v in os.environ.items() if not k.startswith("JV_")}
         env.update(JV_FILES_DIR=str(files), JV_KEY_FILE=str(files / "key"), JV_JOURNEY_IO="1",
                    ASAN_OPTIONS="detect_leaks=0")

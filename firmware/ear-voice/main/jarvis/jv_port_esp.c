@@ -229,10 +229,6 @@ bool jv_key_save(const char *key)
     return ok;
 }
 
-/* The script: a file in the app's appdata directory (app_data_store: atomic and CRC-checked).
-   Without appdata it is not kept, and Jarvis sends it again after a restart. */
-#define SCRIPT_FILE "script.lua"
-
 bool jv_script_pause(char digest[65], bool write)
 {
     hal_nvs_ensure();
@@ -252,20 +248,6 @@ bool jv_script_pause(char digest[65], bool write)
     }
     nvs_close(h);
     return rc == ESP_OK;
-}
-
-bool jv_script_store_load(char **code)
-{
-    size_t n;
-    *code = NULL;
-    return app_data_store_open() && app_data_store_load(SCRIPT_FILE, code, &n);
-}
-
-bool jv_script_store_save(const char *code)
-{
-    size_t n = code ? strlen(code) : 0;
-    if (!app_data_store_open()) return false;
-    return n ? app_data_store_save(SCRIPT_FILE, code, n) : app_data_store_delete(SCRIPT_FILE);
 }
 
 /* The files: "lib-<name>" in the app's appdata directory (app_data_store: header, CRC, atomic

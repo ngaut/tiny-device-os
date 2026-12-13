@@ -5,7 +5,6 @@ set -e
 S=/tmp/jarvis
 mkdir -p "$S/logs"
 [ -d "$S/badge_scripts" ] || cp -r /app/badge_scripts "$S/badge_scripts"
-mkdir -p "$S/face_styles"
 key=$(python -c 'import secrets; print(secrets.token_hex(24))')
 sed "s/@DEVICE_KEY@/$key/" /app/deploy/vercel/cloud.toml > "$S/config.toml"
 cd /app

@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import time
 from pathlib import Path
 
@@ -32,8 +33,10 @@ def _dir(ctx):
     return Path(ctx["cfg"]["server"].get("scripts_dir") or "badge_scripts")
 
 
-def path_for(ctx):
-    return (ctx.get("app_dir") or _dir(ctx)) / "badge.lua"
+def app_dir(ctx):
+    """Where Jarvis keeps what it knows of this badge's apps: .revisions/ (every version it installed),
+    the undo record and the apps' shared memory (badge.memory.json)."""
+    return ctx.get("app_dir") or _dir(ctx)
 
 
 # ---------------------------------------------------------------- files kept on the badge
@@ -114,14 +117,6 @@ async def sync_files(sess, ctx):
         return None
 
 
-def wanted(ctx):
-    """The code the badge should run ("" for none)."""
-    try:
-        return path_for(ctx).read_text(encoding="utf-8-sig")    # an editor's BOM is not Lua
-    except (OSError, ValueError, UnicodeDecodeError):
-        return ""
-
-
 def check(code, *, library=False):
     """Why the badge could not take `code` at all, or None."""
     size = len(code.encode())
@@ -143,25 +138,6 @@ def transfer_wait(code, *, reading=False, install=False):
 
 def sha(code):
     return hashlib.sha256(code.encode()).hexdigest() if code else ""
-
-
-def _write(ctx, code, history=False):
-    p = path_for(ctx)
-    old = wanted(ctx) if history else None
-    if history and old and old != code:
-        h = p.parent / ".history"
-        h.mkdir(parents=True, exist_ok=True)
-        (h / f"badge-{time.strftime('%Y%m%d-%H%M%S')}.lua").write_text(old, encoding="utf-8")
-        for stale in sorted(h.glob("badge-*.lua"))[:-20]:             # the last 20
-            stale.unlink(missing_ok=True)
-    if code:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(code, encoding="utf-8")
-        tmp.replace(p)
-    else:
-        p.unlink(missing_ok=True)
-    return old
 
 
 async def try_on(sess, ctx, code, *, target=None, command=None):
@@ -198,9 +174,10 @@ def _known(sess, code):
         sess.programs.pop(next(iter(sess.programs)))
 
 
-async def push(sess, ctx, code, *, target=None, command=None):
-    """Send the program `code` to this badge, and it answers script_status. False if it cannot take
-    scripts."""
+async def push(sess, ctx, code, *, target=None, command):
+    """Send the program `code` to this badge with `command` (new@, edit@ or reset@ and the hash of
+    the app it changes: app_host.c install_remote), and it answers script_status. False if it
+    cannot take scripts."""
     if getattr(sess, "script_hash", None) is None:
         return False
     why = await sync_files(sess, ctx)                   # the libraries first
@@ -222,16 +199,12 @@ async def push(sess, ctx, code, *, target=None, command=None):
     _known(sess, code)
     key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
     cnonce, snonce = sess.nonces
-    # The name is covered by the signature. An ordinary empty update
-    # must never be mistaken for a deliberate removal by the badge.
-    name = command or (sess.node[:31] if code else "reset")
-    await sess.send(P.SCRIPT, name=name, code=code, sig=auth.script_sig(key, snonce, cnonce, name, code))
+    # The command is covered by the signature: a captured install cannot be replayed as another.
+    await sess.send(P.SCRIPT, name=command, code=code, sig=auth.script_sig(key, snonce, cnonce, command, code))
     log.info("badge: sent script (%d bytes, %s)", len(code), sha(code)[:12] or "remove")
     return True
 
 
-# None of these is an instruction to delete.
-LOCAL_NOTES = ("parked", "local app", "generated")
 APP_CHANGED = "App changed. Open the intended app and try again."
 APP_HEADER = re.compile(r"^-- jarvis-app ([0-9a-f]{32}) ([^\r\n]+)\n")
 
@@ -241,11 +214,11 @@ def revision_source(ctx, sess, digest=None):
     digest = sess.script_hash if digest is None else digest
     if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
         return None
-    source = (getattr(sess, "programs", {}) or {}).get(digest) or wanted(ctx)
-    if sha(source) == digest:
+    source = (getattr(sess, "programs", {}) or {}).get(digest)
+    if source and sha(source) == digest:
         return source
     try:
-        source = (path_for(ctx).parent / ".revisions" / digest).read_text(encoding="utf-8")
+        source = (app_dir(ctx) / ".revisions" / digest).read_text(encoding="utf-8")
     except (OSError, ValueError):
         return None
     return source if sha(source) == digest else None
@@ -274,7 +247,7 @@ async def revision_request(sess, ctx, operation, digest="", code=""):
 
 
 def remember_revision(ctx, code):
-    folder = path_for(ctx).parent / ".revisions"
+    folder = app_dir(ctx) / ".revisions"
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / sha(code)
     tmp = dest.with_suffix(".tmp")
@@ -293,7 +266,7 @@ def brief(err):
 
 
 def _undo_file(ctx):
-    return path_for(ctx).parent / ".revisions" / "undo.json"
+    return app_dir(ctx) / ".revisions" / "undo.json"
 
 
 def remember_undo(ctx, app_id, code):
@@ -340,48 +313,49 @@ def activity(sess, ctx, state):
 
 
 async def sync(sess, ctx):
-    """On connect, only replace the app if the server has a nonblank copy."""
-    have = getattr(sess, "script_hash", None)
-    if have is None:
+    """On connect: what Jarvis knows of the app the badge runs, and the libraries. Jarvis never starts
+    an app here: the badge starts the one that ran last itself (app_host.c app_host_boot)."""
+    if getattr(sess, "script_hash", None) is None:
         return
-    if getattr(sess, "script_note", None) == "generated":
-        source = revision_source(ctx, sess)
-        if source:
-            _known(sess, source)
-        if sess.files is not None:
-            await sync_files(sess, ctx)
-        return
-    if getattr(sess, "script_note", None) in LOCAL_NOTES:
-        log.info("badge: preserving local navigation on reconnect")
-        return
-    code = wanted(ctx)
-    if have and sha(code) == have:   # what it runs now, before any wait: its calls
-        _known(sess, code)           # during the sync need its permissions
+    source = revision_source(ctx, sess)
+    if source:
+        _known(sess, source)                 # its calls during the sync need its permissions
     if sess.files is not None:
         why = await sync_files(sess, ctx)
         if why:
             log.warning("badge: %s", why)
-    note = getattr(sess, "script_note", None)
-    if note in LOCAL_NOTES or sess.script_hash != have:
-        return
-    if note:            # e.g. it stopped its script after a crash: only an explicit /api/script sends one
-        sess.script_error = note
-        log.warning("badge: no script: %s (POST /api/script to send it again)", note)
-        _events(ctx).appendleft({"name": "script_note", "data": note, "t": time.strftime("%H:%M:%S")})
-        return
-    code = wanted(ctx)
-    # Re-read after library sync. Missing, unreadable or truncated server state
-    # must never produce a signed removal. Explicit stops use push directly.
-    if APP_HEADER.match(code):
-        return  # Kept catalog entries launch only by explicit selection.
-    if not code.strip():
-        if have:
-            log.info("badge: keeping installed app (no readable, nonblank server copy)")
-        return
-    if sha(code) != have:
-        await push(sess, ctx, code)
-    else:
-        _known(sess, code)                                  # it runs it already
+
+
+ADMIN_TITLE = "Mac app"
+
+
+def as_app(ctx, code, title=None):
+    """`code` as a Jarvis app: its own `-- jarvis-app <id> <title>` line, or one added. The admin's
+    programs share an id while one stays open, so pushing again edits it in place."""
+    if not code or APP_HEADER.match(code):
+        return code
+    app_id = ctx.setdefault("admin_app", secrets.token_hex(16))
+    title = " ".join(str(title or ADMIN_TITLE).split()).encode()[:96].decode("utf-8", "ignore") or ADMIN_TITLE
+    return f"-- jarvis-app {app_id} {title}\n" + code
+
+
+def _runs(ctx, sess, app_id):
+    """Does this badge have the Jarvis app `app_id` open?"""
+    if not app_id or getattr(sess, "script_note", None) != "generated":
+        return False
+    header = APP_HEADER.match(revision_source(ctx, sess) or "")
+    return bool(header) and header[1] == app_id
+
+
+async def install_app(sess, ctx, code):
+    """Install the Jarvis app `code` (as_app) on this badge: an edit of the open app when it is the
+    same app (its id), else a new one in Kept. "" goes Home. None when it runs, else the error."""
+    if not code:
+        return await try_on(sess, ctx, "", command="reset")
+    target = (sess.script_hash, getattr(sess, "script_note", None))
+    if _runs(ctx, sess, APP_HEADER.match(code)[1]):
+        return await try_on(sess, ctx, code, target=target, command="edit@" + target[0])
+    return await try_on(sess, ctx, code, target=target, command="new@" + (target[0] or ""))
 
 
 def handle(sess, ctx, m):
@@ -472,6 +446,8 @@ def setup(app, ctx_key):
                                      content_type="application/json")
 
     async def api_script(request):
+        """Install a program on the online badge as a Jarvis app (as_app), with the permissions it
+        names (all by default: the admin's own); "" goes Home."""
         ctx = request["badge_ctx"]
         b = await body_of(request)
         code = b.get("code")
@@ -483,16 +459,18 @@ def setup(app, ctx_key):
         allow = b.get("allow", list(grants.PERMS))            # the admin API: all, unless it names less
         if not isinstance(allow, list) or any(a not in grants.PERMS for a in allow):
             return web.json_response({"ok": False, "error": f"allow: a list of {', '.join(grants.PERMS)}"}, status=400)
-        if code:
-            grants.set_program(ctx, code, allow, "badge")
         sessions = list(_sessions(ctx))
-        errors = await asyncio.gather(*(try_on(s, ctx, code) for s in sessions))
+        if not any(_runs(ctx, s, ctx.get("admin_app")) for s in sessions):
+            ctx.pop("admin_app", None)            # not open: a new app (its old id may be in Kept)
+        app = as_app(ctx, code, b.get("title"))
+        if app:
+            remember_revision(ctx, app)
+            grants.set_program(ctx, app, allow, "badge")
+        errors = [e for e in await asyncio.gather(*(install_app(s, ctx, app) for s in sessions)) if e]
         sent = [s.id for s in sessions]
-        if any(errors):
-            return web.json_response({"ok": False, "error": next(e for e in errors if e),
-                                      "sent": sent}, status=422)
-        _write(ctx, code)
-        return web.json_response({"ok": True, "hash": sha(code), "sent": sent})
+        if errors:
+            return web.json_response({"ok": False, "error": errors[0], "sent": sent}, status=422)
+        return web.json_response({"ok": True, "hash": sha(app), "sent": sent})
 
     async def api_script_msg(request):
         ctx = request["badge_ctx"]
@@ -512,16 +490,13 @@ def setup(app, ctx_key):
 
     async def api_scripts(request):
         ctx = request["badge_ctx"]
-        root = _dir(ctx)
-        code = wanted(ctx)
-        files = [{"file": path_for(ctx).name, "bytes": len(code.encode()), "hash": sha(code)}] if code else []
         online = [{"session": s.id,
-                   "runs": getattr(s, "script_hash", None), "error": getattr(s, "script_error", None),
-                   "current": getattr(s, "script_hash", None) == sha(wanted(ctx)),
+                   "runs": getattr(s, "script_hash", None), "note": getattr(s, "script_note", None),
+                   "error": getattr(s, "script_error", None),
                    "files": getattr(s, "files", None),
                    "shell_error": getattr(s, "shell_error", None)}
                   for s in ctx["sessions"].values() if getattr(s, "script_hash", None) is not None]
-        return web.json_response({"dir": str(root), "files": files, "online": online, "events": list(_events(ctx))})
+        return web.json_response({"dir": str(app_dir(ctx)), "online": online, "events": list(_events(ctx))})
 
     app.router.add_post("/api/script", api_script)
     app.router.add_post("/api/script-msg", api_script_msg)

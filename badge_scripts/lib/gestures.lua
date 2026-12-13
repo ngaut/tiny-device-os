@@ -231,10 +231,26 @@ function G.unlinked(at)
     since = at, requests = 0}
 end
 
+-- The kernel reports why it is offline (the link's detail) and why Wi-Fi failed (sys('wifi').problem) as
+-- codes (abi/kernel.toml offline_reasons, wifi_problems); what the wearer reads is here.
+G.OFFLINE = {no_wifi = 'No Wi-Fi', cloud_timeout = 'Cloud timed out', tls_failed = 'TLS connection failed',
+  ws_refused = 'WebSocket refused', unreachable = 'Cannot reach Jarvis', pair_send_failed = 'Pair request failed',
+  pair_timeout = 'Pairing timed out', pair_disconnected = 'Pairing disconnected', pair_bad_reply = 'Invalid key reply',
+  key_storage = 'Key storage failed', pair_queue_full = 'Pairing queue full', pair_declined = 'Pairing declined',
+  pair_refused = 'Pairing refused', unregistered = 'Badge not registered', proof_rejected = 'Badge proof rejected',
+  impostor = 'Server key mismatch', no_answer = 'No answer from Jarvis', replaced = 'Session replaced',
+  connection_lost = 'Connection lost', not_found = 'No Mac Jarvis on Wi-Fi'}
+G.WIFI_PROBLEMS = {out_of_range = 'Network out of range', security = 'Wi-Fi security mismatch',
+  sign_in = 'Wi-Fi sign-in failed', join_failed = 'Wi-Fi join failed', signal_lost = 'Wi-Fi signal lost',
+  dropped = 'Wi-Fi dropped', start_failed = 'Wi-Fi start failed', scan_failed = 'Wi-Fi scan failed',
+  address_lost = 'Wi-Fi address lost', no_ip = 'No IP address', join_timeout = 'Wi-Fi join timed out',
+  none_nearby = 'No saved network nearby'}
+function G.wifi_problem(code) return code and (G.WIFI_PROBLEMS[code] or code) end
+
 function G.wifi_stage(net)
   if net.waiting_ip then return 'Getting IP address' end
   if net.status == 'joining' then return 'Joining Wi-Fi' end
-  return net.problem or (net.status == 'searching' and 'Finding Wi-Fi') or 'no Wi-Fi'
+  return G.wifi_problem(net.problem) or (net.status == 'searching' and 'Finding Wi-Fi') or 'No Wi-Fi'
 end
 
 function G.link(old, state, why, net, at)
@@ -250,13 +266,8 @@ function G.link(old, state, why, net, at)
     if old.link ~= state then s.requests = s.requests + 1 end
     s.stage = detail == 'approval' and (s.route .. ' wants approval') or (s.route .. ': waiting for key')
   elseif state == 'offline' then
-    s.stage = detail == 'no Wi-Fi' and G.wifi_stage(net)
-      or detail:find('does not know', 1, true) and 'Badge not registered'
-      or detail:find('pretends', 1, true) and 'Server key mismatch'
-      or detail:find('took over', 1, true) and 'Session replaced'
-      or detail == 'Jarvis not found on this network' and 'No Mac Jarvis on Wi-Fi'
-      or detail ~= '' and detail or 'Offline'
-    if detail ~= 'no Wi-Fi' then s.failure = s.stage else s.failure = net.problem end
+    s.stage = detail == 'no_wifi' and G.wifi_stage(net) or G.OFFLINE[detail] or detail ~= '' and detail or 'Offline'
+    if detail ~= 'no_wifi' then s.failure = s.stage else s.failure = G.wifi_problem(net.problem) end
   elseif state == 'online' then s.stage, s.failure = s.route .. ' online', nil
   elseif state == 'finding' and s.route == 'Mac on Wi-Fi' then s.stage = 'Looking for the Mac'
   else s.stage = 'Connecting to ' .. s.route end

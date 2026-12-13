@@ -11,6 +11,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "server"))
 from scripts.pack_wake_model import pack
 from scripts.update_badge_ui import package, LIB, NAMES
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
+from scripts.journeys.simulator import JarvisApp  # noqa: E402 (a Kept Jarvis app that starts at boot)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,7 +57,7 @@ class WakeWordTests(unittest.TestCase):
             source = ("local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Ticks'} end, "
                       "update = function(s, e) if e.type == 'tick' then print('app tick ' .. e.now) end end, "
                       "tick = function() return 100 end}\n")
-            (root / 'key.lua').write_text(source)
+            JarvisApp(files).write_text(source)
             env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'),
                        JV_IP_DELAY_MS='5000', JV_WAKE_READY='1', JV_STANDBY_AT='1000',
                        JV_WAKE_AT='2000', JV_HOME_AT='', JV_TAPS='', JV_KEYS='', JV_FINGERS='',
@@ -73,7 +74,7 @@ class WakeWordTests(unittest.TestCase):
             self.assertNotIn('BRIGHTNESS', run.stdout[dark + len('BRIGHTNESS 0'):wake])
             self.assertIn('BRIGHTNESS 40', run.stdout[wake:])
             self.assertGreater(run.stderr.count('app tick'), 18)
-            self.assertEqual((root / 'key.lua').read_text(), source)
+            self.assertEqual(JarvisApp(files).read_text(), source)
 
     def test_voice_ring_preserves_app_and_clears(self):
         with tempfile.TemporaryDirectory() as d:
@@ -81,7 +82,7 @@ class WakeWordTests(unittest.TestCase):
             (files/'.system-ui').write_bytes(package())
             source=("local ui=use 'ui' ui.app{full=true,view=function() return ui.canvas{draw=function() gfx.clear(0x00ff00) end} end,"
                     "update=function(s,e) if e.type=='tap' then print('app tapped') end end}")
-            (root/'key.lua').write_text(source)
+            JarvisApp(files).write_text(source)
             env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
                      JV_IP_DELAY_MS='6000',JV_WAKE_READY='1',JV_WAKE_AT='600',
                      JV_VOICE_PHASES='1',JV_TAPS='1700@120:120',ASAN_OPTIONS='detect_leaks=0')
@@ -101,7 +102,7 @@ class WakeWordTests(unittest.TestCase):
                     self.assertTrue(any(p!='07e0' for p in pixels),'No activity ring')
                     idle=run.stdout.split('VOICE_PHASE 3',1)[1]
                     self.assertIn('07e0',idle,'Ring was not cleared')
-                self.assertEqual((root/'key.lua').read_text(),source)
+                self.assertEqual(JarvisApp(files).read_text(),source)
 
 
 if __name__ == '__main__':

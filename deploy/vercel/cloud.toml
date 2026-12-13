@@ -32,7 +32,6 @@ log_cap_mb = 40
 standing_file = "/tmp/jarvis/standing.json"
 grants_file = "/tmp/jarvis/grants.json"
 scripts_dir = "/tmp/jarvis/badge_scripts"
-face_dir = "/tmp/jarvis/face_styles"
 
 [asr]
 backend = "openai"

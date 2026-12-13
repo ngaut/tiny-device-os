@@ -326,7 +326,6 @@ async def restore(hv, title=""):
             target = (sess.script_hash, getattr(sess, "script_note", None))
             err = await install.try_on(sess, ctx, code, target=target, command="new@" + (target[0] or ""))
             if not err:
-                install._write(ctx, code, history=True)
                 await asyncio.to_thread(vault.present, device, version["digest"])
                 result = {"ok": True, "done": f"“{app['title']}” is back in Kept and open on the badge "
                                               f"(removed {_day(app['gone_at'])}).",

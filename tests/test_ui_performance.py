@@ -8,6 +8,7 @@ import unittest
 
 from scripts.update_badge_ui import LIB, NAMES, package
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
+from scripts.journeys.simulator import JarvisApp  # noqa: E402 (a Kept Jarvis app that starts at boot)
 
 
 class UiPerformance(unittest.TestCase):
@@ -39,7 +40,7 @@ rt.after(2600,function() assert(not w.active(),'Close missed its first tap') pri
                         "ui.app{view = function() return ui.page{ui.title 'Ticks'} end,\n"
                         "  update = function(s, e) if e.type == 'tick' then print('app tick') end end,\n"
                         "  tick = function() return 100 end}\n")
-            (root / 'key.lua').write_text(original)
+            JarvisApp(files).write_text(original)
             env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / 'key'),
                        JV_IP_DELAY_MS='6000', JV_TAPS='2300@200:270', ASAN_OPTIONS='detect_leaks=0')
             run = subprocess.run([str(SIM), '127.0.0.1', '1', '-', '3'],
@@ -55,7 +56,7 @@ rt.after(2600,function() assert(not w.active(),'Close missed its first tap') pri
             shown = run.stdout.split('WIFI scan', 1)[-1].split('TAP ', 1)[0]
             self.assertLessEqual(shown.count('SCREEN '), 1, run.stdout)
             self.assertGreaterEqual(run.stderr.count('app tick'), 24)
-            self.assertEqual((root / 'key.lua').read_text(), original)
+            self.assertEqual(JarvisApp(files).read_text(), original)
             print(f'Wi-Fi: {count} callbacks/second; one Close tap worked; app timers kept running.')
 
     def test_ticking_app_repaints_only_what_changed(self):
@@ -65,7 +66,7 @@ rt.after(2600,function() assert(not w.active(),'Close missed its first tap') pri
             files = root / 'files'
             files.mkdir()
             (files / '.system-ui').write_bytes(package())
-            (root / 'key.lua').write_text("""local ui = use 'ui'
+            JarvisApp(files).write_text("""local ui = use 'ui'
 ui.app{
   init = {ticks = 0},
   view = function(s) return ui.page{ui.title 'Seconds', ui.big(tostring(s.ticks // 10)), ui.note 'Counting'} end,

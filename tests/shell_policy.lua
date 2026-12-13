@@ -171,17 +171,19 @@ check(link('online', 'tiny-device-os.vercel.app').stage == 'Cloud online' and G.
 check(link('online', 'usb:tiny-device-os.vercel.app').route == 'Cloud via USB', 'Cloud relayed over USB')
 check(link('online', 'usb').stage == 'Mac via USB online', 'this Mac over USB')
 check(link('finding', '', {}).stage == 'Looking for the Mac', 'no Cloud: this Mac on Wi-Fi')
-check(link('offline', 'connection lost', cloud, 3000).since == 3000 and G.signal(L) == 'reconnecting', 'lost')
-check(link('offline', 'connection lost', cloud, 4000).since == 3000, 'the same state keeps its start')
+check(link('offline', 'connection_lost', cloud, 3000).since == 3000 and G.signal(L) == 'reconnecting', 'lost')
+check(link('offline', 'connection_lost', cloud, 4000).since == 3000, 'the same state keeps its start')
 check(link('connecting', 'tiny-device-os.vercel.app').stage == 'Connecting to Cloud', 'connecting')
-check(G.signal(link('offline', 'Jarvis does not know this badge.'))== 'error' and L.stage == 'Badge not registered', 'unregistered')
+check(G.signal(link('offline', 'unregistered'))== 'error' and L.stage == 'Badge not registered', 'unregistered')
 check(G.signal(link('finding', 'tiny-device-os.vercel.app')) == 'error', 'the error outlasts automatic retries')
 check(L.failure == 'Badge not registered', 'the failure is kept while retrying')
 check(G.signal(link('online', 'tiny-device-os.vercel.app')) == nil and L.failure == nil, 'online clears it')
-check(link('offline', 'no Wi-Fi', {status = 'joining'}).stage == 'Joining Wi-Fi', 'joining Wi-Fi')
-check(link('offline', 'no Wi-Fi', {waiting_ip = true}).stage == 'Getting IP address', 'DHCP')
-check(link('offline', 'no Wi-Fi', {status = 'searching', problem = 'Wrong password'}).failure == 'Wrong password', 'Wi-Fi problem')
-check(link('offline', 'some pretends key').stage == 'Server key mismatch', 'key mismatch')
+check(link('offline', 'no_wifi', {status = 'joining'}).stage == 'Joining Wi-Fi', 'joining Wi-Fi')
+check(link('offline', 'no_wifi', {waiting_ip = true}).stage == 'Getting IP address', 'DHCP')
+check(link('offline', 'no_wifi', {status = 'searching', problem = 'sign_in'}).failure == 'Wi-Fi sign-in failed', 'Wi-Fi problem')
+check(L.stage == 'Wi-Fi sign-in failed', 'the Wi-Fi problem, worded')
+check(link('offline', 'impostor').stage == 'Server key mismatch', 'key mismatch')
+check(link('offline', 'replaced').stage == 'Session replaced', 'replaced')
 local before = L.requests
 check(link('pairing', 'approval').stage == 'Cloud wants approval' and G.signal(L) == 'error', 'approval')
 check(link('pairing', 'key').requests == before + 1, 'one request per pairing, not per event')
@@ -210,6 +212,25 @@ for view, panel in pairs(views) do
       end
     end
   end
+end
+
+-- ---------------------------------------------------------------- the light: the wearer's, an app's (prefs.lua)
+do
+  local lit, kept = nil, {}
+  local rt = {sys = function(op, v) if op == 'backlight' and v then lit = v end return lit end}
+  store = {get = function(k) return kept[k] end, set = function(k, v) kept[k] = v end}
+  local P = assert(load(read('badge_scripts/lib/prefs.lua'), 'prefs.lua'))(nil, rt)
+  P.set_light(20)
+  check(P.light() == 20 and kept.light == '20', 'the wearer\'s level, kept')
+  P.app_light(45)
+  check(P.light() == 45 and kept.light == '20', 'an app\'s wish shows, never kept')
+  P.app_light(1)
+  check(P.light() == 5, 'an app never takes the screen quite dark')
+  P.app_light(nil)
+  check(P.light() == 20, 'given back: the wearer\'s again')
+  P.app_light(70) P.set_light(100)
+  check(P.light() == 100, 'the wearer\'s choice wins over the app\'s')
+  store = nil
 end
 
 print('ok ' .. count)

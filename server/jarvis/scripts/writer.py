@@ -208,7 +208,6 @@ async def _undo(sess, ctx, target):
     if err:
         return {"ok": False, "error": err}
     grants.set_program(ctx, earlier, grants.recorded(ctx, earlier) or set(), "badge")
-    install._write(ctx, earlier, history=True)
     install.remember_undo(ctx, header[1], current)
     return {"ok": True, "done": f"{header[2]} is back as it was before its last change"}
 
@@ -269,7 +268,6 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         err = await install.try_on(sess, ctx, "", target=target, command="reset@" + target[0])
         if err:
             return {"ok": False, "error": err}
-        install._write(ctx, "", history=True)
         return {"ok": True, "done": "the badge is back to its normal behaviour"}
     if action == "undo":
         return await _undo(sess, ctx, target)
@@ -282,11 +280,13 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         return {"ok": False, "error": "The source for the requested revision is unavailable. The badge has kept its copy.",
                 "retryable": False}
     header = APP_HEADER.match(current or "")
-    managed = action == "create" or (target[1] == "generated" and header)
     if stage and not header:
         return {"ok": False, "error": "Missing identity for the requested revision."}
-    app_id = header[1] if header else secrets.token_hex(16)
-    command = ("new@" if action == "create" else "edit@" if managed else "save@") + target[0]
+    # Jarvis edits in place only an app it wrote (its header names it); a change to any other app
+    # becomes a new Jarvis app beside it.
+    in_place = action == "edit" and target[1] == "generated" and bool(header)
+    app_id = header[1] if in_place or stage else secrets.token_hex(16)
+    command = ("edit@" if in_place else "new@") + target[0]
     asked = set(grants.clean(allow))
     if asked and not grants.wearer_turn():
         log.warning("badge: badge_program asked for %s outside a user's turn: not granted", ", ".join(sorted(asked)))
@@ -320,7 +320,6 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     for attempt in range(GEN_TRIES):
         if attempt and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
             # The badge answered after Jarvis stopped waiting: it runs this try after all.
-            install._write(ctx, code, history=True)
             return {"ok": True, "done": description or "the app is running on the badge",
                     "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
         if attempt:
@@ -350,7 +349,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         code = _code_of(text)
         # An edit keeps its app's name (its header's title), whatever the writer's own comment says.
         description = (header[2] if header and current else "") or (_what(code) if code else "")
-        if code and managed:
+        if code:
             title = header[2] if header else (description or request or "Jarvis app").splitlines()[0]
             title = " ".join(title.split()).encode("utf-8")[:96].decode("utf-8","ignore") or "Jarvis app"
             code = f"-- jarvis-app {app_id} {title}\n" + code
@@ -371,8 +370,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
                 elif not reply.get("ok") or reply.get("staged") != install.sha(code):
                     return {"ok": False, "error": reply.get("error") or "The badge did not confirm this update.", "retryable": False}
             if not last_err:
-                if managed:
-                    install.remember_revision(ctx, code)
+                install.remember_revision(ctx, code)
                 grants.set_program(ctx, code, allowed, "badge")
                 if stage:
                     return {"ok": True, "done": f"Update ready for {app_title or header[2]}. Tap its tile in Kept, then Apply & open.",
@@ -383,7 +381,6 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
                                  "error": last_err, "bytes": len(code)},
                                  "t": time.strftime("%H:%M:%S")})
         if not last_err:
-            install._write(ctx, code, history=True)
             if live:
                 install.remember_undo(ctx, app_id, current)
             return {"ok": True, "done": description or "the app is running on the badge",

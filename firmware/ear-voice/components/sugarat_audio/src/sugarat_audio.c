@@ -30,17 +30,11 @@ static const char *TAG = "sugarat_audio";
 #define RATE              SUGARAT_AUDIO_SAMPLE_RATE
 #define BLOCK             256              /* frames per I2S transfer, 16 ms */
 #define MIC_WARMUP_MS     200
-#define PREFILL_MS        80               /* silence before enabling the amplifier */
 #define PA_SETTLE_MS      50
 #define TAIL_MS           60
-#define TONE_AMPLITUDE    0.6f
-#define TONE_EDGE_MS      8
 #define IO_TIMEOUT_MS     500
 #define LEVEL_FLOOR_DB    (-60.0f)
 #define PEAK_DECAY        2                /* percent per block */
-#define TARGET_RMS        3500             /* normalization target, matches the BSP */
-#define MAX_GAIN_Q10      (4 << 10)
-#define TWO_PI            6.28318531f
 #define STREAM_PA_IDLE_MS 800              /* amplifier off after this long without queued audio */
 #define STREAM_ACTIVE_US  120000
 #define STREAM_PREBUFFER_MS 200            /* queued audio before a reply starts playing */
@@ -52,23 +46,11 @@ static const char *TAG = "sugarat_audio";
 #define STREAM_FADE         64             /* samples faded at a gap, 4 ms */
 #define OUT_FLOOR_DB      (-50.0f)
 
-typedef enum {
-    CMD_TONE = 0,
-    CMD_SWEEP,
-    CMD_PCM,
-    CMD_RECORD,
-    CMD_MONITOR,
-    CMD_STREAM,
-} cmd_kind_t;
+/* The audio task's one job: stream (the microphone to on_mic, the queue to the speaker). */
+typedef enum { CMD_STREAM } cmd_kind_t;
 
 typedef struct {
     cmd_kind_t kind;
-    uint16_t freq_a;
-    uint16_t freq_b;
-    uint32_t duration_ms;
-    const int16_t *pcm;
-    size_t frames;
-    uint8_t channels;
 } audio_cmd_t;
 
 static sugarat_audio_config_t s_cfg;
@@ -80,9 +62,6 @@ static i2s_chan_handle_t s_tx;
 static i2s_chan_handle_t s_rx;
 static volatile bool s_abort;
 static bool s_ready;
-static int16_t *s_rec;
-static size_t s_rec_cap;
-static size_t s_rec_n;
 static int32_t s_mic_raw[BLOCK];
 static int16_t s_mono[BLOCK];
 static int16_t s_stereo[BLOCK * 2];
@@ -202,21 +181,6 @@ static esp_err_t spk_silence(uint32_t ms)
     return ESP_OK;
 }
 
-/* Pop-free amplifier sequence, same order as the BSP: silence, PA on, settle. */
-static esp_err_t spk_begin(void)
-{
-    esp_err_t err = i2s_channel_enable(s_tx);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = spk_silence(PREFILL_MS);
-    if (err == ESP_OK) {
-        pa_set(true);
-        err = spk_silence(PA_SETTLE_MS);
-    }
-    return err;
-}
-
 static void spk_end(void)
 {
     (void)spk_silence(TAIL_MS);
@@ -248,80 +212,6 @@ static esp_err_t spk_play_block(const int16_t *mono, size_t n)
         portEXIT_CRITICAL(&s_lock);
     }
     return err;
-}
-
-static void run_synth(const audio_cmd_t *cmd)
-{
-    const sugarat_audio_state_t op = SUGARAT_AUDIO_STATE_PLAYING;
-    const size_t total = (size_t)RATE * cmd->duration_ms / 1000u;
-    const size_t edge = (size_t)RATE * TONE_EDGE_MS / 1000u;
-    set_state(op, 0);
-    esp_err_t err = spk_begin();
-    float phase = 0.0f;
-    size_t pos = 0;
-    while (err == ESP_OK && pos < total && !interrupted()) {
-        const size_t n = total - pos > BLOCK ? BLOCK : total - pos;
-        for (size_t i = 0; i < n; i++, pos++) {
-            float f = cmd->freq_a;
-            if (cmd->kind == CMD_SWEEP) {
-                f = cmd->freq_a + ((float)cmd->freq_b - cmd->freq_a) * (float)pos / (float)total;
-            }
-            phase += TWO_PI * f / (float)RATE;
-            if (phase > TWO_PI) {
-                phase -= TWO_PI;
-            }
-            float env = 1.0f;
-            if (pos < edge) {
-                env = (float)pos / edge;
-            } else if (total - pos < edge) {
-                env = (float)(total - pos) / edge;
-            }
-            s_mono[i] = (int16_t)(sinf(phase) * env * TONE_AMPLITUDE * 32767.0f);
-        }
-        err = spk_play_block(s_mono, n);
-        set_progress((uint32_t)(pos * 1000u / RATE));
-    }
-    spk_end();
-    const uint32_t ms = (uint32_t)(pos * 1000u / RATE);
-    set_state(SUGARAT_AUDIO_STATE_IDLE, 0);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "speaker write failed: %s", esp_err_to_name(err));
-        emit(SUGARAT_AUDIO_EVENT_ERROR, op, err, ms);
-    } else {
-        emit(pos < total ? SUGARAT_AUDIO_EVENT_STOPPED : SUGARAT_AUDIO_EVENT_PLAYBACK_DONE, op, ESP_OK, ms);
-    }
-}
-
-static void run_pcm(const audio_cmd_t *cmd)
-{
-    const sugarat_audio_state_t op = SUGARAT_AUDIO_STATE_PLAYING;
-    set_state(op, 0);
-    esp_err_t err = spk_begin();
-    size_t pos = 0;
-    while (err == ESP_OK && pos < cmd->frames && !interrupted()) {
-        const size_t n = cmd->frames - pos > BLOCK ? BLOCK : cmd->frames - pos;
-        for (size_t i = 0; i < n; i++) {
-            if (cmd->channels == 2) {
-                const int32_t l = cmd->pcm[(pos + i) * 2];
-                const int32_t r = cmd->pcm[(pos + i) * 2 + 1];
-                s_mono[i] = (int16_t)((l + r) / 2);
-            } else {
-                s_mono[i] = cmd->pcm[pos + i];
-            }
-        }
-        err = spk_play_block(s_mono, n);
-        pos += n;
-        set_progress((uint32_t)(pos * 1000u / RATE));
-    }
-    spk_end();
-    const uint32_t ms = (uint32_t)(pos * 1000u / RATE);
-    set_state(SUGARAT_AUDIO_STATE_IDLE, 0);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "speaker write failed: %s", esp_err_to_name(err));
-        emit(SUGARAT_AUDIO_EVENT_ERROR, op, err, ms);
-    } else {
-        emit(pos < cmd->frames ? SUGARAT_AUDIO_EVENT_STOPPED : SUGARAT_AUDIO_EVENT_PLAYBACK_DONE, op, ESP_OK, ms);
-    }
 }
 
 /* ---- microphone ------------------------------------------------------------------------- */
@@ -377,105 +267,6 @@ static esp_err_t mic_warmup(void)
         left = n >= left ? 0 : left - n;
     }
     return ESP_OK;
-}
-
-/* DC removal, ~80 Hz high-pass, loudness normalization and short fades. */
-static void process_recording(int16_t *pcm, size_t n)
-{
-    if (n < RATE / 10) {
-        return;
-    }
-    int64_t sum = 0;
-    for (size_t i = 0; i < n; i++) {
-        sum += pcm[i];
-    }
-    const int32_t dc = (int32_t)(sum / (int64_t)n);
-    int32_t x1 = pcm[0] - dc;
-    int32_t y1 = 0;
-    pcm[0] = 0;
-    for (size_t i = 1; i < n; i++) {
-        const int32_t x0 = pcm[i] - dc;
-        const int32_t y0 = (31800 * (y1 + x0 - x1)) >> 15;
-        pcm[i] = sat16(y0);
-        x1 = x0;
-        y1 = y0;
-    }
-    int64_t sq = 0;
-    int32_t peak = 0;
-    for (size_t i = 0; i < n; i++) {
-        const int32_t a = pcm[i] < 0 ? -pcm[i] : pcm[i];
-        peak = a > peak ? a : peak;
-        sq += (int64_t)pcm[i] * pcm[i];
-    }
-    const int32_t rms = (int32_t)sqrtf((float)sq / (float)n);
-    if (peak >= 40 && rms > 0) {
-        int32_t gain = (TARGET_RMS << 10) / rms;
-        gain = gain > MAX_GAIN_Q10 ? MAX_GAIN_Q10 : gain < 512 ? 512 : gain;
-        const int32_t limit = (20000 << 10) / peak;
-        gain = gain > limit ? limit : gain;
-        for (size_t i = 0; i < n; i++) {
-            pcm[i] = sat16(((int32_t)pcm[i] * gain) >> 10);
-        }
-    }
-    const size_t fade = RATE * 20u / 1000u;
-    for (size_t i = 0; i < fade && i < n; i++) {
-        pcm[i] = (int16_t)((int32_t)pcm[i] * (int32_t)i / (int32_t)fade);
-        pcm[n - 1 - i] = (int16_t)((int32_t)pcm[n - 1 - i] * (int32_t)i / (int32_t)fade);
-    }
-}
-
-static void run_mic(const audio_cmd_t *cmd)
-{
-    const bool record = cmd->kind == CMD_RECORD;
-    const sugarat_audio_state_t op = record ? SUGARAT_AUDIO_STATE_RECORDING : SUGARAT_AUDIO_STATE_MONITORING;
-    const size_t target = record ? (size_t)RATE * cmd->duration_ms / 1000u : 0;
-    set_state(op, 0);
-    if (record) {
-        s_rec_n = 0;
-        portENTER_CRITICAL(&s_lock);
-        s_status.recorded_ms = 0;
-        portEXIT_CRITICAL(&s_lock);
-    }
-    esp_err_t err = i2s_channel_enable(s_rx);
-    if (err == ESP_OK) {
-        err = mic_warmup();
-    }
-    size_t got = 0;
-    while (err == ESP_OK && !interrupted() && (!record || got < target)) {
-        size_t n = 0;
-        err = mic_read_block(s_mono, &n);
-        if (err != ESP_OK) {
-            break;
-        }
-        update_level(s_mono, n);
-        if (record) {
-            const size_t keep = target - got < n ? target - got : n;
-            memcpy(s_rec + got, s_mono, keep * sizeof(int16_t));
-            got += keep;
-            set_progress((uint32_t)(got * 1000u / RATE));
-        }
-    }
-    (void)i2s_channel_disable(s_rx);
-    clear_level();
-    if (record) {
-        if (s_cfg.process_recording) {
-            process_recording(s_rec, got);
-        }
-        s_rec_n = got;
-        portENTER_CRITICAL(&s_lock);
-        s_status.recorded_ms = (uint32_t)(got * 1000u / RATE);
-        portEXIT_CRITICAL(&s_lock);
-    }
-    set_state(SUGARAT_AUDIO_STATE_IDLE, 0);
-    const uint32_t ms = (uint32_t)(got * 1000u / RATE);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "microphone read failed: %s", esp_err_to_name(err));
-        emit(SUGARAT_AUDIO_EVENT_ERROR, op, err, ms);
-    } else if (record && got >= target) {
-        emit(SUGARAT_AUDIO_EVENT_RECORD_DONE, op, ESP_OK, ms);
-    } else {
-        emit(SUGARAT_AUDIO_EVENT_STOPPED, op, ESP_OK, ms);
-    }
 }
 
 /* ---- streaming -------------------------------------------------------------------------- */
@@ -753,17 +544,6 @@ static void audio_task(void *arg)
         }
         s_abort = false;
         switch (cmd.kind) {
-        case CMD_TONE:
-        case CMD_SWEEP:
-            run_synth(&cmd);
-            break;
-        case CMD_PCM:
-            run_pcm(&cmd);
-            break;
-        case CMD_RECORD:
-        case CMD_MONITOR:
-            run_mic(&cmd);
-            break;
         case CMD_STREAM:
             while (run_stream()==ESP_ERR_TIMEOUT && !interrupted()) {
                 portENTER_CRITICAL(&s_lock);
@@ -841,9 +621,7 @@ static void release_channels(void)
 sugarat_audio_config_t sugarat_audio_default_config(void)
 {
     return (sugarat_audio_config_t){
-        .record_max_ms = 5000,
         .mic_shift = 14,
-        .process_recording = true,
         .follow_system_volume = true,
         .volume_percent = 60,
         .on_event = NULL,
@@ -857,7 +635,7 @@ esp_err_t sugarat_audio_init(const sugarat_audio_config_t *config)
         return ESP_ERR_INVALID_STATE;
     }
     const sugarat_audio_config_t cfg = config ? *config : sugarat_audio_default_config();
-    if (cfg.record_max_ms < 1000 || cfg.record_max_ms > 30000 || cfg.mic_shift > 24 || cfg.volume_percent > 100) {
+    if (cfg.mic_shift > 24 || cfg.volume_percent > 100) {
         return ESP_ERR_INVALID_ARG;
     }
     s_cfg = cfg;
@@ -880,14 +658,10 @@ esp_err_t sugarat_audio_init(const sugarat_audio_config_t *config)
         release_channels();
         return err;
     }
-    s_rec_cap = (size_t)RATE * cfg.record_max_ms / 1000u;
-    s_rec = heap_caps_malloc(s_rec_cap * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_queue = xQueueCreate(1, sizeof(audio_cmd_t));
     mic_done=xSemaphoreCreateBinaryStatic(&mic_done_storage);
-    if (!s_rec || !s_queue || xTaskCreate(audio_task, "sugarat_audio", 4096, NULL, 5, &s_task) != pdPASS ||
+    if (!s_queue || xTaskCreate(audio_task, "sugarat_audio", 4096, NULL, 5, &s_task) != pdPASS ||
         xTaskCreate(mic_task, "sugarat_mic", 3072, NULL, 6, &s_mic_task) != pdPASS) {
-        heap_caps_free(s_rec);
-        s_rec = NULL;
         if (s_queue) {
             vQueueDelete(s_queue);
             s_queue = NULL;
@@ -903,7 +677,7 @@ esp_err_t sugarat_audio_init(const sugarat_audio_config_t *config)
     s_status.last_error = ESP_OK;
     portEXIT_CRITICAL(&s_lock);
     s_ready = true;
-    ESP_LOGI(TAG, "ready: 16 kHz, recording buffer %lu ms in PSRAM", (unsigned long)cfg.record_max_ms);
+    ESP_LOGI(TAG, "ready: 16 kHz");
     return ESP_OK;
 }
 
@@ -918,121 +692,6 @@ static esp_err_t submit(const audio_cmd_t *cmd)
         xTaskNotifyGive(s_task);              /* a resting stream: see the command now */
     }
     return ESP_OK;
-}
-
-static bool freq_ok(uint16_t f)
-{
-    return f >= 50 && f <= 7000;
-}
-
-esp_err_t sugarat_audio_tone(uint16_t freq_hz, uint16_t duration_ms)
-{
-    if (!freq_ok(freq_hz) || duration_ms < 10 || duration_ms > 10000) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    const audio_cmd_t cmd = { .kind = CMD_TONE, .freq_a = freq_hz, .duration_ms = duration_ms };
-    return submit(&cmd);
-}
-
-esp_err_t sugarat_audio_sweep(uint16_t from_hz, uint16_t to_hz, uint16_t duration_ms)
-{
-    if (!freq_ok(from_hz) || !freq_ok(to_hz) || duration_ms < 10 || duration_ms > 10000) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    const audio_cmd_t cmd = { .kind = CMD_SWEEP, .freq_a = from_hz, .freq_b = to_hz, .duration_ms = duration_ms };
-    return submit(&cmd);
-}
-
-esp_err_t sugarat_audio_play_pcm(const int16_t *samples, size_t count)
-{
-    if (!samples || count == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    const audio_cmd_t cmd = { .kind = CMD_PCM, .pcm = samples, .frames = count, .channels = 1 };
-    return submit(&cmd);
-}
-
-static uint32_t le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static uint16_t le16(const uint8_t *p)
-{
-    return (uint16_t)(p[0] | p[1] << 8);
-}
-
-esp_err_t sugarat_audio_play_wav(const uint8_t *data, size_t len)
-{
-    if (!data || len < 12 || memcmp(data, "RIFF", 4) != 0 || memcmp(data + 8, "WAVE", 4) != 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    uint16_t format = 0, channels = 0, bits = 0;
-    uint32_t rate = 0;
-    const uint8_t *pcm = NULL;
-    size_t pcm_bytes = 0;
-    size_t off = 12;
-    while (off + 8 <= len) {
-        const uint32_t size = le32(data + off + 4);
-        const uint8_t *body = data + off + 8;
-        if (size > len - off - 8) {
-            return ESP_ERR_INVALID_ARG; /* chunk runs past the buffer */
-        }
-        if (memcmp(data + off, "fmt ", 4) == 0 && size >= 16) {
-            format = le16(body);
-            channels = le16(body + 2);
-            rate = le32(body + 4);
-            bits = le16(body + 14);
-        } else if (memcmp(data + off, "data", 4) == 0) {
-            pcm = body;
-            pcm_bytes = size;
-            break;
-        }
-        off += 8 + size + (size & 1u);
-    }
-    if (!pcm || channels == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (format != 1 || bits != 16 || rate != RATE || channels > 2) {
-        ESP_LOGW(TAG, "WAV not supported: format=%u bits=%u rate=%lu channels=%u (need PCM 16-bit 16 kHz)",
-                 format, bits, (unsigned long)rate, channels);
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    if (((uintptr_t)pcm & 1u) != 0) {
-        return ESP_ERR_INVALID_ARG; /* samples must be 16-bit aligned */
-    }
-    const size_t frames = pcm_bytes / (2u * channels);
-    if (frames == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    const audio_cmd_t cmd = { .kind = CMD_PCM, .pcm = (const int16_t *)pcm, .frames = frames, .channels = (uint8_t)channels };
-    return submit(&cmd);
-}
-
-esp_err_t sugarat_audio_record(uint32_t duration_ms)
-{
-    if (!s_ready) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (duration_ms < 100 || duration_ms > s_cfg.record_max_ms) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    const audio_cmd_t cmd = { .kind = CMD_RECORD, .duration_ms = duration_ms };
-    return submit(&cmd);
-}
-
-esp_err_t sugarat_audio_play_recording(void)
-{
-    if (!s_ready || s_rec_n == 0) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    return sugarat_audio_play_pcm(s_rec, s_rec_n);
-}
-
-esp_err_t sugarat_audio_monitor(void)
-{
-    const audio_cmd_t cmd = { .kind = CMD_MONITOR };
-    return submit(&cmd);
 }
 
 esp_err_t sugarat_audio_stream_start(const sugarat_audio_stream_config_t *config)
@@ -1134,48 +793,3 @@ bool sugarat_audio_get_status(sugarat_audio_status_t *out)
     return true;
 }
 
-const int16_t *sugarat_audio_get_recording(size_t *count)
-{
-    if (count) {
-        *count = s_rec_n;
-    }
-    return s_rec_n ? s_rec : NULL;
-}
-
-size_t sugarat_audio_write_wav_header(uint8_t *out, size_t samples, uint16_t channels)
-{
-    if (!out || channels == 0 || channels > 2) {
-        return 0;
-    }
-    const uint32_t data_bytes = (uint32_t)(samples * channels * 2u);
-    const uint32_t byte_rate = RATE * channels * 2u;
-    const uint16_t align = (uint16_t)(channels * 2u);
-    memcpy(out, "RIFF", 4);
-    const uint32_t riff = 36u + data_bytes;
-    const uint32_t fmt_size = 16, rate = RATE;
-    const uint16_t pcm = 1, bits = 16;
-    memcpy(out + 4, &riff, 4);
-    memcpy(out + 8, "WAVEfmt ", 8);
-    memcpy(out + 16, &fmt_size, 4);
-    memcpy(out + 20, &pcm, 2);
-    memcpy(out + 22, &channels, 2);
-    memcpy(out + 24, &rate, 4);
-    memcpy(out + 28, &byte_rate, 4);
-    memcpy(out + 32, &align, 2);
-    memcpy(out + 34, &bits, 2);
-    memcpy(out + 36, "data", 4);
-    memcpy(out + 40, &data_bytes, 4);
-    return SUGARAT_AUDIO_WAV_HEADER_BYTES;
-}
-
-const char *sugarat_audio_state_name(sugarat_audio_state_t state)
-{
-    switch (state) {
-    case SUGARAT_AUDIO_STATE_IDLE: return "Idle";
-    case SUGARAT_AUDIO_STATE_PLAYING: return "Playing";
-    case SUGARAT_AUDIO_STATE_RECORDING: return "Recording";
-    case SUGARAT_AUDIO_STATE_MONITORING: return "Listening";
-    case SUGARAT_AUDIO_STATE_STREAMING: return "Streaming";
-    }
-    return "Idle";
-}

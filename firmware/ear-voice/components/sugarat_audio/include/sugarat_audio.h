@@ -33,8 +33,6 @@ extern "C" {
 
 /** Fixed I2S sample rate matching the board's speaker and microphone setup. */
 #define SUGARAT_AUDIO_SAMPLE_RATE 16000u
-/** Size of the header written by sugarat_audio_write_wav_header(). */
-#define SUGARAT_AUDIO_WAV_HEADER_BYTES 44u
 
 /** What the audio task is doing. */
 typedef enum {
@@ -66,12 +64,8 @@ typedef void (*sugarat_audio_event_cb_t)(const sugarat_audio_event_t *event, voi
 
 /** Configuration; obtain defaults from sugarat_audio_default_config(). */
 typedef struct {
-    /** Recording buffer capacity in PSRAM (1000..30000 ms; 32 KB per second). */
-    uint32_t record_max_ms;
     /** Right shift from 32-bit microphone slots to 16-bit PCM; 14 matches the BSP. */
     uint8_t mic_shift;
-    /** Remove DC/rumble and normalize loudness after recording. */
-    bool process_recording;
     /** Scale playback by sdgoods_audio_get_volume(); otherwise by volume_percent. */
     bool follow_system_volume;
     uint8_t volume_percent;
@@ -127,61 +121,6 @@ sugarat_audio_config_t sugarat_audio_default_config(void);
  */
 esp_err_t sugarat_audio_init(const sugarat_audio_config_t *config);
 
-/**
- * Play a sine tone.
- * @param freq_hz 50..7000 Hz.
- * @param duration_ms 10..10000 ms.
- * @returns ESP_OK when queued; ESP_ERR_INVALID_STATE before init; ESP_ERR_INVALID_ARG.
- */
-esp_err_t sugarat_audio_tone(uint16_t freq_hz, uint16_t duration_ms);
-
-/**
- * Play a linear frequency sweep, useful for checking speaker response.
- * @param from_hz Start frequency, 50..7000 Hz.
- * @param to_hz End frequency, 50..7000 Hz.
- * @param duration_ms 10..10000 ms.
- * @returns ESP_OK when queued; ESP_ERR_INVALID_STATE before init; ESP_ERR_INVALID_ARG.
- */
-esp_err_t sugarat_audio_sweep(uint16_t from_hz, uint16_t to_hz, uint16_t duration_ms);
-
-/**
- * Play 16 kHz 16-bit mono PCM. The caller keeps the buffer valid until a completion
- * event, a newer request, or sugarat_audio_stop() returns.
- * @param samples PCM samples.
- * @param count Number of samples.
- * @returns ESP_OK when queued; ESP_ERR_INVALID_STATE before init; ESP_ERR_INVALID_ARG.
- */
-esp_err_t sugarat_audio_play_pcm(const int16_t *samples, size_t count);
-
-/**
- * Validate and play an in-memory WAV file (PCM, 16-bit, 16 kHz, 1 or 2 channels).
- * The buffer lifetime rule of sugarat_audio_play_pcm() applies.
- * @param data WAV file bytes.
- * @param len Number of bytes.
- * @returns ESP_OK when queued; ESP_ERR_INVALID_STATE before init; ESP_ERR_INVALID_ARG
- *          for malformed files; ESP_ERR_NOT_SUPPORTED for other encodings or rates.
- */
-esp_err_t sugarat_audio_play_wav(const uint8_t *data, size_t len);
-
-/**
- * Record from the microphone into the internal buffer, replacing the previous recording.
- * @param duration_ms 100 ms up to record_max_ms.
- * @returns ESP_OK when queued; ESP_ERR_INVALID_STATE before init; ESP_ERR_INVALID_ARG.
- */
-esp_err_t sugarat_audio_record(uint32_t duration_ms);
-
-/**
- * Play the stored recording.
- * @returns ESP_OK when queued; ESP_ERR_INVALID_STATE before init or with no recording.
- */
-esp_err_t sugarat_audio_play_recording(void);
-
-/**
- * Run the microphone level meter until stopped or replaced by another request.
- * @returns ESP_OK when queued; ESP_ERR_INVALID_STATE before init.
- */
-esp_err_t sugarat_audio_monitor(void);
-
 /** Stop the current operation; the speaker is muted and released before the task idles. */
 void sugarat_audio_stop(void);
 
@@ -227,29 +166,6 @@ void sugarat_audio_stream_rest(bool on);
  * @returns false when out is NULL; otherwise true.
  */
 bool sugarat_audio_get_status(sugarat_audio_status_t *out);
-
-/**
- * Access the stored recording. The buffer is replaced by the next sugarat_audio_record().
- * @param count Receives the number of samples; may be NULL.
- * @returns Pointer to mono 16 kHz samples, or NULL when nothing is recorded.
- */
-const int16_t *sugarat_audio_get_recording(size_t *count);
-
-/**
- * Write a canonical 44-byte PCM WAV header.
- * @param out Destination of SUGARAT_AUDIO_WAV_HEADER_BYTES bytes.
- * @param samples Samples per channel that will follow the header.
- * @param channels 1 or 2.
- * @returns Bytes written (44), or 0 for invalid arguments.
- */
-size_t sugarat_audio_write_wav_header(uint8_t *out, size_t samples, uint16_t channels);
-
-/**
- * Short English name for a state, suitable for logs and ASCII UI.
- * @param state State value.
- * @returns Static string.
- */
-const char *sugarat_audio_state_name(sugarat_audio_state_t state);
 
 #ifdef __cplusplus
 }

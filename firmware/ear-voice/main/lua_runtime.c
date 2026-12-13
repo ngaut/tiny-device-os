@@ -2,6 +2,7 @@
 #include "lua_runtime.h"
 #include "system_ui.h"
 #include "app_catalog.h"
+#include "app_host.h"
 #include "app_state.h"
 #include "app_preview.h"
 #include "thumbnail.h"
@@ -31,9 +32,6 @@
 #define SHELL_STEPS 200000     /* the system shell's callbacks stay short: it answers every touch */
 #define APP_MEMORY (512 * 1024)                          /* an app's Lua heap (PSRAM): the ui library and its own */
 #define FRAME_STEPS BADGE_SCRIPT_FRAME_STEPS               /* VM instructions a frame may take (a few ms on the S3) */
-#ifndef SCRIPT_SCREEN_SWAP
-#define SCRIPT_SCREEN_SWAP 1            /* the display takes RGB565 high byte first */
-#endif
 #define LOAD_WAIT_MS 5000
 #define SHELL_RELOAD_MS 300             /* after the last file came: libraries come one after another */
 #define SHELL_CALL_BASE KABI_LIMIT_SHELL_CALL_BASE   /* the shell's requests to Jarvis: ids apart from the app's */
@@ -44,7 +42,6 @@
 enum { SHELL, APP, N_VM };
 typedef struct {
     badge_script_t *bs;
-    const char *tag;
     struct {                            /* source borrowed from the waiting caller while pending */
         char name[32];
         const char *code;
@@ -52,7 +49,7 @@ typedef struct {
         char err[256];
     } req;
 } vm_t;
-static vm_t s_vm[N_VM] = {{.tag = "shell"}, {.tag = "app"}};
+static vm_t s_vm[N_VM];
 
 static jv_client_t *s_client;
 static jv_mutex_t *s_mu;        /* the Lua states and the load requests */
@@ -96,7 +93,6 @@ static volatile int s_voice_level;
 static atomic_bool s_voice_busy;
 static int (*s_text)(uint16_t *fb, const int clip[4], int x, int y, const char *text, uint32_t rgb, int size);
 static bool (*s_has)(const char *text, int size);
-static char s_kept_hash[65];    /* of the app in the store: an unchanged one is not written again */
 static _Atomic uint32_t s_shell_reload_at;    /* 0: none due */
 
 /* ------------------------------------------------------------------ the screen's two layers */
@@ -109,16 +105,13 @@ static bool s_mode_new = true;                  /* the whole square again */
 static atomic_bool s_app_pending;
 static atomic_bool s_app_screen;                       /* the app presented (or got a picture) and holds it */
 
-static inline uint16_t swap16(uint16_t v) { return SCRIPT_SCREEN_SWAP ? (uint16_t)(v >> 8 | v << 8) : v; }
+/* The display takes RGB565 high byte first. */
+static inline uint16_t swap16(uint16_t v) { return (uint16_t)(v >> 8 | v << 8); }
 
 /* Both layers have a word-aligned origin and even stride. Swap the bytes
    within each RGB565 pixel in pairs; keep odd rectangle edges intact. */
 static void copy_pixels(uint16_t *dst, const uint16_t *src, int n)
 {
-    if (!SCRIPT_SCREEN_SWAP) {
-        memcpy(dst, src, n * sizeof *src);
-        return;
-    }
     if (n && ((uintptr_t)src & 2)) {
         *dst++ = swap16(*src++);
         n--;
@@ -350,7 +343,7 @@ bool script_app_screen(void) { return s_app_screen; }
    and which of the two get it again when they (re)start. */
 static const struct { const char *name; bool to[N_VM]; } STICKY[] = {
     {KABI_EVENT_LINK, {true, true}},   {KABI_EVENT_PHASE, {true, true}},
-    {KABI_EVENT_APP_SHOW, {true, false}},
+    {KABI_EVENT_APP_SHOW, {true, false}}, {KABI_EVENT_APP_LIGHT, {true, false}},
 };
 #define N_STICKY (int)(sizeof STICKY / sizeof STICKY[0])
 static char *s_sticky[N_STICKY];
@@ -439,10 +432,10 @@ static void h_release(void *u)
     if (vm_of(u) == APP) s_app_screen = false;
 }
 
-/* Jarvis trying an app on: a new app, an edit, the saved app, or a Kept app's update. */
+/* Jarvis trying an app on: a new app, an edit, or a Kept app's update. */
 static bool trial_name(const char *name)
 {
-    return !strncmp(name, "new@", 4) || !strncmp(name, "edit@", 5) || !strncmp(name, "save@", 5) || !strcmp(name, "update");
+    return !strncmp(name, "new@", 4) || !strncmp(name, "edit@", 5) || !strcmp(name, "update");
 }
 static bool h_trial(void *u) { (void)u; return true; }
 
@@ -515,38 +508,23 @@ static void h_show(const char *text, int ms, uint32_t rgb, void *u)
     free(s);
 }
 
-static atomic_int local_app, generated_app;
-static atomic_bool remote_active, remote_paused;
 static atomic_uint taps_queued, taps_rejected;
-static jv_mutex_t *app_switch;
-static bool launch_slot(int index);
-static const char *try_version(int slot, const char *code);
-static const char *check_version(const char *code);
-static void version_launched(int slot);
-static bool stop_app(void);
-static int active_slot(void)
-{
-    int local = local_app;
-    return local ? local : generated_app ? generated_app : remote_active ? APP_SAVED_SLOT : 0;
-}
-static bool saved_paused(void) { return remote_paused; }
-static void activity(const char *code, const char *note);
 
 static bool h_send(const char *name, const char *data_json, void *u)
 {
-    if (vm_of(u) == APP && local_app) return false;
+    if (vm_of(u) == APP && app_host_local()) return false;
     return s_client && jv_client_event(s_client, name, data_json);
 }
 
 static bool h_call(int id, const char *op, const char *args, void *u)
 {
-    if (vm_of(u) == APP && local_app) return false;
+    if (vm_of(u) == APP && app_host_local()) return false;
     return s_client && jv_client_script_call(s_client, vm_of(u) == SHELL ? id + SHELL_CALL_BASE : id, op, args);
 }
 
 static void h_error(const char *message, void *u)
 {
-    if (vm_of(u) == APP && local_app) return;
+    if (vm_of(u) == APP && app_host_local()) return;
     if (!s_client) return;
     cJSON *j = cJSON_CreateString(message);               /* badge_script gives valid UTF-8 */
     char *text = j ? cJSON_PrintUnformatted(j) : NULL;
@@ -561,11 +539,34 @@ static bool h_sound(const char *notes, void *u)
     if (ok) wake();                               /* (the kernel feeds a melody to the speaker) */
     return ok;
 }
-static int user_light = 60, current_light = 60;   /* the shell's level; now's (an app may set its own) */
+static int current_light = 60;                    /* the backlight now: the shell sets it */
+static void set_light(int pct)
+{
+    current_light = pct;
+    if (s_hooks.brightness) s_hooks.brightness(pct);
+}
+/* An app's brightness() is a wish for the shell, which knows the wearer's level and whether the screen
+   rests (app_light; null: given back). The shell's own brightness() sets the light. A fading app calls
+   it every frame: only its latest level reaches the shell, once per tick (tell_app_light). */
+static atomic_int app_light_want = -1;
+static int app_light_told = -1;
 static void h_brightness(int pct, void *u)
 {
-    current_light = pct < 0 ? user_light : pct;
-    if (s_hooks.brightness) s_hooks.brightness(current_light);
+    if (vm_of(u) == SHELL) {
+        if (pct >= 0) set_light(pct);
+        return;
+    }
+    app_light_want = pct < 0 ? -1 : pct;
+}
+static void tell_app_light(void)           /* the script task; a full queue retries next tick */
+{
+    int want = app_light_want;
+    if (want == app_light_told) return;
+    char args[16];
+    if (want < 0) snprintf(args, sizeof args, "[null]");
+    else snprintf(args, sizeof args, "[%d]", want);
+    remember(KABI_EVENT_APP_LIGHT, args);
+    if (to_shell(KABI_EVENT_APP_LIGHT, args)) app_light_told = want;
 }
 int script_light(void) { return current_light; }
 static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
@@ -658,10 +659,7 @@ static char *h_sys(const char *op, const char *args_json, void *u)
         bool ok = s_hooks.wifi_edit && s_hooks.wifi_edit(a0->valuestring, a1->valuestring);
         out = json_dup(ok ? "true" : "false");
     } else if (!strcmp(op, "backlight")) {
-        if (cJSON_IsNumber(a0) && a0->valueint >= 0 && a0->valueint <= 100) {
-            if (a0->valueint) user_light = a0->valueint;
-            h_brightness(a0->valueint, NULL);
-        }
+        if (cJSON_IsNumber(a0) && a0->valueint >= 0 && a0->valueint <= 100) set_light(a0->valueint);
         char level[16];
         snprintf(level, sizeof level, "%d", current_light);
         out = strdup(level);
@@ -711,15 +709,6 @@ static char *h_sys(const char *op, const char *args_json, void *u)
     } else if (!strcmp(op, "input")) {               /* is the finger / the key down now */
         char buf[48];
         snprintf(buf, sizeof buf, "{\"finger\":%s,\"key\":%s}", s_finger_now ? "true" : "false", s_key_now ? "true" : "false");
-        out = json_dup(buf);
-    } else if (!strcmp(op, "app")) {
-        char buf[220];
-        int at = SQ_AT, size = 240;
-        if (app) badge_script_canvas(app, &at, &size);
-        snprintf(buf, sizeof buf, "{\"running\":%s,\"screen\":%s,\"touch\":%s,\"frames\":%s,\"canvas\":%d,\"name\":\"%.24s\"}",
-                 app && badge_script_running(app) ? "true" : "false", s_app_screen ? "true" : "false",
-                 app && badge_script_reads_touch(app) ? "true" : "false",
-                 app && badge_script_wants_frames(app) ? "true" : "false", size, app ? badge_script_name(app) : "");
         out = json_dup(buf);
     } else if (!strcmp(op, "app_touch")) {            /* the finger on the app's square, now */
         if (app) badge_script_touch(app, cJSON_IsTrue(a0), a1 ? a1->valueint : 0, a2 ? a2->valueint : 0, jv_now_ms(),
@@ -1029,7 +1018,7 @@ static const char *load_here(int vm, const char *name, const char *code)   /* s_
     if (err) return err;                           /* (the app on screen goes on as it was) */
     err = badge_script_load(bs, name, code);
     if (vm == APP) {
-        jv_script_running(!local_app && badge_script_running(bs));
+        jv_script_running(!app_host_local() && badge_script_running(bs));
         if (!badge_script_running(bs)) s_app_screen = false;
         if (!badge_script_running(bs)) release_motion();
     }
@@ -1047,6 +1036,7 @@ static const char *load_here(int vm, const char *name, const char *code)   /* s_
     }
     if (vm == SHELL && !badge_script_running(bs)) script_layers(s_app_screen ? SCRIPT_LAYERS_APP : SCRIPT_LAYERS_SHELL);
     tell_app_state();
+    tell_app_light();
     return err;
 }
 
@@ -1134,7 +1124,7 @@ uint8_t script_install_ui(const char *digest, const char *data, size_t len)
     if (result == 1 || result == 2) tell_files();
     if (result == 1 || result == 2)
         jv_log("system UI: %s %.12s, active slot=%d", result == 1 ? "installed" : "recovered",
-               digest, active_slot());
+               digest, app_host_active());
     return result;
 }
 
@@ -1229,6 +1219,7 @@ static void tick_here(void)
         }
     }
     tell_app_state();
+    tell_app_light();
 }
 
 #define REST_EVERY_MS 1000               /* a script that draws every frame keeps this task busy: */
@@ -1309,87 +1300,47 @@ static const char *load(int vm, const char *name, const char *code)
     return request_load(vm, name, code, false);
 }
 
-/* The app VM with slot's store: Kept slots have one, the saved Jarvis app and Home none. */
-static const char *load_app(int slot, const char *name, const char *code)
+/* The app VM with slot's store (Home has none). */
+const char *runtime_load_app(int slot, const char *name, const char *code)
 {
     app_state_prepare(slot == APP_STATE_NEW || (slot > 0 && slot <= APP_LOCAL_LIMIT) ? slot : APP_STATE_NONE);
     return load(APP, name, code);
 }
+const char *runtime_home(void) { return load(APP, "home", ""); }
+const char *runtime_check(const char *name, const char *code) { return request_load(APP, name, code, true); }
+bool runtime_ready(void) { return s_vm[APP].bs != NULL; }
+jv_mutex_t *runtime_vm_lock(void) { return s_mu; }
+void runtime_wake(void) { wake(); }
 
-/* ------------------------------------------------------------------ the app and its store */
-static void hash_of(const char *code, char hex[65])
+/* A USB app's new version is not tried on by the check (only Jarvis's are): watch its early timers and
+   frames before it is stored. Only the caller (the storage worker) waits: input, audio and Lua run on. */
+const char *runtime_watch_startup(void)
 {
-    hex[0] = 0;
-    if (code && *code) jv_sha256_text(code, strlen(code), hex);
-}
-
-static void set_hash(const char *code)
-{
-    char hex[65];
-    hash_of(code, hex);
-    if (s_client) jv_client_script_hash(s_client, hex);
-}
-
-static bool keep(const char *code)
-{
-    char hex[65];
-    hash_of(code, hex);
-    if (!strcmp(hex,s_kept_hash)) return true;
-    char *copy=NULL;
-    if (*code) {
-        copy=jv_alloc_big(strlen(code)+1);
-        if (!copy) return false;
-        strcpy(copy,code);
+    static char err[256];
+    const uint32_t startup_ms = 1200;
+    badge_script_t *bs = s_vm[APP].bs;
+    jv_lock(s_mu);
+    bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
+    if (watch && !badge_script_error(bs)) {
+        jv_unlock(s_mu);
+        jv_sleep_ms(startup_ms);
+        jv_lock(s_mu);
     }
-    if (!jv_script_store_save(code)) { free(copy); return false; }
-    strcpy(s_kept_hash,hex);
-    app_catalog_set_saved(copy, s_kept_hash);
-    return true;
+    const char *failure = badge_script_error(bs);
+    if (failure) snprintf(err, sizeof err, "%s", failure);
+    jv_unlock(s_mu);
+    return failure ? err : NULL;
 }
 
-static void pause_saved(const char *reason, bool persist_guard)
-{
-    remote_active=false;
-    remote_paused=true;
-    if (persist_guard && !jv_script_pause(s_kept_hash,true))
-        jv_log("script: cannot save startup pause");
-    set_hash("");
-    jv_client_script_note(s_client,reason);
-    jv_log("script: %s",reason);
-    h_error(reason,&s_vm[APP]);
-}
-
-static bool resume_saved(void)
-{
-    /* A previous version may have left a pause for a different app.
-       Retire it on a successful launch, even after a reboot. */
-    char previous[65]={0};
-    char empty[65]={0};
-    if ((remote_paused || !jv_script_pause(previous,false) || previous[0]) &&
-        !jv_script_pause(empty,true)) return false;
-    remote_paused=false;
-    return true;
-}
-
-static void saved_deleted(void)
-{
-    char clear[65] = {0};
-    if (remote_paused && !jv_script_pause(clear, true))
-        jv_log("catalog: could not clear startup pause");
-    remote_paused = false;
-    s_kept_hash[0] = 0;
-    if (!local_app) activity("", "parked");
-}
 
 void script_init(jv_client_t *client)
 {
-    app_switch = jv_mutex_new();
     s_client = client;
     s_mu = jv_mutex_new();
     s_qmu = jv_mutex_new();
     s_pixels_mu = jv_mutex_new();
     s_files_mu = jv_mutex_new();
-    if (!app_switch || !s_mu || !s_qmu || !s_pixels_mu || !s_files_mu) {
+    if (!app_host_init(client) || !s_mu || !s_qmu || !s_pixels_mu || !s_files_mu) {
         jv_log("Cannot allocate script locks");
         return;
     }
@@ -1413,12 +1364,7 @@ void script_init(jv_client_t *client)
     }
     if (!s_vm[SHELL].bs || !s_vm[APP].bs) return;
     s_wake = jv_event_new();
-    app_catalog_init((app_catalog_host_t){
-        .vm_lock = s_mu, .switch_lock = app_switch, .active = active_slot,
-        .paused = saved_paused, .run = launch_slot, .try_version = try_version, .check = check_version,
-        .launched = version_launched, .stop = stop_app,
-        .saved_deleted = saved_deleted, .wake = wake,
-    });
+    app_host_open();
 
     /* The libraries first: the shell is one, and the kept app may use them. */
     ui_restore(&ui);
@@ -1440,267 +1386,7 @@ void script_init(jv_client_t *client)
     if (s_wake) jv_event_set(s_wake);
 
     ui_ready = true;
-    char *kept = NULL;
-    bool have_kept=jv_script_store_load(&kept);
-    if (have_kept) {
-        hash_of(kept,s_kept_hash);
-        app_catalog_set_saved(kept,s_kept_hash);
-    }
-    int startup=app_catalog_startup_generated();
-    if (startup) {
-        const char *code=startup>0 ? app_catalog_source(startup) : NULL;
-        char hash[65], paused[65]={0};
-        hash_of(code,hash);
-        if (code && jv_script_crashed()) jv_script_pause(hash,true);
-        if (!code || !jv_script_pause(paused,false) || !strcmp(hash,paused) || !launch_slot(startup))
-            jv_client_script_note(client,"parked");
-        return;
-    }
-    if (!have_kept) {
-#ifdef ESP_PLATFORM
-        if (app_data_store_unavailable() ||
-            (app_data_store_open() && !app_data_store_missing("script.lua")))
-            jv_client_script_note(client,"Saved app unreadable. Automatic replacement paused.");
-        else if (app_data_store_open() && !app_data_store_missing("app-parked"))
-            jv_client_script_note(client,"parked");
-#endif
-        return;
-    }
-    bool crashed=jv_script_crashed();
-    char paused[65];
-    if (!app_catalog_saved_kept()) {
-        remote_paused=!jv_script_pause(paused,false) || !strcmp(paused,s_kept_hash);
-        jv_client_script_note(client,"parked");
-    } else if (crashed) {
-        pause_saved("Paused after crash. Retry in Kept.",true);
-    } else if (!jv_script_pause(paused,false) || !strcmp(paused,s_kept_hash)) {
-        pause_saved("Startup paused. Retry in Kept.",false);
-    } else {
-        const char *err=load(APP,"kept",kept);
-        if (err) {
-            jv_log("script: startup failed: %s",err);
-            load(APP,"home","");
-            pause_saved("Cannot start app. Retry in Kept.",true);
-        } else {
-            remote_active=true;
-            set_hash(kept);
-        }
-    }
-}
-
-/* Publish activity separately from storage. Only the kernel writes this state. */
-static void activity(const char *code, const char *note)
-{
-    if (!s_client) return;
-    char hash[65], value[128];
-    hash_of(code,hash);
-    jv_client_script_note(s_client,note);
-    snprintf(value,sizeof value,"{\"hash\":\"%s\",\"note\":\"%s\"}",hash,note ? note : "");
-    jv_client_state(s_client,"activity",value);
-    jv_client_script_hash(s_client,hash);  /* release calls after the identity update */
-}
-
-/* Jarvis's direct installs: a new app, an edit of the open one, the saved app.
-   A Kept app's staged version is the catalog's (install_version). */
-static const char *install_remote(const char *name, const char *code)
-{
-    if (!s_vm[APP].bs) return "no script runtime";
-    bool guarded_reset = !strncmp(name,"reset@",6);
-    bool reset = guarded_reset || !strcmp(name,"reset");
-    if (guarded_reset && *code) return "A reset must have an empty body.";
-    if (!code[strspn(code, " \r\n\t\v\f")] && (*code || !reset))
-        return "Empty update refused. Use an explicit app reset.";
-    bool create=!strncmp(name,"new@",4), edit=!strncmp(name,"edit@",5);
-    int previous=active_slot();
-    if (create || edit || guarded_reset || !strncmp(name,"save@",5)) {
-        char current[65];
-        hash_of(app_catalog_source(previous),current);
-        if (strcmp(strchr(name,'@')+1,current) || (edit && !generated_app))
-            return "App changed. Open the intended app and try again.";
-    }
-    if (generated_app && !*code && reset) {
-        if (!stop_app()) return "Could not stop app";
-        if (!jv_file_save(".launch","home",4)) return "Could not save startup selection";
-        return NULL;
-    }
-    static char err[256];
-    /* An explicit Jarvis app replaces a running local app: it stays in Kept, and
-       its store (written as it changed) comes back when it runs again. */
-    int previous_local=local_app;
-    local_app=0;
-    const char *e = load_app(create ? APP_STATE_NEW : edit ? previous : APP_STATE_NONE, name, code);
-    if (!e && (create || edit)) {
-        int slot=app_catalog_save_generated(edit ? previous : 0,code);
-        if (slot) {
-            generated_app=slot;
-            remote_active=false;
-            app_catalog_remember_launch(slot);
-            activity(code,"generated");
-            return NULL;
-        }
-        e="Could not save kept app. Check badge storage.";
-    }
-    if (!e && !keep(code)) e="Could not save app. Check badge storage.";
-    if (!e) {
-        generated_app=0;
-        if (*code && !app_catalog_keep_saved()) {
-            load(APP, "home", "");
-            remote_active = false;
-            activity("", "parked");
-            return "App saved but could not move to Kept";
-        }
-        if (!resume_saved()) {
-            load(APP,"home","");
-            pause_saved("App saved. Could not enable startup.",true);
-            return "App saved but paused";
-        }
-        app_catalog_remember_launch(0);
-        remote_active=*code!=0;
-        activity(code,NULL);
-        return NULL;
-    }
-    if (e != err) snprintf(err,sizeof err,"%s",e);
-    const char *remote_code = app_catalog_source(previous);
-    local_app=previous_local;
-    if (local_app) jv_script_running(false);
-    if (previous && remote_code) {
-        if (load_app(previous,previous_local ? "local" : "kept",remote_code)) {
-            load(APP,"home","");
-            generated_app=local_app=0;
-            if (previous==APP_SAVED_SLOT) pause_saved("Cannot restart app. Retry in Kept.",true);
-            else activity("","parked");
-        } else if (previous_local) activity(remote_code,"local app");
-        else set_hash(remote_code);
-    } else {
-        load(APP,"home","");
-        set_hash("");
-    }
-    return err;
-}
-
-/* A USB app's new version is not tried on by the check (only Jarvis's are): watch its early timers and
-   frames before it is stored. Only the caller (the storage worker) waits: input, audio and Lua run on. */
-static const char *watch_startup(void)
-{
-    static char err[256];
-    const uint32_t startup_ms = 1200;
-    badge_script_t *bs = s_vm[APP].bs;
-    jv_lock(s_mu);
-    bool watch = badge_script_wants_frames(bs) || badge_script_idle_ms(bs) <= startup_ms;
-    if (watch && !badge_script_error(bs)) {
-        jv_unlock(s_mu);
-        jv_sleep_ms(startup_ms);
-        jv_lock(s_mu);
-    }
-    const char *failure = badge_script_error(bs);
-    if (failure) snprintf(err, sizeof err, "%s", failure);
-    jv_unlock(s_mu);
-    return failure ? err : NULL;
-}
-
-/* A Kept app's new version (app_catalog install_version, switch_lock held):
-   started as the slot's app before it is stored. On an error the catalog
-   restarts the previous app on its stored code. */
-static const char *try_version(int slot, const char *code)
-{
-    bool generated = app_catalog_generated(slot);
-    local_app = generated ? 0 : slot;
-    generated_app = generated ? slot : 0;
-    remote_active = false;
-    if (local_app) jv_script_running(false);
-    const char *e = load_app(slot, generated ? "update" : "local", code);
-    return e || generated ? e : watch_startup();
-}
-
-static const char *check_version(const char *code)
-{
-    return request_load(APP, "check", code, true);
-}
-
-static void version_launched(int slot)
-{
-    bool generated = app_catalog_generated(slot);
-    if (generated) app_catalog_remember_launch(slot);
-    activity(app_catalog_source(slot), generated ? "generated" : "local app");
-}
-
-cJSON *script_kept_read(const char *operation, const char **error, void *user)
-{
-    jv_lock(app_switch);
-    cJSON *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :
-               !strncmp(operation,"source@",7) ? app_catalog_revision_json(operation+7,error) : NULL;
-    if (!code && !*error && !strcmp(operation,"catalog")) *error="Insufficient memory to read Kept.";
-    jv_unlock(app_switch);
-    return code;
-}
-
-const char *script_on_script(const char *name, const char *code, void *user)
-{
-    jv_lock(app_switch);
-    const char *err;
-    if (!strncmp(name,"stage@",6)) {
-        err = request_load(APP, "edit", code, true);
-        if (!err) err = app_catalog_stage(name+6,code);
-    } else {
-        /* Only an explicit app request (its @hash names the active app) replaces a local app. */
-        bool request = !strncmp(name,"new@",4) || !strncmp(name,"edit@",5) || !strncmp(name,"save@",5);
-        err = local_app && !request ? "Local app active. Go Home on the badge first." : install_remote(name, code);
-    }
-    jv_unlock(app_switch);
-    return err;
-}
-
-/* A local selection is session-only. Never overwrite the server app in flash.
-   Block app RPCs before loading, including calls made by the start handler. */
-static bool launch_slot(int index)
-{
-    int previous = active_slot();
-    bool saved = index == APP_SAVED_SLOT;
-    const char *code = app_catalog_source(index);
-    if (!code) return false;
-
-    bool generated=app_catalog_generated(index);
-    local_app = saved || generated ? 0 : index;
-    generated_app = generated ? index : 0;
-    if (local_app) jv_script_running(false);
-    if (!load_app(index, local_app ? "local" : "kept", code) && (local_app || resume_saved())) {
-        remote_active = saved;
-        if (saved || generated) app_catalog_remember_launch(index);
-        activity(code, generated ? "generated" : saved ? NULL : "local app");
-        return true;
-    }
-    generated_app=app_catalog_generated(previous) ? previous : 0;
-    local_app = previous == APP_SAVED_SLOT || generated_app ? 0 : previous;
-    const char *old = previous ? app_catalog_source(previous) : "";
-    if (load_app(previous, "previous", old)) {
-        load(APP, "home", "");
-        local_app = generated_app = 0;
-        remote_active = false;
-        activity("", "parked");
-    } else set_hash(old);
-    return false;
-}
-
-/* Caller holds app_switch. Stopping a session does not erase its source. */
-static bool stop_app(void)
-{
-    const char *err = load(APP, "home", "");
-    if (err) {
-        jv_log("script: stop: %s", err);
-        return false;
-    }
-    local_app = generated_app = 0;
-    remote_active = false;
-    activity("", "parked");
-    return true;
-}
-
-void script_home(void)
-{
-    if (!s_vm[APP].bs) return;
-    jv_lock(app_switch);
-    if (stop_app()) send_to(SHELL,KABI_EVENT_NAVIGATION,"[\"home\"]");
-    jv_unlock(app_switch);
+    app_host_boot();
 }
 
 /* ------------------------------------------------------------------ from Jarvis */
@@ -1710,14 +1396,14 @@ void script_on_reply(int id, bool ok, const char *data_json, void *user)
 {
     if (id >= SHELL_CALL_BASE) {
         if (s_vm[SHELL].bs) post_reply(s_vm[SHELL].bs, id - SHELL_CALL_BASE, ok, data_json);
-    } else if (!local_app && s_vm[APP].bs) {
+    } else if (!app_host_local() && s_vm[APP].bs) {
         post_reply(s_vm[APP].bs, id, ok, data_json);
     }
 }
 
 void script_on_invoke(int id, const char *name, const char *args_json, void *user)
 {
-    if (local_app) return;
+    if (app_host_local()) return;
     if (!s_vm[APP].bs) return;
     cJSON *a = cJSON_CreateArray();
     cJSON_AddItemToArray(a, cJSON_CreateNumber(id));
@@ -1740,7 +1426,7 @@ static void message_to(int vm, const char *data_json)
     else if (s_vm[vm].bs) post_event(s_vm[vm].bs, KABI_EVENT_MESSAGE, a);
     free(a);
 }
-void script_on_message(const char *data_json, void *user) { if (!local_app) message_to(APP, data_json); }
+void script_on_message(const char *data_json, void *user) { if (!app_host_local()) message_to(APP, data_json); }
 void script_on_shell_message(const char *data_json, void *user) { message_to(SHELL, data_json); }
 
 /* A picture for the app's screen (picture()): w x h RGB565 (little endian), scaled to the square. */
@@ -1788,9 +1474,9 @@ uint32_t script_frame_wait_us(void)
 
 void script_frame_report(void)
 {
-    int slot = active_slot();
+    int slot = app_host_active();
     jv_log("active app: %s slot=%d vm_loaded=%d",
-           slot == APP_SAVED_SLOT ? "saved Jarvis" : slot ? "local" : "none",
+           app_host_jarvis() ? "Jarvis" : slot ? "local" : "none",
            slot, (int)app_vm_loaded);
     if (s_vm[SHELL].bs) jv_log("shell input: rejected or cancelled=%u", badge_script_input_losses(s_vm[SHELL].bs));
     jv_log("app taps: queued=%u rejected=%u",(unsigned)taps_queued,(unsigned)taps_rejected);
@@ -1881,7 +1567,7 @@ char *script_debug_source(void)
 {
     if (!s_mu) return NULL;
     jv_lock(s_mu);
-    const int slot=active_slot();
+    const int slot=app_host_active();
     const char *code=slot ? app_catalog_source(slot) : NULL;
     cJSON *o=code ? cJSON_CreateObject() : NULL;
     if (o) {
@@ -1902,7 +1588,7 @@ char *script_debug_state(void)
     jv_lock(s_mu);
     cJSON_AddBoolToObject(o,"shell_running",script_shell_running());
     cJSON_AddBoolToObject(o,"app_running",app_vm_loaded);
-    cJSON_AddNumberToObject(o,"active_slot",active_slot());
+    cJSON_AddNumberToObject(o,"active_slot",app_host_active());
     cJSON_AddBoolToObject(o,"finger_down",s_finger_now);
     cJSON_AddBoolToObject(o,"key_down",s_key_now);
     cJSON_AddBoolToObject(o,"panel",s_panel);
@@ -1927,7 +1613,6 @@ char *script_debug_state(void)
         cJSON_AddNumberToObject(call,"instructions",t.call_steps);
         cJSON_AddNumberToObject(call,"pixels",t.call_pixels);
         cJSON_AddNumberToObject(call,"present_ms",t.call_present_us/1000.0);
-        cJSON_AddNumberToObject(o,"app_present_to_screen_ms",t.screen_us/1000.0);
     }
     cJSON *motion=cJSON_AddObjectToObject(o,"motion");
     cJSON_AddBoolToObject(motion,"app_requested",app_motion.requested);
@@ -1946,7 +1631,7 @@ char *script_debug_state(void)
     if (s_hooks.playback_busy && s_hooks.playback_busy()) cJSON_AddItemToArray(busy,cJSON_CreateString("playback"));
     if (app_catalog_busy()) cJSON_AddItemToArray(busy,cJSON_CreateString("storage"));
     cJSON_AddItemToObject(o,"ui_update_busy",busy);
-    for (int slot=1; slot<=APP_SAVED_SLOT; slot++) {
+    for (int slot=1; slot<=APP_LOCAL_LIMIT; slot++) {
         if (!app_catalog_source(slot)) continue;
         cJSON *app=cJSON_CreateObject();
         cJSON_AddNumberToObject(app,"slot",slot);

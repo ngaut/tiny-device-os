@@ -20,17 +20,8 @@ static inline size_t heap_caps_get_free_size(int c) { (void)c; return 100000; }
 static inline size_t heap_caps_get_largest_free_block(int c) { (void)c; return 50000; }
 void *heap_caps_malloc(size_t n, int caps);
 uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t *buf, uint32_t len);
-const char *esp_err_to_name(esp_err_t e);
 typedef struct { char project_name[32]; } esp_app_desc_t;
 const esp_app_desc_t *esp_app_get_description(void);
-esp_err_t esp_vfs_fat_info(const char *base, uint64_t *total, uint64_t *freeb);
-typedef int nvs_handle_t;
-#define NVS_READWRITE 1
-esp_err_t nvs_open(const char *ns, int mode, nvs_handle_t *h);
-esp_err_t nvs_get_u32(nvs_handle_t h, const char *k, uint32_t *v);
-esp_err_t nvs_set_u32(nvs_handle_t h, const char *k, uint32_t v);
-esp_err_t nvs_commit(nvs_handle_t h);
-void nvs_close(nvs_handle_t h);
 bool hal_appdata_available(void);
 esp_err_t hal_appdata_dir(char *out, size_t out_len);
 void hal_flash_window(int ms);

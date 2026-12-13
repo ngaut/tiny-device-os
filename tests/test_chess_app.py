@@ -7,6 +7,7 @@ import unittest
 
 from scripts.update_badge_ui import package
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
+from scripts.journeys.simulator import JarvisApp  # noqa: E402 (a Kept Jarvis app that starts at boot)
 
 # The fixture's state after every tap, printed by a wrapper around its update: the selection, whose
 # turn, the red pawn (piece 12, starting on row 3) and the black pawn (piece 28, row 6), the history.
@@ -33,7 +34,7 @@ class ChessApp(unittest.TestCase):
             (files / '.system-ui').write_bytes(package())
             code = (Path(__file__).parent / 'fixtures/xiangqi.lua').read_text()
             self.assertEqual(code.count('ui.app{'), 1)
-            (root / 'key.lua').write_text(code.replace('ui.app{', 'local app={') + REPORT)
+            JarvisApp(files).write_text(code.replace('ui.app{', 'local app={') + REPORT)
             # JV_FINGERS are on the 240 square (the journey pointer command takes screen pixels): the
             # board's points are at x0 + col * dx, y0 + row * dy (20, 36, 25, 17); Undo is 80..160, 196..236.
             col = lambda c: 20 + c * 25

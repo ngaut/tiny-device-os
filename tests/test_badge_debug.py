@@ -120,7 +120,7 @@ class InboxCapacity(unittest.TestCase):
         apps = [dict(slot=1, folder=1, id="1" * 64, title=["Jade"], name=""),
                 dict(slot=2, folder=0, id="2" * 64, title=["Jade"], name=""),
                 dict(slot=3, folder=1, id="3" * 64, title=["Old"], name="Board"),
-                dict(slot=65, folder=1, id="", title=["Saved Jarvis app"], name="")]
+                dict(slot=65, folder=1, id="", title=[], name="")]
         self.assertEqual(kept_app(apps, "Jade")["slot"], 1)       # Inbox copies never count
         self.assertEqual(kept_app(apps, "Board")["slot"], 3)      # the name given on the badge
         self.assertEqual(kept_app(apps, "anything", 3)["slot"], 3)

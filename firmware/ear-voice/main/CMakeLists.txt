@@ -10,6 +10,7 @@ idf_component_register(
         "app_preview.c"         # asynchronous thumbnail cache
         "system_ui.c"           # versioned writable system shell and recovery
         "lua_runtime.c"         # the system shell and the app (two Lua states), their layers
+        "app_host.c"            # which app runs: launch, stop, Jarvis installs, boot relaunch
         "text.c"                # the kernel's text, from the fonts below (no LVGL)
         "fonts/badge_zh16.c"    # font-derived Unicode coverage (tools/gen_zh16.py)
         "fonts/si_yuan_black_icon_16.c"

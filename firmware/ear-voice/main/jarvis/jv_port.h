@@ -68,12 +68,8 @@ int jv_tls_send(void *tls, const void *data, size_t len);                  /* 0,
 int jv_tls_recv(void *tls, void *buf, size_t cap, uint32_t timeout_ms);    /* >0 read, 0 nothing yet, -1 gone */
 void jv_tls_close(void *tls);
 
-/* The badge's script (Lua source, badge_script.h), kept across restarts. load: a heap copy in
-   *code (free it), false if there is none. save: "" removes it. Not from a task whose stack is in
-   PSRAM (jv_thread_start): flash writes need an internal-RAM stack. */
-bool jv_script_store_load(char **code);
-bool jv_script_store_save(const char *code);
-/* Pause automatic launch by source digest. Empty digest clears the guard. */
+/* Pause automatic launch by source digest. Empty digest clears the guard. Not from a task whose
+   stack is in PSRAM (jv_thread_start): flash writes need an internal-RAM stack. */
 bool jv_script_pause(char digest[65], bool write);
 
 /* Named files Jarvis keeps on the badge (lua_runtime.c: the Lua libraries), kept across restarts.

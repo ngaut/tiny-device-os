@@ -11,7 +11,7 @@ so it changes without reflashing. What crosses between the C, the Lua and Jarvis
         |  WebSocket over USB (scripts/usb_bridge.py) or Wi-Fi; PROTOCOL.md
   ------+---------------------------------------------------------------------
   shell.lua  (trusted Lua: sys())   the face, captions, hold-to-talk, the key, home, widgets, gestures
-  the app    (sandboxed Lua)        the program Jarvis writes (badge_scripts/badge.lua)
+  the app    (sandboxed Lua)        a Kept app: Jarvis writes it, or it came over USB
   ------+---------------------------------------------------------------------
   kernel (C)  main/                 the loop, two Lua states and their screen layers, the link,
                                     pairing and signatures, text, Wi-Fi, safe mode
@@ -48,7 +48,7 @@ home. With the shell:
 | hold the physical key | talk (screen holds never start voice input) |
 | swipe up from the bottom edge | Kept. Swipe down to return to the running app. |
 | swipe down from the top edge | Quick controls. Swipe up to return. |
-| the power key twice | Go Home and preserve the saved app. |
+| the power key twice | Go Home (the app stays in Kept). |
 | three quick clicks | power off on release, even without the shell. USB power keeps the badge in deep sleep with touch disabled. Press the key to wake. |
 | say “Jarvis” | Hands-free voice, including screen-off standby. |
 | the key once | Screen off, or wake the screen if it is already off. |

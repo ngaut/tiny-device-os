@@ -26,7 +26,6 @@ from contextlib import ExitStack
 import glob
 import os
 import socket
-import shlex
 import sys
 import threading
 import time
@@ -80,15 +79,6 @@ class RestGate:
     def asleep(self):
         return self.since is not None and self.clock() - self.since >= self.grace
 
-
-def is_bridge_command(command):
-    """Recognize this script, including --cloud, before pausing a serial owner."""
-    args = shlex.split(command)
-    if not args or not os.path.basename(args.pop(0)).lower().startswith('python'):
-        return False
-    if args and args[0] == '-u':
-        args.pop(0)
-    return bool(args) and os.path.abspath(args[0]) == os.path.join(ROOT, 'scripts', 'usb_bridge.py')
 
 
 def crc16(b):

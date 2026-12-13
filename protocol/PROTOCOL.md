@@ -110,18 +110,19 @@ The badge's system shell sees them in its IMU (`badge_scripts/lib/gestures.lua`)
 user), `tip_back`, `face_down` (laid with the screen to the floor). The badge's script gets the same
 names (`on("gesture")`); Jarvis runs the standing instructions on them (`server/jarvis/standing.py`).
 Home stops the app on the badge, which sends `state.activity` with an empty hash and note `parked`.
-Local launches report their hash and note `local app`. Both notes suppress reconnect sync.
-Resuming the saved app reports its hash and clears the note.
+Local launches report their hash and note `local app`; Jarvis apps report theirs and note `generated`.
 
 ## Badge scripts
 
-A badge that names `script` in its hello runs one Lua script (sandboxed Lua 5.4; the API is in
-`firmware/common/badge_script/include/badge_script.h`, the files in `badge_scripts/`). Jarvis
-sends it after `welcome` when the hello's hash is not the hash of its file (`badge_scripts/badge.lua`), and
-again whenever the file changes through `POST /api/script`:
+A badge that names `script` in its hello runs Lua apps (sandboxed Lua 5.4; the API is in
+`firmware/common/badge_script/include/badge_script.h`, the libraries in `badge_scripts/lib`). Every
+app Jarvis installs is a Kept app: its code starts with `-- jarvis-app <32 hex id> <title>`. Jarvis
+sends one when it writes it (the badge_program tool), brings one back (app_restore) or the admin
+posts one (`POST /api/script`, which adds the line when the code has none); it never sends one on
+connect, since the badge starts the Jarvis app that ran last by itself:
 
 ```json
-{"v":1,"type":"script","name":"badge","code":"on('start', function() show('Hello', 0) end)","sig":"<64 hex>"}
+{"v":1,"type":"script","name":"new@<hash of the open app>","code":"-- jarvis-app 0123456789abcdef0123456789abcdef Hello\nlocal ui = use 'ui' ...","sig":"<64 hex>"}
 ```
 
 - `sig = HMAC-SHA256(key, "jarvis-script:" + snonce + ":" + cnonce + ":" + name + ":" + sha256hex(code))`,
@@ -179,6 +180,6 @@ hash differs from the hello. Missing or empty server files preserve existing bad
 
 A TLS badge can advertise `conversation_resume: true` in hello. An authenticated Cloud server may include a device-bound encrypted `resume_token` in turn metrics. The badge retains one token in volatile memory and returns it in `auth` after verifying the same host and device identity. A worker restores an authenticated checkpoint when its dialogue sequence is newer than the local sequence. The bounded excerpt covers up to four turns, including answers submitted on the badge. Tool calls and grants never come from this token. Metrics include `history_turns`, the count of prior user messages presented to the conversational model.
 
-The badge accepts signed script names `new@<hash>`, `edit@<hash>`, `save@<hash>` and `reset@<hash>`. The suffix is the expected active source hash or empty for Home. The badge checks it while holding the app-switch lock. New and edited Kept sources carry a stable app ID and title in the first Lua comment. A generated app reports script note `generated`. USB imports retain their local-only permissions. `new@`, `edit@` and `save@` naming a running local app (its hash, note `local app`) stop it and run the new source; the local app stays in Kept with its store. Other names, and `reset@`, are still refused while a local app runs.
+The badge accepts signed script names `new@<hash>` (a new Kept app), `edit@<hash>` (the open Jarvis app, in place: same app ID) and `reset@<hash>` (back Home; the admin's plain `reset` needs no hash). The suffix is the expected active source hash or empty for Home. The badge checks it while holding the app-switch lock, tries the app on (its check) and refuses any other name. A generated app reports script note `generated`. USB imports retain their local-only permissions. `new@` and `edit@` naming a running local app (its hash, note `local app`) stop it and run the new source; the local app stays in Kept with its store. `reset` is refused while a local app runs. After a crash while a Jarvis app ran, the badge does not start it at boot (its tile says Startup paused) until the wearer runs it again.
 
 Three more signed script operations use the same session nonces and storage worker. `catalog` with an empty body returns `apps` containing titles and revision hashes for generated apps in Kept. `source@<revision>` with an empty body returns that exact Kept source. `stage@<revision>` with a generated source checks the original revision, folder and embedded app identity, then atomically stores a pending update on the badge. Its acknowledgement includes the candidate SHA-256 in `staged`. These replies use `script_status` and the original operation name. They leave the active app, commands and grants in place. Acknowledgement means the update survived storage. Startup validation runs when the wearer selects **Apply & open**. Duplicate delivery of the same waiting update succeeds. A different candidate for that base requires applying or discarding the waiting one first.

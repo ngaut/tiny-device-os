@@ -1,4 +1,4 @@
-"""Exercise the real C catalog, Lua shell and saved app together, offline.
+"""Exercise the real C catalog, Lua shell and a Jarvis app together, offline.
 Run after firmware/ear-voice/tests/host/build.sh.
 """
 import os
@@ -15,6 +15,7 @@ from jarvis.scripts import MOTION_EXAMPLE, _code_of
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
 from scripts.journeys.fixture import PICKER  # noqa: E402
+from scripts.journeys.simulator import JarvisApp  # noqa: E402
 from scripts.update_badge_ui import NAMES  # noqa: E402
 
 LIB = REPO / "badge_scripts" / "lib"
@@ -205,7 +206,7 @@ ui.app{
         # A fully covered app runs at 15 Hz. Leave margin for host jitter.
         assert 3 <= sum(start < n < start + 400 for n in frames) <= 9, frames
     assert run.stderr.count("script kept running") == 1
-    assert run.stdout.count("LINK OFFLINE no Wi-Fi") == 1, "stable offline state was rebroadcast"
+    assert run.stdout.count("LINK OFFLINE no_wifi") == 1, "stable offline state was rebroadcast"
     assert "stray_tap" not in run.stderr and "ACTION home" not in run.stdout
     assert "runtime error" not in run.stderr and saved.read_bytes() == original
     print("Both panels crossed the probe during the drag. The same app kept drawing underneath.")
@@ -339,7 +340,7 @@ rt.after(1550,function()
   apps.tap('view',0) apps.tap('empty',0) apps.tap('confirm',0)
 end)
 rt.after(2200,function()
-  assert(rt.sys('catalog','count')==0)
+  assert(use('library').folder(1)==3)                         -- deleted: a gap (GONE)
   print('verified empty')
 end)
 """)
@@ -348,21 +349,24 @@ end)
                        capture_output=True,text=True,env=env,check=True,timeout=8)
     assert "verified empty" in run.stderr and "assertion failed" not in run.stderr, run.stderr
     assert not saved.exists()
-    print("Empty Trash deleted the parked Jarvis file. The active app was protected.")
+    print("Empty Trash deleted the Jarvis app. The active app was protected.")
 
 
 def recovery(saved, files, env):
     code = "use('needed') local ui=use 'ui' ui.app{view=function() return ui.page{ui.title 'Recovered'} end}"
     saved.write_text(code)
     env = dict(env, JV_IP_DELAY_MS="6000", JV_HOME_AT="", JV_TAPS="")
-    def boot():
+    def boot(**extra):
         run = simulate([str(SIM), "127.0.0.1", "1", "-", "2"],
-                             capture_output=True, text=True, check=True, timeout=8, env=env)
+                             capture_output=True, text=True, check=True, timeout=8, env=dict(env, **extra))
         assert saved.read_text() == code
         return run.stderr
-    assert "Cannot start app" in boot()
+    failed = boot()
+    assert "script kept: " in failed and "needed" in failed and "script kept running" not in failed, failed
     (files / "needed").write_text("return {}")
-    assert "Startup paused" in boot()
+    assert "script kept running" in boot()
+    # A crash while it ran: it does not start at boot (Startup paused) until the wearer runs it.
+    assert "script kept running" not in boot(JV_SCRIPT_CRASHED="1")
     (files / "shell").write_text("""
 local rt=...
 rt.after(500,function()
@@ -373,7 +377,7 @@ end)
     assert "script kept running" in boot()
     (files / "shell").write_text("print('home')")
     assert "script kept running" in boot()
-    print("Missing dependency preserved source across reboots. Retry restored startup.")
+    print("A start that failed kept the app; a crash paused its start; Retry restored startup.")
 
 
 def main():
@@ -383,7 +387,7 @@ def main():
         files.mkdir()
         for module in LIB.glob("*.lua"):
             (files / module.stem).write_bytes(compact(module.read_bytes()))
-        saved = root / "key.lua"
+        saved = JarvisApp(files)
         original = GREEN.encode()
         saved.write_bytes(original)
         env = dict(os.environ, JV_FILES_DIR=str(files), JV_KEY_FILE=str(root / "key"),
@@ -402,7 +406,7 @@ def main():
                                 capture_output=True, text=True, check=True, timeout=8,
                                 env=dict(env, JV_IP_DELAY_MS="300"))
         states = [l.strip() for l in result.stdout.splitlines() if l.startswith("LINK ")]
-        assert states[:2] == ["LINK OFFLINE no Wi-Fi", "LINK FINDING"], states
+        assert states[:2] == ["LINK OFFLINE no_wifi", "LINK FINDING"], states
         print("Jarvis waited for the IP address and woke early.")
         counter_example(saved, env)
         picker_example(saved, env)
@@ -421,10 +425,10 @@ def main():
         result = simulate([str(SIM), "127.0.0.1", "1", "-", "1"],
                                 capture_output=True, text=True, check=True, timeout=5,
                                 env=dict(env, JV_IP_DELAY_MS="5000"))
-        assert result.stdout.count("LINK OFFLINE no Wi-Fi") == 2, result.stdout
+        assert result.stdout.count("LINK OFFLINE no_wifi") == 2, result.stdout
         assert (root / "key").read_text() == identity
         print("Manual retry interrupted backoff and preserved the saved identity.")
-        print("Offline Home → Kept → Run preserved and relaunched the saved app.")
+        print("Offline Home → Kept → Run preserved and relaunched the Jarvis app.")
 
 
 if __name__ == "__main__":

@@ -70,7 +70,7 @@ static void safe_draw(const voice_snapshot_t *v)
         snprintf(status, sizeof status, "%s", v->phase == VOICE_THINKING && v->heard[0] && text_has(v->heard, 16)
                                                   ? v->heard : v->phase == VOICE_IDLE && wake_word_ready() ? "Say Jarvis" : PHASE[v->phase < 4 ? v->phase : 0]);
     } else if (v->link == JV_OFFLINE) {
-        snprintf(status, sizeof status, "%s", v->detail[0] ? v->detail : "Offline");
+        snprintf(status, sizeof status, v->detail[0] ? "Offline (%s)" : "Offline", v->detail);   /* (a reason code) */
     } else {
         snprintf(status, sizeof status, "Finding Jarvis");
     }

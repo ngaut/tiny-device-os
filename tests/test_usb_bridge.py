@@ -97,10 +97,6 @@ def main():
     hello = badge.wait(b"H")
     check("the bridge offers both Jarvises: this Mac's and Cloud's exact TLS host",
           hello and hello[4:-2] == b"local tls:tiny-device-os.vercel.app", hello)
-    check("debug tools recognize the bridge command",
-          ub.is_bridge_command('.venv-usb/bin/python -u scripts/usb_bridge.py --cloud example.com') and
-          not ub.is_bridge_command('python -c scripts/usb_bridge.py') and
-          not ub.is_bridge_command('sleep scripts/usb_bridge.py'))
     badge.send(ub.frame(b"D", 6, b"stream from before bridge restart", 47))
     check("restart closes the badge's orphaned stream so it can reconnect", badge.wait(b"C", 6) is not None)
     badge.send(b"I (123) main: hello from the log\n")

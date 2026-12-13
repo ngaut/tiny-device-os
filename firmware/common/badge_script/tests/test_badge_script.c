@@ -439,6 +439,9 @@ static void test_runtime(badge_script_t *s, badge_script_host_t h)
           "sound: %s / %s", logbuf, sounded);
     badge_script_load(s, NULL, "");
     CHECK(bright == -1, "brightness given back: %d", bright);
+    e = badge_script_load(s, "dim", "brightness(2)");
+    CHECK(!e && bright == 2, "a low brightness passes through (the embedder keeps a floor): %d", bright);
+    badge_script_load(s, NULL, "");
 
     /* requests to Jarvis: the services, answers, errors, timeouts, 8 waiting */
     reset();
@@ -682,11 +685,9 @@ static void test_frames(badge_script_t *s, badge_script_host_t h)
     e = badge_script_load(s, "spin", RT "local k = 0 rt.on('frame', function() k = k + 1 if k == 2 then while true do end end end) "
                                      "rt.on('message', function() rt.send('perf', perf()) end)");
     for (int i = 0; i < 3; i++) { badge_script_frame(s); clock_ms += 16; }
-    badge_script_shown(s, 12000);
     badge_script_event(s, "message", "[1]");
     run(s, 1);
-    CHECK(strstr(errors, "frame: ") && strstr(errors, "too long") && strstr(sent, "\"frames\":3") && strstr(sent, "\"over\":1") &&
-          strstr(sent, "\"screen_ms\":12"), "a frame over budget fails alone: %s | %s", errors, sent);
+    CHECK(strstr(errors, "frame: ") && strstr(errors, "too long") && strstr(sent, "\"frames\":3") && strstr(sent, "\"over\":1"), "a frame over budget fails alone: %s | %s", errors, sent);
 
     /* A Kept tile is the app's first screen, drawn in a sandbox under BADGE_SCRIPT_PREVIEW_STEPS. */
     badge_script_host_t hp = h;

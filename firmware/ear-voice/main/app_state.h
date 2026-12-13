@@ -17,7 +17,7 @@ enum { APP_STATE_NONE = 0, APP_STATE_NEW = -1 };
 /* kick: wake the storage worker (NULL: it polls app_state_flush). */
 void app_state_init(void (*kick)(void));
 /* Before loading an app (app switch lock held): read slot's store, or NONE
-   (no store: the saved Jarvis app, Home) or NEW (an app not yet saved: RAM only).
+   (no store: Home) or NEW (an app not yet saved: RAM only).
    Reads, never writes, unless an older write is still pending (rare). */
 void app_state_prepare(int slot);
 /* The script task, as the app VM is replaced: switch to what prepare read.

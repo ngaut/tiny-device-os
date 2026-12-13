@@ -5,7 +5,6 @@ logs and stay)."""
 import logging
 import logging.handlers
 import os
-import time
 from pathlib import Path
 
 LOG_SUFFIXES = (".log", ".jsonl", ".out", ".json", ".txt", ".wav", ".1", ".2", ".3")

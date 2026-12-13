@@ -2,8 +2,8 @@
 #include "jv_port.h"
 struct cJSON;
 
-/* Stable internal slot numbers. Lua sees the saved app after the last local slot. */
-enum { APP_LOCAL_LIMIT = 64, APP_SAVED_SLOT = APP_LOCAL_LIMIT + 1 };
+/* Record slots 1..APP_LOCAL_LIMIT: the shell's catalog index is the slot. */
+enum { APP_LOCAL_LIMIT = 64 };
 
 /* Storage jobs hold switch_lock and may call run, which waits for Lua.
    Never take switch_lock on the Lua task. Lua owns the view of the directory
@@ -11,7 +11,7 @@ enum { APP_LOCAL_LIMIT = 64, APP_SAVED_SLOT = APP_LOCAL_LIMIT + 1 };
 typedef struct {
     jv_mutex_t *vm_lock, *switch_lock;
     int (*active)(void);
-    bool (*paused)(void);
+    const char *(*paused)(void);   /* the hash of the Jarvis app whose launch at boot is paused, or "" */
     bool (*run)(int slot);
     /* A Kept app's new version (switch_lock held): try_version starts it as slot's
        app (an error: not running); check compiles it; launched: it is stored and running. */
@@ -19,7 +19,6 @@ typedef struct {
     const char *(*check)(const char *code);
     void (*launched)(int slot);
     bool (*stop)(void);    /* switch_lock held. Leave the manager open. */
-    void (*saved_deleted)(void);
     void (*wake)(void);
 } app_catalog_host_t;
 
@@ -37,14 +36,11 @@ const char *app_catalog_stage(const char *digest, const char *code);
    (count, revision, pending, active, exists, kept, name, tag, source, title, id, update, paused,
    preview) or a job (run, stop, file, delete, apply, discard). The caller owns the returned JSON. */
 char *app_catalog_op(const char *op, int slot, int value, const char *name, const char *tag);
-/* The storage slot of the shell's catalog index (the saved Jarvis app follows the Kept ones), or 0. */
+/* The storage slot of the shell's catalog index, or 0. */
 int app_catalog_slot(int index);
 
 /* Borrow source only at startup or while holding switch_lock or vm_lock. */
 const char *app_catalog_source(int slot);
-void app_catalog_set_saved(char *owned_source, const char *digest);
-bool app_catalog_saved_kept(void);
-bool app_catalog_keep_saved(void);
 
 #ifdef ESP_PLATFORM
 int app_catalog_import(const char *id, const char *title, const char *code);

@@ -1,0 +1,257 @@
+/* Which app runs (app_host.h): the catalog's host (launch, stop, a Kept app's new version),
+   Jarvis's installs (new@, edit@, reset) and the Jarvis app that starts at boot, with its crash
+   pause. The Lua states and their loading are lua_runtime.c's. */
+#include "app_host.h"
+#include "app_catalog.h"
+#include "app_state.h"
+#include "jv_crypto.h"
+#include "lua_runtime.h"
+#include "cJSON.h"
+#include "kernel_abi.h"
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+
+static jv_client_t *s_client;
+static jv_mutex_t *app_switch;                  /* one app change at a time */
+static atomic_int local_app, generated_app;     /* the running app: a USB app's slot, or a Jarvis app's */
+static char s_paused[65];       /* the Jarvis app whose launch at boot is paused (its hash), or "" */
+
+static bool launch_slot(int index);
+static bool stop_app(void);
+static void activity(const char *code, const char *note);
+
+int app_host_active(void)
+{
+    int local = local_app;
+    return local ? local : generated_app;
+}
+bool app_host_local(void) { return local_app != 0; }
+bool app_host_jarvis(void) { return local_app == 0 && generated_app != 0; }
+static const char *paused_app(void) { return s_paused; }
+
+static const char *try_version(int slot, const char *code);
+static const char *check_version(const char *code);
+static void version_launched(int slot);
+
+static void hash_of(const char *code, char hex[65])
+{
+    hex[0] = 0;
+    if (code && *code) jv_sha256_text(code, strlen(code), hex);
+}
+
+static void set_hash(const char *code)
+{
+    char hex[65];
+    hash_of(code, hex);
+    if (s_client) jv_client_script_hash(s_client, hex);
+}
+
+/* A launch retires the startup pause, even one a previous version left for another app. */
+static bool clear_pause(void)
+{
+    char previous[65]={0}, empty[65]={0};
+    if ((!jv_script_pause(previous,false) || previous[0]) && !jv_script_pause(empty,true)) return false;
+    s_paused[0]=0;
+    return true;
+}
+
+/* Publish activity separately from storage. Only the kernel writes this state. */
+static void activity(const char *code, const char *note)
+{
+    if (!s_client) return;
+    char hash[65], value[128];
+    hash_of(code,hash);
+    jv_client_script_note(s_client,note);
+    snprintf(value,sizeof value,"{\"hash\":\"%s\",\"note\":\"%s\"}",hash,note ? note : "");
+    jv_client_state(s_client,"activity",value);
+    jv_client_script_hash(s_client,hash);  /* release calls after the identity update */
+}
+
+/* Jarvis's direct installs: a new Kept app (new@), an edit of the open one (edit@), or back Home
+   (reset@, or reset from the admin). Each names the open app's hash, so Jarvis changes what the wearer
+   sees. A Jarvis app starts with its "-- jarvis-app <id> <title>" line (app_catalog.c). A Kept app's
+   staged version is the catalog's (install_version). */
+static const char *install_remote(const char *name, const char *code)
+{
+    if (!runtime_ready()) return "no script runtime";
+    bool create=!strncmp(name,"new@",4), edit=!strncmp(name,"edit@",5);
+    bool reset=!strncmp(name,"reset@",6) || !strcmp(name,"reset");
+    if (!create && !edit && !reset) return "Unknown app request.";
+    if (reset && *code) return "A reset must have an empty body.";
+    if (!reset && strncmp(code,"-- jarvis-app ",14)) return "A Jarvis app starts with its -- jarvis-app line.";
+    int previous=app_host_active();
+    if (strchr(name,'@')) {
+        char current[65];
+        hash_of(app_catalog_source(previous),current);
+        if (strcmp(strchr(name,'@')+1,current) || (edit && !generated_app))
+            return "App changed. Open the intended app and try again.";
+    }
+    if (reset) {
+        if (!stop_app()) return "Could not stop app";
+        app_catalog_remember_launch(0);
+        return NULL;
+    }
+    static char err[256];
+    /* A Jarvis app replaces a running local app: it stays in Kept, and its store (written as it
+       changed) comes back when it runs again. */
+    int previous_local=local_app;
+    local_app=0;
+    const char *e = runtime_load_app(create ? APP_STATE_NEW : previous, name, code);
+    if (!e) {
+        int slot=app_catalog_save_generated(edit ? previous : 0,code);
+        if (slot) {
+            generated_app=slot;
+            app_catalog_remember_launch(slot);
+            activity(code,"generated");
+            return NULL;
+        }
+        e="Could not save kept app. Check badge storage.";
+    }
+    snprintf(err,sizeof err,"%s",e);
+    const char *old = app_catalog_source(previous);
+    local_app=previous_local;
+    if (local_app) jv_script_running(false);
+    if (previous && old) {
+        if (runtime_load_app(previous,previous_local ? "local" : "kept",old)) {
+            runtime_home();
+            generated_app=local_app=0;
+            activity("","parked");
+        } else if (previous_local) activity(old,"local app");
+        else set_hash(old);
+    } else {
+        runtime_home();
+        set_hash("");
+    }
+    return err;
+}
+
+/* A Kept app's new version (app_catalog install_version, switch_lock held):
+   started as the slot's app before it is stored. On an error the catalog
+   restarts the previous app on its stored code. */
+static const char *try_version(int slot, const char *code)
+{
+    bool generated = app_catalog_generated(slot);
+    local_app = generated ? 0 : slot;
+    generated_app = generated ? slot : 0;
+    if (local_app) jv_script_running(false);
+    const char *e = runtime_load_app(slot, generated ? "update" : "local", code);
+    return e || generated ? e : runtime_watch_startup();
+}
+
+static const char *check_version(const char *code)
+{
+    return runtime_check("check", code);
+}
+
+static void version_launched(int slot)
+{
+    bool generated = app_catalog_generated(slot);
+    if (generated) app_catalog_remember_launch(slot);
+    activity(app_catalog_source(slot), generated ? "generated" : "local app");
+}
+
+cJSON *script_kept_read(const char *operation, const char **error, void *user)
+{
+    jv_lock(app_switch);
+    cJSON *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :
+               !strncmp(operation,"source@",7) ? app_catalog_revision_json(operation+7,error) : NULL;
+    if (!code && !*error && !strcmp(operation,"catalog")) *error="Insufficient memory to read Kept.";
+    jv_unlock(app_switch);
+    return code;
+}
+
+const char *script_on_script(const char *name, const char *code, void *user)
+{
+    jv_lock(app_switch);
+    const char *err;
+    if (!strncmp(name,"stage@",6)) {
+        err = runtime_check("edit", code);
+        if (!err) err = app_catalog_stage(name+6,code);
+    } else {
+        /* Only an explicit app request (its @hash names the active app) replaces a local app. */
+        bool request = !strncmp(name,"new@",4) || !strncmp(name,"edit@",5);
+        err = local_app && !request ? "Local app active. Go Home on the badge first." : install_remote(name, code);
+    }
+    jv_unlock(app_switch);
+    return err;
+}
+
+/* A local selection is session-only. Never overwrite the server app in flash.
+   Block app RPCs before loading, including calls made by the start handler. */
+static bool launch_slot(int index)
+{
+    int previous = app_host_active();
+    const char *code = app_catalog_source(index);
+    if (!code) return false;
+
+    bool generated=app_catalog_generated(index);
+    local_app = generated ? 0 : index;
+    generated_app = generated ? index : 0;
+    if (local_app) jv_script_running(false);
+    if (!runtime_load_app(index, local_app ? "local" : "kept", code) && (local_app || clear_pause())) {
+        if (generated) app_catalog_remember_launch(index);
+        activity(code, generated ? "generated" : "local app");
+        return true;
+    }
+    generated_app=app_catalog_generated(previous) ? previous : 0;
+    local_app = generated_app ? 0 : previous;
+    const char *old = previous ? app_catalog_source(previous) : "";
+    if (runtime_load_app(previous, "previous", old)) {
+        runtime_home();
+        local_app = generated_app = 0;
+        activity("", "parked");
+    } else set_hash(old);
+    return false;
+}
+
+/* Caller holds app_switch. Stopping a session does not erase its source. */
+static bool stop_app(void)
+{
+    const char *err = runtime_home();
+    if (err) {
+        jv_log("script: stop: %s", err);
+        return false;
+    }
+    local_app = generated_app = 0;
+    activity("", "parked");
+    return true;
+}
+
+void script_home(void)
+{
+    if (!runtime_ready()) return;
+    jv_lock(app_switch);
+    if (stop_app()) script_shell_event(KABI_EVENT_NAVIGATION,"[\"home\"]");
+    jv_unlock(app_switch);
+}
+
+bool app_host_init(jv_client_t *client)
+{
+    s_client = client;
+    app_switch = jv_mutex_new();
+    return app_switch != NULL;
+}
+
+void app_host_open(void)
+{
+    app_catalog_init((app_catalog_host_t){
+        .vm_lock = runtime_vm_lock(), .switch_lock = app_switch, .active = app_host_active,
+        .paused = paused_app, .run = launch_slot, .try_version = try_version, .check = check_version,
+        .launched = version_launched, .stop = stop_app, .wake = runtime_wake,
+    });
+}
+
+/* The Jarvis app that ran last starts again, unless it crashed the badge or its start was paused. */
+void app_host_boot(void)
+{
+    int startup=app_catalog_startup_generated();
+    if (!startup) return;
+    const char *code=startup>0 ? app_catalog_source(startup) : NULL;
+    char hash[65], paused[65]={0};
+    hash_of(code,hash);
+    if (code && jv_script_crashed()) jv_script_pause(hash,true);
+    bool held=code && (!jv_script_pause(paused,false) || !strcmp(hash,paused));
+    if (held) strcpy(s_paused,hash);
+    if (!code || held || !launch_slot(startup)) jv_client_script_note(s_client,"parked");
+}

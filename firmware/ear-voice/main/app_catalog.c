@@ -1,5 +1,5 @@
-/* The app records: user programs in writable appdata, and the saved Jarvis app. A record is its
-   code, id and title, where it came from (a USB import, a signed Jarvis app, the saved Jarvis app),
+/* The app records: user programs in writable appdata. A record is its code, id and title, where it
+   came from (a USB import or a signed Jarvis app),
    and three fields the shell sets: kept (the wearer accepted it: it may run, Jarvis may read and update
    it, and it cannot be deleted until it is not kept), its name (the wearer's, also shown to Jarvis) and
    a tag only the shell reads (library.lua: Inbox, Kept and Trash are its folders). Only shell
@@ -41,9 +41,7 @@ bool app_catalog_generated(int slot)
 
 /* The jobs the storage worker runs, one at a time: pending_mark = slot * JOB_STRIDE + job. */
 enum { RUN_APP = 1, STOP_APP, FILE_APP, DELETE_APP, UPDATE, DISCARD_UPDATE, JOB_STRIDE };
-/* The last slot represents the single server app already in the badge's store.
-   Its metadata is namespaced so an identical local source stays independent. */
-#define SLOTS (APP_SAVED_SLOT + 1)
+#define SLOTS (APP_LOCAL_LIMIT + 1)
 #define NAME_LIMIT 16
 #define TAG_LIMIT 8
 
@@ -51,7 +49,6 @@ static atomic_int pending_mark;
 static bool kept[SLOTS], pending_kept;
 static char names[SLOTS][NAME_LIMIT + 1], pending_name[NAME_LIMIT + 1];
 static char tags[SLOTS][TAG_LIMIT + 1], pending_tag[TAG_LIMIT + 1];
-static char remote_id[65], *remote_code;
 /* A Kept app's next version for the UPDATE job (switch_lock): the owner's USB
    version applies directly; NULL takes the version staged from the network. */
 static char *usb_version;
@@ -59,25 +56,13 @@ static unsigned revision, queued_revision;
 
 const char *app_catalog_source(int i)
 {
-    if (i == APP_SAVED_SLOT) return remote_code;
     return i > 0 && i <= app_count ? catalog[i].code : NULL;
 }
 
 bool app_catalog_busy(void) { return pending_mark > 0; }
-bool app_catalog_saved_kept(void) { return kept[APP_SAVED_SLOT]; }
 
-static const char *identity(int i) { return i == APP_SAVED_SLOT ? remote_id : catalog[i].id; }
+static const char *identity(int i) { return catalog[i].id; }
 #ifdef ESP_PLATFORM
-static bool persist(const char *key, const void *bytes, size_t n)
-{
-    char *data = NULL;
-    size_t len;
-    bool ok = app_data_store_save(key, bytes, n) && app_data_store_load(key, &data, &len) && len == n &&
-              !memcmp(data, bytes, n);
-    free(data);
-    return ok;
-}
-
 /* A record's fields (kept, name, tag) in one NVS entry under its slot and id: a tap rewrites a few
    bytes, never the FAT. Blob: kept (0/1), the name's length, the name, the tag. save with fields NULL:
    remove it. */
@@ -500,32 +485,6 @@ int app_catalog_replace(const char *old_id, const char *id, char *code)
 }
 #endif
 
-/* Read flash before taking the Lua mutex. Publish the complete entry
-   together so neither a preview nor a queued action sees a partial update. */
-void app_catalog_set_saved(char *copy, const char *digest)
-{
-    char id[65] = "", name[NAME_LIMIT + 1] = "", tag[TAG_LIMIT + 1] = "";
-    bool keep = false;
-    if (copy) {
-        char key[80];
-        snprintf(key, sizeof key, "saved:%s", digest);
-        jv_sha256_text(key, strlen(key), id);
-        meta_read(APP_SAVED_SLOT, id, true, &keep, name, tag);
-    }
-    jv_lock(host.vm_lock);
-    char *previous = remote_code;
-    remote_code = copy;
-    strcpy(remote_id, id);
-    kept[APP_SAVED_SLOT] = keep;
-    strcpy(names[APP_SAVED_SLOT], name);
-    strcpy(tags[APP_SAVED_SLOT], tag);
-    app_preview_forget(APP_SAVED_SLOT);
-    ++revision;
-    jv_unlock(host.vm_lock);
-    free(previous);
-    if (copy) jv_log("catalog: saved Jarvis %.12s%s", digest, kept[APP_SAVED_SLOT] ? " kept" : "");
-}
-
 /* Slot i's fields, written and read back before they change here. */
 static bool file_app(int i, bool keep, const char *name, const char *tag)
 {
@@ -542,26 +501,13 @@ static bool file_app(int i, bool keep, const char *name, const char *tag)
     return true;
 }
 
-bool app_catalog_keep_saved(void)
-{
-    return remote_code && (app_catalog_saved_kept() ||
-                           file_app(APP_SAVED_SLOT, true, names[APP_SAVED_SLOT], ""));
-}
-
 /* Only a record that is not kept (the shell takes it out of Kept first). */
 static bool delete_app(int i)
 {
     if (kept[i]) return false;
     /* The store goes first: a slot never hands an old app's data to a new one. */
-    if (i != APP_SAVED_SLOT && !app_state_erase(i)) return false;
-    if (i == APP_SAVED_SLOT) {
-#ifdef ESP_PLATFORM
-        /* Keep automatic sync parked even after deleting the saved source. */
-        if (!persist("app-parked", "1", 1)) return false;
-#endif
-        if (!jv_script_store_save("")) return false;
-        host.saved_deleted();
-    } else if (app_catalog_generated(i)) {
+    if (!app_state_erase(i)) return false;
+    if (app_catalog_generated(i)) {
         char key[16];
         update_key(i,key);
         if (!jv_file_missing(key) && !jv_file_save(key,NULL,0)) return false;
@@ -582,11 +528,7 @@ static bool delete_app(int i)
     jv_lock(host.vm_lock);
     names[i][0] = tags[i][0] = 0;
     app_preview_forget(i);
-    if (i == APP_SAVED_SLOT) {
-        free(remote_code);
-        remote_code = NULL;
-    }
-    else if (app_catalog_generated(i)) {
+    if (app_catalog_generated(i)) {
         generated[i]=false;
         reserved[i]=false;
         free((void *)catalog[i].id);
@@ -813,37 +755,30 @@ static char *queue_job(const char *op, int i, int value, const char *name, const
     return json_bool(true);
 }
 
-int app_catalog_slot(int index)
-{
-    if (index == app_count + 1 && remote_code) return APP_SAVED_SLOT;
-    return index >= 1 && index <= app_count ? index : 0;
-}
+int app_catalog_slot(int index) { return index >= 1 && index <= app_count ? index : 0; }
 
 char *app_catalog_op(const char *op, int i, int value, const char *name, const char *tag)
 {
-    if (!strcmp(op, "count")) return json_number(app_count + (remote_code != NULL));
+    if (!strcmp(op, "count")) return json_number(app_count);
     if (!strcmp(op, "revision")) return json_number(revision);
     if (!strcmp(op, "pending")) return json_number(pending_mark);
     if (!strcmp(op, "active")) {
-        int active = host.active();
-        return json_number(active == APP_SAVED_SLOT ? app_count + 1 : active);
+        return json_number(host.active());
     }
 
-    if (i == app_count + 1 && remote_code) i = APP_SAVED_SLOT;
-    if (i < 1 || (i > app_count && !(i == APP_SAVED_SLOT && remote_code))) return NULL;
+    if (i < 1 || i > app_count) return NULL;
     const char *code = app_catalog_source(i);
     if (!strcmp(op, "exists")) return json_bool(code != NULL);
     if (!code) return NULL;
 
-    if (!strcmp(op, "title"))
-        return strdup(i == APP_SAVED_SLOT ? "[\"Saved Jarvis app\"]" : catalog[i].title_json);
+    if (!strcmp(op, "title")) return strdup(catalog[i].title_json);
     if (!strcmp(op, "id")) return catalog_string(identity(i));
     if (!strcmp(op, "name")) return catalog_string(names[i]);
     if (!strcmp(op, "tag")) return catalog_string(tags[i]);
     if (!strcmp(op, "kept")) return json_bool(kept[i]);
-    if (!strcmp(op, "source")) return catalog_string(i == APP_SAVED_SLOT ? "saved" : generated[i] ? "jarvis" : "usb");
+    if (!strcmp(op, "source")) return catalog_string(generated[i] ? "jarvis" : "usb");
     if (!strcmp(op,"update")) return json_bool(app_catalog_generated(i) && updates[i]);
-    if (!strcmp(op, "paused")) return json_bool(i == APP_SAVED_SLOT && host.paused());
+    if (!strcmp(op, "paused")) return json_bool(generated[i] && !strcmp(digests[i], host.paused()));
     if (!strcmp(op, "preview")) return json_bool(app_preview_show(code) != 0);
     return queue_job(op, i, value, name, tag);
 }

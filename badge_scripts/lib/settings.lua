@@ -17,7 +17,7 @@ local function connection_panel()
   local net=rt.sys('wifi') or {}
   local host=endpoint~='' and endpoint or net.jarvis or ''
   local color=link=='online' and CYAN or link=='offline' and RED or AMBER
-  local waiting=link=='offline' and detail=='no Wi-Fi'
+  local waiting=link=='offline' and detail=='no_wifi'
   if waiting and net.status=='joining' then color=AMBER end
   local title=waiting and G.wifi_stage(net) or stage
   local needs_pair=stage=='Badge not registered'
@@ -50,7 +50,7 @@ local function connection_panel()
   elseif waiting then
     if net.problem and net.status=='joining' then
       text_line('Previous attempt',148,DIM)
-      text_line(net.problem,169,DIM)
+      text_line(G.wifi_problem(net.problem),169,DIM)
     elseif net.status=='joining' then text_line('Apps work offline',158,DIM)
     else text_line('Choose a Wi-Fi network',158,WHITE) end
   elseif link=='pairing' and detail=='approval' then text_line('Check Jarvis admin',158,WHITE)
@@ -79,7 +79,7 @@ local function quick()
   local level=battery()
   local light=prefs.light()
   local status=link=='online' and 'Jarvis online' or stage
-  if link=='offline' and detail=='no Wi-Fi' then
+  if link=='offline' and detail=='no_wifi' then
     status=net.retry_ms and ((net.status=='not here' and 'Next scan in ' or 'Wi-Fi retry in ')..math.ceil(net.retry_ms/1000)..'s') or G.wifi_stage(net)
   end
   local vol=volume()
@@ -207,7 +207,7 @@ function S.tap(id)
     prefs.set_replies(not rt.sys('voice_replies'))
   elseif id=='retry' and screen=='connection' and L.link=='offline' then
     local net=rt.sys('wifi') or {}
-    if L.detail=='no Wi-Fi' and #(net.networks or {})==0 and net.status~='connected' then return 'wifi' end
+    if L.detail=='no_wifi' and #(net.networks or {})==0 and net.status~='connected' then return 'wifi' end
     local ok=rt.sys('retry')
     notice=ok and 'Retry requested' or 'Busy. Try again.'
     notice_end=now()+1800

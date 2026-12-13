@@ -64,6 +64,7 @@
 #define KABI_EVENT_VOICE_WAKE "voice_wake"
 #define KABI_EVENT_NAVIGATION "navigation"
 #define KABI_EVENT_APP_SHOW "app_show"
+#define KABI_EVENT_APP_LIGHT "app_light"
 #define KABI_EVENT_ICONS "icons"
 #define KABI_EVENT_MOTION "motion"
 
@@ -78,6 +79,10 @@
 #define KABI_TOUCH_KINDS_COUNT 2
 #define KABI_GESTURES {"shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down"}
 #define KABI_GESTURES_COUNT 6
+#define KABI_OFFLINE_REASONS {"no_wifi", "cloud_timeout", "tls_failed", "ws_refused", "unreachable", "pair_send_failed", "pair_timeout", "pair_disconnected", "pair_bad_reply", "key_storage", "pair_queue_full", "pair_declined", "pair_refused", "unregistered", "proof_rejected", "impostor", "no_answer", "replaced", "connection_lost", "not_found"}
+#define KABI_OFFLINE_REASONS_COUNT 20
+#define KABI_WIFI_PROBLEMS {"out_of_range", "security", "sign_in", "join_failed", "signal_lost", "dropped", "start_failed", "scan_failed", "address_lost", "no_ip", "join_timeout", "none_nearby"}
+#define KABI_WIFI_PROBLEMS_COUNT 12
 #define KABI_MOODS {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"}
 #define KABI_MOODS_COUNT 8
 #define KABI_SYSTEM_UI {"theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit", "chrome", "keyboard", "library", "apps", "prefs", "settings", "widgets", "wifi", "gestures", "halo", "captions", "shell"}

@@ -10,26 +10,23 @@ kernel (`firmware/ear-voice/README.md`); two Lua states run on it:
 What crosses between them, the kernel and Jarvis is listed in `abi/kernel.toml`.
 
 ```
-badge_scripts/badge.lua                latest accepted server installation
-badge_scripts/badge.memory.json        what it remember()ed (kept on the Mac)
-badge_scripts/.history/badge-*.lua     the scripts before it (the last 20)
 badge_scripts/lib/<name>.lua           libraries the badge keeps: a script loads one with use("<name>")
+badge_scripts/.revisions/<sha256>      every Jarvis app version installed (local data)
+badge_scripts/badge.memory.json        what the apps remember()ed (kept on the Mac; local data)
 
 Only lib/ is tracked here. The other files are local user data, like devices.json.
 ```
 
-On reconnect the badge reports the active revision. Jarvis preserves catalog selections. For the separate admin slot, if a readable, nonblank server copy differs, Jarvis sends the file, signed with the badge's own key over
-this connection's nonces (so nobody else can send one, and an old one cannot be replayed). The
-badge keeps it in flash (a file in its appdata directory, up to 128 KiB, replaced atomically and
-CRC-checked) and runs it at once, and after every restart. A missing, unreadable or blank server copy leaves the installed app alone.
-Use Home or send an explicit stop while the badge is online. Removing the server file offline
-does not queue a stop.
+Every app Jarvis installs is a Kept app on the badge, signed with the badge's own key over this
+connection's nonces (so nobody else can send one, and an old one cannot be replayed); the badge
+keeps it in flash (up to 128 KiB, replaced atomically) beside the apps imported over USB. On
+reconnect the badge reports the app it runs and Jarvis sends none: the badge starts the Jarvis app
+that ran last by itself, after every restart.
 
-When the badge refuses a script (a syntax error, an error at its top level), it goes on running
-the one it had, and `/api/script` answers 422 with the error and keeps the previous file.
-After a crash or startup error the badge keeps the saved Jarvis app and pauses
-automatic launch of that version. In Kept, hold the tile and tap Retry.
-Successful launch enables startup again. Reconnecting can restore a missing library.
+When the badge refuses an app (a syntax error, an error as it starts), it goes on running the one
+it had, and `/api/script` answers 422 with the error. After a crash while a Jarvis app ran, the
+badge does not start it at boot; its tile in Kept says Startup paused, and Retry runs it (a
+successful launch enables startup again). Reconnecting can restore a missing library.
 
 ## Jarvis writes them
 
@@ -85,10 +82,11 @@ curl -s localhost:8765/api/script -H 'content-type: application/json' \
      -d '{"code": "on(\"start\", function() face(\"happy\") end)"}'
 curl -s localhost:8765/api/script-msg -H 'content-type: application/json' \
      -d '{"data": {"hello": 1}}'                     # to on("message")
-curl -s localhost:8765/api/scripts                   # the file, the badge, events
+curl -s localhost:8765/api/scripts                   # what the badge runs, events
 ```
 
-`/api/script` saves the file and sends it to the badge now; `"code": ""` removes it.
+`/api/script` installs the code as a Jarvis app now (a `-- jarvis-app` line is added when it has
+none; `"title"` names it); posting again while it is open edits it in place. `"code": ""` goes Home.
 
 ## The API
 
@@ -283,9 +281,7 @@ the last edit, and undo again redoes it); a version from the enrolled Mac over U
 at once. Both go through the same badge job: start or compile the version,
 then write it (new records before the swap), relaunch what was running and
 keep the app's store. Apps from the network still arrive in Inbox, and the
-Mac cannot replace a Jarvis-generated app (Jarvis owns its identity). There are 64 local slots, each up to 128 KiB. Vacant slots can be reused.
-A separate slot holds the saved Jarvis app. Emptying that slot parks automatic
-app sync until you explicitly install a new app.
+Mac cannot replace a Jarvis-generated app (Jarvis owns its identity). There are 64 slots, each up to 128 KiB. Vacant slots can be reused.
 
 CMake runs `scripts/bundle_system_libraries.py` to generate the offline shell and shared library bundle
 in the build directory.
@@ -295,7 +291,7 @@ between pages of six snapshots. Tap a tile to launch, or hold it for half
 a second and release to open details. The amber border and play symbol mark the running
 app. Tapping it resumes the app. In its details, **Remove** asks whether
 to stop the session. **Cancel** keeps it running. **To Trash** stops it
-and moves the saved source to Trash. Restoring the app starts no session.
+and moves the app to Trash. Restoring the app starts no session.
 Run starts a fresh
 local session. Tap Resume or drag the grid down to return to the current app.
 Opening the panels preserves the app's frame callbacks and timers. The shell
@@ -307,8 +303,8 @@ touch events run independently of transfers. Use
 `e.dt` or `e.now` for motion and elapsed time because the actual frame rate
 depends on how much drawing the app does. Launching
 a different app ends the previous session. Double-click the button to stop the app. Local apps cannot call
-Jarvis or replace the saved server app. Asking Jarvis for a new app while a local app runs
-replaces it on screen; the local app stays in Kept and finds its store when it runs again. Jarvis creates each new app in its own writable Kept slot. Editing updates the open app in place. Reboot can reopen the selected generated app. The separately installed admin script has its own slot. Scripts
+Jarvis. Asking Jarvis for a new app while a local app runs
+replaces it on screen; the local app stays in Kept and finds its store when it runs again. Jarvis creates each new app in its own writable Kept slot. Editing updates the open app in place. Reboot reopens the Jarvis app that ran last. Scripts
 that wait for input or a timer may have no first-frame preview.
 
 An app that calls `touch()` or registers `on("touch", fn)` owns presses on its
@@ -320,7 +316,9 @@ Handle both kinds when each press should count, such as on a counter or keypad.
 
 Swipe down from the top rim for quick controls. Tap Jarvis status for diagnostics
 or Wi-Fi to choose a network. Low, Mid and High set brightness to 20%, 60% and
-100%, kept across restarts. Swipe up to return. Both panels track the drag.
+100%, kept across restarts. An app's `brightness(pct)` is a wish the shell
+honours (at least 5%) while the app runs and the screen is lit; choosing a level here wins
+over it until the app asks again. Swipe up to return. Both panels track the drag.
 Pull back before lifting your finger to cancel.
 
 Tap Speaker to adjust output in 10% steps. Mute and Unmute remember the previous

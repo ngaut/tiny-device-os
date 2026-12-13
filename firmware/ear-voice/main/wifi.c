@@ -156,25 +156,25 @@ static void disconnected(int reason)
 {
     switch (reason) {
     case WIFI_REASON_NO_AP_FOUND:
-        retry("Network out of range", reason, true); break;
+        retry("out_of_range", reason, true); break;
     case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
     case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
-        retry("Wi-Fi security mismatch", reason, true); break;
+        retry("security", reason, true); break;
     case WIFI_REASON_AUTH_FAIL: {
         /* Open networks also exchange authentication frames. Missing a
            reply on a weak signal is not a password failure. */
         int i = find(s_ssid);
         bool secured = i >= 0 && s_nets[i].pass[0];
-        retry(secured ? "Wi-Fi sign-in failed" : "Wi-Fi join failed", reason, secured);
+        retry(secured ? "sign_in" : "join_failed", reason, secured);
         break;
     }
     case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_HANDSHAKE_TIMEOUT:
-        retry("Wi-Fi sign-in failed", reason, true); break;
+        retry("sign_in", reason, true); break;
     case WIFI_REASON_BEACON_TIMEOUT:
-        retry("Wi-Fi signal lost", reason, false); break;
+        retry("signal_lost", reason, false); break;
     default:
-        retry(s_connected ? "Wi-Fi dropped" : "Wi-Fi join failed", reason, false); break;
+        retry(s_connected ? "dropped" : "join_failed", reason, false); break;
     }
 }
 
@@ -261,7 +261,7 @@ static void join(const net_t *n)
     if (err == ESP_OK) err = esp_wifi_connect();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "join did not start: %s", esp_err_to_name(err));
-        retry("Wi-Fi start failed", 0, false);
+        retry("start_failed", 0, false);
         return;
     }
     s_join_until = now_ms() + JOIN_MS;
@@ -272,13 +272,13 @@ static void join(const net_t *n)
    one is visible, including when there is only one saved network. */
 static void search(void)
 {
-    if (!scan()) { retry("Wi-Fi scan failed",0,true); return; }
+    if (!scan()) { retry("scan_failed",0,true); return; }
     lock();
     int best=s_scan_best;
     net_t n = best >= 0 ? s_nets[best] : (net_t){0};
     if (best<0) {
         s_missing=true;
-        s_problem="No saved network nearby";
+        s_problem="none_nearby";
         s_backoff_ms=wifi_search_ms(s_backoff_ms);
         s_next_try=now_ms()+s_backoff_ms;
     }
@@ -750,7 +750,7 @@ static void handle(const cmd_t *c)
     case C_LOST_IP:
         if (s_connected && !wifi_ready()) {
             esp_wifi_disconnect();
-            retry("Wi-Fi address lost", 0, false);
+            retry("address_lost", 0, false);
         }
         break;
     case C_LOST:
@@ -773,7 +773,7 @@ static void task(void *arg)
         if (s_setup && now > s_setup_until) setup_off();
         if (s_joining && now > s_join_until) {
             esp_wifi_disconnect();
-            retry(s_associated ? "No IP address" : "Wi-Fi join timed out", 0, false);
+            retry(s_associated ? "no_ip" : "join_timeout", 0, false);
         }
         if (s_scan_requested && !s_joining) {
             s_scan_requested = false;

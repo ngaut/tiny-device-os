@@ -18,7 +18,7 @@ class PhysicalKey(unittest.TestCase):
     def test_shell_decides_one_and_two_presses(self):
         """The real shell (shell.lua) in the simulator: a press that wakes the screen does nothing more,
         the next sleeps it, two go Home, a hold (talking: offline here) asks for nothing."""
-        import hashlib, sys
+        import sys
         sys.path.insert(0, str(ROOT))
         from scripts.update_badge_ui import package
         from scripts.checkout_tmp import SIM

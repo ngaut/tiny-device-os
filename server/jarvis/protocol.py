@@ -33,12 +33,7 @@ for _name in UP + DOWN + tuple(ABI["wire"]["udp"]):
 del _name
 
 NAMES = ABI["names"]
-PHASES = tuple(NAMES["phases"])
-LINKS = tuple(NAMES["links"])
 GESTURES = tuple(NAMES["gestures"])                 # the badge's motion gestures
 
 LIMITS = {k: int(v) for k, v in ABI["limits"].items()}
-LUA_CALLS = dict(ABI["lua"]["calls"])
 LUA_GFX = dict(ABI["lua"]["gfx"])
-LUA_SERVICES = dict(ABI["lua"]["services"])        # Lua function -> its script_call op
-LUA_EVENTS = dict(ABI["lua"]["events"])

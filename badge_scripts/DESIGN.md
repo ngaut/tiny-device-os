@@ -32,7 +32,9 @@ Each library has one job and uses only those listed before it:
 An app may `use` only `ui`, `facekit` and `sfx` of these (`abi/kernel.toml` `app_ui`), plus the
 libraries Jarvis syncs. The shell's own libraries (`chrome`, `library`, `apps`, `prefs`, `settings`,
 `wifi`, ...) build on `ui`. `prefs` keeps the wearer's settings (volume, brightness, voice replies) in
-the shell's own `store`; the kernel holds only their live values.
+the shell's own `store`; the kernel holds only their live values. An app's `brightness()` reaches the
+shell as `app_light`, and `prefs` decides between it and the wearer's level. The kernel reports why the link is offline and why Wi-Fi failed as codes
+(`abi/kernel.toml` `offline_reasons`, `wifi_problems`); `gestures.lua` holds the words the wearer reads.
 
 A new widget is a `measure` and a `draw` in `rows.lua` plus its builder in `ui.lua`; a new shape is
 one function in `shapes.lua`. The badge takes the library names a USB release carries, so adding or
@@ -90,7 +92,7 @@ The event and service calls (`on`, `after`, `every`, `cancel`, `send`, `show`, `
 are not globals, in the app or the shell. The kernel builds them into one runtime table: a library from
 the system UI release gets it as its second argument when `use` runs it, and the shell's chunk as
 its argument (with `sys` added). An app reaches them only through the `ui` runtime. The runtime's
-`trial` is true while Jarvis tries the app on (`new@`, `edit@`, `save@`, a Kept update).
+`trial` is true while Jarvis tries the app on (`new@`, `edit@`, a Kept update).
 
 ## 3. The app model
 
@@ -278,8 +280,8 @@ sends each one, so two small changes far apart no longer send everything between
 The kernel keeps app records (`app_catalog.c`); the shell decides what they mean (`library.lua`) and
 draws them (`apps.lua`).
 
-A record is an app's code, id and title, where it came from (a USB import, a signed Jarvis app, the
-saved Jarvis app), and three fields the shell sets in one write: **kept**, a **name** (the wearer's,
+A record is an app's code, id and title, where it came from (a USB import or a signed Jarvis app:
+every app Jarvis installs is a record, there is no other kind), and three fields the shell sets in one write: **kept**, a **name** (the wearer's,
 also shown to Jarvis) and a **tag** only the shell reads. The kernel enforces what protects the
 wearer and nothing else:
 

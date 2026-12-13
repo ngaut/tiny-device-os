@@ -27,7 +27,7 @@ auth = "{mac}  the answer to challenge"
 pair = "{node, code}  instead of hello, from a badge without a key"
 state = "{battery, wifi, ..., files?: {name: SHA-256}}  state and effective library manifest updates"
 turn = "{action: start | end | cancel}"
-text = "{text}  typed input, no speech recognition"
+text = "{text}  typed input, no speech recognition (test clients only: the badge never types)"
 gesture = "{name}  a gesture (names.gestures)"
 script_status = "{name, ok, error?, hash}  the answer to script (an app is checked before it runs)"
 script_event = "{name, data}  the script's send(); name script_error: it failed"
@@ -71,7 +71,7 @@ battery = "() -> percent | nil"
 brightness = "(percent | nil)"
 mic_level = "() -> 0..100 | nil"
 voice_level = "() -> 0..100"
-perf = "() -> {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb, instructions, draw_pixels}"
+perf = "() -> {fps, lua_ms, max_lua_ms, frames, over, touch_ms, memory_kb, instructions, draw_pixels}"
 imu = "() -> pitch, roll, yaw, gx, gy, gz, ax, ay, az, still"
 
 # The runtime: never a global. The system UI's libraries get it from use(), the shell's chunk as its
@@ -128,14 +128,13 @@ panel = "(offset | false)  translate shell vertically over the running app, fals
 volume = "(percent?) -> speaker volume now (0..100, 0 mutes; 80 until the shell sets it, never kept by the kernel)"
 retry = "() -> ok  wake connection retries, keeping the badge key"
 wifi_edit = "(ssid, password) -> queued  verify a saved network password before storing it; wifi.edit reports pending | saved | failed | storage"
-backlight = "(percent?) -> current percent  set brightness now (0 off, 1..100 lit and the level an app's brightness() returns to; 60 until set; the first picture lights at it)"
+backlight = "(percent?) -> current percent  set brightness now (0 off, 1..100 lit; 60 until set; the first picture lights at it); an app's brightness() only reaches the shell, as app_light"
 voice_replies = "(enabled?) -> boolean  speak Jarvis answers now; on until the shell sets it (it keeps the choice), independent of app sounds"
 wake_word = "() -> ready  local Jarvis wake recognition is running"
-home = "()  stop the app and preserve the saved source"
+home = "()  stop the app (it stays in Kept)"
 power = "(how)  off (when the key is let go) | sleep"
 forget = "()  pair again"
 gesture = "(name)  to Jarvis and the app's on('gesture')"
-app = "() -> {running, screen, touch, frames, canvas, name}"
 input = "() -> {finger, key}  down now (a timer that ran late must not take a press that ended)"
 frame_rate = "(fps [, app_fps])  target frame rates, 0 to 60: the shell's (30 at startup) and a showing app's (60 until set; the kernel gives a hidden app none)"
 sensors = "(imu, mic [, moving_ms, still_ms])  what the shell uses now: the motion sensor (its motion events, one every moving_ms while the badge moves and still_ms while it is still, 20..2000) and microphone capture; a running wake detector or physical press keeps the microphone active, and app imu() keeps motion active"
@@ -166,7 +165,7 @@ command = "commands"            # (and "result": a command's answer)
 [lua.events]                    # on(event, fn): event = its arguments
 start = "()"
 phase = "(phase)"
-link = "(state, detail)"
+link = "(state, detail)  detail: the endpoint while finding, connecting or online; the pairing code or approval; an offline_reasons code"
 text = "(kind, text)"
 message = "(data)"
 touch = "(kind, x, y)"
@@ -179,6 +178,7 @@ standby = "()  the shell: turn the screen off while local voice recognition stay
 voice_wake = "(online)  the shell: local wake phrase detected, online indicates a voice turn started"
 navigation = "(name)  the shell: home after stopping the running app"
 app_show = "(text | nil, ms, rgb)  the shell: the app's show()"
+app_light = "(percent | nil)  the shell: the app's brightness() wish, nil when it gives it back; the shell decides whether and when it lights"
 icons = "()  the shell: a tile icon is ready (draw the tiles again)"
 motion = "(pitch, roll, az, gx, gy, gz, still)  the shell, while it asked for the motion sensor, at the rates it gave sensors"
 
@@ -189,6 +189,14 @@ links = ["finding", "pairing", "connecting", "online", "offline"]
 text_kinds = ["transcript", "reply"]
 touch_kinds = ["tap", "double_tap"]
 gestures = ["shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down"]
+# Why the link is offline (the link event's detail when offline) and why Wi-Fi last failed (sys('wifi').problem):
+# codes, never sentences; the shell words them (gestures.lua G.OFFLINE, G.WIFI_PROBLEMS).
+offline_reasons = ["no_wifi", "cloud_timeout", "tls_failed", "ws_refused", "unreachable", "pair_send_failed",
+                   "pair_timeout", "pair_disconnected", "pair_bad_reply", "key_storage", "pair_queue_full",
+                   "pair_declined", "pair_refused", "unregistered", "proof_rejected", "impostor", "no_answer",
+                   "replaced", "connection_lost", "not_found"]
+wifi_problems = ["out_of_range", "security", "sign_in", "join_failed", "signal_lost", "dropped", "start_failed",
+                 "scan_failed", "address_lost", "no_ip", "join_timeout", "none_nearby"]
 # (policy, not kernel: they move to the Lua shell with the face; listed so every copy agrees)
 moods = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"]
 # The system UI: one trusted release installed over USB (scripts/update_badge_ui.py), in this order:

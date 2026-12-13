@@ -3,7 +3,6 @@ import ctypes as C
 import datetime
 import hashlib
 import json
-import os
 import re
 import ssl
 import struct

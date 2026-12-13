@@ -161,37 +161,6 @@ bool jv_script_pause(char digest[65], bool write)
     return fclose(f)==0 && ok;
 }
 
-bool jv_script_store_load(char **code)
-{
-    *code = NULL;
-    FILE *f = fopen(script_path(), "rb");
-    if (!f) return false;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *b = n > 0 ? malloc((size_t)n + 1) : NULL;
-    bool ok = b && fread(b, 1, (size_t)n, f) == (size_t)n;
-    fclose(f);
-    if (!ok) {
-        free(b);
-        return false;
-    }
-    b[n] = 0;
-    *code = b;
-    return true;
-}
-
-bool jv_script_store_save(const char *code)
-{
-    if (!code || !*code) {
-        return remove(script_path())==0 || errno==ENOENT;
-    }
-    FILE *f = fopen(script_path(), "wb");
-    if (!f) return false;
-    bool ok = fputs(code, f) >= 0;
-    return fclose(f) == 0 && ok;
-}
-
 /* Files: <JV_FILES_DIR or /tmp/jv_files>/<name> */
 #include <dirent.h>
 #include <sys/stat.h>

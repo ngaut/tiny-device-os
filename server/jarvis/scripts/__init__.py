@@ -1,28 +1,24 @@
-"""Lua scripts for the badge: new behaviour without new firmware.
+"""Lua apps for the badge: new behaviour without new firmware.
 
-The badge runs at most one script (firmware/common/badge_script, PROTOCOL.md "script"). It is a file
-on this machine:
-
-    <server.scripts_dir>/badge.lua        e.g. badge_scripts/badge.lua
-
-When a badge connects, its hello names the SHA-256 of the script it keeps
-("" for none); if a readable, nonblank server copy differs, the
-file is sent, signed with the badge's key over this connection's nonces (auth.script_sig), and the
-badge answers script_status. A badge whose hello has no "script" field runs no scripts and is
-left alone.
+Every app Jarvis puts on the badge is a Kept app (badge_scripts/DESIGN.md, "Apps on the badge"): its
+code starts with "-- jarvis-app <id> <title>", and the badge keeps it in its catalog beside the apps
+imported over USB. Jarvis sends it as a signed `script` message (auth.script_sig) named new@<hash>
+(a new app), edit@<hash> (the open app, in place) or reset@<hash> (back Home), where <hash> is the
+app open now, so Jarvis only ever changes what the wearer sees; the badge answers script_status.
+Jarvis never starts an app on connect: the badge starts the Jarvis app that ran last itself. Every
+version Jarvis installed is kept in <scripts_dir>/.revisions/ and the vault (vault.py).
 
 The admin API (local-only, like the rest of /api):
-    POST /api/script      {"code": "..."}  save + push now
-                          ("code": "" removes the script). When the online badge refuses it, the
-                          previous file is put back (the badge keeps running the previous script)
-                          and the answer is 422 with the badge's error.
+    POST /api/script      {"code": "...", "allow"?: [...], "title"?: "..."}  install it as a Jarvis
+                          app (a header is added when it has none); pushing again while it is open
+                          edits it in place. "code": "" goes Home. A refusal is 422 with the
+                          badge's error (the badge keeps running what it ran).
     POST /api/script-msg  {"data": {...}}  to on("message")
-    GET  /api/scripts     the file, what the badge runs, and recent script events
+    GET  /api/scripts     what the badge runs, and recent script events
 
-Jarvis writes scripts too (program(), the badge_program tool): the user asks for a behaviour,
-the local LLM writes the Lua with the API reference below, the badge checks it by loading it, and
-an error goes back to the LLM to fix (twice at most). Only a script the badge took is saved; the
-one before it is kept in <dir>/.history/.
+Jarvis writes apps too (program(), the badge_program tool): the user asks for a behaviour, the
+LLM writes the Lua with the API reference below, the badge checks it by loading it, and an error
+goes back to the LLM to fix.
 
 Modules: install (what the badge keeps and runs), prompts (what the writer is told), writer
 (lint and the generation loop), runtime (what a running app asks of Jarvis) and widgets
@@ -35,7 +31,6 @@ from . import install  # noqa: F401
 from .install import (  # noqa: F401
     APP_CHANGED,
     APP_HEADER,
-    LOCAL_NOTES,
     MAX_CODE,
     MAX_FILE,
     MAX_FILES,
@@ -51,12 +46,13 @@ from .install import (  # noqa: F401
     _events,
     _known,
     _sessions,
-    _write,
     activity,
     check,
     handle,
     libs,
-    path_for,
+    app_dir,
+    as_app,
+    install_app,
     push,
     remember_revision,
     revision_request,
@@ -68,7 +64,6 @@ from .install import (  # noqa: F401
     sync_files,
     transfer_wait,
     try_on,
-    wanted,
 )
 from . import prompts  # noqa: F401
 from .prompts import (  # noqa: F401

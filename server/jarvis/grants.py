@@ -18,10 +18,8 @@ Who grants:
       the program it replaces had;
     - more for the running program (badge_permissions grant): Jarvis asks, and the wearer's next
       words grant it only if they are a plain yes (confirm(); decided here, not by the model);
-    - the admin API (local only): everything, unless the request names less;
-    - a program file edited by hand on the Mac (badge_scripts/badge.lua, a program
-      Jarvis has no record of): everything, as the Mac is the owner's. This also covers programs
-      from before permissions existed.
+    - the admin API (local only): everything, unless the request names less.
+A program Jarvis has no record of may do nothing.
 The wearer can take any of it back (badge_permissions).
 
 Stored in server.grants_file (grants.json): programs by the SHA-256 of their code (a new program
@@ -79,9 +77,9 @@ def _save(ctx):
         return                                       # (never over a file we could not read)
     progs = g["programs"]
     from . import scripts
-    current = {_sha(scripts.wanted(ctx))}            # never the record of the program the badge has now
-    for k in [k for k in sorted(progs, key=lambda k: progs[k].get("t", 0)) if k not in current
-              and not (scripts.path_for(ctx).parent / ".revisions" / k).is_file()][:-KEEP_PROGRAMS]:
+    # Never the record of an app Jarvis keeps a version of (.revisions: the apps it installed).
+    for k in [k for k in sorted(progs, key=lambda k: progs[k].get("t", 0))
+              if not (scripts.app_dir(ctx) / ".revisions" / k).is_file()][:-KEEP_PROGRAMS]:
         progs.pop(k)
     p = _path(ctx)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -114,18 +112,9 @@ def of_digest(ctx, digest):
     return set(rec.get("allow", [])) if rec is not None else None
 
 
-def of_code(ctx, code, owner_file=None):
-    """What the program `code` may do. owner_file: the badge's program file on the Mac; that file,
-    with no record, is the owner's own: everything (not while grants.json is unreadable: then its
-    records are unknown, and a restricted program would get everything)."""
-    got = recorded(ctx, code)
-    if got is not None:
-        return got
-    from .scripts import APP_HEADER
-    if APP_HEADER.match(code):
-        return set()  # Generated revisions require an explicit grant record.
-    owners = owner_file is not None and code == owner_file and not _load(ctx).get("broken")
-    return set(PERMS) if owners else set()
+def of_code(ctx, code):
+    """What the program `code` may do: its record (every app Jarvis installs gets one), else nothing."""
+    return recorded(ctx, code) or set()
 
 
 def running(ctx, sess):
@@ -133,8 +122,7 @@ def running(ctx, sess):
     code = (getattr(sess, "programs", None) or {}).get(getattr(sess, "script_hash", None))
     if code is None:
         return set()
-    from . import scripts
-    return of_code(ctx, code, scripts.wanted(ctx))
+    return of_code(ctx, code)
 
 
 # ---------------------------------------------------------------- granting
@@ -171,14 +159,14 @@ def confirm(ctx, text):
     who = "the badge's program"
     if not YES.fullmatch(text or ""):
         return f"The user did not grant {who} {', '.join(p['perms'])} (no plain yes): nothing was granted."
-    set_program(ctx, p["code"], of_code(ctx, p["code"], p["code"]) | set(p["perms"]))
+    set_program(ctx, p["code"], of_code(ctx, p["code"]) | set(p["perms"]))
     log.info("the user granted %s %s", who, ", ".join(p["perms"]))
     return f"The user just said yes: {who} may now use {', '.join(p['perms'])}."
 
 
 def revoke(ctx, code, perms):
     """Take perms back from the program `code` (the badge's file). Returns what it may still do."""
-    left = clean(of_code(ctx, code, code) - set(perms))
+    left = clean(of_code(ctx, code) - set(perms))
     set_program(ctx, code, left)
     return set(left)
 

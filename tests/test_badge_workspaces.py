@@ -135,10 +135,11 @@ class BadgeWorkspaces(unittest.IsolatedAsyncioTestCase):
                 first, sid_a = await self.connect(client, a)
                 second, sid_b = await self.connect(client, b)
                 left, right = (root["workspaces"][d] for d in (a[0], b[0]))
-                scripts._write(left, "show('private')")
+                app = "-- jarvis-app " + "b" * 32 + " Private\nshow('private')\n"
+                scripts.remember_revision(left, app)
                 grants.set_program(left, "one", {"speak"}, "badge")
                 left["history"] = [{"role": "user", "content": "test"}]
-                self.assertEqual(scripts.wanted(right), "")
+                self.assertFalse((scripts.app_dir(right) / ".revisions" / scripts.sha(app)).exists())
                 self.assertFalse(grants.recorded(right, "one"))
                 self.assertEqual((await client.get("/api/scripts")).status, 409)
                 res = await client.post("/api/say", params={"device": a[0]},

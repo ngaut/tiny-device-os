@@ -95,10 +95,6 @@ void jv_client_state(jv_client_t *c, const char *key, const char *value_json);
 
 
 
-/* Text for Jarvis as if it had been said (a debug console). Sent from the network task when online;
-   a newer text replaces one not sent yet. Any thread. */
-void jv_client_text(jv_client_t *c, const char *text);
-
 /* Any thread. Wake a backed-off connection without interrupting an active one. */
 void jv_client_retry(jv_client_t *c);
 /* Any thread. Forget the device key: the next connection pairs again. */
@@ -131,7 +127,6 @@ bool jv_client_event(jv_client_t *c, const char *name, const char *data_json);
    offline or the queue (shared with script_event) is full. Any thread. */
 bool jv_client_script_call(jv_client_t *c, int id, const char *op, const char *args_json);
 
-bool jv_client_online(jv_client_t *c);
 
 #ifdef __cplusplus
 }

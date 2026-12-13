@@ -9,6 +9,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.update_badge_ui import RECOVER, package
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
+from scripts.journeys.simulator import JarvisApp  # noqa: E402 (a Kept Jarvis app that starts at boot)
 
 # The active app (blue), which every install, rejection and recovery must leave saved and running.
 APP = b"local ui = use 'ui' ui.app{view = function() return ui.canvas{draw = function() gfx.clear(0x0000ff) end} end}"
@@ -18,7 +19,7 @@ def check(root):
     files = root / "files"
     files.mkdir()
     (files / "shell").write_text("error('stale individual UI must never run')")
-    saved = root / "key.lua"
+    saved = JarvisApp(files)
     saved.write_bytes(APP)
     current = files / ".system-ui"
 

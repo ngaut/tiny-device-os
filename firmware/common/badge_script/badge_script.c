@@ -786,7 +786,7 @@ static int l_brightness(lua_State *L)
     int pct = -1;
     if (!lua_isnoneornil(L, 1)) {
         lua_Integer p = luaL_checkinteger(L, 1);
-        pct = p < 5 ? 5 : p > 100 ? 100 : (int)p;          /* never quite dark */
+        pct = p < 0 ? 0 : p > 100 ? 100 : (int)p;          /* (how dark an app may go: the embedder's) */
     }
     s->held_brightness = pct >= 0;
     if (s->h.brightness) s->h.brightness(pct, s->h.user);
@@ -1897,8 +1897,6 @@ static int l_perf(lua_State *L)
     lua_setfield(L, -2, "over");
     lua_pushinteger(L, s->perf.touch_ms);
     lua_setfield(L, -2, "touch_ms");
-    lua_pushnumber(L, s->perf.time.screen_us / 1000.0);
-    lua_setfield(L, -2, "screen_ms");
     lua_pushinteger(L, (lua_Integer)(s->heap.used / 1024));
     lua_setfield(L, -2, "memory_kb");
     return 1;
@@ -2583,11 +2581,8 @@ void badge_script_frame(badge_script_t *s)
     }
 }
 
-void badge_script_shown(badge_script_t *s, uint32_t present_to_screen_us) { s->perf.time.screen_us = present_to_screen_us; }
 
 bool badge_script_running(const badge_script_t *s) { return s->L != NULL; }
-const char *badge_script_name(const badge_script_t *s) { return s->name; }
-size_t badge_script_memory(const badge_script_t *s) { return s->L ? s->heap.used : 0; }
 
 void badge_script_free(badge_script_t *s)
 {

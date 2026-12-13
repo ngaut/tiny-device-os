@@ -44,7 +44,6 @@ struct jv_client {
     uint32_t stop_at;
     struct { char key[16]; char value[400]; bool dirty; } state[STATE_KEYS];   /* (value: JSON) */
     char caps[128];
-    char typed[512];                 /* text typed for Jarvis (jv_client_text), "" if none */
     char gesture[16];                /* a motion gesture for Jarvis (jv_client_gesture), "" if none */
     /* script_event (call 0) or script_call (call = its id, name = the op); heap data; name "" = free */
     struct { char name[48]; char *data; int call; } events[EVENTS];
@@ -232,13 +231,6 @@ static bool queue_event(jv_client_t *c, const char *name, const char *data_json,
     return queued;
 }
 
-void jv_client_text(jv_client_t *c, const char *text)
-{
-    jv_lock(c->mu);
-    snprintf(c->typed, sizeof c->typed, "%s", text ? text : "");
-    jv_unlock(c->mu);
-}
-
 void jv_client_gesture(jv_client_t *c, const char *name)
 {
     jv_lock(c->mu);
@@ -276,9 +268,7 @@ static int flush_outbox(jv_client_t *c, bool all)
         }
         c->state[i].dirty = false;
     }
-    char typed[sizeof c->typed], gesture[sizeof c->gesture];
-    snprintf(typed, sizeof typed, "%s", c->typed);
-    c->typed[0] = 0;
+    char gesture[sizeof c->gesture];
     snprintf(gesture, sizeof gesture, "%s", c->online ? c->gesture : "");   /* (offline: dropped, not kept) */
     c->gesture[0] = 0;
     cJSON *events[EVENTS] = {0};
@@ -316,11 +306,6 @@ static int flush_outbox(jv_client_t *c, bool all)
         cJSON_AddStringToObject(g, "name", gesture);
         if (send_json(c, g) < 0) r = -1;
     }
-    if (typed[0] && r >= 0) {
-        cJSON *t = msg_new(KABI_MSG_TEXT);
-        cJSON_AddStringToObject(t, "text", typed);
-        if (send_json(c, t) < 0) r = -1;
-    }
     for (int i = 0; i < EVENTS; i++) {
         if (!events[i]) continue;
         if (r < 0) cJSON_Delete(events[i]);
@@ -341,11 +326,6 @@ void jv_client_retry(jv_client_t *c)
     jv_lock(c->mu);
     c->retry = true;
     jv_unlock(c->mu);
-}
-
-bool jv_client_online(jv_client_t *c)
-{
-    return c->online;
 }
 
 /* ------------------------------------------------------------------ discovery */
@@ -789,9 +769,9 @@ static bool connect_jarvis(jv_client_t *c)
     report(c, JV_CONNECTING, route);
     int rc = jv_ws_connect(&c->ws, c->host, c->port, KABI_WS_PATH, RX_CAP, 4000);
     if (rc >= 0) return true;
-    report(c, JV_OFFLINE, rc == JV_WS_TIMEOUT ? "Cloud timed out" :
-                          rc == JV_WS_TLS_FAILED ? "TLS connection failed" :
-                          rc == JV_WS_UPGRADE_FAILED ? "WebSocket refused" : "cannot reach Jarvis");
+    report(c, JV_OFFLINE, rc == JV_WS_TIMEOUT ? "cloud_timeout" :
+                          rc == JV_WS_TLS_FAILED ? "tls_failed" :
+                          rc == JV_WS_UPGRADE_FAILED ? "ws_refused" : "unreachable");
     return false;
 }
 
@@ -804,39 +784,39 @@ static bool pair(jv_client_t *c)
     cJSON_AddStringToObject(j, "node", c->c.node);
     cJSON_AddStringToObject(j, "code", code);
     if (send_json(c, j) < 0) {
-        report(c, JV_OFFLINE, "pair request failed");
+        report(c, JV_OFFLINE, "pair_send_failed");
         jv_ws_close(&c->ws);
         return false;
     }
     report(c, JV_PAIRING, code);
     bool ok = false;
-    const char *failure = "pairing timed out";
+    const char *failure = "pair_timeout";
     uint32_t until = jv_now_ms() + 200000;
     while ((int32_t)(until - jv_now_ms()) > 0) {
         int op;
         uint8_t *d;
         size_t n;
         int r = jv_ws_poll(&c->ws, 500, &op, &d, &n);
-        if (r < 0) { failure = "pairing disconnected"; break; }
+        if (r < 0) { failure = "pair_disconnected"; break; }
         if (r == 0 || op != JV_WS_TEXT) continue;
         cJSON *m = cJSON_Parse((char *)d);
         const cJSON *t = cJSON_GetObjectItem(m, "type"), *k = cJSON_GetObjectItem(m, "key");
         const cJSON *dev = cJSON_GetObjectItem(m, "device");
         bool done = false;
         if (cJSON_IsString(t) && strcmp(t->valuestring, KABI_MSG_PAIRED) == 0) {
-            failure = "invalid key reply";
+            failure = "pair_bad_reply";
             if (cJSON_IsString(k) && cJSON_IsString(dev) &&
                 strlen(k->valuestring) == SECRET_LEN && strlen(dev->valuestring) == DEVICE_LEN) {
                 ok = save_key(c, dev->valuestring, k->valuestring);
-                failure = "key storage failed";
+                failure = "key_storage";
             }
             done = true;
         } else if (cJSON_IsString(t) && strcmp(t->valuestring, KABI_MSG_ERROR) == 0) {
             const cJSON *s = cJSON_GetObjectItem(m, "message");
             const char *msg = cJSON_IsString(s) ? s->valuestring : "";
-            failure = !strcmp(msg, "pairing timed out") ? "pairing timed out" :
-                      !strcmp(msg, "too many pairing requests") ? "pairing queue full" :
-                      !strcmp(msg, "pairing declined") ? "pairing declined" : "pairing refused";
+            failure = !strcmp(msg, "pairing timed out") ? "pair_timeout" :
+                      !strcmp(msg, "too many pairing requests") ? "pair_queue_full" :
+                      !strcmp(msg, "pairing declined") ? "pair_declined" : "pair_refused";
             done = true;
         }
         cJSON_Delete(m);
@@ -965,14 +945,14 @@ static session_end_t session(jv_client_t *c)
             report(c, JV_PAIRING, "approval");
         } else if (hs == S_UNKNOWN) {
             jv_log("jarvis: %s returned unknown device for ID %s before challenge", c->host, c->device);
-            report(c, JV_OFFLINE, "Jarvis does not know this badge.");
+            report(c, JV_OFFLINE, "unregistered");
         } else if (hs == S_DENIED) {
-            report(c, JV_OFFLINE, "Badge proof rejected");
+            report(c, JV_OFFLINE, "proof_rejected");
         } else if (hs == S_IMPOSTOR) {
             jv_log("jarvis: %s could not prove the key: not our Jarvis", c->host);
-            report(c, JV_OFFLINE, "a device here pretends to be Jarvis");
+            report(c, JV_OFFLINE, "impostor");
         } else {
-            report(c, JV_OFFLINE, "no answer from Jarvis");
+            report(c, JV_OFFLINE, "no_answer");
         }
         jv_ws_close(&c->ws);
         return hs;
@@ -1063,9 +1043,9 @@ static session_end_t session(jv_client_t *c)
         }
     }
     if (c->replaced) {
-        report(c, JV_OFFLINE, "Another connection of this badge took over. Retrying in a minute.");
+        report(c, JV_OFFLINE, "replaced");
     } else if (c->online) {
-        report(c, JV_OFFLINE, "connection lost");
+        report(c, JV_OFFLINE, "connection_lost");
     }
     jv_lock(c->mu);
     c->online = false; c->generation++;
@@ -1123,7 +1103,7 @@ static void step(jv_client_t *c)
     bool usb = !cloud[0] && jv_usb_local_up();
     bool cloud_usb=cloud[0] && jv_usb_cloud_up(cloud);
     if (!usb && !cloud_usb && !jv_net_up()) {        /* the USB tunnel needs no badge Wi-Fi */
-        if (!c->waiting_ip) report(c, JV_OFFLINE, "no Wi-Fi");
+        if (!c->waiting_ip) report(c, JV_OFFLINE, "no_wifi");
         c->waiting_ip = true;
         nap(c, 2000, true, cloud);
         return;
@@ -1147,7 +1127,7 @@ static void step(jv_client_t *c)
         report(c, JV_FINDING, NULL);
     }
     if (!usb && !cloud[0] && !discover(c)) {
-        report(c, JV_OFFLINE, "Jarvis not found on this network");
+        report(c, JV_OFFLINE, "not_found");
     } else if (!c->device[0]) {
         /* First pairing goes to the first answer. */
         snprintf(c->host, sizeof c->host, "%s", c->hosts[0]);

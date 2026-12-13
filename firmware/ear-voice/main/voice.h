@@ -29,8 +29,6 @@ typedef struct {
 /* Start audio streaming and the Jarvis connection (USB, or Wi-Fi when it joins a network). Once. */
 esp_err_t voice_start(void);
 
-bool voice_started(void);
-
 /* Hold-to-talk (the shell's sys("talk"), or safe mode). Any task. */
 void voice_talk(bool down);
 
@@ -49,8 +47,6 @@ bool voice_audio_busy(void);                    /* a script's melody is playing 
 
 /* Wi-Fi's state for Jarvis's admin page (wifi_state_json, without the setup password). */
 void voice_wifi(const char *state_json);
-/* Text for Jarvis as if the wearer had said it (a debug console). */
-void voice_text(const char *text);
 
 /* Forget the pairing and pair again (the wearer held the link dot). */
 void voice_forget(void);

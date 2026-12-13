@@ -14,7 +14,7 @@ static struct {
     uint16_t *pixels;
     uint32_t rev;
     bool attempted;
-} icons[APP_SAVED_SLOT + 1];
+} icons[APP_LOCAL_LIMIT + 1];
 static struct {
     uint16_t *pixels;
     uint32_t rev;
@@ -90,13 +90,13 @@ void app_preview_forget(int slot)
 void app_preview_reset(void)
 {
     /* Libraries can change the rendered image even when the app is unchanged. */
-    for (int i = 1; i <= APP_SAVED_SLOT; ++i)
+    for (int i = 1; i <= APP_LOCAL_LIMIT; ++i)
         app_preview_forget(i);
 }
 
 uint32_t app_preview_icon(int slot, const char *code, const uint16_t **pixels)
 {
-    if (slot < 1 || slot > APP_SAVED_SLOT) return 0;
+    if (slot < 1 || slot > APP_LOCAL_LIMIT) return 0;
     if (icons[slot].pixels) {
         *pixels = icons[slot].pixels;
         return icons[slot].rev;

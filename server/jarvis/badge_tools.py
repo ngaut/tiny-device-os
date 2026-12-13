@@ -1,11 +1,7 @@
 """The badge program's permissions as Jarvis's tool (badge_permissions): it acts through
 scripts/ (the program the badge runs) and grants.py (what a program may do)."""
-import logging
-
 from . import grants
 from .scripts import _target, _what, revision_source
-
-log = logging.getLogger("jarvis.badge_tools")
 
 
 async def permissions_tool(hv, args):
@@ -17,7 +13,7 @@ async def permissions_tool(hv, args):
     code = (revision_source(ctx, sess) or "") if sess and getattr(sess, "script_note", None) != "local app" else ""
     if action == "list":
         return {"ok": True, "permissions": list(grants.PERMS), "program": _what(code) or ("a program" if code else "none"),
-                "granted": grants.clean(grants.of_code(ctx, code, code))}
+                "granted": grants.clean(grants.of_code(ctx, code))}
     if not perms:
         return {"ok": False, "error": f"name the permissions: {', '.join(grants.PERMS)}"}
     if action == "revoke":

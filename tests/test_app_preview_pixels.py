@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from scripts.update_badge_ui import package, LIB, NAMES
 from scripts.checkout_tmp import SIM  # noqa: E402 (this checkout's simulator)
+from scripts.journeys.simulator import JarvisApp  # noqa: E402 (a Kept Jarvis app that starts at boot)
 
 
 class PreviewPixels(unittest.TestCase):
@@ -32,7 +33,7 @@ class PreviewPixels(unittest.TestCase):
                     "draw=function() gfx.clear(0x00ff00) end} end}")
             if shapes: source=("local ui=use 'ui' ui.app{view=function() return ui.group{w=240,h=240,"
                                "ui.rect{x=0,y=0,w=240,h=240,color=0x00ff00}} end}")
-            saved=root/'key.lua';saved.write_text(source)
+            saved=JarvisApp(files);saved.write_text(source)
             env=dict(os.environ,JV_FILES_DIR=str(files),JV_KEY_FILE=str(root/'key'),
                      JV_IP_DELAY_MS='6000',JV_PROBE='100,130',JV_HOME_AT='300',
                      JV_FINGERS='600:1:120:270,750:2:120:0,800:0:120:0',

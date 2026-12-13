@@ -2,6 +2,7 @@
 that decide what a program may do. The full runs through a badge are in test_badge_client.py.
     python tests/test_grants.py"""
 import asyncio
+import hashlib
 import json
 import sys
 import tempfile
@@ -31,15 +32,12 @@ class Sess:
 
 def main():
     d, ctx = setup()
-    # the owner's file, a record, an unknown program
+    # a record, an unknown program
     owner = "say('hi')\n"
-    (d / "s" / "badge.lua").write_text(owner)
-    check("the program file on the Mac with no record is the owner's: everything; one Jarvis does not "
-          "know: nothing", grants.running(ctx, Sess(owner)) == set(grants.PERMS)
-          and grants.running(ctx, Sess("other()")) == set() and grants.running(ctx, Sess(owner, runs="x")) == set())
+    check("a program with no record may do nothing, nor one Jarvis does not know",
+          grants.running(ctx, Sess(owner)) == set() and grants.running(ctx, Sess(owner, runs="x")) == set())
     grants.set_program(ctx, owner, ["speak"], "badge")
-    check("a record wins over the owner's rule (a program Jarvis wrote, or one the user narrowed)",
-          grants.running(ctx, Sess(owner)) == {"speak"})
+    check("a program may do what its record says", grants.running(ctx, Sess(owner)) == {"speak"})
 
     # the spoken yes
     yes = ["yes", "可以", "好的", "Yes, go ahead", "嗯", "可以吧", "好的贾维斯", "OK."]
@@ -85,16 +83,16 @@ def main():
     # a grants file that cannot be read: nobody gets anything, and it is not overwritten
     d2, ctx2 = setup()
     (d2 / "grants.json").write_text("{not json")
-    (d2 / "s" / "badge.lua").write_text(owner)
-    check("an unreadable grants.json: no program gets anything (not even the owner's file), and it is "
-          "left as it was", grants.running(ctx2, Sess(owner)) == set()
+    check("an unreadable grants.json: no program gets anything, and it is left as it was", grants.running(ctx2, Sess(owner)) == set()
           and (grants.set_program(ctx2, "y", ["speak"]) or True) and (d2 / "grants.json").read_text() == "{not json")
 
-    # records: kept for the program the badge has, the oldest others go
+    # records: kept for the apps Jarvis keeps a version of, the oldest others go
+    (d / "s" / ".revisions").mkdir()
+    (d / "s" / ".revisions" / hashlib.sha256(owner.encode()).hexdigest()).write_text(owner)
     for i in range(80):
         grants.set_program(ctx, f"x = {i}", [], "badge")
     g = json.loads((d / "grants.json").read_text())
-    check("old records go (64 kept), never that of the program the badge has now",
+    check("old records go (64 kept), never that of an app Jarvis keeps",
           len(g["programs"]) == grants.KEEP_PROGRAMS + 1 and grants.running(ctx, Sess(owner)) == {"speak"},
           len(g["programs"]))
     passed = sum(ok for _, ok in results)

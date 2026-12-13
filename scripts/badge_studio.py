@@ -43,8 +43,8 @@ def diagnostics(s):
             route = "Cloud via Wi-Fi"
         elif detail:
             route = "Local network"
-    elif link == 4 and detail in ("Cloud timed out", "TLS connection failed", "no Wi-Fi"):
-        route = detail
+    elif link == 4 and detail in ("cloud_timeout", "tls_failed", "no_wifi"):
+        route = {"cloud_timeout": "Cloud timed out", "tls_failed": "TLS connection failed", "no_wifi": "No Wi-Fi"}[detail]
     wifi = {
         "off": "Off",
         "connected": "Connected",
