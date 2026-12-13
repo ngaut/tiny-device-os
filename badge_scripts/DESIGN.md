@@ -38,7 +38,7 @@ shell as `app_light`, and `prefs` decides between it and the wearer's level. The
 
 A new widget is a `measure` and a `draw` in `rows.lua` plus its builder in `ui.lua`; a new shape is
 one function in `shapes.lua`. The badge takes the library names a USB release carries, so adding or
-splitting a library is a UI update (`scripts/update_badge_ui.py`), never a firmware flash.
+splitting a library is a UI update (`scripts/badge.py ui-install`), never a firmware flash.
 
 ## 1. Kernel: `gfx.scene`
 

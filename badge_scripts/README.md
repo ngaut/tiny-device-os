@@ -171,10 +171,10 @@ sync from the Mac or cloud cannot replace these modules. The release names its o
 libraries, so adding, splitting or removing one needs only this update, not firmware.
 
 After installing firmware with the JUI1 loader, close open panels and run this
-from the repository root using Python with pyserial.
+from the repository root (`ui-install` runs under `.venv-usb`, with pyserial).
 
 ```sh
-python scripts/update_badge_ui.py --badge A1:B2
+python3 scripts/badge.py ui-install --badge A1:B2     # or: scripts/update_badge_ui.py --badge A1:B2
 ```
 
 The USB installer reads the system UI (`[names] system_ui` in abi/kernel.toml) from `lib/`. Use trusted sources and a trusted USB host. The shell has
@@ -267,7 +267,7 @@ User apps live in writable storage and run offline. Send one or more files
 over USB with the badge ID or its last four hex digits.
 
 ```sh
-.venv-usb/bin/python scripts/send_app_to_inbox.py --badge A1:B2 /path/to/app.lua
+python3 scripts/badge.py app-send --badge A1:B2 /path/to/app.lua    # or: scripts/send_app_to_inbox.py
 ```
 
 The uploader reads the originals and sends them through the process that owns the
@@ -277,7 +277,7 @@ arrive in Inbox for review. An identical file keeps its current folder and
 number. While you iterate on an app you already kept, replace it in place:
 
 ```sh
-.venv-usb/bin/python scripts/send_app_to_inbox.py --replace "/path/to/Jade Xiangqi.lua"
+python3 scripts/badge.py app-send --replace "/path/to/Jade Xiangqi.lua"
 ```
 
 `--replace` finds the one Kept USB app whose title or badge name matches the

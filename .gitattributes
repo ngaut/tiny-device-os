@@ -1,0 +1,4 @@
+# Generated files: collapsed in GitHub diffs and left out of its language statistics and search.
+# (git grep cannot be configured to skip them: see .ignore for the pathspec to use.)
+firmware/ear-voice/main/fonts/*.c linguist-generated=true
+firmware/common/kernel_abi/include/kernel_abi.h linguist-generated=true

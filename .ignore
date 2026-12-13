@@ -1,0 +1,12 @@
+# Generated files kept out of searches (ripgrep and ugrep read this file; the build still uses them).
+# git grep reads no ignore file and cannot be configured: exclude them by pathspec, e.g.
+#   git grep PATTERN -- ':!firmware/ear-voice/main/fonts/*.c' ':!*kernel_abi.h' ':!*private_apps.inc'
+# To search them anyway: rg --no-ignore-dot PATTERN (or rg -uu).
+
+# bitmap fonts made by converters (badge_zh16.c, by firmware/ear-voice/tools/gen_zh16.py, is ~772k lines)
+firmware/ear-voice/main/fonts/*.c
+# made by scripts/gen_abi.py from abi/kernel.toml: search abi/kernel.toml instead
+firmware/common/kernel_abi/include/kernel_abi.h
+# private apps and libraries compiled in locally (never committed: .gitignore)
+firmware/ear-voice/main/private_apps.inc
+firmware/ear-voice/main/private_libs.inc

@@ -29,6 +29,7 @@ Double-click in Finder (Terminal opens; output also goes to `logs/`):
 | `27-usb-badge.command` | The badge talks to Jarvis over its USB cable instead of Wi-Fi (no 2.4 GHz network needed); keep it open; the badge's log goes to `logs/badge_usb.log` |
 | `7-badge-inspect.command` | Read-only look at the badge on USB: chip, flash, partition table, installed app |
 | `8-badge-flash.command` | Writes the badge's firmware (shows the plan, asks, backs up first) |
+| `scripts/badge.py` | One command for the badge on USB from a terminal: `status`, `screen`, `tap`, `key`, `logs`, `ui-install`, `app-send`, `inspect`, `flash` (`--help` lists them; see [USB_DEBUG.md](USB_DEBUG.md)) |
 | `22-update-from-github.command` | Updates this folder from GitHub (fast-forward only; the first run asks you to sign in to GitHub) |
 
 Or from a terminal:
@@ -190,10 +191,11 @@ repository: they live in config.toml or the environment.
 
 ## Tests (no models needed)
 
-Use the [review checklist](REVIEW.md) when changing badge UI, firmware, synchronization or LLM prompts.
+Use the [review rules](REVIEW.md) when changing badge UI, firmware, synchronization or LLM prompts.
 
 ```bash
 bash tests/run_all.sh                  # every suite below
+bash tests/run_all.sh --changed        # only the jobs covering what changed since HEAD (or --changed main)
 .venv/bin/python tests/test_e2e.py     # fake LLM / ASR / TTS + the real server + a fake badge
 ```
 

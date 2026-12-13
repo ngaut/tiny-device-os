@@ -10,11 +10,16 @@ alone at the end, so a loaded machine cannot fail them.
                               firmware's Lua and C checks (about a minute): for everyday edits
   tests/run_all.sh --jobs 4   fewer at once (default: the CPU count, at most 6)
   tests/run_all.sh e2e ui_sleep   only these jobs (by name)
+  tests/run_all.sh --changed      only the jobs that cover the paths changed since HEAD (committed,
+                                  staged, unstaged or new); --changed main: since main. The CHANGED
+                                  table below maps paths to jobs; a path it does not know runs all
 
 Each job's output is kept in $CHECKOUT_TMP/suite/<name>.log; a failing job's tail is printed.
 """
 import argparse
 import os
+import re
+import shlex
 import subprocess
 import sys
 import time
@@ -49,6 +54,8 @@ BUILDS = [
 # rates or time a write: they run after the others, one at a time, on an idle machine.
 JOBS = [
     ("abi", "quick", "python3 tests/test_abi.py"),
+    ("review_rules", "quick", "python3 tests/test_review_rules.py"),        # REVIEW.md's format
+    ("suite_map", "quick", "python3 tests/test_run_suite.py"),              # --changed's table
     ("shell_policy", "quick", f"{PY} -m unittest tests.test_shell_policy"),
     ("script_sync", "quick", f"{PY} tests/test_script_sync.py"),
     ("turn", "quick", f"{PY} -m unittest tests.test_turn_ack tests.test_clarification tests.test_text"),
@@ -61,6 +68,7 @@ JOBS = [
     ("memory_events", "quick", f"{PY} -m unittest tests.test_memory_events"),
     ("grants", "quick", f"{PY} tests/test_grants.py"),
     ("badge_tool", "quick", f"{PY} tests/test_badge_tool.py"),
+    ("badge_cli", "quick", f"{USB} -m unittest tests.test_badge_cli"),      # scripts/badge.py's commands
     ("usb_bridge", "quick", f"{USB} tests/test_usb_bridge.py"),
     ("badge_debug", "quick", f"{USB} -m unittest tests.test_badge_debug"),
     *([("usb_secure", "quick", f"{FLASH} -m unittest tests.test_usb_secure tests.test_studio_trust")]
@@ -107,6 +115,156 @@ JOBS = [
 ]
 
 
+# --changed: what a changed path needs. The first matching glob wins ('*' within a folder, '**'
+# across); EVERY means every job; () means no test reads it. A path no entry matches runs every job,
+# so the table may stay incomplete, never wrong: when unsure, leave a path out (or map it to EVERY).
+# A test file named by a job's command (or a host C test that test compiles) maps to that job first.
+EVERY = "*"
+C_ONLY = ("motion_fusion", "app_preview", "app_state", "small_c", "badge_script", "app_data_store",
+          "screen_test", "motion_test", "tls_usb")
+USB_TOOLS = ("badge_cli", "badge_debug", "usb_bridge", "usb_debug_transport", "badge_studio", "badge_journeys",
+             "native_journeys", "quiet_voice", "recorded_touches", "badge_tool", "usb_secure")
+SERVER = tuple(name for name, _, _ in JOBS                     # Jarvis, and the tests that run it
+               if name not in (*C_ONLY, *USB_TOOLS, "review_rules", "suite_map"))
+CHANGED = [
+    # documentation, settings and launchers
+    ("REVIEW.md", ("review_rules",)),
+    ("AGENTS.md", ("review_rules",)),
+    ("JOURNEYS.md", ("badge_journeys",)),
+    ("badge_scripts/README.md", ("abi",)),             # test_abi: every Lua call is documented
+    ("README.md", ()),
+    ("USB_DEBUG.md", ()),
+    ("badge_scripts/DESIGN.md", ()),
+    ("badge_scripts/UX.md", ()),
+    ("protocol/*.md", ()),
+    ("deploy/**/*.md", ()),
+    ("firmware/**/*.md", ()),
+    ("firmware/**/*.yaml", ()),
+    ("firmware/**/OFL.txt", ()),
+    (".ignore", ()),
+    (".gitattributes", ()),
+    (".gitignore", ()),
+    (".dockerignore", ()),
+    ("*.command", ()),
+    # the suite itself, and test inputs shared by several tests
+    ("tests/run_suite.py", ("suite_map", "review_rules")),
+    ("tests/run_all.sh", ("suite_map",)),
+    ("tests/apps/*.lua", ("app_corpus",)),
+    ("tests/fixtures/touches/*.json", ("recorded_touches",)),
+    ("tests/fixtures/xiangqi_full.lua", ("xiangqi_touch", "recorded_touches")),
+    ("tests/fixtures/xiangqi.lua", ("chess_app",)),
+    ("tests/fixtures/preview_swatch.lua", ("native_journeys", "jarvis_units")),
+    ("tests/shell_policy.lua", ("shell_policy",)),
+    ("tests/writer_tape/*.jsonl", ("writer_replay",)),
+    ("badge_scripts/templates/*.lua", ("templates", "release_inputs", "cloud")),
+    ("tests/check_usb_owner.py", ()),                  # run by hand against a real badge
+    ("tests/studio_browser_smoke.py", ()),             # run by hand with Chrome
+    # the badge tools (scripts/badge.py and the modules it runs)
+    ("scripts/badge.py", ("badge_cli", "badge_tool", "usb_secure", "badge_debug")),
+    ("scripts/badge_debug.py", ("badge_cli", "badge_debug", "recorded_touches")),
+    ("scripts/badge_usb.py", USB_TOOLS),
+    ("scripts/badge_screen.py", USB_TOOLS),
+    ("scripts/finger.py", (*USB_TOOLS, "xiangqi_touch")),
+    ("scripts/touch_report.py", ("badge_cli", "badge_debug")),
+    ("scripts/send_app_to_inbox.py", ("badge_cli", "badge_debug")),
+    ("scripts/touch_fixture.py", ("recorded_touches",)),
+    ("scripts/quiet_voice.py", ("quiet_voice", "badge_cli")),
+    ("scripts/usb_*.py", (*USB_TOOLS, "tls_usb")),
+    ("scripts/app_folders.py", USB_TOOLS),
+    ("scripts/studio_access.py", ("badge_studio", "usb_secure")),
+    ("scripts/badge_studio.py", ("badge_studio", "usb_secure")),
+    ("scripts/studio/**", ("badge_studio",)),
+    ("scripts/generate_halo_mask.py", ("firmware_units",)),
+    ("scripts/pack_wake_model.py", ("wake_word",)),
+    ("scripts/app_lab.py", ()),                        # billed model calls: never in the suite
+    ("scripts/writer_replay.py", ("writer_replay",)),
+    ("scripts/ux_check.py", ()),                       # runs on a real badge
+    ("scripts/start_*.sh", ()),
+    # Jarvis (lua_source.py also packages the UI every simulator test installs: not listed)
+    ("server/jarvis/lua_source.py", EVERY),
+    ("server/**", SERVER),
+    ("deploy/**", ("cloud",)),
+    # firmware outside the simulator: host tests where they exist, else only a firmware build checks it
+    ("firmware/common/app_data_store/**", ("app_data_store", "abi")),
+    ("firmware/common/badge_hal/appdata_mount.*", ("app_data_store",)),
+    ("firmware/ear-voice/main/app_source_store.*", ("app_data_store",)),
+    ("firmware/common/badge_hal/touch_irq.h", ("small_c",)),
+    ("firmware/ear-voice/main/frame_clock.h", ("small_c",)),
+    ("firmware/ear-voice/main/thumbnail.h", ("small_c",)),
+    ("firmware/ear-voice/main/wifi_retry.h", ("small_c",)),
+    ("firmware/ear-voice/main/wake_session.h", ("wake_word",)),
+    ("firmware/ear-voice/main/jarvis/jv_tls_usb.*", ("tls_usb",)),
+    ("firmware/ear-voice/main/debug_*.h", ("badge_debug",)),
+    ("firmware/common/badge_hal/**", ("abi",)),
+    ("firmware/common/sugarat_imu/**", ("abi",)),
+    ("firmware/ear-voice/components/**", ("abi",)),
+    ("firmware/ear-voice/main/usb_debug.*", ("abi",)),
+    ("firmware/ear-voice/main/usb_owner.*", ("abi",)),
+    ("firmware/ear-voice/main/wake_word.*", ("abi", "wake_word")),
+    ("firmware/ear-voice/main/debug_voice.*", ("abi", "quiet_voice")),
+    ("firmware/ear-voice/main/jarvis/jv_port_esp.c", ("abi",)),
+    ("firmware/ear-voice/main/main.c", ("abi",)),
+    ("firmware/ear-voice/main/idf_component.yml", ()),
+    # Not listed, so every job: abi/, badge_scripts/lib/, scripts/update_badge_ui.py, gen_abi.py,
+    # checkout_tmp.*, scripts/journeys/, the simulator's firmware and its host build, requirements.
+]
+
+
+def glob_regex(pattern):
+    """'**' crosses folders, '*' and '?' stay within one (as REVIEW.md's paths)."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        else:
+            out, i = out + {"*": "[^/]*", "?": "[^/]"}.get(pattern[i], re.escape(pattern[i])), i + 1
+    return re.compile(out + r"\Z")
+
+
+def test_files(command):
+    """The test files a job's command names, and the host C tests those Python tests compile."""
+    command = command.replace(f"{FW}/", "firmware/ear-voice/")
+    found = set(re.findall(r"(?:firmware/[\w/.-]+/)?tests/[\w/.-]+\.(?:py|sh|c|lua)", command))
+    found |= {"tests/" + m + ".py" for m in re.findall(r"\btests\.(test_\w+)", command)}
+    for path in [f for f in found if f.endswith(".py") and (ROOT / f).is_file()]:
+        source = (ROOT / path).read_text(errors="replace")
+        found |= set(re.findall(r"ROOT\s*/\s*['\"](firmware/[\w/.-]+/tests/[\w/.-]+\.c)", source))
+    return {f for f in found if (ROOT / f).is_file()}
+
+
+def jobs_for(path, jobs=JOBS):
+    """The names of the jobs a changed path needs, or None when no entry knows it (run every job)."""
+    named = {name for name, _, command in jobs if path in test_files(command)}
+    if named:
+        return named
+    for pattern, needs in CHANGED:
+        if glob_regex(pattern).match(path):
+            return {name for name, _, _ in jobs} if needs == EVERY else set(needs)
+    return None
+
+
+def changed_paths(ref):
+    """Paths changed since ref: committed after it, staged, unstaged, and new (untracked) files."""
+    def lines(*args):
+        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True)
+        return done.stdout.splitlines()
+    return sorted(set(filter(None, lines("diff", "--name-only", ref, "--")
+                             + lines("ls-files", "--others", "--exclude-standard"))))
+
+
+def select_changed(ref):
+    """(the job names to run, one line per changed path saying why)."""
+    every, wanted, why = {name for name, _, _ in JOBS}, set(), []
+    for path in changed_paths(ref):
+        needs = jobs_for(path)
+        names = every if needs is None else needs & every
+        why.append(f"  {path}: " + ("not in the table, so every job" if needs is None
+                                    else ", ".join(sorted(names)) or "no job"))
+        wanted |= names
+    return wanted, why
+
 ALONE = ("ui_performance", "badge_navigation", "app_state")
 LONGEST = ("badge_client", "xiangqi_touch", "native_journeys", "standing", "library_transport", "e2e",
            "jarvis_units")
@@ -127,11 +285,25 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true", help="only the checks that need no simulator")
     ap.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 2))
+    ap.add_argument("--changed", nargs="?", const="HEAD", metavar="REF",
+                    help="only the jobs covering paths changed since REF (default HEAD) and in the working tree")
     ap.add_argument("only", nargs="*", help="run only these jobs")
     args = ap.parse_args()
     known = {name for name, _, _ in JOBS}
     if set(args.only) - known:
         ap.error(f"no job {sorted(set(args.only) - known)}; jobs: {', '.join(sorted(known))}")
+    if args.changed is not None:
+        if args.only:
+            ap.error("--changed picks the jobs itself: give job names or --changed, not both")
+        try:
+            wanted, why = select_changed(args.changed)
+        except subprocess.CalledProcessError as error:
+            ap.error(f"cannot compare with {args.changed!r}: {error.stderr.strip()}")
+        print(f"changed since {args.changed}:", *(why or ["  nothing"]), sep="\n", flush=True)
+        if not wanted:
+            print("no job covers these changes")
+            return 0
+        args.only = sorted(wanted)
     jobs = [j for j in JOBS if (not args.only or j[0] in args.only) and (not args.quick or j[1] == "quick")]
     log_dir = Path(T) / "suite"
     log_dir.mkdir(parents=True, exist_ok=True)

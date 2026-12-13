@@ -81,19 +81,28 @@ def install(device, data, wait=0):
     return digest
 
 
-def main():
+def add_arguments(parser):
+    parser.add_argument("--recover", action="store_true",
+                        help="Remove the writable UI and load the built-in UI")
+
+
+def update(badge, recover=False):
+    """Install badge_scripts/lib as one release (or recover the built-in UI); returns its SHA-256."""
     if __package__:
         from .badge_usb import connection
     else:
         from badge_usb import connection
+    data = RECOVER if recover else package()
+    with connection(badge) as device:
+        return install(device, data, WAIT_SECONDS)
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--badge", default='', help="Badge ID or suffix, e.g. A1:B2 (default: the only badge on USB)")
-    parser.add_argument("--recover", action="store_true",
-                        help="Remove the writable UI and load the built-in UI")
+    add_arguments(parser)
     args = parser.parse_args()
-    data = RECOVER if args.recover else package()
-    with connection(args.badge) as device:
-        digest = install(device, data, WAIT_SECONDS)
+    digest = update(args.badge, args.recover)
     print("Built-in UI restored." if args.recover else f"Installed and verified UI {digest[:12]}.")
 
 

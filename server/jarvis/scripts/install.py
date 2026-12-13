@@ -35,7 +35,7 @@ def _dir(ctx):
 
 def app_dir(ctx):
     """Where Jarvis keeps what it knows of this badge's apps: .revisions/ (every version it installed),
-    the undo record and the apps' shared memory (badge.memory.json)."""
+    the undo record and the memory (memory.py: memory.json)."""
     return ctx.get("app_dir") or _dir(ctx)
 
 

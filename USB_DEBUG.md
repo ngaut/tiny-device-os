@@ -3,25 +3,25 @@
 For automated workflows, see [Badge journey tests](JOURNEYS.md). Run
 `.venv-flash/bin/python -m scripts.badge_journeys --list` to see the cases.
 
-Connect the badge to the enrolled Mac account and use `scripts/badge_debug.py`. With one badge on USB, no `--badge` is needed; with several, add `--badge A1:B2` (its last hex digits). The same holds for `update_badge_ui.py` and `send_app_to_inbox.py` (whose `--replace` overwrites a Kept app in its slot). Status lists each app's slot, folder, title, badge name and source SHA-256. It works offline and does not install test Lua, restart the shell, or change the app catalog. Enroll the Mac during the firmware flash. See [USB trust and recovery](#usb-security-design). Later UI updates still use `scripts/update_badge_ui.py`.
+Connect the badge to the enrolled Mac account and use `scripts/badge.py`, one command for the badge on USB: `status`, `screen`, `tap`, `swipe`, `key`, `logs` and the other debug commands, `ui-install` (the system UI), `app-send` (apps; `--replace` overwrites a Kept app in its slot), and `inspect` / `flash` (firmware). `python3 scripts/badge.py --help` lists them and `badge.py COMMAND --help` shows each one's options. Commands that return data print JSON on stdout; progress goes to stderr. Run it with any Python: the debug, UI and app commands need `pyserial` and re-run themselves under `.venv-usb` (made by `27-usb-badge.command`) or `.venv-flash`; `inspect` and `flash` need esptool, in `.venv-flash` (made by `7-badge-inspect.command`). With one badge on USB, no `--badge` is needed; with several, add `--badge A1:B2` (its last hex digits). The older tools, `scripts/badge_debug.py` (the same debug commands, printing as before), `update_badge_ui.py` and `send_app_to_inbox.py`, still work. Status lists each app's slot, folder, title, badge name and source SHA-256. It works offline and does not install test Lua, restart the shell, or change the app catalog. Enroll the Mac during the firmware flash. See [USB trust and recovery](#usb-security-design). Later UI updates use `scripts/badge.py ui-install`.
 
-From the repository root, with Python and `pyserial` installed:
+From the repository root:
 
 ```sh
-.venv-flash/bin/python scripts/badge_debug.py capture /tmp/badge-report
-.venv-flash/bin/python scripts/badge_debug.py screen /tmp/badge.png
-.venv-flash/bin/python scripts/badge_debug.py source /tmp/app.lua     # the Lua of the app on screen
-.venv-flash/bin/python scripts/badge_debug.py status
-.venv-flash/bin/python scripts/badge_debug.py network
-.venv-flash/bin/python scripts/badge_debug.py tap 180 180 --screen /tmp/after-tap.png
-.venv-flash/bin/python scripts/badge_debug.py hold 110 140 --ms 800 --screen /tmp/after-hold.png
-.venv-flash/bin/python scripts/badge_debug.py swipe 180 350 180 60 --ms 600 --screen /tmp/kept.png
-.venv-flash/bin/python scripts/badge_debug.py swipe 180 10 180 300 --ms 600 --screen /tmp/controls.png
-.venv-flash/bin/python scripts/badge_debug.py key double --screen /tmp/home.png    # Home, as a double click on the key
-.venv-flash/bin/python scripts/badge_debug.py logs --seconds 10
-.venv-flash/bin/python scripts/badge_debug.py wifi join 'Guest WiFi'
-.venv-flash/bin/python scripts/badge_debug.py jarvis-host ''                          # this Mac's Jarvis (as Settings → Jarvis → This Mac)
-.venv-flash/bin/python scripts/badge_debug.py jarvis-host tiny-device-os.vercel.app   # Cloud (as Settings → Jarvis → Cloud)
+python3 scripts/badge.py capture /tmp/badge-report
+python3 scripts/badge.py screen /tmp/badge.png
+python3 scripts/badge.py source /tmp/app.lua     # the Lua of the app on screen
+python3 scripts/badge.py status
+python3 scripts/badge.py network
+python3 scripts/badge.py tap 180 180 --screen /tmp/after-tap.png
+python3 scripts/badge.py hold 110 140 --ms 800 --screen /tmp/after-hold.png
+python3 scripts/badge.py swipe 180 350 180 60 --ms 600 --screen /tmp/kept.png
+python3 scripts/badge.py swipe 180 10 180 300 --ms 600 --screen /tmp/controls.png
+python3 scripts/badge.py key double --screen /tmp/home.png    # Home, as a double click on the key
+python3 scripts/badge.py logs --seconds 10
+python3 scripts/badge.py wifi join 'Guest WiFi'
+python3 scripts/badge.py jarvis-host ''                          # this Mac's Jarvis (as Settings → Jarvis → This Mac)
+python3 scripts/badge.py jarvis-host tiny-device-os.vercel.app   # Cloud (as Settings → Jarvis → Cloud)
 ```
 
 Coordinates use the full **360×360 screen**, with `(0,0)` at the top left. The PNG makes the area outside the round display transparent. Lua apps using the central 240×240 canvas have an offset of `(60,60)` relative to these coordinates. A tap on a destructive control has the same effect as a physical tap; inspect the image first. `key click|double|hold` presses the power key through the same rules as a finger on it (double: Home, stopping the app on screen; click: screen off; hold: talk to Jarvis); a real press cancels it.
@@ -38,7 +38,7 @@ For a secured network, add `--password-stdin` and supply the password on standar
 4. Repeat the failing workflow, including refresh during a press or a moving panel. Preserve apps unless the user asked to modify them.
 5. Test physical touch separately when diagnosing the sensor. USB input verifies the kernel-to-Lua path, not the touch controller, wiring or interrupts.
 
-Import `Client` and `connection` from `scripts.badge_usb` to perform several commands inside one context. One process owns the badge's serial reader and every tool goes through it over a private local socket: the running `usb_bridge.py`, or else `scripts/usb_broker.py`, which the first tool (and Badge Studio, while it runs) starts on demand. It stays while the badge is plugged in and exits a minute after it is unplugged. Requests take turns in arrival order: a debug command, or one whole app or UI transfer, gets the badge to itself while the others wait, instead of failing busy. A badge `debug busy` reply (refused before queueing) is sent again by the owner. Cloud frames keep flowing during screen captures, taps, installs and log collection. Clients receive only their replies and device logs, never Cloud traffic. A stalled client is disconnected without blocking the others. Starting the bridge asks an on-demand owner to hand over the port. Flashing (`badge.py`) asks it to release the port until esptool finishes; the bridge never releases it, so close the bridge before flashing. Physical power-button injection is not exposed.
+Import `Client` and `connection` from `scripts.badge_usb` to perform several commands inside one context. One process owns the badge's serial reader and every tool goes through it over a private local socket: the running `usb_bridge.py`, or else `scripts/usb_broker.py`, which the first tool (and Badge Studio, while it runs) starts on demand. It stays while the badge is plugged in and exits a minute after it is unplugged. Requests take turns in arrival order: a debug command, or one whole app or UI transfer, gets the badge to itself while the others wait, instead of failing busy. A badge `debug busy` reply (refused before queueing) is sent again by the owner. Cloud frames keep flowing during screen captures, taps, installs and log collection. Clients receive only their replies and device logs, never Cloud traffic. A stalled client is disconnected without blocking the others. Starting the bridge asks an on-demand owner to hand over the port. Flashing (`badge.py flash`) asks it to release the port until esptool finishes; the bridge never releases it, so close the bridge before flashing. Physical power-button injection is not exposed.
 
 The USB owner relays Jarvis both ways and the badge chooses: its hello offers
 `local` (this Mac's Jarvis, `127.0.0.1` and `config.toml`'s port) and
@@ -69,9 +69,9 @@ saves Cloud time only for a badge without Wi-Fi.
 ## Replaying finger input
 
 ```sh
-.venv-flash/bin/python scripts/badge_debug.py finger 252 108 --profile careful --seed 5
-.venv-flash/bin/python scripts/badge_debug.py finger 170 275 --profile swipe --end 190 80 --seed 11
-.venv-flash/bin/python scripts/badge_debug.py trace contact.json
+python3 scripts/badge.py finger 252 108 --profile careful --seed 5
+python3 scripts/badge.py finger 170 275 --profile swipe --end 190 80 --seed 11
+python3 scripts/badge.py trace contact.json
 ```
 
 The finger profiles vary the landing point, roll, dwell and release. The command prints the seed and exact path for replay. A trace file contains 2–32 `[elapsed_ms,x,y]` samples. The first time is zero. Times increase through release at 40–5000 ms. Coordinates use the 360 × 360 display. For example, `[[0,255,146],[180,190,120],[360,185,125],[650,257,147]]` drags away and returns close to the original target.
@@ -84,13 +84,13 @@ If the board moves between mirror samples, Studio keeps the newest screen live a
 
 In **USB mirror**, enable **Show live device taps** to see the union of all screen pixels swept by one contact. The badge reports touch position and press state. Studio models a 44 px diameter disk moving between samples, clips it to the round display, and counts each covered pixel once. The live readout lists the enabled target cores the footprint overlaps on the touchdown map. Live preview requires a control-authorized browser and works with gesture control off.
 
-For a scripted recording, run `.venv-flash/bin/python -m scripts.badge_debug --badge A1:B2 record-touches /tmp/my-new-touch-session --seconds 30`. Each completed contact saves the full preceding and following 360 × 360 screens as PNGs and the traced path as an overlay on the preceding screen. The JSON log pairs both filenames with their sampled hit maps, timestamped contact coordinates and covered pixel runs as [y, left, right-exclusive].
+For a scripted recording, run `python3 scripts/badge.py record-touches /tmp/my-new-touch-session --seconds 30 --badge A1:B2`. Each completed contact saves the full preceding and following 360 × 360 screens as PNGs and the traced path as an overlay on the preceding screen. The JSON log pairs both filenames with their sampled hit maps, timestamped contact coordinates and covered pixel runs as [y, left, right-exclusive].
 
 Keep what a real finger found. Start the app at its starting position, record, then turn the recording into a regression fixture: `.venv-usb/bin/python -m scripts.touch_fixture /tmp/my-new-touch-session --app tests/fixtures/xiangqi_full.lua --expect "1=Chariot A1" -o tests/fixtures/touches/low-chariot.json`. Choose each `--expect` from that contact's `-after.png`. `tests/test_recorded_touches.py` boots the app fresh in the native simulator and replays every fixture with its timing. Fixtures keep only touch paths, never screens.
 
 Choose **Record physical taps**, touch the badge, then stop. Select a contact to compare the preceding mirror frame and following frame with the measured path. Pink marks all estimated covered pixels. The saved HTML includes a full-resolution transparent mask for each contact. Fast consecutive taps can share frames. **Save report** downloads the last 32 contacts, timings, hit maps and sampled images to a local HTML file. The recording includes screen content. A control-authorized tab is required to record physical input. Injected gestures are excluded and an abandoned recorder expires after 12 seconds.
 
-The **Simulator** tab can record its own pointer events and inspect the same hit rectangles. Build its native adapter with `bash firmware/ear-voice/tests/host/build.sh --studio`. Native scripted journeys can read `r.c.hit_map()`, and USB scripts can call `Client.hit_map()` or use `badge_debug.py --badge A1:B2 areas`. Each rectangle is `[left, top, right, bottom, target_number]` in 360 × 360 screen pixels, with exclusive right and bottom edges. Target numbers are local to a sampled map. Zero means disabled. A sampled map reports its surface, availability and completeness.
+The **Simulator** tab can record its own pointer events and inspect the same hit rectangles. Build its native adapter with `bash firmware/ear-voice/tests/host/build.sh --studio`. Native scripted journeys can read `r.c.hit_map()`, and USB scripts can call `Client.hit_map()` or use `badge.py areas --badge A1:B2`. Each rectangle is `[left, top, right, bottom, target_number]` in 360 × 360 screen pixels, with exclusive right and bottom edges. Target numbers are local to a sampled map. Zero means disabled. A sampled map reports its surface, availability and completeness.
 
 To turn a recorded tap into a simulator regression, open the same app in the same state in a disposable journey. Read the recording's `contacts.json`, pass the chosen contact's `samples` to `r.c.replay_contact(samples)`, then assert the expected screen or app state. The simulator reuses the recorded coordinates, event order and timing, including cancellation.
 
@@ -98,7 +98,7 @@ To turn a recorded tap into a simulator regression, open the same app in the sam
 
 ### Quiet voice turns
 
-Run `.venv-flash/bin/python scripts/badge_debug.py quiet-voice --say "What is two plus three?"` on macOS. The Mac synthesizes to a temporary file. Alternatively, pass `--wav recording.wav` with a wake phrase and request in mono 16 kHz, 16-bit PCM. The badge needs its usual Cloud connection and spoken replies enabled.
+Run `python3 scripts/badge.py quiet-voice --say "What is two plus three?"` on macOS. The Mac synthesizes to a temporary file. Alternatively, pass `--wav recording.wav` with a wake phrase and request in mono 16 kHz, 16-bit PCM. The badge needs its usual Cloud connection and spoken replies enabled.
 
 The authenticated debugger stages a bounded clip in volatile RAM. The badge substitutes it at the microphone sample clock, runs WakeNet and end-of-speech detection, and sends the normal voice turn to Jarvis. Reply audio runs through the playback queue with the physical amplifier disabled. The command reports the test transcript, reply, observed voice phases and nonzero reply audio. The amplifier gate releases after playback drains. The test also expires after a stalled upload or turn. Volume and spoken-reply preferences stay on their ordinary settings. Use an explicit acoustic journey when testing the physical microphone, speaker or room acoustics.
 
@@ -106,7 +106,7 @@ To diagnose a stalled turn, compare two USB `status` snapshots a second apart. `
 
 ### Motion
 
-Run `badge_debug.py --badge A1:B2 motion` with your badge suffix. Compare
+Run `badge.py motion --badge A1:B2` with your badge suffix. Compare
 `sensor` with `last_app`, including sample age, angles in degrees, acceleration
 in g and angular velocity in degrees per second. `samples` and `read_errors`
 belong to the current sensor session. `reads`, `missing` and `injected`

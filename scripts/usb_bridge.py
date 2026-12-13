@@ -7,7 +7,7 @@ through the Mac's internet (`tls:<host>`, raw TLS bytes: the badge verifies the 
 Cloud identity end to end). The badge picks one by its own setting (Settings → Jarvis) when it
 opens a connection. Unplugging restores direct Wi-Fi access. The USB owner (usb_broker.py) runs
 this same relay; run this script only to watch the relay in a terminal.
-For local screenshots, gestures and status without a server, use scripts/badge_debug.py.
+For local screenshots, gestures and status without a server, use scripts/badge.py (status, screen, tap ...).
 
 Frames both ways are SLIP (0xC0 ... 0xC0, 0xDB escapes). A frame, unescaped:
     'J', type, connection id, number, data..., CRC-16/CCITT-FALSE (big-endian) of all before it
