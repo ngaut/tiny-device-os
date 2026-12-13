@@ -32,6 +32,9 @@ typedef struct {
     const char *discovery_addr;  /* "255.255.255.255" on the badge */
     uint16_t discovery_port;     /* 8766 */
     uint32_t preroll_ms;         /* sound from just before the press, sent with the turn (300) */
+    uint32_t idle_close_ms;      /* 0: a Cloud link rests after 2 min without use, a local one never;
+                                    else every link rests after this long (host tests) */
+    uint32_t checkin_ms;         /* a resting link looks in on Jarvis this often (0: 15 min) */
     /* A Jarvis on the internet (wss://, port 443), tried before this network's: its host name into host
        ("" none). Asked before each connection, so a new one counts at once. NULL: none. */
     void (*server)(char *host, size_t size, void *user);

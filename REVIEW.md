@@ -254,6 +254,23 @@ A second tap at Review or at the first Forget location never confirms deletion.
 A resting badge and a background admin tab leave Jarvis Cloud idle: any open connection or periodic
 poll keeps the Vercel instance running and uses up the free tier.
 
+### net-9
+- paths: `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/main/jarvis/jv_client.h`
+- tests: `tests/test_link_rest.py`
+
+An unused Cloud link rests (closed after 2 minutes without use, a look-in every 15 minutes) and the wearer
+never sees it offline; whatever needs Jarvis (a press, the wake word, an app's request or send, a gesture)
+wakes it, and a press keeps the words said while it reconnects. A connection held open all day spent four
+days of Vercel's free memory allowance a day.
+
+### net-10
+- paths: `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/main/jarvis/jv_ws.c`, `server/jarvis/gateway.py`, `server/jarvis/auth.py`
+- tests: `tests/test_link_rest.py`, `tests/test_device_approval.py`
+
+A refused badge (unknown, rejected, waiting for approval) backs off from a minute to an hour, not a fixed
+minute, and one Jarvis does not know is refused with HTTP 403 before any WebSocket opens. A forgotten badge
+retrying every 62 s kept Jarvis Cloud's instance running around the clock.
+
 ## touch: presses, replays and dense layouts
 
 ### touch-1
@@ -1292,6 +1309,14 @@ their native API.
 Optimize per component (the Lua VM, badge_script, text.c and the heap build at -O2), and check a
 compiler-level change over USB for minutes before it stays: the whole firmware at -O2 hangs its USB
 TLS link.
+
+### release-9
+- paths: `vercel.json`, `deploy/vercel/ignore_build.sh`, `.dockerignore`, `Dockerfile`
+- tests: `tests/test_ignore_build.py`
+
+Jarvis Cloud builds only when a container input changed since the last deployment (the paths
+`.dockerignore` lets in), and builds when it cannot tell; a new container input goes into
+`.dockerignore`, never around it. Firmware-only pushes each built and stored a fresh image.
 
 ## journey: scripted journeys
 

@@ -115,6 +115,17 @@ class DeviceStore:
         return {"auto_approve": state["auto_approve"], "pairs": pairs, "devices": devices}
 
 
+def unknown_before_upgrade(store, device):
+    """True when a badge naming `device` in its URL (/badge?device=<id>) would only be told "unknown
+    device" by the handshake: it is refused with HTTP 403 instead, before any WebSocket opens, so a
+    forgotten badge that keeps retrying costs Jarvis Cloud a short request, not an open connection.
+    A pending or approved badge, the shared key and a malformed ID go on to the handshake as before."""
+    if device == SHARED or not isinstance(device, str) or not _ID.fullmatch(device):
+        return False
+    entry = store.credential(device)
+    return entry.get("state", "approved") not in ("approved", "pending") or not entry.get("key")
+
+
 async def handshake(ws, hello, store, timeout=10.0):
     """Run the server side after `hello`. Returns (device id, cnonce, snonce, signing key), or None after sending
     an error and closing the socket. The nonces name this connection (scripts are signed with them)."""

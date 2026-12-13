@@ -5,10 +5,16 @@
  * FACE <mood> / TEXT <kind> <text> / HEARD <samples sent> / GESTURE <name> / TALK on|off /
  * SHELL <event> <args> (what the kernel hands the system shell) / SCREEN ... / ACTION <what>.
  * JV_SHAKE_AT=<ms>: the badge is shaken then (the shell's gestures.lua sees it).
+ * JV_MOVES=<ms>:<move>,...: the wearer tilts, tips, turns it face down or shakes it then (see imu()).
+ * JV_CLAPS=<ms>,...: a clap then (the microphone level apps read jumps).
+ * JV_IDLE_CLOSE_MS=<ms>: the link rests after this long unused, as a Cloud link does after 2 min;
+ *   JV_CHECKIN_MS=<ms>: a resting link looks in this often (15 min on the badge).
+ * JV_TALK_AT=<ms>: with a WAV, the press comes this long after first coming online (600).
  * JV_HOME_AT=<ms>: the wearer goes home then (script_home: the power key double-pressed).
  *   badge_sim <discovery addr> <discovery port> <wav or -> <seconds to run>
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -73,19 +79,87 @@ static int sim_battery(void) { return 64; }
 static atomic_int sim_light=60;
 static atomic_bool journey_held;
 static void sim_brightness(int p) { sim_light=p; printf("BRIGHTNESS %d\n", p); fflush(stdout); }
-static int sim_mic(void) { return 42; }
+/* The microphone level apps read: 42; JV_CLAPS=<ms>,...: a clap then (90 for 150 ms). */
+static uint32_t sim_t0;
+static int sim_mic(void)
+{
+    const char *c = getenv("JV_CLAPS");
+    uint32_t t = jv_now_ms() - sim_t0;
+    for (; c && *c; c = strchr(c, ',') ? strchr(c, ',') + 1 : NULL) {
+        uint32_t at = (uint32_t)atoi(c);
+        if (t >= at && t < at + 150) return 90;
+    }
+    return 42;
+}
 
-/* The IMU at 100 Hz (device frame): held upright and still; JV_SHAKE_AT=<ms>: shaken then (the
-   wrist twisting it +-200 deg/s, 100 ms each way, three times), for the shell's gestures.lua. */
+/* The IMU at 100 Hz (device frame: x right, y up, z out of the screen; deg/s and g): held upright
+   and still; JV_SHAKE_AT=<ms>: shaken then (the wrist twisting it +-200 deg/s, 100 ms each way,
+   three times), for the shell's gestures.lua.
+   JV_MOVES=<ms>:<move>,...: the wearer moves it then, as the sensor would report it: the gyro turns
+   at a rate and the accelerometer's "up" turns with it (du/dt = -w x u), so the real pose fusion
+   (pose_sample) has to follow. Moves: tilt_left / tilt_right (the top to the holder's left / right),
+   tip_forward / tip_back (the top away from / towards the holder): 40 deg over 0.4 s, held 0.6 s,
+   back over 0.4 s; face_down: the top towards the holder until the screen faces the floor (0.6 s),
+   held 0.8 s, back; shake: three twists as JV_SHAKE_AT. */
+#define MOVES_MAX 16
+static struct { uint32_t at; char name[16]; } sim_moves[MOVES_MAX];
+static int sim_move_n;
+static void parse_moves(void)
+{
+    const char *s = getenv("JV_MOVES");
+    while (s && *s && sim_move_n < MOVES_MAX) {
+        char name[16] = "";
+        unsigned at = 0;
+        if (sscanf(s, "%u:%15[a-z_]", &at, name) == 2) {
+            sim_moves[sim_move_n].at = at;
+            snprintf(sim_moves[sim_move_n++].name, sizeof sim_moves[0].name, "%s", name);
+        }
+        s = strchr(s, ',');
+        if (s) s++;
+    }
+}
+/* The turn rate (deg/s, device frame) a move asks for t ms after it starts. */
+static void move_rate(const char *name, uint32_t t, float w[3])
+{
+    w[0] = w[1] = w[2] = 0;
+    if (!strcmp(name, "shake")) {
+        if (t < 300) w[1] = (t / 100) % 2 ? -200.0f : 200.0f;
+        return;
+    }
+    bool face = !strcmp(name, "face_down");
+    uint32_t turn = face ? 600 : 400, hold = face ? 800 : 600;
+    float rate = (face ? 90.0f : 40.0f) * 1000.0f / turn, sign = t < turn ? 1 : t >= turn + hold && t < 2 * turn + hold ? -1 : 0;
+    if (!sign) return;
+    if (!strcmp(name, "tilt_left")) w[2] = sign * rate;          /* about z: the top towards -x */
+    else if (!strcmp(name, "tilt_right")) w[2] = -sign * rate;
+    else if (!strcmp(name, "tip_forward")) w[0] = -sign * rate;   /* about x: the top towards -z */
+    else if (!strcmp(name, "tip_back") || face) w[0] = sign * rate;
+}
 static void *imu(void *arg)
 {
     const char *shake = getenv("JV_SHAKE_AT");
     uint32_t t0 = jv_now_ms(), at = shake ? (uint32_t)atoi(shake) : UINT32_MAX;
+    float up[3] = {0, 1, 0};                         /* where up is, as the device sees it */
+    parse_moves();
     for (;;) {
         uint32_t t = jv_now_ms() - t0;
-        float rate = t >= at && t < at + 300 ? (((t - at) / 100) % 2 ? -200.0f : 200.0f) : 0.0f;
-        float gyro[3] = {0, rate, 0}, accel[3] = {0, 1, 0};
-        pose_sample(gyro, accel, 0.01f, rate == 0.0f, jv_now_ms());
+        float w[3] = {0, 0, 0};
+        if (t >= at && t < at + 300) w[1] = ((t - at) / 100) % 2 ? -200.0f : 200.0f;
+        for (int i = 0; i < sim_move_n; i++)
+            if (t >= sim_moves[i].at && t < sim_moves[i].at + 3000) {
+                float m[3];
+                move_rate(sim_moves[i].name, t - sim_moves[i].at, m);
+                for (int k = 0; k < 3; k++) w[k] += m[k];
+            }
+        const float dt = 0.01f, r = dt * 0.01745329252f;
+        float c[3] = {w[1] * up[2] - w[2] * up[1], w[2] * up[0] - w[0] * up[2], w[0] * up[1] - w[1] * up[0]};
+        float n = 0;
+        for (int k = 0; k < 3; k++) up[k] -= c[k] * r, n += up[k] * up[k];
+        n = sqrtf(n);
+        for (int k = 0; k < 3; k++) up[k] /= n;
+        bool moving = w[0] != 0 || w[1] != 0 || w[2] != 0;
+        if (!moving && fabsf(up[1]) > 0.999f) up[0] = 0, up[1] = up[1] > 0 ? 1 : -1, up[2] = 0;   /* (no drift when back) */
+        pose_sample(w, up, dt, !moving, jv_now_ms());
         usleep(10000);
     }
     return NULL;
@@ -325,10 +399,11 @@ static void *mic(void *arg)
     int16_t block[256];                       /* 16 ms at 16 kHz, like the badge */
     size_t pos = 0;
     int talking = 0;
+    const uint32_t talk_at = getenv("JV_TALK_AT") ? (uint32_t)atoi(getenv("JV_TALK_AT")) : 600;
     for (;;) {
         memset(block, 0, sizeof block);
-        /* press 0.6 s after coming online, so the pre-roll has real microphone history */
-        if (online && wav && !talk_done && jv_now_ms() - online_at > 600) {
+        /* press 0.6 s (JV_TALK_AT ms) after first coming online, so the pre-roll has real microphone history */
+        if (online && wav && !talk_done && jv_now_ms() - online_at > talk_at) {
             if (!talking) {
                 jv_client_talk(client, true);
                 talking = 1;
@@ -382,6 +457,8 @@ int main(int argc, char **argv)
     jv_config_t cfg = {
         .node = KABI_NODE, .fw = "sim", .caps_json = "[\"battery\"]",
         .discovery_addr = argv[1], .discovery_port = (uint16_t)atoi(argv[2]), .preroll_ms = 300,
+        .idle_close_ms = getenv("JV_IDLE_CLOSE_MS") ? (uint32_t)atoi(getenv("JV_IDLE_CLOSE_MS")) : 0,
+        .checkin_ms = getenv("JV_CHECKIN_MS") ? (uint32_t)atoi(getenv("JV_CHECKIN_MS")) : 0,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_text = on_text,
         .kept_read = script_kept_read, .on_script = script_on_script, .on_script_msg = script_on_message, .on_shell_msg = script_on_shell_message,
@@ -398,6 +475,7 @@ int main(int argc, char **argv)
     text_mu = jv_mutex_new();
     text_init(jv_realloc_slow, text_lock, text_unlock);
     script_set_font(text_square, text_has);
+    sim_t0 = jv_now_ms();
     pose_init();
     script_init(client);
     const char *ui_hash = getenv("JV_TEST_UI_HASH");

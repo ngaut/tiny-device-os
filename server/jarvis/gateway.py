@@ -313,6 +313,15 @@ async def start_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=No
 
 async def ws_badge(request):
     ctx = request.app[CTX]
+    device = request.query.get("device")
+    if device is not None:
+        try:
+            refused = await asyncio.to_thread(auth.unknown_before_upgrade, ctx["devices"], device)
+        except (OSError, ValueError):
+            refused = False                     # storage trouble: the handshake says so
+        if refused:
+            log.warning("unknown device %s: refused before the WebSocket", device)
+            return web.Response(status=403, text="unknown device")
     ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4 * 1024 * 1024)
     await ws.prepare(request)
     try:

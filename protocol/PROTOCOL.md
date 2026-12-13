@@ -1,6 +1,9 @@
 # Badge ↔ Jarvis server protocol (v1; the kernel's interface: version 4)
 
-WebSocket: `ws://<Mac address>:8765/badge`, or `wss://<host>/badge` for a cloud Jarvis (port 443, TLS; `deploy/vercel/`). The
+WebSocket: `ws://<Mac address>:8765/badge`, or `wss://<host>/badge` for a cloud Jarvis (port 443, TLS; `deploy/vercel/`). A paired
+badge names its ID in the URL (`/badge?device=<12 hex>`), so a Jarvis that does not know it answers HTTP 403 before
+any WebSocket opens (an open connection is what Jarvis Cloud pays for); pending and approved badges, and the
+shared key, go on to the handshake. The
 message types, the Lua calls and events, the shared names and the limits are listed once, in
 `abi/kernel.toml` (the badge kernel's interface): Jarvis reads it (`server/jarvis/protocol.py`), the
 firmware's `kernel_abi.h` is made from it (`python3 scripts/gen_abi.py`), and `tests/test_abi.py` fails
@@ -33,7 +36,8 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
   An administrator can approve the stored registration after disconnect. The next
   handshake uses the same ID and key. First pairing trusts the first discovery response.
 - **Revoking**: the admin page lists paired badges; Revoke commits a durable denial for the registration ID and closes its local session. Other
-  workers check open sessions every five seconds. Each new handshake checks the shared decision. The badge then reports "Jarvis does not know this badge" and keeps retrying slowly; it
+  workers check open sessions every five seconds. Each new handshake checks the shared decision. The badge then reports "Jarvis does not know this badge" and keeps retrying slowly (after a minute, then
+  doubling to an hour; ten minutes at most while approval is pending; Retry in Settings tries at once); it
   does not pair again by itself (a device on the network could otherwise make it pair with another
   "Jarvis"). The wearer can reset registration in Settings after confirming Erase key.
 
@@ -67,7 +71,12 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
 3. The client proves it: `auth {mac}`, `mac = HMAC-SHA256(key, "jarvis-client:" + snonce + ":" + cnonce)`.
    A wrong `mac` gets `error {message: "bad key"}`; either error closes the connection.
 4. The server answers `welcome`: `{"session": 3, "tools": ["status_get", …]}`.
-5. The badge may send `state` at any time. Its fields are merged into the session state, e.g. `{"battery": 87}`; the `status_get` tool reads it. A `caps` list in `state` replaces the capabilities.
+5. A Cloud link the badge has not used for 2 minutes (nothing said, sent or received) rests: the badge closes
+   it, goes on showing Jarvis online, and connects again the moment it needs Jarvis (a press or wake word,
+   an app's request or send, a gesture), keeping the words said while it reconnects, and every 15 minutes
+   to look in (what is due, such as a standing instruction, comes then; a look-in rests again after 15 s).
+   A local Jarvis link stays open.
+6. The badge may send `state` at any time. Its fields are merged into the session state, e.g. `{"battery": 87}`; the `status_get` tool reads it. A `caps` list in `state` replaces the capabilities.
 
 The handshake keeps the key off the network and stops impersonation in both directions. It does
 not encrypt the connection: audio and text after `welcome` are plain WebSocket, readable by a device

@@ -58,6 +58,7 @@ JOBS = [
     ("suite_map", "quick", "python3 tests/test_run_suite.py"),              # --changed's table
     ("shell_policy", "quick", f"{PY} -m unittest tests.test_shell_policy"),
     ("appkit_drag", "quick", f"{PY} -m unittest tests.test_appkit_drag"),
+    ("ignore_build", "quick", f"{PY} -m unittest tests.test_ignore_build"),
     ("script_sync", "quick", f"{PY} tests/test_script_sync.py"),
     ("turn", "quick", f"{PY} -m unittest tests.test_turn_ack tests.test_clarification tests.test_text"),
     ("jarvis_units", "quick", f"{PY} -m unittest tests.test_device_approval tests.test_staged_edits"),
@@ -107,6 +108,7 @@ JOBS = [
     ("chess_app", "full", f"{PY} -m unittest tests.test_chess_app"),
     ("xiangqi_touch", "full", f"{PY} -m unittest tests.test_xiangqi_touch"),
     ("voice_uplink", "full", f"{PY} -m unittest tests.test_voice_uplink"),
+    ("link_rest", "full", f"{PY} -m unittest tests.test_link_rest"),
     ("tls_usb", "full", f"{PY} -m unittest tests.test_tls_usb"),
     ("screen_test", "full", f"ASAN_OPTIONS=detect_leaks=0 {T}/badge_screen_test"),
     ("motion_test", "full", f"ASAN_OPTIONS=detect_leaks=0 {T}/badge_motion_test"),
@@ -145,7 +147,8 @@ CHANGED = [
     (".ignore", ()),
     (".gitattributes", ()),
     (".gitignore", ()),
-    (".dockerignore", ()),
+    (".dockerignore", ("ignore_build", "cloud")),
+    ("vercel.json", ("ignore_build",)),
     ("*.command", ()),
     # the suite itself, and test inputs shared by several tests
     ("tests/run_suite.py", ("suite_map", "review_rules")),
@@ -185,6 +188,7 @@ CHANGED = [
     # Jarvis (lua_source.py also packages the UI every simulator test installs: not listed)
     ("server/jarvis/lua_source.py", EVERY),
     ("server/**", SERVER),
+    ("deploy/vercel/ignore_build.sh", ("ignore_build",)),
     ("deploy/**", ("cloud",)),
     # firmware outside the simulator: host tests where they exist, else only a firmware build checks it
     ("firmware/common/app_data_store/**", ("app_data_store", "abi")),

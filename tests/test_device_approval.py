@@ -127,6 +127,34 @@ class DeviceApproval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, 200)
         await self.login(await self.worker(), identity, "unknown device")
 
+    async def test_a_badge_naming_an_unknown_id_is_refused_before_the_websocket(self):
+        # (a forgotten badge retrying would otherwise hold an open connection Jarvis Cloud pays for)
+        admin = await self.worker()
+        async def post(path, body):
+            self.assertEqual((await admin.post(path, headers=self.headers, json=body)).status, 200)
+        known = await self.pair(admin)
+        for device in ("abcdefabcdef", known["device"]):
+            if device == known["device"]:
+                await post("/api/device", {"device": device, "revoke": True})
+            response = await admin.get(f"/badge?device={device}")
+            self.assertEqual((response.status, await response.text()), (403, "unknown device"))
+        await post("/api/device-policy", {"auto_approve": False})
+        waiting = await self.pair(admin)
+        ws = await admin.ws_connect(f"/badge?device={waiting['device']}")     # pending: the handshake says so
+        await ws.send_json({"type": "hello", "device": waiting["device"], "cnonce": auth.new_nonce()})
+        self.assertEqual((await ws.receive_json(timeout=2))["message"], "approval pending")
+        await ws.close()
+        await post("/api/device", {"device": waiting["device"], "approve": True})
+        ws = await admin.ws_connect(f"/badge?device={waiting['device']}")     # approved: as before
+        nonce = auth.new_nonce()
+        await ws.send_json({"type": "hello", "device": waiting["device"], "cnonce": nonce})
+        challenge = await ws.receive_json(timeout=2)
+        self.assertEqual(challenge["proof"], auth.server_proof(waiting["key"], nonce, challenge["snonce"]))
+        await ws.close()
+        for odd in ("shared", "not-an-id"):                                   # left to the handshake
+            ws = await admin.ws_connect(f"/badge?device={odd}")
+            await ws.close()
+
     async def test_decline_and_repair_issue_a_different_registration(self):
         admin = await self.worker()
         async def post(path, body):

@@ -21,6 +21,10 @@
 #define FRAME 320                    /* 20 ms of samples per uplink frame */
 #define UPLINK_BURST 2               /* yield to incoming messages after at most 40 ms of audio */
 #define UPLINK_DRAIN_MS 1000         /* stop may drain a sealed tail, never chase the live mic */
+#define CLOUD_IDLE_MS 120000         /* a Cloud link unused this long rests (Cloud pays while it is open) */
+#define CHECKIN_MS (15 * 60000)      /* a resting link looks in on Jarvis this often (reminders, messages) */
+#define REFUSED_MAX_MS 3600000       /* an unknown or rejected badge retries at most this rarely */
+#define PENDING_MAX_MS 600000        /* one waiting for approval: at most this rarely */
 #define RING (RATE * 3)              /* 3 s of microphone history */
 #define EVENTS 24                    /* a script's sends and requests waiting for the network task */
 #define RX_CAP KABI_LIMIT_RX_FRAME          /* includes JSON escaping and the frame header */
@@ -30,7 +34,8 @@
 #define SECRET_LEN 64                /* hex key from pairing */
 #define STATE_KEYS 8
 
-typedef enum { S_DONE, S_STABLE, S_UNREACHABLE, S_PENDING, S_UNKNOWN, S_DENIED, S_IMPOSTOR, S_REPLACED } session_end_t;
+typedef enum { S_DONE, S_STABLE, S_UNREACHABLE, S_PENDING, S_UNKNOWN, S_DENIED, S_IMPOSTOR, S_REPLACED,
+               S_RESTING } session_end_t;
 
 struct jv_client {
     jv_config_t c;
@@ -41,7 +46,13 @@ struct jv_client {
     bool want_talk, talking, forget, retry;
     bool stop_pending;
     uint64_t stop_wr;                /* exclusive sample boundary captured on release */
-    uint32_t stop_at;
+    uint32_t stop_at, drain_ms;      /* release time, and how long after it the tail may drain */
+    /* A resting Cloud link (closed while unused, CLOUD_IDLE_MS): the wearer still sees Jarvis online;
+       what needs Jarvis (a press, an app's request or send, a gesture) wakes it, and until it is
+       back a press waits here with the moment it began. quiet: waking it reports nothing unless
+       it fails. */
+    bool resting, quiet, queued_talk;
+    uint64_t press_wr;
     struct { char key[16]; char value[400]; bool dirty; } state[STATE_KEYS];   /* (value: JSON) */
     char caps[128];
     char gesture[16];                /* a motion gesture for Jarvis (jv_client_gesture), "" if none */
@@ -80,6 +91,8 @@ struct jv_client {
     jv_ws_t ws;
     bool waiting_ip;               /* state transition, independent of transport polling */
     uint32_t backoff_ms;
+    uint32_t refused_ms;             /* the wait after an unknown / pending / rejected answer: doubles */
+    bool checkin;                    /* this connection only looks in: it rests again soon if unused */
     volatile uint32_t run_until;     /* host test: 0 = forever (jv_client_stop: a signal ends it) */
 };
 
@@ -90,6 +103,12 @@ static void add_files(jv_client_t *c, cJSON *message);
 
 static void report(jv_client_t *c, jv_link_t l, const char *detail)
 {
+    if (c->quiet) {                          /* waking a resting link: the wearer saw it online all along */
+        if (l != JV_OFFLINE && l != JV_PAIRING) return;
+        jv_lock(c->mu);
+        c->quiet = c->resting = c->queued_talk = false;     /* it failed: now they see why */
+        jv_unlock(c->mu);
+    }
     if (c->c.on_link) c->c.on_link(l, detail ? detail : "", c->c.user);
 }
 
@@ -133,10 +152,16 @@ void jv_client_mic(jv_client_t *c, const int16_t *s, size_t n)
 void jv_client_talk(jv_client_t *c, bool down)
 {
     jv_lock(c->mu);
-    if (!down && c->talking && !c->stop_pending) {
+    if (down && c->resting && !c->talking && !c->queued_talk) {
+        c->queued_talk = true;               /* the link wakes; the turn starts from this moment */
+        c->press_wr = c->wr;
+        c->stop_pending = false;
+    }
+    if (!down && (c->talking || c->queued_talk) && !c->stop_pending) {
         c->stop_pending = true;
         c->stop_wr = c->wr;
         c->stop_at = jv_now_ms();
+        c->drain_ms = UPLINK_DRAIN_MS;
     }
     c->want_talk = down;
     jv_unlock(c->mu);
@@ -209,7 +234,10 @@ bool jv_client_event(jv_client_t *c, const char *name, const char *data_json)
 
 bool jv_client_script_call(jv_client_t *c, int id, const char *op, const char *args_json)
 {
-    return c->online && id > 0 && queue_event(c, op, args_json, id);     /* offline: no one would answer */
+    jv_lock(c->mu);
+    bool reachable = c->online || c->resting;                           /* (resting: it wakes the link) */
+    jv_unlock(c->mu);
+    return reachable && id > 0 && queue_event(c, op, args_json, id);    /* offline: no one would answer */
 }
 
 static bool queue_event(jv_client_t *c, const char *name, const char *data_json, int call)
@@ -234,8 +262,18 @@ static bool queue_event(jv_client_t *c, const char *name, const char *data_json,
 void jv_client_gesture(jv_client_t *c, const char *name)
 {
     jv_lock(c->mu);
-    snprintf(c->gesture, sizeof c->gesture, "%s", name ? name : "");
+    if (c->online || c->resting)             /* offline: dropped, not kept for a later connection */
+        snprintf(c->gesture, sizeof c->gesture, "%s", name ? name : "");
     jv_unlock(c->mu);
+}
+
+/* Under c->mu. Something only Jarvis can answer is waiting: it wakes a resting link. A state field
+   (battery, Wi-Fi, the library manifest) does not: it goes with the next connection's hello. */
+static bool wants_jarvis(jv_client_t *c)
+{
+    if (c->want_talk || c->queued_talk || c->talking || c->forget || c->retry || c->gesture[0]) return true;
+    for (int i = 0; i < EVENTS; i++) if (c->events[i].name[0]) return true;
+    return false;
 }
 
 static cJSON *msg_new(const char *type);
@@ -444,7 +482,7 @@ static int pump_mic(jv_client_t *c)
         uint64_t end = stopping ? c->stop_wr : c->wr;
         /* Ring overrun can advance rd past a sealed stop boundary. */
         uint64_t have = end > c->rd ? end - c->rd : 0;
-        if (stopping && jv_now_ms() - c->stop_at >= UPLINK_DRAIN_MS) {
+        if (stopping && jv_now_ms() - c->stop_at >= (c->drain_ms ? c->drain_ms : UPLINK_DRAIN_MS)) {
             if (have) c->rd = end;
             jv_unlock(c->mu);
             if (have) jv_log("uplink: discarded %u ms of unsent audio at stop deadline",
@@ -762,24 +800,29 @@ static void handle_audio(jv_client_t *c, const uint8_t *d, size_t len)
 }
 
 /* ------------------------------------------------------------------ pairing */
-static bool connect_jarvis(jv_client_t *c)
+/* named: a paired badge names its ID in the URL, so a Jarvis that does not know it can refuse with
+   HTTP 403 before any WebSocket opens (an open connection is what Jarvis Cloud pays for). */
+static int connect_jarvis(jv_client_t *c, bool named)
 {
-    char route[80];
+    char route[80], path[48];
     snprintf(route,sizeof route,"%s%s",c->port==443 && jv_usb_cloud_up(c->host) ? "usb:" : "",c->host);
     report(c, JV_CONNECTING, route);
-    int rc = jv_ws_connect(&c->ws, c->host, c->port, KABI_WS_PATH, RX_CAP, 4000);
-    if (rc >= 0) return true;
-    report(c, JV_OFFLINE, rc == JV_WS_TIMEOUT ? "cloud_timeout" :
-                          rc == JV_WS_TLS_FAILED ? "tls_failed" :
-                          rc == JV_WS_UPGRADE_FAILED ? "ws_refused" : "unreachable");
-    return false;
+    if (named && c->device[0]) snprintf(path, sizeof path, "%s?device=%s", KABI_WS_PATH, c->device);
+    else snprintf(path, sizeof path, "%s", KABI_WS_PATH);
+    int rc = jv_ws_connect(&c->ws, c->host, c->port, path, RX_CAP, 4000);
+    if (rc >= 0) return 0;
+    if (rc != JV_WS_FORBIDDEN)                       /* (the session says "unregistered") */
+        report(c, JV_OFFLINE, rc == JV_WS_TIMEOUT ? "cloud_timeout" :
+                              rc == JV_WS_TLS_FAILED ? "tls_failed" :
+                              rc == JV_WS_UPGRADE_FAILED ? "ws_refused" : "unreachable");
+    return rc;
 }
 
 static bool pair(jv_client_t *c)
 {
     char code[8];
     snprintf(code, sizeof code, "%06u", (unsigned)(jv_random() % 900000 + 100000));
-    if (!connect_jarvis(c)) return false;
+    if (connect_jarvis(c, false) < 0) return false;
     cJSON *j = msg_new(KABI_MSG_PAIR);
     cJSON_AddStringToObject(j, "node", c->c.node);
     cJSON_AddStringToObject(j, "code", code);
@@ -938,8 +981,9 @@ static session_end_t handshake(jv_client_t *c)
 
 static session_end_t session(jv_client_t *c)
 {
-    if (!connect_jarvis(c)) return S_UNREACHABLE;
-    session_end_t hs = handshake(c);
+    int rc = connect_jarvis(c, true);
+    session_end_t hs = rc == JV_WS_FORBIDDEN ? S_UNKNOWN : rc < 0 ? S_UNREACHABLE : handshake(c);
+    if (rc < 0 && hs == S_UNREACHABLE) return S_UNREACHABLE;
     if (hs != S_DONE) {
         if (hs == S_PENDING) {
             report(c, JV_PAIRING, "approval");
@@ -963,27 +1007,51 @@ static session_end_t session(jv_client_t *c)
     char route[80];
     snprintf(route,sizeof route,"%s%s",c->ws.tls && c->ws.usb ? "usb:" : "",c->host);
     c->voice_active=false;
-    report(c, JV_ONLINE, route);
+    report(c, JV_ONLINE, route);             /* (silent when it wakes a resting link) */
+    jv_lock(c->mu);
+    c->quiet = c->resting = false;
+    jv_unlock(c->mu);
+    c->refused_ms = 0;
     const uint32_t online_since = jv_now_ms();
-    uint32_t idle_since = online_since;
+    uint32_t idle_since = online_since, used_at = online_since;
+    uint32_t rest_after = c->c.idle_close_ms ? c->c.idle_close_ms : c->port == 443 ? CLOUD_IDLE_MS : 0;
+    if (c->checkin && rest_after > 15000) rest_after = 15000;    /* looking in: what is due comes at once */
+    c->checkin = false;
     bool first = true;
 
     const char *why = NULL;               /* each way out of the loop says why, in the log */
     for (;;) {
         /* UI requests */
         jv_lock(c->mu);
-        bool start = c->want_talk && !c->talking, forget = c->forget;
+        bool start = (c->want_talk || c->queued_talk) && !c->talking, forget = c->forget;
+        bool sends = c->gesture[0];
+        for (int i = 0; i < EVENTS && !sends; i++) sends = c->events[i].name[0];
         c->forget = c->retry = false;
         if (start) {
             uint64_t pre = (uint64_t)c->c.preroll_ms * RATE / 1000;
             if (pre > RING) pre = RING;
-            c->rd = c->wr > pre ? c->wr - pre : 0;            /* include the moment before the press */
+            /* include the moment before the press; a press that woke a resting link began earlier */
+            uint64_t from = c->queued_talk ? c->press_wr : c->wr;
+            uint64_t oldest = c->wr > RING ? c->wr - RING : 0;
+            c->rd = from > pre ? from - pre : 0;
+            if (c->rd < oldest) c->rd = oldest;
             /* Publish before any blocking write so a concurrent release seals
                this turn, including one that arrives during the start message. */
             c->talking = true;
-            c->stop_pending = false;
+            if (c->queued_talk && c->stop_pending) {   /* released while the link woke: send it all */
+                c->stop_at = jv_now_ms();
+                c->drain_ms = 3000;
+            } else {
+                c->stop_pending = false;
+            }
+            c->queued_talk = false;
         }
         jv_unlock(c->mu);
+        if (start || sends) {
+            used_at = jv_now_ms();
+            if (rest_after && rest_after < (c->c.idle_close_ms ? c->c.idle_close_ms : CLOUD_IDLE_MS))
+                rest_after = c->c.idle_close_ms ? c->c.idle_close_ms : CLOUD_IDLE_MS;   /* used after all */
+        }
         if (!c->talking && !c->voice_active && c->port==443 &&
             (bool)c->ws.usb!=jv_usb_cloud_up(c->host)) {
             jv_log("switching Cloud transport to %s",c->ws.usb ? "Wi-Fi" : "USB");
@@ -1021,7 +1089,7 @@ static session_end_t session(jv_client_t *c)
             jv_unlock(c->mu);
             if (send_turn(c, "end") < 0) { why = "ending a voice turn failed"; break; }
             jv_log("uplink: turn ended after %u ms drain", (unsigned)stopped_ms);
-            idle_since = jv_now_ms();
+            idle_since = used_at = jv_now_ms();
         }
 
         int op;
@@ -1046,9 +1114,22 @@ static session_end_t session(jv_client_t *c)
             why = "stopped";
             break;
         }
+        /* Unused for rest_after (nothing said, sent or received, no turn or storage under way): the
+           link rests until the badge needs Jarvis (Cloud pays for every hour a connection is open). */
+        if (rest_after && !c->talking && !c->voice_active && jv_now_ms() - used_at > rest_after
+            && jv_now_ms() - idle_since > rest_after) {
+            jv_lock(c->mu);
+            bool idle = !wants_jarvis(c) && !c->storage_busy && !c->storage_pending && !c->storage_reply
+                        && !c->files_dirty;
+            if (idle) c->resting = true;
+            jv_unlock(c->mu);
+            if (idle) { why = "unused: the link rests until the badge needs Jarvis"; break; }
+        }
     }
     jv_log("jarvis: connection ended: %s", why ? why : "?");
-    if (c->replaced) {
+    if (c->resting) {
+        /* the wearer goes on seeing Jarvis online: no report */
+    } else if (c->replaced) {
         report(c, JV_OFFLINE, "replaced");
     } else if (c->online) {
         report(c, JV_OFFLINE, "connection_lost");
@@ -1061,6 +1142,7 @@ static session_end_t session(jv_client_t *c)
     c->stop_pending = false;
     jv_unlock(c->mu);
     jv_ws_close(&c->ws);
+    if (c->resting) return S_RESTING;
     if (c->replaced) {
         c->replaced = false;
         return S_REPLACED;
@@ -1088,12 +1170,42 @@ static void nap(jv_client_t *c, uint32_t ms, bool waiting_ip, const char *new_ro
     }
 }
 
+/* The link rests (closed while unused). It wakes when the badge needs Jarvis (wants_jarvis), every
+   checkin_ms to look in (a reminder due, a message waiting), or when the wearer picks another Jarvis.
+   Waking is quiet: the wearer saw Jarvis online all along and sees nothing unless it fails. */
+static void rest_link(jv_client_t *c)
+{
+    const uint32_t since = jv_now_ms(), every = c->c.checkin_ms ? c->c.checkin_ms : CHECKIN_MS;
+    jv_log("jarvis: the link rests; it wakes when the badge needs Jarvis, or in %u s to look in",
+           (unsigned)(every / 1000));
+    bool switched = false, need = false;
+    while (!need && !switched) {
+        jv_lock(c->mu);
+        need = wants_jarvis(c);
+        jv_unlock(c->mu);
+        if (need) break;
+        if (jv_now_ms() - since >= every) { c->checkin = true; break; }
+        if (c->run_until && (int32_t)(jv_now_ms() - c->run_until) >= 0) break;
+        if (c->c.server) {                      /* the wearer chose another Jarvis */
+            char want[64] = "";
+            c->c.server(want, sizeof want, c->c.user);
+            switched = !want[0] != c->key_local || (want[0] && strcmp(want, c->host));
+        }
+        if (!switched) jv_sleep_ms(100);
+    }
+    jv_lock(c->mu);
+    c->quiet = !switched;                       /* (another Jarvis: the wearer sees it connect) */
+    if (switched) c->resting = c->queued_talk = false;
+    jv_unlock(c->mu);
+    jv_log("jarvis: the link wakes: %s", switched ? "another Jarvis" : need ? "the badge needs Jarvis" : "looking in");
+}
+
 static void step(jv_client_t *c)
 {
     jv_lock(c->mu);
     bool forget = c->forget;
     if (c->retry || forget) c->waiting_ip = false;
-    if (c->retry) c->backoff_ms = 0;
+    if (c->retry || forget) c->backoff_ms = c->refused_ms = 0;
     c->forget = c->retry = false;
     jv_unlock(c->mu);
     if (forget) {                                   /* the wearer asked to pair again */
@@ -1147,7 +1259,21 @@ static void step(jv_client_t *c)
             end = session(c);
             if (end != S_IMPOSTOR) break;
         }
-        if (end == S_PENDING || end == S_UNKNOWN || end == S_DENIED) wait = 60000;                     /* revoked: no point retrying fast */
+        if (end == S_RESTING) {
+            c->backoff_ms = 0;
+            rest_link(c);
+            return;
+        }
+        if (end == S_PENDING || end == S_UNKNOWN || end == S_DENIED) {
+            /* Refused: no point retrying fast, and every try costs Jarvis Cloud a connection. From a
+               minute, doubling, to an hour (ten minutes while waiting for approval); the wearer's
+               retry or pairing again starts over at once. */
+            uint32_t most = end == S_PENDING ? PENDING_MAX_MS : REFUSED_MAX_MS;
+            c->refused_ms = c->refused_ms ? c->refused_ms * 2 : 60000;
+            if (c->refused_ms > most) c->refused_ms = most;
+            wait = c->refused_ms;
+            jv_log("jarvis: refused; the next try in %u s", (unsigned)(wait / 1000));
+        }
         if (end == S_STABLE) {
             c->backoff_ms = 0;
             return;                         /* reconnect immediately after a healthy session */

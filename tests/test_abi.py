@@ -80,7 +80,7 @@ def main():
                and getattr(P, m) not in wire["udp"]])
     check("the badge's hello says its interface version (abi)", re.search(r'"abi",\s*KABI_VERSION', client))
     check("the WebSocket path and the badge's name come from the spec on both sides",
-          "KABI_WS_PATH" in client and client.count("connect_jarvis(c)") == 2 and ".node = KABI_NODE" in read("firmware", "ear-voice", "main", "voice.c")
+          "KABI_WS_PATH" in client and client.count("connect_jarvis(c, ") == 2 and ".node = KABI_NODE" in read("firmware", "ear-voice", "main", "voice.c")
           and "P.WS_PATH" in read("server", "jarvis", "gateway.py") and '"/helmet"' not in client + server)
 
     # ---- Lua: the kernel's calls

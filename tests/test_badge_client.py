@@ -882,6 +882,57 @@ ui.app{{
     check("the same instruction again is not added twice; carrying one out cannot add instructions",
           (nr.get("again") or {}).get("already") and nr.get("items") == 1
           and not (nr.get("from_standing") or {}).get("ok"), (nr.get("again"), nr.get("items"), nr.get("from_standing")))
+
+    # Every gesture from the sensor up: the simulated IMU turns the badge as the chip would report it (gyro
+    # rates, and gravity turning with them), so the real pose fusion, the shell's gestures.lua and the app
+    # all run; claps raise the microphone level the app reads
+    moves_app = (
+        "local ui = use 'ui'\n"
+        "ui.app{\n"
+        "  init = {moves = {}, claps = 0, loud = false},\n"
+        "  view = function(s) return ui.page{ui.title(#s.moves .. ' moves ' .. s.claps .. ' claps')} end,\n"
+        "  update = function(s, e, fx)\n"
+        "    if e.type == 'gesture' then\n"
+        "      local p, r = imu()\n"
+        "      s.moves[#s.moves + 1] = {name = e.name, p = p and math.floor(p + 0.5), r = r and math.floor(r + 0.5)}\n"
+        "      fx.send('moves', s.moves)\n"
+        "    elseif e.type == 'frame' then\n"
+        "      local loud = mic_level() >= 70\n"
+        "      if loud and not s.loud then s.claps = s.claps + 1 fx.send('claps', s.claps) end\n"
+        "      s.loud = loud\n"
+        "    end\n"
+        "  end,\n"
+        "  tick = function(s) return 'frame' end,\n"
+        "}\n")
+    MOVES = ["tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down", "shake"]
+
+    async def moves_run(sess):
+        await js.settled(sess)
+        _, installed = await install(moves_app)
+        got = {}
+        for _ in range(500):                                       # the moves run 4 s .. 18 s, the claps to 21 s
+            evs = {e["name"]: e["data"] for e in list(ctx["script_events"])[:20][::-1]}
+            got = {"moves": evs.get("moves") or [], "claps": evs.get("claps") or 0}
+            if len(got["moves"]) >= len(MOVES) and got["claps"] >= 3:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(1.0)                                   # (nothing more comes)
+        evs = {e["name"]: e["data"] for e in list(ctx["script_events"])[:20][::-1]}
+        await install(imu_app)                                     # (the next run expects the IMU app back)
+        return {"moves": evs.get("moves") or [], "claps": evs.get("claps") or 0, "ok": installed.get("ok", True)}
+    plan = "4000:tilt_left,6500:tilt_right,9000:tip_forward,11500:tip_back,14000:face_down,17500:shake"
+    mr, outm, _ = await script_run(30, moves_run, env={"JV_MOVES": plan, "JV_CLAPS": "19500,20000,20500"})
+    names = [m.get("name") for m in mr.get("moves", [])]
+    shell = [l.split(" ", 1)[1] for l in outm if l.startswith("GESTURE ")]
+    check("each move the IMU reports is one gesture, named right, in order, through the pose fusion and the "
+          "shell's detector to the app (tilt, tip, face down, shake)", names == MOVES and shell == MOVES, (names, shell))
+    at = {m.get("name"): (m.get("p"), m.get("r")) for m in mr.get("moves", [])}
+    check("the app's imu() agrees at each gesture: tilts roll (left -, right +), tips pitch (forward +, back -), "
+          "face down pitch near -90",
+          all(isinstance(v, int) for k in MOVES[:5] for v in (at.get(k) or (None, None)))
+          and at["tilt_left"][1] < -20 < 20 < at["tilt_right"][1] and at["tip_forward"][0] > 20 > -20 > at["tip_back"][0]
+          and at["face_down"][0] < -60, at)
+    check("three claps are three loud moments in mic_level() for the app", mr.get("claps") == 3, mr.get("claps"))
     imu_hash = nr.get("hash")
 
     # Wi-Fi: Jarvis keeps and forgets networks on the badge (the admin page); swiping down opens Quick Controls and Wi-Fi opens the

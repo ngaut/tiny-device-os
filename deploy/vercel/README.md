@@ -30,7 +30,18 @@ In Jarvis Admin, **Device access → Require manual approval for new devices** s
 Connect the project to your Git repository and select `main` as the production branch.
 With that integration enabled, **every push to `main` deploys**. Vercel builds
 the repository's `Dockerfile` (framework: container; `.dockerignore` leaves out the firmware and tests) and
-runs `deploy/vercel/start.sh`, which starts Jarvis with `deploy/vercel/cloud.toml`.
+runs `deploy/vercel/start.sh`, which starts Jarvis with `deploy/vercel/cloud.toml`. A push that changes nothing
+the container takes in (the paths `.dockerignore` lets in) is not built: `vercel.json`'s Ignored Build Step
+(`deploy/vercel/ignore_build.sh`) compares it with the last deployment, and builds when it cannot tell.
+
+### Staying in the free tier
+
+On Hobby a function instance has 2 GB, and Vercel counts its memory for every hour a request is open:
+the free 360 GB-hours a month are about 6 hours of open connection a day. A badge connected around the
+clock spends 48 a day. So the badge's Cloud link rests after 2 minutes unused and looks in every 15 minutes
+(`protocol/PROTOCOL.md`, Connecting), a refused badge retries after a minute, doubling to an hour, and a
+badge Jarvis does not know is refused with HTTP 403 before a WebSocket opens. Firmware older than this keeps
+its link open and retries a refusal every minute: update it, or keep that badge on This Mac.
 
 `cloud.toml` is `config.toml`'s [llm], [jarvis], [standing] and [scripts] with the cloud's [server], [asr]
 and [tts], and no keys. After changing those sections in `config.toml`:

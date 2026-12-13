@@ -265,12 +265,17 @@ int jv_ws_connect(jv_ws_t *ws, const char *host, uint16_t port, const char *path
     jv_sha1((const uint8_t *)expect_src, strlen(expect_src), digest);
     jv_base64(digest, 20, expect);
     bool ok = strncmp((char *)ws->rx, "HTTP/1.1 101", 12) == 0 && strstr((char *)ws->rx, expect);
+    bool forbidden = strncmp((char *)ws->rx, "HTTP/1.1 403", 12) == 0;
     size_t head = (size_t)(end - (char *)ws->rx) + 4;
     memmove(ws->rx, ws->rx + head, ws->rx_len - head);
     ws->rx_len -= head;
-    if (!ok) {
+    if (!ok) {                               /* not a WebSocket: no close frame, just hang up */
+        if (ws->tls) jv_tls_close(ws->tls);
+        else if (ws->usb) jv_usb_close();
+        else close(ws->fd);
+        ws->tls = NULL, ws->usb = 0, ws->fd = -1;
         jv_ws_close(ws);
-        return JV_WS_UPGRADE_FAILED;
+        return forbidden ? JV_WS_FORBIDDEN : JV_WS_UPGRADE_FAILED;
     }
     return 0;
 }
