@@ -424,4 +424,9 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         return {"ok": False, "error": blocked, "retryable": False}
     if not stage and target != (sess.script_hash, getattr(sess, "script_note", None)):
         return {"ok": False, "error": APP_CHANGED, "retryable": False}
-    return {"ok": False, "error": f"the app did not work: {last_err}"}
+    # Nothing more happens in this turn (turn.py runs badge_program once): a promise to try again
+    # would leave the wearer waiting for an app that never comes.
+    return {"ok": False, "error": f"the app did not work: {last_err}", "retryable": False,
+            "note": f"The writer already tried {GEN_TRIES} times and nothing more happens now. Tell the user in one "
+                    "short sentence that it did not work and why, and that they can ask again; do not say you "
+                    "will try again or adjust it."}

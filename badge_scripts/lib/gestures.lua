@@ -247,6 +247,17 @@ G.WIFI_PROBLEMS = {out_of_range = 'Network out of range', security = 'Wi-Fi secu
   none_nearby = 'No saved network nearby'}
 function G.wifi_problem(code) return code and (G.WIFI_PROBLEMS[code] or code) end
 
+-- When the screen rests: unused for rest_ms. A panel left open rests like Home (it is there again on
+-- waking); only Jarvis's question or widget holds the screen, as the wearer waits on it, and so does a
+-- caption still showing. t: view, widget (one is shown), captions_idle, idle_ms, rest_ms.
+function G.rests(t)
+  return t.view ~= 'question' and t.view ~= 'widget' and not t.widget and t.captions_idle and t.idle_ms > t.rest_ms
+end
+
+-- What counts as use every frame: talking, a voice turn, or Wi-Fi work the wearer waits on (a join, a
+-- password check, a forget, the phone hotspot: wifi.busy), never an open panel by itself.
+function G.lively(t) return t.talking or t.phase ~= 'idle' or t.wifi_busy end
+
 function G.wifi_stage(net)
   if net.waiting_ip then return 'Getting IP address' end
   if net.status == 'joining' then return 'Joining Wi-Fi' end

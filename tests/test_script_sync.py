@@ -160,6 +160,9 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         result = await scripts.program(self.badge, "make a quiz")
         self.assertFalse(result["ok"])
         self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
+        # Nothing more happens in this turn: the model is told not to promise another try.
+        self.assertIs(result["retryable"], False)
+        self.assertIn("do not say you will try again", result["note"])
 
     async def test_failed_generation_sends_only_its_own_tries(self):
         self.sess.script_hash = scripts.sha("show('On badge')")

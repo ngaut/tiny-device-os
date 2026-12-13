@@ -131,10 +131,16 @@ local function plan(list, top, bottom, measured)
   if over > 0 then shrink.big = over over = total() end
   if over > 0 then shrink.text = true over = total() end
   if over > 0 then
-    local parts = {}
-    for _, i in ipairs(live) do parts[#parts + 1] = ('%s %d'):format(list[i].k, ms[i].h or ms[i].min) end
-    flaw('ux-layout', 'the page needs %d px and the screen has %d (%s): show less on this screen, or split it into screens',
-      bottom - top + over, bottom - top, table.concat(parts, ', '))
+    local parts, tall = {}, nil
+    for _, i in ipairs(live) do
+      local h = ms[i].h or ms[i].min
+      parts[#parts + 1] = ('%s %d'):format(list[i].k, h)
+      if (list[i].k == 'group' or list[i].k == 'canvas') and (not tall or h > tall.h) then tall = {k = list[i].k, h = h} end
+    end
+    -- A drawing taller than its room is the usual cause: say how tall it may be here.
+    local hint = tall and over < tall.h and ('; here a %s may be at most %d px tall'):format(tall.k, tall.h - over) or ''
+    flaw('ux-layout', 'the page needs %d px and the screen has %d (%s)%s: show less on this screen, or split it into screens',
+      bottom - top + over, bottom - top, table.concat(parts, ', '), hint)
     for _, i in ipairs(live) do
       local m = ms[i]
       if m.flex and over > 0 then

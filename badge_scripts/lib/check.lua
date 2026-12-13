@@ -124,7 +124,9 @@ local function judge(out, facts)
       local x1, y1 = size, size
       if size == 360 then y0, y1 = Z.strip, size - Z.strip end
       if t[1] < x0 or t[2] < y0 or t[1] + t[3] > x1 or t[2] + t[4] > y1 then
-        fail('ux-layout', 'control %s %s is outside the touch area (x %d..%d, y %d..%d)', tostring(t[5]), span(t), x0, x1, y0, y1)
+        fail('ux-layout', 'control %s %s is outside the touch area (x %d..%d, y %d..%d): %s', tostring(t[5]), span(t),
+          x0, x1, y0, y1, size == 360 and 'the round screen keeps its top and bottom strips for the system'
+            or 'the app\'s square is 240 x 240 px, so a group in it is at most 240 tall (full = true gives 360 x 360)')
       end
       for j = 1, i - 1 do
         local o = out.targets[j]

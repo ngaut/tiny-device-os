@@ -167,6 +167,13 @@ Exercise a complete spoken turn after USB reauthentication. A driver may log wit
 held: the log hook never encrypts or waits for USB, and queued logs belong to the authenticated
 session that produced them.
 
+### usb-14
+- paths: `scripts/badge_studio.py`, `scripts/studio/**`
+
+A tool that mirrors the badge costs the badge its CPU: each 259 KB screen read is encrypted on the
+badge. Read the screen only when it can have changed (Studio keeps a resting badge's last frame), and
+check the badge log's `cpu:` lines with the tool open.
+
 ## net: Wi-Fi, Cloud and retries
 
 ### net-1
@@ -636,6 +643,14 @@ separately with key/backlight telemetry and no injected touch.
 
 Check the CPU retention allocation at boot before assessing sleep power.
 
+### sleep-6
+- paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/wifi.lua`
+- tests: `tests/shell_policy.lua`
+
+Nothing but use keeps the screen lit: a panel left open rests after 30 s like Home (`G.rests`), and
+only work the wearer waits on counts as use (`G.lively`: talking, a voice turn, a Wi-Fi join or the
+hotspot). In the badge log, `frames: ... panel 1` must not last past the rest delay with no input.
+
 ## motion
 
 ### motion-1
@@ -852,6 +867,14 @@ builder in `ui.lua`; change a builder and its line together, never a copy in `pr
 A template's parameters reach its app only as an escaped Lua literal (they can never become code);
 every template passes lint and the badge's check in each of its shapes and needs no permission.
 
+### gen-17
+- paths: `server/jarvis/scripts/writer.py`, `server/jarvis/turn.py`
+- tests: `tests/test_script_sync.py`
+
+A failed tool result says what happens next. After badge_program's tries are spent the turn cannot run
+it again, so the result tells the model not to promise another try; read the final reply of a failed
+turn in `logs/turns.jsonl`.
+
 ## check: the app check
 
 ### check-1
@@ -899,6 +922,13 @@ Before changing the ui library, the writer's lint or the check, replay what the 
 (`.venv/bin/python scripts/writer_replay.py`, plus `--vault`): a REGRESSED answer is an app the model
 got right that the platform now refuses. The host's `check_app` and the badge share their limits
 (`BADGE_SCRIPT_APP_MEMORY`).
+
+### check-7
+- paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/layout.lua`
+
+A layout refusal names the limit the writer needs, not only the clash: the square's size, or how tall
+a drawing may be on that page. A model fed only "outside the touch area" kept a 270 px group for three
+tries.
 
 ## apps: Kept apps, versions, stores and sources
 

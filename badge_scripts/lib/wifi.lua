@@ -33,6 +33,11 @@ end
 
 -- ------------------------------------------------------------------ opening and closing
 function W.active() return st ~= nil end
+-- Work under way that the wearer is waiting on: a join, a password check, a forget, the phone hotspot.
+-- It keeps the screen awake; an open list or keypad left alone rests like any panel.
+function W.busy()
+  return st ~= nil and (st.screen == 'joining' or st.screen == 'editing' or st.screen == 'removing' or st.screen == 'phone')
+end
 
 function W.close(note)
   if not st then return end

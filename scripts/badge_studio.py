@@ -303,7 +303,13 @@ class Handler(BaseHTTPRequestHandler):
                                 if str(exc) not in ("recorder busy","recording ended","debug busy"):
                                     raise
                                 info["capture_error"] = str(exc)
-                    pixels = decode_screen(*client.request("screen"))
+                    # A resting screen does not change: its last frame stands, and the badge (which
+                    # encrypts every byte of a 259 KB frame over USB) is asked for its status alone.
+                    resting = s.get("backlight") == 0 and not events and not capture
+                    pixels = getattr(self.server, "resting_frame", None) if resting else None
+                    if pixels is None:
+                        pixels = decode_screen(*client.request("screen"))
+                    self.server.resting_frame = pixels if resting else None   # (fresh on waking)
             except PermissionError:
                 return self.send(status=409)
             except TRANSIENT:

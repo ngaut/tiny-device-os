@@ -30,7 +30,7 @@ local apps = lazy('apps', {active = no, close = no})
 local settings = lazy('settings', {active = no, close = no, link = no}, function(m) m.link(connection) end)
 local widgets = lazy('widgets', {current = no, asking = no, alert = no, cancel = no, idle = no, covers = no, under = no})
 local captions = use 'captions'                  -- the lines of text over Home and over an app
-local wifi = lazy('wifi', {active = no, close = no})
+local wifi = lazy('wifi', {active = no, busy = no, close = no})
 C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
 local DIM, RED, AMBER, CYAN = C.dim, C.danger, C.warn, C.accent
 local TALK_MS = 250
@@ -501,7 +501,7 @@ end)
 -- ------------------------------------------------------------------ the frame
 local st = {mood = 'neutral', phase = 'idle', level = 0, t = 0}
 local function lively()
-  return talking or phase ~= 'idle' or wifi.active()
+  return G.lively{talking = talking, phase = phase, wifi_busy = wifi.busy()}
 end
 -- Home: the face (a canvas node, drawn again every frame it moves) and the lines under it.
 local frames = 0
@@ -544,7 +544,8 @@ local function draw_frame(dt)
   if v=='app' then want=(captions.any() or widgets.current() or flag) and 'app+shell' or 'app' end
   if want~=layers then layers=want rt.sys('layers',want) end
   if lively() then used() end
-  if not system_view(v) and not widgets.current() and captions.idle() and now()-last_use>REST_MS then
+  if G.rests{view = v, widget = widgets.current(), captions_idle = captions.idle(), idle_ms = now() - last_use,
+             rest_ms = REST_MS} then
     rest(true)
     return
   end

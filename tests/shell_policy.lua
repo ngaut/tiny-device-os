@@ -233,4 +233,21 @@ do
   store = nil
 end
 
+-- ---------------------------------------------------------------- when the screen rests
+local function rests(view, extra)
+  local t = {view = view, widget = nil, captions_idle = true, idle_ms = 31000, rest_ms = 30000}
+  for k, v in pairs(extra or {}) do t[k] = v end
+  return G.rests(t)
+end
+for _, view in ipairs{'face', 'app', 'apps', 'settings', 'wifi'} do
+  check(rests(view), 'unused for 30 s, it rests', view)                 -- a panel left open too
+  check(not rests(view, {idle_ms = 29000}), 'used within 30 s, it stays lit', view)
+end
+check(not rests('question') and not rests('widget'), 'Jarvis\'s question or widget holds the screen')
+check(not rests('face', {widget = true}), 'a widget shown holds the screen')
+check(not rests('apps', {captions_idle = false}), 'a caption still showing holds the screen')
+check(G.lively{phase = 'listening'} and G.lively{talking = true, phase = 'idle'}, 'talking and a voice turn are use')
+check(G.lively{phase = 'idle', wifi_busy = true}, 'Wi-Fi work the wearer waits on is use')
+check(not G.lively{phase = 'idle'}, 'an open panel by itself is not use')
+
 print('ok ' .. count)
