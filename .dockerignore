@@ -9,5 +9,6 @@
 !server/jarvis/admin.html
 !server/jarvis/data/badge_builtin16.txt
 !badge_scripts/lib/*.lua
+!badge_scripts/templates/*.lua
 !deploy/vercel/start.sh
 !deploy/vercel/cloud.toml

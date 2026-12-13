@@ -67,6 +67,7 @@ JOBS = [
     ("firmware_units", "quick", f"{PY} -m unittest tests.test_ws_send tests.test_physical_key tests.test_halo_mask"),
     ("badge_script", "quick", "bash firmware/common/badge_script/tests/run.sh"),
     ("app_corpus", "quick", f"{PY} -m unittest tests.test_app_corpus"),     # badge_scripts/UX.md
+    ("templates", "quick", f"{PY} -m unittest tests.test_templates"),
     ("writer_replay", "quick", f"{PY} -m unittest tests.test_writer_tape && {PY} scripts/writer_replay.py --seed"),
     ("app_data_store", "quick", "bash firmware/ear-voice/tests/host/run_app_data_store.sh"),
     ("motion_fusion", "quick", f"cd firmware/common/motion/tests && cc -O1 -I.. test_motion_fusion.c ../motion_fusion.c "

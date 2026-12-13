@@ -35,6 +35,7 @@ badge_scripts/badge.lua
 badge_scripts/badge.memory.json
 badge_scripts/.history/
 !badge_scripts/lib/
+!badge_scripts/templates/
 dist/
 local/
 /firmware/ear-voice/main/private_apps.inc

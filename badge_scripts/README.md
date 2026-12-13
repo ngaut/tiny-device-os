@@ -30,6 +30,15 @@ successful launch enables startup again). Reconnecting can restore a missing lib
 
 ## Jarvis writes them
 
+What Jarvis puts on the screen climbs a ladder, the cheapest step that fits first:
+
+1. **A card** shown now (`badge_show`: a note, a countdown, a counter, a list, progress): the shell
+   draws it, nothing is installed.
+2. **A ready-made app** (`badge_template`): a finished app in `templates/` (timer, checklist, counter,
+   flashcards) whose parameters the model chooses. It is a Kept app at once, about a second, with no
+   code written and no permission; later edits go through `badge_program` like any app's.
+3. **A program the model writes** (`badge_program`), for everything else (below).
+
 Ask Jarvis for a badge behaviour ("a ball I roll by tilting the badge", "让徽章在你说话
 的时候显示爱心"). It calls its `badge_program` tool: Jarvis's LLM (`[llm]` in `config.toml`)
 gets the app model below, recent conversation, badge answers and the request. The interaction design

@@ -5,6 +5,7 @@ import json
 import math
 
 from . import grants, standing
+from .scripts import templates
 from . import protocol as P
 
 PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
@@ -34,6 +35,24 @@ SPECS = {
                       "description": "only if needed: internet, speak (Jarvis says its words), converse (it "
                                      "starts a conversation), commands (new voice commands)"}},
             "required": ["request", "action"]},
+    },
+    "badge_template": {
+        "cap": "script",
+        "description": "Put a ready-made app on the badge at once (about a second, nothing written): "
+                       + templates.describe() + " Use it when one of these fits a lasting app the user asks "
+                       "for; badge_show is for a card shown now; badge_program writes anything else.",
+        "parameters": {"type": "object", "properties": {
+            "request": {"type": "string", "description": "the user's words for the app"},
+            "template": {"type": "string", "enum": list(templates.TEMPLATES)},
+            "title": {"type": "string", "description": "its short title, in the user's language"},
+            "language": {"type": "string", "enum": ["en", "zh"], "description": "its buttons' language: the user's"},
+            "presets": {"type": "array", "items": {"type": "number"}, "description": "timer: minutes, 1 to 4"},
+            "items": {"type": "array", "items": {"type": "string"}, "description": "checklist: up to 20"},
+            "counters": {"type": "array", "items": {"type": "string"}, "description": "counter: 1 to 4 names"},
+            "goal": {"type": "number", "description": "counter: an optional goal"},
+            "cards": {"type": "array", "items": {"type": "array", "items": {"type": "string"}},
+                      "description": "flashcards: [front, back] pairs, up to 50"}},
+            "required": ["request", "template", "title"]},
     },
     "app_restore": {
         "cap": "script",
@@ -131,7 +150,7 @@ def _check(name, args):
                 raise ValueError(f"{k} must be a finite number")
             if ("minimum" in p and v < p["minimum"]) or ("maximum" in p and v > p["maximum"]):
                 raise ValueError(f"{k}={v} is outside {p.get('minimum')}..{p.get('maximum')}")
-        if p["type"] == "array" and p.get("items", {}).get("type") == "object":
+        if p["type"] == "array" and p.get("items", {}).get("type", "string") != "string":
             if not isinstance(v, list):                # (its items: the tool checks them)
                 raise ValueError(f"{k} must be a list")
         elif p["type"] == "array":
@@ -169,6 +188,9 @@ async def _jarvis_side(session, name, args):
     if name == "app_restore":
         from . import vault
         return await vault.restore(session, args.get("title") or "")
+    if name == "badge_template":
+        params = {k: args[k] for k in ("presets", "items", "counters", "goal", "cards", "language") if k in args}
+        return await templates.install(session, str(args["request"]), args["template"], str(args["title"]), params)
     if name == "badge_program":
         return await scripts.program(session, str(args["request"]), reset=bool(args.get("reset")),
                                     allow=args.get("allow") or (), action=args["action"],
@@ -176,7 +198,7 @@ async def _jarvis_side(session, name, args):
     return None
 
 
-JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "app_restore",
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_template", "app_restore",
                *standing.SPECS}
 
 

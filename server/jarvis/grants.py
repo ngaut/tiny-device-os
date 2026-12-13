@@ -40,7 +40,7 @@ PERMS = ("internet", "speak", "converse", "commands")
 PERM_TOOLS = {}                       # (tools a permission opens to a script's own turns: none now)
 FREE_TOOLS = {"status_get", "time_now", "badge_show", "badge_ask", "standing_list"}
 # Never in a turn a program started: they change what runs, or what may.
-ADMIN_TOOLS = {"badge_program", "app_restore", "badge_permissions", "standing_add", "standing_remove"}
+ADMIN_TOOLS = {"badge_program", "badge_template", "app_restore", "badge_permissions", "standing_add", "standing_remove"}
 KEEP_PROGRAMS = 64
 
 # Who started the turn (or the program call) running now: ("wearer" | "standing" | "program", allowed).
