@@ -108,6 +108,24 @@ waits while the user or Jarvis talks, or while the badge is offline or in `[stan
 and is skipped if that lasts over 30 minutes; event ones run at most once a minute (the online one
 once an hour).
 
+## One event stream, one memory
+
+Each badge workspace has one event stream (`server/jarvis/events.py`): the badge connecting and
+disconnecting, its gestures, its apps' `send("<name>")` (`badge:<name>`) and every standing
+instruction carried out are published there, with the last 100 kept in memory. Event-triggered
+standing instructions are its subscriber, and Jarvis's status note names the last few (never what an
+app sent with them).
+
+It also has one memory, `memory.json` in the workspace (`server/jarvis/memory.py`, `server.memory_file`), in two
+namespaces. `user` holds facts about the wearer that Jarvis keeps with `memory_remember` /
+`memory_recall` / `memory_forget`, offered only in turns the wearer started, never in one a program or
+a standing instruction started; its status note carries a short summary of them (600 characters at
+most; not in a program's turn). `apps` is what the badge's apps `remember()` and `recall()`, shared
+by them all; Jarvis can read it, the apps never read the user's facts. The apps' memory used to be
+`badge.memory.json`: the first load moves it in (memory.json written first, then the old file renamed
+to `badge.memory.json.migrated`). Writes replace the file atomically within size limits; an
+unreadable `memory.json` is never written over.
+
 ## Latency
 
 - A live status note (battery, time) goes with each question, so "what is the battery level?" needs
@@ -188,7 +206,8 @@ Covers:
 - admin guards (cross-site POST, bad JSON, DNS rebinding);
 - the badge's firmware built for the PC against the server (`tests/test_badge_client.py`): pairing,
   scripts, libraries, permissions, the IMU and a shake running a standing instruction;
-- standing instructions (`tests/test_standing.py`), script permissions (`tests/test_grants.py`),
+- standing instructions (`tests/test_standing.py`), the event stream and memory
+  (`tests/test_memory_events.py`), script permissions (`tests/test_grants.py`),
   the flash tool (`tests/test_badge_tool.py`), and the firmware's host tests (Lua sandbox, stored
   data, motion).
 
@@ -211,6 +230,7 @@ scripts/         start scripts, the flash tool, the USB bridge (*.command are th
 
 - Opus encoding.
 - Server-side endpointing (today the badge sends `turn end` when the screen is released).
-- Persistent memory (history is in memory and lost on restart).
+- Persistent conversation history (it is in memory and lost on restart; lasting facts about the
+  user are kept in `memory.json`).
 - Echo cancellation / talking over Jarvis.
 - Encrypting the badge connection (see Security).

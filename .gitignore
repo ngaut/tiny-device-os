@@ -32,7 +32,9 @@ firmware/*/sdkconfig.old
 # devices.json; badge_scripts/main/ and sim/ are from before one badge
 badge_scripts/*/
 badge_scripts/badge.lua
-badge_scripts/badge.memory.json
+badge_scripts/badge.memory.json*
+badge_scripts/memory.json
+badge_scripts/memory.tmp
 badge_scripts/.history/
 !badge_scripts/lib/
 dist/

@@ -12,6 +12,11 @@ Triggers (exactly one):
     {"every": <minutes>}                 every N minutes (at least MIN_EVERY)
     {"on": <event>}                      when something happens on the badge: see EVENTS
 
+Event triggers are a subscription to the workspace's event stream (events.py), the same stream
+Jarvis's live status reads: the badge coming online, its gestures and its apps' send("<name>")
+(badge:<name>) are published there, and _on_event runs the instructions waiting for them. Each
+instruction carried out is published back as a "standing" event (never a trigger itself).
+
 Kept in server.standing_file (local data, like devices.json). The tools standing_add,
 standing_list and standing_remove are how Jarvis manages them; /api/standing lists them.
 
@@ -31,6 +36,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import events
 from . import protocol as P
 
 log = logging.getLogger("jarvis.standing")
@@ -326,6 +332,7 @@ async def _run(ctx, it, why):
     log.info("standing #%d (%s): %s", it["id"], why, it["text"][:80])
     ctx.setdefault("standing_events", collections.deque(maxlen=50)).appendleft(
         {"id": it["id"], "why": why, "t": time.strftime("%H:%M:%S"), "session": sess.id})
+    events.publish(ctx, "standing", {"id": it["id"], "why": why})
     m = _SAY.fullmatch(it["text"])
     if m:                                                # only words to say: say them, at once
         from .scripts import speak
@@ -359,8 +366,11 @@ async def tick(ctx):
         st.save()
 
 
-def event(ctx, name):
-    """Something happened on the badge (gateway.py, scripts/): run the instructions waiting for it."""
+def _on_event(ctx, ev):
+    """The event stream's subscriber (events.py): run the instructions waiting for this event."""
+    name = ev["name"]
+    if name not in EVENTS and not BADGE_EVENT.match(name):
+        return                                              # (offline, standing runs: never triggers)
     if "standing" not in ctx and not Path(ctx["cfg"]["server"].get("standing_file") or "standing.json").exists():
         return
     st = store(ctx)
@@ -385,6 +395,9 @@ async def _event_run(ctx, it, name):
             store(ctx).save()
             return
         await asyncio.sleep(0.5)
+
+
+events.subscribe(_on_event)
 
 
 async def loop(ctx):

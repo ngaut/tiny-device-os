@@ -7,7 +7,7 @@ import re
 import time
 
 
-from .. import grants
+from .. import grants, memory
 from .. import protocol as P
 
 log = logging.getLogger("jarvis.scripts")
@@ -54,7 +54,6 @@ def _cut(text, nbytes):
     """text, at most nbytes of UTF-8 (whole characters)."""
     b = text.encode()
     return text if len(b) <= nbytes else b[:nbytes].decode("utf-8", "ignore")
-MEMORY_KEYS, MEMORY_BYTES = 64, 16384
 
 
 def _rate_ok(sess, kind):
@@ -66,19 +65,6 @@ def _rate_ok(sess, kind):
         return False
     hits.append(now)
     return True
-
-
-def _memory_path(ctx, sess):
-    """The programs Jarvis writes for a badge share the badge's memory."""
-    return install.path_for(ctx).with_suffix(".memory.json")
-
-
-def _memory(ctx, sess):
-    try:
-        d = json.loads(_memory_path(ctx, sess).read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 async def speak(sess, ctx, text):
@@ -112,26 +98,15 @@ async def _do(sess, ctx, op, args):
         t = time.localtime()
         return {"year": t.tm_year, "month": t.tm_mon, "day": t.tm_mday, "hour": t.tm_hour, "min": t.tm_min,
                 "sec": t.tm_sec, "wday": (t.tm_wday + 1) % 7 + 1, "yday": t.tm_yday}      # wday 1 = Sunday, like Lua
-    if op == "remember":
-        key, value = str(args.get("key", ""))[:64], args.get("value")
-        if not key:
+    if op == "remember":                    # the badge's apps share one memory (memory.py, namespace apps)
+        if not str(args.get("key", "")):
             raise ValueError("a key is needed")
         if not _rate_ok(sess, "remember"):
             raise ValueError("too many remember() a minute")
-        mem = _memory(ctx, sess)
-        if value is None:
-            mem.pop(key, None)
-        else:
-            mem[key] = value
-        text = json.dumps(mem, ensure_ascii=False)
-        if len(mem) > MEMORY_KEYS or len(text.encode()) > MEMORY_BYTES:
-            raise ValueError(f"memory full ({MEMORY_KEYS} keys, {MEMORY_BYTES // 1024} KB)")
-        p = _memory_path(ctx, sess)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
+        memory.app_set(ctx, args.get("key", ""), args.get("value"))
         return True
     if op == "recall":
-        return _memory(ctx, sess).get(str(args.get("key", ""))[:64])
+        return memory.app_get(ctx, args.get("key", ""))
     if op == "say":
         text = str(args.get("text", "")).strip()[:300]
         if not text:

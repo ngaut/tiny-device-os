@@ -9,7 +9,7 @@ import time
 
 from . import protocol as P
 from .badge import Badge
-from . import conversation, grants, scripts, standing, tools
+from . import conversation, events, grants, memory, scripts, standing, tools
 
 log = logging.getLogger("jarvis.turn")
 
@@ -24,7 +24,8 @@ When a result comes, say only what is new in a sentence or two: never repeat wha
 this turn. Say how to use it if helpful. You cannot see the screen: tell what was done, not how it
 looks now. Skip code and tool details unless asked.
 If something failed, explain why in plain language. If permission is pending, ask for it.
-Mention battery or time only when asked. Use the spoken time from the status note."""
+Mention battery or time only when asked. Use the spoken time from the status note.
+When the user asks you to remember something about them, keep it with memory_remember."""
 
 FAST_ACTIONS = {"badge_show"}           # with words of its own, no second model round
 
@@ -240,6 +241,8 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         if origin == "standing":                       # an instruction being carried out makes no new ones:
             tool_list = [t for t in tool_list
                          if t["function"]["name"] not in standing.CHANGES]
+        if origin != "wearer":                         # what Jarvis keeps of the user: the wearer's turns only
+            tool_list = [t for t in tool_list if t["function"]["name"] not in grants.WEARER_TOOLS]
         m["tools"] = []
         program_failed = False        # badge_program failed this turn: it is not tried again
         program_announced = False
@@ -429,6 +432,13 @@ def live_status(hv, caps):
         line = standing.status_line(hv)
         if line:
             bits.append(line)
+        line = events.status_line(hv.ctx)               # what happened lately (events.py)
+        if line:
+            bits.append(line)
+        if grants.origin.get()[0] != "program":         # (a program's turn never hears the user's facts)
+            line = memory.summary(hv.ctx)
+            if line:
+                bits.append(line)
     return "Live status (mention it only when asked): " + "; ".join(bits) + "."
 
 

@@ -142,6 +142,7 @@ async def main():
     # Lua scripts (server/jarvis/scripts/, firmware/common/badge_script): a readable nonblank file selects the app
     sdir = tmp / "badge_scripts"
     ctx["cfg"]["server"]["scripts_dir"] = str(sdir)
+    ctx["cfg"]["server"]["memory_file"] = str(sdir / "memory.json")        # (memory.py: beside the app)
     demo = ("local ui = use 'ui'\n"
             "ui.app{\n"
             "  init = {mood = 'happy'},\n"
@@ -380,7 +381,7 @@ ui.app{
           and "not a tool for programs" in str(ev.get("refused"))
           and (ev.get("call:say") or {}).get("ok") is True
           and "PHASE speaking" in soutr and "PHASE idle" in soutr[soutr.index("PHASE speaking"):]
-          and json.loads((sdir / "badge.memory.json").read_text()) == {"count": 41},
+          and json.loads((sdir / "memory.json").read_text())["apps"] == {"count": 41},
           {k: v for k, v in ev.items() if k in ("clock", "recalled", "asked", "status", "refused", "call:say")})
 
     # more abilities: commands Jarvis's LLM can call, the web through the Mac (never the Mac or the
@@ -760,7 +761,7 @@ ui.app{{
         await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
         await wearer_says("yes, go ahead")
         out["grant_back"] = sorted(jgrants.recorded(ctx, NET))
-        out["mem"] = sorted(p.name for p in sdir.glob("*.memory.json"))
+        out["mem"] = sorted(p.name for p in sdir.glob("*memory.json"))
         # badge_show's spoken end is Jarvis's own words: said even for a program without speak
         shutil.copytree(ROOT / "badge_scripts" / "lib", sdir / "lib", dirs_exist_ok=True)
         async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Home'} end}\n", "allow": []}) as r:
@@ -810,7 +811,7 @@ ui.app{{
           and pr.get("grant_back") == ["internet", "speak"],
           {k: pr.get(k) for k in ("revoke", "revoked_denied", "grant_by_program", "grant_asked", "grant_pending",
                                   "after_no", "grant_back")})
-    check("the badge's programs keep their memory on the Mac", "badge.memory.json" in pr.get("mem", []),
+    check("the badge's programs keep their memory on the Mac (memory.json, namespace apps)", "memory.json" in pr.get("mem", []),
           pr.get("mem"))
     check("badge_show's spoken end (Jarvis's own words: the shell says it) is said even when the program has no speak",
           pr.get("home_push") == 200 and pr.get("show", {}).get("ok") and pr.get("show_denied") == []

@@ -450,8 +450,8 @@ def handle(sess, ctx, m):
                     sess.widget = None
                 elif ev["name"] == "widget_done":
                     sess.widget["done"] = True
-            from .. import standing                          # (standing imports nothing of ours at the top)
-            standing.event(ctx, "badge:" + ev["name"])
+            from .. import events                            # (Jarvis's event stream: standing instructions listen)
+            events.publish(ctx, "badge:" + ev["name"], ev["data"])
     ev.update(t=time.strftime("%H:%M:%S"))
     _events(ctx).appendleft(ev)
 

@@ -59,6 +59,7 @@ JOBS = [
     ("cloud", "quick", f"{PY} tests/test_cloud.py"),
     ("release_inputs", "quick", f"{PY} tests/test_release_inputs.py"),
     ("standing", "quick", f"{PY} tests/test_standing.py"),
+    ("memory_events", "quick", f"{PY} -m unittest tests.test_memory_events"),
     ("grants", "quick", f"{PY} tests/test_grants.py"),
     ("badge_tool", "quick", f"{PY} tests/test_badge_tool.py"),
     ("usb_bridge", "quick", f"{USB} tests/test_usb_bridge.py"),
