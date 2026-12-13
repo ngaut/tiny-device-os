@@ -12,7 +12,7 @@ What crosses between them, the kernel and Jarvis is listed in `abi/kernel.toml`.
 ```
 badge_scripts/lib/<name>.lua           libraries the badge keeps: a script loads one with use("<name>")
 badge_scripts/.revisions/<sha256>      every Jarvis app version installed (local data)
-badge_scripts/badge.memory.json        what the apps remember()ed (kept on the Mac; local data)
+badge_scripts/memory.json              what apps remember()ed and the user's facts (memory.py; local data)
 
 Only lib/ is tracked here. The other files are local user data, like devices.json.
 ```
@@ -137,6 +137,7 @@ ui.app{
 | shapes of `ui.group{w, h, ...}` | `ui.rect`, `ui.circle`, `ui.arc` (clockwise from 12 o'clock), `ui.line`, `ui.path`, `ui.label`, `ui.button`; any shape or group with an `id` is tappable |
 | `ui.canvas{w, h, rev, draw = function(w, h) end}` | the app's own drawing with `gfx.clear`, `gfx.rect`, `gfx.circle`, `gfx.line`, `gfx.arc` (clockwise from 3 o'clock), `gfx.text`, `gfx.pixels`, `gfx.indexed`, from the canvas's corner; repainted when `rev` changes |
 | `gfx.measure(text, size)` | a text's width, and whether the font has every letter |
+| `fx.remember(key, value)` / `fx.recall(key, name)` | JSON values kept on the Mac (`memory.json`, namespace `apps`), shared by every app of the badge; 64 keys and 16 KB in all, 60 writes a minute; `nil` forgets a key. Apps never see what Jarvis keeps of the user |
 | `store.get(key)`, `store.set(key, value)` | the app's own strings, kept on the badge through restarts and updates of the app, erased when it is deleted from Trash; 4 KB in all, keys 1 to 32 of `A-Z a-z 0-9 _ . -` |
 | `now()`, `print(...)`, `battery()`, `mic_level()`, `voice_level()`, `brightness(pct)`, `imu()` | the device (`imu()` is easier through the `motion` library) |
 

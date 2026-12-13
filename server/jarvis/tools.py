@@ -4,7 +4,7 @@ import datetime
 import json
 import math
 
-from . import grants, standing
+from . import grants, memory, standing
 from .scripts import templates
 from . import protocol as P
 
@@ -116,6 +116,7 @@ SPECS = {
         "parameters": {"type": "object", "properties": {}},
     },
     **standing.SPECS,               # standing_add / standing_list / standing_remove (standing.py)
+    **memory.SPECS,                 # memory_remember / memory_recall / memory_forget (memory.py)
 }
 
 
@@ -179,6 +180,8 @@ async def _jarvis_side(session, name, args):
     from . import badge_tools, scripts             # (they import tools' users: imported here, not at the top)
     if name in standing.SPECS:
         return standing.tool(session, name, args)
+    if name in memory.SPECS:
+        return memory.tool(session, name, args)
     if name == "badge_show":
         return await scripts.show(session, args)
     if name == "badge_ask":
@@ -199,7 +202,7 @@ async def _jarvis_side(session, name, args):
 
 
 JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_template", "app_restore",
-               *standing.SPECS}
+               *standing.SPECS, *memory.SPECS}
 
 
 async def execute(session, name, arguments):

@@ -10,7 +10,8 @@ badge unless it was granted. Four permissions:
     commands    command(): new voice commands for Jarvis
 
 Free: what stays on the badge (screen, sound, touch, motion, timers), ask() (the local model,
-no tools), send(), status(), clock(), and remember() / recall(), which each program keeps apart.
+no tools), send(), status(), clock(), and remember() / recall(), the apps' shared memory (memory.py,
+namespace apps; never what Jarvis keeps of the user).
 
 Who grants:
     - a program Jarvis writes: what the wearer asked for (badge_program's allow, taken only in a
@@ -41,6 +42,9 @@ PERM_TOOLS = {}                       # (tools a permission opens to a script's 
 FREE_TOOLS = {"status_get", "time_now", "badge_show", "badge_ask", "standing_list"}
 # Never in a turn a program started: they change what runs, or what may.
 ADMIN_TOOLS = {"badge_program", "badge_template", "app_restore", "badge_permissions", "standing_add", "standing_remove"}
+# Only in a turn the wearer started (not a program's, not a standing instruction's): what Jarvis
+# keeps of the user (memory.py), so nothing but the wearer's own words reads or changes it.
+WEARER_TOOLS = {"memory_remember", "memory_recall", "memory_forget"}
 KEEP_PROGRAMS = 64
 
 # Who started the turn (or the program call) running now: ("wearer" | "standing" | "program", allowed).
@@ -176,7 +180,7 @@ def tools_for(allowed):
     out = set(FREE_TOOLS)
     for p in allowed:
         out |= PERM_TOOLS.get(p, set())
-    return out - ADMIN_TOOLS
+    return out - ADMIN_TOOLS - WEARER_TOOLS
 
 
 def tool_ok(name, allowed):

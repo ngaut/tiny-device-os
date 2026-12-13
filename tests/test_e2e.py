@@ -49,9 +49,10 @@ async def start(app, port):
 
 async def jarvis(cfg_over):
     cfg = copy.deepcopy(config.DEFAULTS)
-    # the owner's data is never a test's: permissions, standing instructions
+    # the owner's data is never a test's: permissions, standing instructions, memory
     cfg["server"]["grants_file"] = tempfile.mktemp(prefix="jarvis_grants_", suffix=".json")
     cfg["server"]["standing_file"] = tempfile.mktemp(prefix="jarvis_standing_", suffix=".json")
+    cfg["server"]["memory_file"] = str(Path(tempfile.mkdtemp(prefix="jarvis_memory_")) / "memory.json")
     config._merge(cfg, cfg_over)
     ctx = {"cfg": cfg}
     http = aiohttp.ClientSession()

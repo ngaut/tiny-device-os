@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import auth, conversation, logs, pairing, scripts, standing, vault
+from . import auth, conversation, events, logs, pairing, scripts, standing, vault
 from . import protocol as P
 from . import tools
 from .registry import CloudSQLiteRegistry
@@ -112,7 +112,8 @@ def badge_workspace(root, device):
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         cfg = dict(root["cfg"])
         server = cfg["server"] = dict(cfg["server"])
-        server.update(standing_file=str(path / "standing.json"), grants_file=str(path / "grants.json"))
+        server.update(standing_file=str(path / "standing.json"), grants_file=str(path / "grants.json"),
+                      memory_file=str(path / "memory.json"))
         space = {k: root[k] for k in ("http", "llm", "asr", "tts", "devices", "log_turn") if k in root}
         spaces[device] = dict(space, cfg=cfg, app_dir=path, sessions={})
     return spaces[device]
@@ -377,7 +378,7 @@ async def ws_badge(request):
         return ws
     conversation.restore(ctx, device, hello.get("resume_token"))
     sess.history = list(ctx.get("history") or [])          # the conversation survives reconnects
-    standing.event(ctx, "online")
+    events.publish(ctx, "online")
     log.info("badge online #%d fw=%s caps=%s from %s", sess.id, sess.fw, sorted(sess.caps), request.remote)
     await sess.send(P.WELCOME, session=sess.id,
                     tools=[t["function"]["name"] for t in tools.schemas(Badge(ctx, sess).caps)])
@@ -405,6 +406,8 @@ async def ws_badge(request):
         ctx["sessions"].pop(sess.id, None)
         root["sessions"].pop(sess.id, None)
         log.info("badge offline #%d", sess.id)
+        if not ctx["sessions"]:                             # (not when a newer connection replaced it)
+            events.publish(ctx, "offline")
     return ws
 
 
@@ -459,5 +462,5 @@ async def handle(sess, ctx, m):
         await start_turn(sess, ctx, text=str(m.get("text") or ""))
     elif t == P.GESTURE:
         log.info("gesture #%d %s", sess.id, m.get("name"))
-        if m.get("name") in standing.GESTURES:
-            standing.event(ctx, m["name"])
+        if m.get("name") in P.GESTURES:
+            events.publish(ctx, m["name"])
