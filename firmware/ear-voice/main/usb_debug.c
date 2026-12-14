@@ -337,7 +337,11 @@ void usb_debug_start(usb_debug_send_fn send)
     debug_voice_init();
     transmit=send;
     queue=xQueueCreate(1,sizeof(request_t));
-    if (queue && xTaskCreate(worker,"usb_debug",12288,NULL,1,NULL)!=pdPASS) {
+    /* Diagnostics use spare CPU only (the idle priority): Studio's mirror asks for screens back to back,
+       and at priority 1 it took half a core beside a game drawing every frame; between them a CPU's idle
+       task did not run for 5 s (the task watchdog), and the game's taps waited. At 0 it shares time with
+       the idle task, and the wearer's app comes first. */
+    if (queue && xTaskCreate(worker,"usb_debug",12288,NULL,tskIDLE_PRIORITY,NULL)!=pdPASS) {
         vQueueDelete(queue); queue=NULL;
     }
 }

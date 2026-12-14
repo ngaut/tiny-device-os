@@ -233,6 +233,24 @@ once instead of first asking the badge's screen whether it rests: the question w
 mirror's frames, and the badge stayed off Jarvis 10 s after every drop. A badge first found, or one that
 dropped while resting, is still asked.
 
+### usb-21
+- paths: `firmware/ear-voice/main/usb_link.c`, `firmware/ear-voice/main/usb_debug.c`, `firmware/ear-voice/main/lua_runtime.c`
+
+Only framed bytes go out on the USB link, and diagnostics never starve the app. The ROM's printf has
+a second channel on this USB port (ESP-IDF leaves it on with a UART console): the task watchdog's
+print landed raw inside a link packet ("Corrupt USB packet", a TLS record failure) and the session
+dropped. The watchdog fired because Studio's mirror, served by `usb_debug` at the script task's
+priority, took half a core beside a game drawing every frame; taps felt stuck. `usb_debug` runs at
+the idle priority. Try a frame-drawing app with Studio's mirror open for a minute: no `task_wdt` in
+`logs/usb_corrupt/` or the badge log, no dropped session in `logs/usb_broker.log`.
+
+### usb-22
+- paths: `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/main/usb_debug.c`
+
+A status read is cheap: Studio's mirror asks for one every frame. It read every system library
+from storage and hashed it each time (about 200 ms of a core); the hashes are kept until the UI
+release is swapped (`ui_exchange`). Time `status` over USB after a change to what it reports.
+
 ### net-1
 - paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/wifi_retry.h`, `badge_scripts/lib/wifi.lua`
 - tests: `firmware/ear-voice/tests/host/test_wifi_retry.c`
@@ -961,6 +979,17 @@ Cloud worker.
 Return to a worker with older history and verify every choice from a full popup. Check a second
 badge with different context and permissions. USB diagnostics may report prior turn counts but
 never record conversation text.
+
+### voice-13
+- paths: `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_gate.h`
+- tests: `tests/test_wake_word.py`, `firmware/ear-voice/tests/host/test_wake_gate.c`
+
+"Jarvis" is heard the first time, and the model rests through quiet. WakeNet runs only around sound
+(a permissive VAD opens `wake_gate.h`), first hearing the 768 ms kept while it rested; it cost 11-13%
+of a core all day. The aggressive mode (`DET_MODE_95`): the normal one often needed the name twice.
+The audio ring holds 4 s (a game's frame stalled the model 200 ms, a UI install or an app save up to 1.8 s; 512 ms overflowed) and a gap deafens it for 300 ms, not
+1.5 s. Run a `badge.py ui-install`: `dropped_samples` stays 0. Read the 30 s `wake_word:` line: `resting` near 100% in quiet and near 0% while someone talks
+(macOS `say` near the badge, without the name: no turn, no model call), `dropped_samples` flat.
 
 ## gen: generated apps, the writer and its prompts
 

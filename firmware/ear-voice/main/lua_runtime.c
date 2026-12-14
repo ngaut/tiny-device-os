@@ -957,14 +957,39 @@ static char *h_lib(const char *name, size_t *len, bool *system, void *u)
     return out;
 }
 
+/* A system file's hash, kept until the UI release is swapped (ui_exchange): every status read (Studio's
+   mirror asks for one each frame) read some 25 libraries from storage and hashed them, about 200 ms of
+   a core each time. s_files_mu. */
+static unsigned ui_generation = 1;
+static struct { unsigned generation; char name[JV_FILE_NAME_MAX + 1]; char hash[65]; } ui_hashes[UI_FILES];
+
 bool script_managed_file(const char *name, char hash[65], void *user)
 {
     (void)user;
     if (!ui_system(name)) return false;
     if (!hash) return true; /* hello already includes the hashes published by tell_files() */
+    int free_at = -1;
+    jv_lock(s_files_mu);
+    unsigned generation = ui_generation;
+    for (int i = 0; i < UI_FILES; i++) {
+        if (ui_hashes[i].generation == generation && !strcmp(ui_hashes[i].name, name)) {
+            memcpy(hash, ui_hashes[i].hash, 65);
+            jv_unlock(s_files_mu);
+            return true;
+        }
+        if (free_at < 0 && ui_hashes[i].generation != generation) free_at = i;
+    }
+    jv_unlock(s_files_mu);
     size_t len=0; bool system; char *code=h_lib(name,&len,&system,NULL);
     hash[0]=0;
     if (code) { jv_sha256_text(code,len,hash); free(code); }
+    jv_lock(s_files_mu);
+    if (hash[0] && free_at >= 0 && generation == ui_generation && strlen(name) <= JV_FILE_NAME_MAX) {
+        ui_hashes[free_at].generation = generation;
+        strcpy(ui_hashes[free_at].name, name);
+        memcpy(ui_hashes[free_at].hash, hash, 65);
+    }
+    jv_unlock(s_files_mu);
     return true; /* Protected even if allocation failed; never overwrite it. */
 }
 
@@ -1128,6 +1153,7 @@ static void ui_exchange(system_ui_t *other)
     system_ui_t old = ui;
     ui = *other;
     *other = old;
+    ui_generation++;                          /* (the kept hashes are of the old release) */
     jv_unlock(s_files_mu);
 }
 
@@ -1436,6 +1462,7 @@ void script_init(jv_client_t *client)
 
     /* The libraries first: the shell is one, and the kept app may use them. */
     ui_restore(&ui);
+    ui_generation++;                          /* (a release read back from storage) */
     static char names[MAX_FILES][JV_FILE_NAME_MAX + 1];
     int nf = jv_file_list(names, MAX_FILES);
     for (int i = 0; i < nf; i++) {

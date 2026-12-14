@@ -25,6 +25,14 @@ class WakeWordTests(unittest.TestCase):
                             '-o', exe], check=True)
             subprocess.run([exe], check=True)
 
+    def test_model_rests_through_quiet(self):
+        """wake_gate.h: WakeNet runs around sound and hears the lead-in kept while it rested."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = str(Path(d) / 'gate')
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror',
+                            str(ROOT / 'firmware/ear-voice/tests/host/test_wake_gate.c'), '-o', exe], check=True)
+            subprocess.run([exe], check=True)
+
     def test_model_offsets(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

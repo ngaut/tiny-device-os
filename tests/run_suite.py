@@ -201,6 +201,8 @@ CHANGED = [
     ("firmware/ear-voice/main/thumbnail.h", ("small_c",)),
     ("firmware/ear-voice/main/wifi_retry.h", ("small_c",)),
     ("firmware/ear-voice/main/wake_session.h", ("wake_word",)),
+    ("firmware/ear-voice/main/wake_gate.h", ("wake_word",)),
+    ("firmware/ear-voice/tests/host/test_wake_*.c", ("wake_word",)),
     ("firmware/ear-voice/main/jarvis/jv_tls_usb.*", ("tls_usb",)),
     ("firmware/ear-voice/main/debug_*.h", ("badge_debug",)),
     ("firmware/common/badge_hal/**", ("abi",)),

@@ -33,6 +33,7 @@
 
 #include "jv_port.h"
 #include "driver/usb_serial_jtag.h"
+#include "esp_rom_sys.h"
 #if CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG || !CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT
 #error "USB owner authentication requires USB console and crash output disabled"
 #endif
@@ -644,6 +645,11 @@ void usb_link_start(void)
         return;
     }
     if (!usb_owner_init(wire_send)) return;
+    /* The ROM's printf writes to UART0 and, by its second channel, to this USB port: ESP-IDF leaves that
+       channel on with a UART console. A print from an interrupt (the task watchdog's, early logs) went
+       raw into the middle of a link packet, and the Mac dropped the session (a corrupt packet, a TLS
+       record failure). Only framed bytes go out here; ROM prints stay on UART0. */
+    esp_rom_install_channel_putc(2, NULL);
     usb_debug_start(send_for);
     s_logs=xQueueCreateWithCaps(48,sizeof(usb_log_line_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     s_ring=heap_caps_calloc(RING,RING_TEXT,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);

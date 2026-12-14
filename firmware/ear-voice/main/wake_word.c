@@ -1,5 +1,6 @@
 #include "wake_word.h"
 #include "wake_session.h"
+#include "wake_gate.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
 #include "esp_vad.h"
@@ -14,11 +15,14 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define RING 8192
+/* 4 s of audio (128 KB of PSRAM). 512 ms overflowed: a game's frame stalled the model 200 ms, and a UI
+   install or an app saved by Jarvis (4-5 s of flash writes) up to 1.8 s; then "Jarvis" was lost. */
+#define RING 65536
+#define DROP_GUARD_US 300000          /* after lost samples: was 1.5 s deaf, a missed "Jarvis" each time */
 static const char *TAG = "wake_word";
 extern const uint8_t wake_model_start[] asm("_binary_wake_model_bin_start");
 static int16_t *ring;
-static atomic_uint wr, rd, dropped, frames, detections, elapsed_us, worst_us, mic_peak;
+static atomic_uint wr, rd, dropped, frames, detections, elapsed_us, worst_us, mic_peak, chunks, skipped;
 static atomic_bool ready, cancel_requested;
 static TaskHandle_t task;
 static wake_allowed_fn allowed;
@@ -50,14 +54,18 @@ static void worker(void *arg)
     srmodel_list_t *models = srmodel_load(wake_model_start);
     char *name = models ? esp_srmodel_filter(models, "wn", "jarvis") : NULL;
     const esp_wn_iface_t *wn = name ? esp_wn_handle_from_name(name) : NULL;
-    model_iface_data_t *model = wn ? wn->create(name, DET_MODE_90) : NULL;
+    /* The aggressive mode (DET_MODE_95): the normal one often needed "Jarvis" twice. */
+    model_iface_data_t *model = wn ? wn->create(name, DET_MODE_95) : NULL;
     int n = model ? wn->get_samp_chunksize(model) : 0;
     vad_handle_t vad = vad_create(VAD_MODE_2);
+    vad_handle_t gate_vad = vad_create(VAD_MODE_0);       /* (the most permissive: it only gates the model) */
     int16_t *pcm = n>0 && n<=2048 ? heap_caps_malloc(n*2, MALLOC_CAP_SPIRAM) : NULL;
-    if (!model || !pcm || !vad || wn->get_samp_rate(model)!=16000 || wn->get_channel_num(model)!=1) {
+    int16_t *kept = pcm ? heap_caps_malloc((size_t)WAKE_GATE_KEEP*n*2, MALLOC_CAP_SPIRAM) : NULL;
+    if (!model || !pcm || !kept || !vad || !gate_vad || wn->get_samp_rate(model)!=16000 || wn->get_channel_num(model)!=1) {
         ESP_LOGE(TAG,"initialization failed; physical button remains available");
-        free(pcm);
+        free(pcm); free(kept);
         if (vad) vad_destroy(vad);
+        if (gate_vad) vad_destroy(gate_vad);
         if (model) wn->destroy(model);
         vTaskDelete(NULL);
         return;
@@ -67,8 +75,10 @@ static void worker(void *arg)
     ready = true;
     ESP_LOGI(TAG,"ready: Jarvis, %d samples, local detection, threshold %.3f",n,
              (double)wn->get_det_threshold(model,1));
-    int16_t vad_pcm[480];
-    int vad_n=0;
+    int16_t vad_pcm[480], gate_pcm[480];
+    int vad_n=0, gate_n=0, kept_at=0, kept_n=0;
+    wake_gate_t gate={0};
+    const int16_t *feed[WAKE_GATE_KEEP+1];
     bool recording=false;
     unsigned last_dropped=0;
     int64_t cooldown=esp_timer_get_time()+1500000, recording_since=0;
@@ -92,7 +102,12 @@ static void worker(void *arg)
             if (recording) { trigger(false); recording=false; cooldown=esp_timer_get_time()+1500000; }
             vad_n=0;
         }
-        if (!can || cancelled || lost!=last_dropped) cooldown=esp_timer_get_time()+1500000;
+        if (!can || cancelled) cooldown=esp_timer_get_time()+1500000;
+        if (lost!=last_dropped) {          /* a gap in the stream: what was kept is not its lead-in */
+            int64_t guard=esp_timer_get_time()+DROP_GUARD_US;
+            if (guard>cooldown) cooldown=guard;
+            kept_n=0;
+        }
         last_dropped=lost;
         if (recording) {
             for (int i=0;i<n && recording;i++) {
@@ -108,25 +123,47 @@ static void worker(void *arg)
                 }
             }
         }
-        /* WakeNet is a continuous stream. Keep advancing its history during a
-           turn; feed silence during playback so its own answer cannot wake it.
-           A continuous stream needs no per-turn model reset. */
-        if (!can || cancelled) memset(pcm,0,n*sizeof(*pcm));
-        esp_pm_lock_acquire(cpu);
-        int64_t begin=esp_timer_get_time();
-        int detected=wn->detect(model,pcm);
-        unsigned cost=esp_timer_get_time()-begin;
-        esp_pm_lock_release(cpu);
-        frames++; elapsed_us+=cost;
-        if (cost>worst_us) worst_us=cost;
-        if (can && !cancelled && !recording && esp_timer_get_time()>=cooldown &&
-            detected==WAKENET_DETECTED) {
-            detections++;
-            ESP_LOGI(TAG,"detected Jarvis");
-            recording=trigger(true);
-            recording_since=esp_timer_get_time();
-            session=(wake_session_t){0}; vad_n=0;
-            cooldown=esp_timer_get_time()+1500000;
+        /* WakeNet hears the stream around sound (wake_gate.h); through quiet it rests, keeping the
+           last chunks as the lead-in it hears first when sound starts. While its own answer plays
+           (or no turn is allowed) it hears nothing, and nothing kept from then. */
+        int runs=0;
+        chunks++;
+        if (!can || cancelled) {
+            kept_n=0;
+            gate=(wake_gate_t){.shut=true};
+        } else {
+            bool heard=false;
+            for (int i=0;i<n;i++) {
+                gate_pcm[gate_n++]=pcm[i];
+                if (gate_n==480) { gate_n=0; heard|=vad_process(gate_vad,gate_pcm,16000,30)==VAD_SPEECH; }
+            }
+            int step=wake_gate_step(&gate,heard,(unsigned)(n/16));
+            if (step==WAKE_GATE_OPENED)
+                for (int k=0;k<kept_n;k++) feed[runs++]=kept+(size_t)((kept_at-kept_n+k+WAKE_GATE_KEEP)%WAKE_GATE_KEEP)*n;
+            if (step!=WAKE_GATE_SKIP) { feed[runs++]=pcm; kept_n=0; }
+            else {
+                memcpy(kept+(size_t)kept_at*n,pcm,n*sizeof(*pcm));
+                kept_at=(kept_at+1)%WAKE_GATE_KEEP;
+                if (kept_n<WAKE_GATE_KEEP) kept_n++;
+            }
+        }
+        if (!runs) skipped++;
+        for (int k=0;k<runs;k++) {
+            esp_pm_lock_acquire(cpu);
+            int64_t begin=esp_timer_get_time();
+            int detected=wn->detect(model,(int16_t *)feed[k]);
+            unsigned cost=esp_timer_get_time()-begin;
+            esp_pm_lock_release(cpu);
+            frames++; elapsed_us+=cost;
+            if (cost>worst_us) worst_us=cost;
+            if (!recording && esp_timer_get_time()>=cooldown && detected==WAKENET_DETECTED) {
+                detections++;
+                ESP_LOGI(TAG,"detected Jarvis%s",k+1<runs ? " (in the lead-in)" : "");
+                recording=trigger(true);
+                recording_since=esp_timer_get_time();
+                session=(wake_session_t){0}; vad_n=0;
+                cooldown=esp_timer_get_time()+1500000;
+            }
         }
         taskYIELD();
     }
@@ -147,7 +184,8 @@ bool wake_word_start(wake_allowed_fn a, wake_trigger_fn t)
 void wake_word_report(void)
 {
     unsigned f=atomic_exchange(&frames,0), us=atomic_exchange(&elapsed_us,0);
-    ESP_LOGI(TAG,"ready=%d detections=%u dropped_samples=%u mean_us=%u max_us=%u mic_peak=%u",
+    unsigned c=atomic_exchange(&chunks,0), quiet=atomic_exchange(&skipped,0);
+    ESP_LOGI(TAG,"ready=%d detections=%u dropped_samples=%u mean_us=%u max_us=%u mic_peak=%u resting=%u%%",
              (int)ready,(unsigned)detections,(unsigned)dropped,f?us/f:0,
-             atomic_exchange(&worst_us,0),atomic_exchange(&mic_peak,0));
+             atomic_exchange(&worst_us,0),atomic_exchange(&mic_peak,0),c?quiet*100/c:0);
 }
