@@ -439,6 +439,7 @@ def handle(sess, ctx, m):
             sess.script_error = str(ev["data"])[:500]
             sess.script_failed = (time.monotonic(), sess.script_error)
             log.warning("badge: script error: %s", sess.script_error)
+            repair.crashed(sess, ctx, sess.script_error)                 # (a Jarvis app: offer the fix)
         elif ev["name"] == "shell_error":                                 # the system shell's, not the program's
             sess.shell_error = str(ev["data"])[:500]
             log.warning("badge: shell error: %s", sess.shell_error)
@@ -559,4 +560,4 @@ async def settled(sess, wait=120.0):
 
 
 # Called at run time only; imported last because they read this module's constants.
-from . import runtime, samples, widgets  # noqa: E402
+from . import repair, runtime, samples, widgets  # noqa: E402

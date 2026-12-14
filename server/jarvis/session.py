@@ -62,6 +62,7 @@ class Session:
         self.samples = {}           # url -> what it answered: the check's fetch answers (scripts/samples.py)
         self.samples_on = False     # an install that fetches is tried on: the badge has them, the check asks
         self.samples_last = False   # its last round: the rest answer {}
+        self.fix_offered = set()    # revisions whose crash Jarvis offered to fix (scripts/repair.py)
         self.widget = None          # what badge_show put on the screen, for the status note
         self.asking = None          # scripts.Asking: badge_ask is waiting for the wearer's answers
 

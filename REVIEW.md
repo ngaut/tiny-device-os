@@ -1096,6 +1096,15 @@ named in `tests/writer_tape/accepted.jsonl` by its code's fingerprint, the rule 
 refused, not REGRESSED, so a new REGRESSED stands out. Never put a request's words there: the local
 tape holds the wearer's.
 
+### gen-23
+- paths: `server/jarvis/scripts/repair.py`, `server/jarvis/scripts/install.py`
+- tests: `tests/test_repair.py`
+
+When an app Jarvis wrote crashes on the badge, Jarvis says so on the badge and offers the fix ("<app>
+crashed. Fix it?"), once a revision and never during a turn or another question; the writer runs only
+on "Fix it" (a billed call the wearer chose), with the error in its request so it works after the app
+was left. Test the offer and a decline on the badge; the fix itself with the writer stood in.
+
 ## check: the app check
 
 ### check-1
