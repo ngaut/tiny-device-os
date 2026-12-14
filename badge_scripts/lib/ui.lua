@@ -129,6 +129,7 @@ function ui.label(t) return children('label', t) end
 function ui.button(t) return children('button', t) end
 function ui.target(t) return children('target', t) end
 -- A picture the firmware keeps (the shell's tile icons and app previews), by its key.
+-- ui.icon{x, y, w, h, key, radius =}: radius rounds its corners as a rect's (the shell's tiles).
 function ui.icon(t) return children('icon', t) end
 
 -- ------------------------------------------------------------------ showing a tree (the shell)

@@ -138,7 +138,7 @@ void raster_line(const raster_t *g, float ax, float ay, float bx, float by,
             float t = len2 > 0 ? (px * dx + qy * dy) / len2 : 0;
             t = t < 0 ? 0 : t > 1 ? 1 : t;
             float ex = px - t * dx, ey = qy - t * dy;
-            plot(g, x, y, color, cover01(r + 0.5f - sqrtf(ex * ex + ey * ey)));
+            plot(g, x, y, color, raster_corner(ex, ey, r));
         }
     }
 }
@@ -211,7 +211,7 @@ void raster_rect(const raster_t *g, float x, float y, float w, float h, uint16_t
         span(g, row, x + k, x + w - k, color);
         g->work(g->ctx, (unsigned)(2 * k));
         for (int i = 0; i < k; i++) {
-            float dx = r - (i + 0.5f), c = cover01(r + 0.5f - sqrtf(dx * dx + dy * dy));
+            float c = raster_corner(r - (i + 0.5f), dy, r);
             plot(g, (int)x + i, row, color, c);
             plot(g, (int)(x + w) - 1 - i, row, color, c);
         }

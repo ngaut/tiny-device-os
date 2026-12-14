@@ -542,6 +542,9 @@ static uint8_t *decode_b64(const char *b64, size_t *len)
 }
 
 /* Result ownership moves from the worker to the network loop. */
+/* Signed reads of Kept: catalog (Jarvis apps) and tiles (every Kept app). */
+static bool kept_listing(const char *name) { return !strcmp(name,"catalog") || !strcmp(name,"tiles"); }
+
 static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
                             const char *hash, const char *error)
 {
@@ -549,7 +552,7 @@ static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
     cJSON_AddStringToObject(a,"name",name);
     cJSON_AddBoolToObject(a,"ok",!error);
     if (error) cJSON_AddStringToObject(a,"error",error);
-    if (script && (!strcmp(name,"catalog") || !strncmp(name,"source@",7) || !strncmp(name,"stage@",6))) {
+    if (script && (kept_listing(name) || !strncmp(name,"source@",7) || !strncmp(name,"stage@",6))) {
         if (!error && !strncmp(name,"stage@",6)) cJSON_AddStringToObject(a,"staged",hash);
     } else if (script) {
         jv_lock(c->mu);
@@ -595,7 +598,7 @@ static void storage_task(void *arg)
         const char *error=NULL;
         uint32_t started=jv_now_ms();
         cJSON *source=NULL;
-        bool catalog=c->storage_script && !strcmp(c->storage_name,"catalog");
+        bool catalog=c->storage_script && kept_listing(c->storage_name);
         bool reading=catalog || (c->storage_script && !strncmp(c->storage_name,"source@",7));
         if (current && reading) {
             if (!c->storage_len && c->c.kept_read)

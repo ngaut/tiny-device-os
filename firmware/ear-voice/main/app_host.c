@@ -164,9 +164,11 @@ static void version_launched(int slot)
 cJSON *script_kept_read(const char *operation, const char **error, void *user)
 {
     jv_lock(app_switch);
+    bool listing=!strcmp(operation,"catalog") || !strcmp(operation,"tiles");
     cJSON *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :
+               !strcmp(operation,"tiles") ? app_catalog_tiles_json() :
                !strncmp(operation,"source@",7) ? app_catalog_revision_json(operation+7,error) : NULL;
-    if (!code && !*error && !strcmp(operation,"catalog")) *error="Insufficient memory to read Kept.";
+    if (!code && !*error && listing) *error="Insufficient memory to read Kept.";
     jv_unlock(app_switch);
     return code;
 }
@@ -178,6 +180,10 @@ const char *script_on_script(const char *name, const char *code, void *user)
     if (!strncmp(name,"stage@",6)) {
         err = runtime_check("edit", code);
         if (!err) err = app_catalog_stage(name+6,code);
+    } else if (!strncmp(name,"open@",5)) {
+        /* Jarvis opens a Kept app the wearer named ("open my habits"): as a tap on its tile would. */
+        int slot = app_catalog_kept_slot(name+5);
+        err = !slot ? "That app is not in Kept." : !launch_slot(slot) ? "The app could not start." : NULL;
     } else {
         /* Only an explicit app request (its @hash names the active app) replaces a local app. */
         bool request = !strncmp(name,"new@",4) || !strncmp(name,"edit@",5);

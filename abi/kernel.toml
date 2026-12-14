@@ -113,7 +113,7 @@ text = "x, y, text, color [, size [, align]]"
 pixels = "x, y, w, h, rgb565_le"
 indexed = "x, y, w, h, indices, palette [, mirrored]"
 canvas = "x, y, w, h, draw(w, h), rev"
-image = "x, y, w, h, key  a picture the host keeps (the shell's tile icons and previews)"
+image = "x, y, w, h, key [, radius]  a picture the host keeps (the shell's tile icons and previews), shown with round corners of radius"
 poly = "{x1, y1, x2, y2, ...}, color [, n]  a filled shape with smooth edges; n: polygons of n points each, as one shape"
 
 [lua.store]                     # the app's own small store on the badge: kept across restarts, reboots and

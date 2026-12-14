@@ -241,6 +241,7 @@ FIXING = (
     ("ux-cut", "Making the words fit", "让文字放得下"),
     ("ux-glyph", "Swapping signs the screen cannot draw", "换掉屏幕画不出的字符"),
     ("ux-main", "Choosing one main button", "只留一个主按钮"),
+    ("ux-corner", "Rounding a hard corner", "把生硬的直角改圆"),
     ("ux-empty", "Drawing an empty area", "补上空白的画面"),
     ("ux-dead", "Wiring up a button", "修好没反应的按钮"),
     ("ux-slow", "Making it faster", "让它更流畅"),

@@ -62,7 +62,7 @@ JOBS = [
     ("ignore_build", "quick", f"{PY} -m unittest tests.test_ignore_build"),
     ("script_sync", "quick", f"{PY} tests/test_script_sync.py"),
     ("turn", "quick", f"{PY} -m unittest tests.test_turn_ack tests.test_clarification tests.test_text"),
-    ("jarvis_units", "quick", f"{PY} -m unittest tests.test_device_approval tests.test_staged_edits tests.test_repair"),
+    ("jarvis_units", "quick", f"{PY} -m unittest tests.test_device_approval tests.test_staged_edits tests.test_repair tests.test_app_open"),
     ("vault", "quick", f"{PY} -m unittest tests.test_vault"),
     ("workspaces", "quick", f"{PY} tests/test_badge_workspaces.py"),
     ("cloud", "quick", f"{PY} tests/test_cloud.py"),

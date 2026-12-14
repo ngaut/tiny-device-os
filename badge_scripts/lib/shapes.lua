@@ -69,7 +69,7 @@ function SHAPE.image(s, ox, oy)
   return s.x, s.y, p.w, p.h
 end
 function SHAPE.icon(s, ox, oy)
-  emit({'image', ox + s.x, oy + s.y, s.w, s.h, s.key})
+  emit({'image', ox + s.x, oy + s.y, s.w, s.h, s.key, s.radius or 0})     -- (shown with these round corners)
   return s.x, s.y, s.w, s.h
 end
 

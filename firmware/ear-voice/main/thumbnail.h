@@ -1,5 +1,7 @@
 /* Convert a 360px RGB565 preview to a 58px icon. Trim plain margins and
-   average each source block so thin strokes survive reduction. */
+   average each source block so thin strokes survive reduction. An app that paints a whole screen
+   (its background is the content) fills the icon edge to edge with its middle square, so the icon's
+   round corners (icon_cover) are its corners: a margin left it a hard-cornered square inside the tile. */
 #pragma once
 #include <stdint.h>
 #include <stdlib.h>
@@ -8,32 +10,8 @@
 
 #define ICON 58
 
-/* Coordinates relative to the central square, matching chrome.tile. */
-static inline int icon_left(int slot) { return 11 + slot % 3 * 80; }
-static inline int icon_top(int slot) { return 40 + slot / 3 * 83; }
-static inline bool icon_pixel(int x, int y, bool marked)
-{
-    /* Samples are pixel centers in half-pixel units. Leave the 12px
-       round corners and the status marker in the shell layer intact. */
-    int dx = abs(2*x+1-ICON)-(ICON-24), dy = abs(2*y+1-ICON)-(ICON-24);
-    if (dx>0 && dy>0 && dx*dx+dy*dy>24*24) return false;
-    dx = 2*x+1-2*55;
-    dy = 2*y+1-2*51;
-    return !marked || dx*dx+dy*dy>24*24;
-}
-
-/* How much of pixel (x, y) lies inside the icon's 12px round corners: 0..32. The corner pixels are
-   blended with the tile under them, so the corners are smooth (icon_pixel's cut stepped). */
-static inline unsigned icon_cover(int x, int y)
-{
-    int dx = abs(2*x+1-ICON)-(ICON-24), dy = abs(2*y+1-ICON)-(ICON-24);   /* half pixels past the inset */
-    if (dx<=0 || dy<=0) return 32;
-    int d2 = dx*dx+dy*dy;
-    if (d2 <= 23*23) return 32;
-    if (d2 >= 25*25) return 0;
-    int c = (int)((25 - sqrtf((float)d2)) * 16 + 0.5f);            /* 24 half pixels = the edge, at half */
-    return c < 0 ? 0 : c > 32 ? 32 : (unsigned)c;
-}
+/* Where a tile sits and how round its corners are is the shell's (chrome.lua C.tile: the icon node's
+   radius); the host shows the icon with that radius (lua_runtime.c h_image, raster_round_cover). */
 
 static inline int icon_origin(int center, int span)
 {
@@ -53,11 +31,13 @@ static inline void icon_scale(const uint16_t *src, uint16_t *out)
             b=y;
         }
     }
-    int span = 1 + (r-l > b-t ? r-l : b-t);
-    span += span/5;
-    if (span < ICON) span = ICON;
-    if (span > 360) span = 360;
-    int ox = icon_origin((l+r)/2,span), oy = icon_origin((t+b)/2,span);
+    int span = 1 + (r-l > b-t ? r-l : b-t), ox = 60, oy = 60;
+    if (span >= 200) span = 240;                     /* a whole screen: the 240px square in the middle */
+    else {
+        span += span/5;
+        if (span < ICON) span = ICON;
+        ox = icon_origin((l+r)/2,span), oy = icon_origin((t+b)/2,span);
+    }
     for (int y=0; y<ICON; ++y) {
         int y0=oy+y*span/ICON, y1=oy+(y+1)*span/ICON;
         for (int x=0; x<ICON; ++x) {

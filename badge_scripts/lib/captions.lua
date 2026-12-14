@@ -27,7 +27,7 @@ function K.idle() return (not caption or caption.status) and not line end
 function K.face(stage)
   K.tick()
   if caption and caption.status then
-    C.box(4,165,232,48,C.bg)
+    C.rect(4,165,232,48,C.bg)
     C.label(120,170,stage,caption.rgb,16,224)
     C.label(120,191,'Swipe down for controls',C.dim,16,224)
   elseif caption then

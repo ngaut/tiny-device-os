@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "badge_script.h"
+#include "badge_raster.h"
 #include "kernel_abi.h"
 
 static int fails, checks;
@@ -102,9 +103,11 @@ static bool hs_(const char *t, int size, void *u)
 }
 /* Host images: "red" (revision image_rev) fills its box red; anything else is not there yet. */
 static uint32_t image_rev = 1;
-static uint32_t ig(const char *key, uint16_t *fb, const int clip[4], int x, int y, int w, int h, void *u)
+static int image_radius = -1;
+static uint32_t ig(const char *key, uint16_t *fb, const int clip[4], int x, int y, int w, int h, int radius, void *u)
 {
     (void)u, (void)x, (void)y, (void)w, (void)h;
+    image_radius = radius;
     if (strcmp(key, "red")) return 0;
     if (fb) for (int yy = clip[1]; yy < clip[3]; yy++) for (int xx = clip[0]; xx < clip[2]; xx++) fb[yy * 360 + xx] = 0xf800;
     return image_rev;
@@ -567,6 +570,23 @@ static void test_scene(badge_script_t *s)
     run(s, 10);
     CHECK(repainted() == 360 * 360 && px(0, 0) == 0, "a new background repaints everything: %d", repainted());
 
+    /* A square that paints its own background (all four corners one colour) continues to the screen's
+       edge: the ring takes that colour, and goes back to the scene's when the square stops. */
+    reset();
+    e = badge_script_load(s, "rim", RT
+        "local n = {{'rect', 0, 0, 240, 240, '#000000'}, {'circle', 120, 120, 20, '#00ff00', true}} gfx.scene(n, '#202020') "
+        "rt.on('message', function(m) if m == 'blink' then n[2][5] = '#0000ff' gfx.scene(n, '#202020') "
+        "  else n[1] = {'rect', 0, 0, 240, 200, '#000000'} gfx.scene(n, '#202020') end end)");
+    CHECK(!e && px(0, 0) == 0 && px(359, 180) == 0 && px(180, 20) == 0 && sq(120, 120) == 0x07e0,
+          "the ring follows the square's background: %s %04x %04x", e ? e : "", px(0, 0), px(180, 20));
+    presents = 0;
+    badge_script_event(s, "message", "[\"blink\"]");
+    run(s, 10);
+    CHECK(presents == 1 && repainted() < 240 * 240 && px(0, 0) == 0, "an unchanged ring is not repainted: %d", repainted());
+    badge_script_event(s, "message", "[\"short\"]");
+    run(s, 10);
+    CHECK(px(0, 0) == 0x2104 && px(180, 20) == 0x2104 && sq(10, 10) == 0, "corners disagree: the scene's ring: %04x", px(0, 0));
+
     /* Far-apart changes are separate rectangles, not one box spanning both. */
     reset();
     e = badge_script_load(s, "apart", RT
@@ -671,6 +691,15 @@ static void test_scene(badge_script_t *s)
     badge_script_event(s, "message", "[1]");
     run(s, 10);
     CHECK(strstr(logbuf, "c\t1\t400"), "a new revision repaints it: %s", logbuf);
+    /* An image's radius reaches the host (it shows the picture in that shape), and the shared corner edge
+       is raster_rect's: outside 0, inside 32, an edge pixel between. */
+    reset();
+    e = badge_script_load(s, "round", RT "gfx.scene({{'image', 10, 10, 58, 58, 'red', 12}})");
+    CHECK(!e && image_radius == 12, "an image's radius: %d %s", image_radius, e ? e : "");
+    CHECK(raster_round_cover(0, 0, 58, 58, 12) == 0 && raster_round_cover(29, 29, 58, 58, 12) == 32 &&
+          raster_round_cover(3, 4, 58, 58, 12) == 32 && raster_round_cover(2, 4, 58, 58, 12) > 0 &&
+          raster_round_cover(2, 4, 58, 58, 12) < 32 && raster_round_cover(57, 57, 58, 58, 0) == 32,
+          "round cover: %u %u", raster_round_cover(0, 0, 58, 58, 12), raster_round_cover(2, 4, 58, 58, 12));
 
     /* The screen is given back when a script that presented goes. */
     reset();

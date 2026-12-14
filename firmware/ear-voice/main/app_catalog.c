@@ -173,6 +173,18 @@ static int kept_revision(const char *digest)
     return 0;
 }
 
+/* A Kept tile's ID for Jarvis: a Jarvis app's revision, a USB or Inbox app's content digest. */
+static const char *tile_id(int i) { return generated[i] ? digests[i] : identity(i); }
+
+/* The slot of the Kept app (any source) whose tile ID is id, or 0 (Jarvis opens it by voice: open@). */
+int app_catalog_kept_slot(const char *id)
+{
+    if (strlen(id)!=64) return 0;
+    for (int i=1;i<=app_count;i++)
+        if (kept[i] && identity(i) && !strcmp(id,tile_id(i))) return i;
+    return 0;
+}
+
 cJSON *app_catalog_revision_json(const char *digest, const char **error)
 {
     int slot = kept_revision(digest);
@@ -183,17 +195,19 @@ cJSON *app_catalog_revision_json(const char *digest, const char **error)
     return value;
 }
 
-cJSON *app_catalog_kept_json(void)
+/* catalog: the Kept Jarvis apps {title, revision}. tiles: every Kept app {title, id, jarvis}. */
+static cJSON *kept_list(bool every)
 {
     cJSON *apps=cJSON_CreateArray();
     if (!apps) return NULL;
     for (int i=1;i<=app_count;i++) {
-        if (!generated[i] || !kept[i]) continue;
+        if (!kept[i] || !identity(i) || (!every && !generated[i])) continue;
         cJSON *item=cJSON_CreateObject();
         cJSON *names_json=cJSON_Parse(catalog[i].title_json);
         const char *title=cJSON_GetStringValue(cJSON_GetArrayItem(names_json,0));
         bool ok=item && title && cJSON_AddStringToObject(item,"title",*names[i] ? names[i] : title) &&
-            cJSON_AddStringToObject(item,"revision",digests[i]) && cJSON_AddItemToArray(apps,item);
+            cJSON_AddStringToObject(item,every ? "id" : "revision",tile_id(i)) &&
+            (!every || cJSON_AddBoolToObject(item,"jarvis",generated[i])) && cJSON_AddItemToArray(apps,item);
         cJSON_Delete(names_json);
         if (!ok) {
             cJSON_Delete(item);
@@ -203,6 +217,9 @@ cJSON *app_catalog_kept_json(void)
     }
     return apps;
 }
+
+cJSON *app_catalog_kept_json(void) { return kept_list(false); }
+cJSON *app_catalog_tiles_json(void) { return kept_list(true); }
 
 /* The immutable 32-byte ID immediately follows the header prefix. */
 static bool same_app(int slot, const char *code)

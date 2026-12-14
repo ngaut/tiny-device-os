@@ -106,7 +106,7 @@ typedef struct {
     /* image nodes ({'image', x, y, w, h, key}): a picture the host keeps (an app's tile icon, its
        preview). fb NULL: only its revision, 0 while there is none (the node draws nothing); else
        draw it w x h at x, y of fb (360 wide) inside clip, and return the revision. */
-    uint32_t (*image)(const char *key, uint16_t *fb, const int clip[4], int x, int y, int w, int h, void *user);
+    uint32_t (*image)(const char *key, uint16_t *fb, const int clip[4], int x, int y, int w, int h, int radius, void *user);
     uint32_t (*now_us)(void *user);        /* for perf(); NULL = now_ms * 1000 */
     /* The head now: pitch, roll, yaw (deg), gyro x y z (deg/s), accel x y z (g), still (0/1); false: no IMU */
     bool (*imu)(float out[10], void *user);

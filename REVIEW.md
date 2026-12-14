@@ -713,6 +713,29 @@ The vector shapes live in raster.c with no Lua (a frame buffer, a clip, a work c
 badge_script.c's gfx calls and scene nodes draw through it. Test a shape change there alone
 (test_raster.c), and add raster.c to every build that compiles badge_script.c.
 
+### gfx-12
+- paths: `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/thumbnail.h`, `badge_scripts/lib/settings.lua`, `badge_scripts/lib/chrome.lua`
+- tests: `firmware/common/badge_script/tests/test_badge_script.c`, `firmware/ear-voice/tests/host/test_thumbnail.c`
+
+No hard-cornered square on the round screen. A 240 app that paints its own background (a face's black)
+had it end in a square inside the theme's ring: the ring takes the colour the square's four corners
+agree on (`gfx.scene`, repainted only when it changes). A Kept tile's picture of such an app fills the
+tile, so its round corners are the tile's: a 20% margin left a 48 px hard-cornered square in it. Every
+shell surface box (`C.box`) has a radius. Look at the badge's screens zoomed in (Kept, Quick controls,
+an app with a dark background), not only at the tests.
+
+### gfx-13
+- paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/shapes.lua`, `firmware/common/badge_script/include/badge_raster.h`, `firmware/ear-voice/main/lua_runtime.c`, `server/jarvis/scripts/prompts.py`
+- tests: `tests/test_app_corpus.py`, `firmware/common/badge_script/tests/test_badge_script.c`
+
+One shape for each round corner, decided once. A tile icon's radius is the shell's (`ui.icon{radius}`),
+masked by the host with `raster_round_cover`, the edge `raster_rect` draws (`raster_corner`): the C
+side kept its own copy of the tile's size, radius and grid, and that copy hid the hard corner. `C.box`
+is round unless told (`C.ROUND`); `C.rect` is square on purpose. Jarvis's apps: the check refuses a
+square rect over a rounded rect's corner (`ux-corner`, unless what lies under that corner is the
+rect's own colour: `tests/apps/round_ground.lua`), and the writer's guide says so. The app preview
+shows the whole screen, not its middle square.
+
 ## text: fonts and glyphs
 
 ### text-1
@@ -1112,6 +1135,17 @@ was left. Test the offer and a decline on the badge; the fix itself with the wri
 While the writer works the badge says what it is doing in the wearer's language: writing or updating,
 then after a refusal what it is fixing, named from the refusal's rule ("让文字放得下", "Fixing a
 crash"). It said "Fixing an error (2/3)..." in English whatever went wrong and whoever asked.
+
+### gen-25
+- paths: `server/jarvis/scripts/opening.py`, `server/jarvis/scripts/install.py`, `server/jarvis/tools.py`, `firmware/ear-voice/main/app_host.c`, `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
+- tests: `tests/test_app_open.py`
+
+The wearer can open any Kept app by voice (`app_open`: "open my habits", the badge's `tiles` read and
+`open@<id>`, as a tap on its tile); Jarvis could write, edit and restore apps but not open one. It lists
+every Kept app, USB and Inbox ones too, by `tiles`, not `catalog`: `catalog` feeds the vault and edits,
+whose `source@`/`stage@` take Jarvis revisions only, and must stay Jarvis apps. Inbox and Trash apps do
+not open. A name that matches several apps or none comes back with the names so Jarvis asks; try it on
+the badge from Home and from another app, with a USB app Kept (`POST /api/open {"title": ...}`, no model).
 
 ## check: the app check
 

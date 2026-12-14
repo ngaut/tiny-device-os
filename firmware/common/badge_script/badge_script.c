@@ -102,6 +102,7 @@ struct badge_script {
         int n, cap;
         bool known;                 /* false: the next scene repaints everything */
         uint16_t bg;
+        uint16_t rim;               /* the ring around a 240 canvas: bg, or the colour its square's corners agree on */
     } scene;
     int clip[4];                /* where primitives draw: canvas x0, y0, x1, y1 (exclusive) */
     bool painting;              /* in a canvas node's draw function: drawing calls work, */
@@ -1433,7 +1434,8 @@ static void read_node(lua_State *L, badge_script_t *s, int t, int node, node_t *
         n->x = NUM(2, "x"), n->y = NUM(3, "y"), n->w = NUM(4, "w"), n->h = NUM(5, "h");
         size_t len;
         n->key = field_str(L, t, 6, &len, node, kind, "key");
-        n->rev = s->h.image ? s->h.image(n->key, NULL, NULL, 0, 0, (int)n->w, (int)n->h, s->h.user) : 0;
+        n->r = OPT(7, "radius", 0);                   /* (the host shows the picture with these round corners) */
+        n->rev = s->h.image ? s->h.image(n->key, NULL, NULL, 0, 0, (int)n->w, (int)n->h, (int)n->r, s->h.user) : 0;
         box[0] = n->x, box[1] = n->y, box[2] = n->x + n->w, box[3] = n->y + n->h;
         break;
     }
@@ -1489,7 +1491,7 @@ static void draw_node(lua_State *L, badge_script_t *s, int t, const node_t *n)
         if (!n->rev || !clip_on(s, (lua_Integer)n->x, (lua_Integer)n->y, (lua_Integer)n->w, (lua_Integer)n->h, &x0, &y0, &x1, &y1)) break;
         graphics_work(L, (unsigned)((x1 - x0) * (y1 - y0)));
         const int clip[4] = {x0, y0, x1, y1};
-        s->h.image(n->key, s->fb, clip, (int)n->x + s->co, (int)n->y + s->co, (int)n->w, (int)n->h, s->h.user);
+        s->h.image(n->key, s->fb, clip, (int)n->x + s->co, (int)n->y + s->co, (int)n->w, (int)n->h, (int)n->r, s->h.user);
         break;
     }
     case N_CANVAS: {
@@ -1737,6 +1739,24 @@ static int l_gfx_scene(lua_State *L)
         }
     }
     clip_all(s);
+    if (whole) s->scene.rim = bg;
+    if (s->cs == SQ) {
+        /* A square that paints its own background (a face's black, a game's sky) continues to the screen's
+           edge: the ring takes the colour its four corners agree on (else the scene's), so the round screen
+           shows no hard-cornered square of it. Only a change repaints the ring. */
+        const uint16_t *q = s->fb + s->co * FB + s->co;
+        uint16_t c = q[0];
+        if (q[SQ - 1] != c || q[(SQ - 1) * FB] != c || q[(SQ - 1) * FB + SQ - 1] != c) c = bg;
+        if (c != s->scene.rim) {
+            for (int y = 0; y < FB; y++)
+                for (int x = 0; x < FB; x++)
+                    if (y < s->co || y >= s->co + SQ || x < s->co || x >= s->co + SQ) s->fb[y * FB + x] = c;
+            s->scene.rim = c;
+            nb = 1;
+            boxes[0][0] = boxes[0][1] = -s->co, boxes[0][2] = boxes[0][3] = FB - s->co;
+            if (!whole) pixels += FB * FB - SQ * SQ;
+        }
+    }
     scene_node_t *t = s->scene.last;
     s->scene.last = s->scene.next, s->scene.next = t;
     s->scene.n = n, s->scene.known = true, s->scene.bg = bg;

@@ -66,6 +66,14 @@ SPECS = {
             "title": {"type": "string", "description": "The app's name as the user said it or as the list shows "
                                                        "it, e.g. 'medicine reminder' or '吃药提醒'. Omit to list."}}},
     },
+    "app_open": {
+        "cap": "script",
+        "description": "Open an app the user already has in Kept, by its name (or words of it), e.g. 'open my "
+                       "habits' or '打开喝水记录'. If several or none match, the result lists the apps: ask which.",
+        "parameters": {"type": "object", "properties": {
+            "title": {"type": "string", "description": "The app's name as the user said it"}},
+            "required": ["title"]},
+    },
     "badge_permissions": {
         "cap": "script",
         "description": "List, grant or revoke what the badge's script may do through Jarvis. A grant waits "
@@ -194,6 +202,9 @@ async def _jarvis_side(session, name, args):
     if name == "app_restore":
         from . import vault
         return await vault.restore(session, args.get("title") or "")
+    if name == "app_open":
+        from .scripts import opening
+        return await opening.open_by_title(session, args.get("title") or "")
     if name == "badge_template":
         params = {k: args[k] for k in ("presets", "items", "counters", "goal", "daily", "cards", "language") if k in args}
         return await templates.install(session, str(args["request"]), args["template"], str(args["title"]), params)
@@ -204,7 +215,7 @@ async def _jarvis_side(session, name, args):
     return None
 
 
-JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_template", "app_restore",
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_template", "app_restore", "app_open",
                *standing.SPECS, *memory.SPECS}
 
 

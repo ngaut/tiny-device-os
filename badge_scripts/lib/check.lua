@@ -136,8 +136,52 @@ end
 local function inside(c, t) return t[1] >= c[1] and t[2] >= c[2] and t[1] + t[3] <= c[1] + c[3] and t[2] + t[4] <= c[2] + c[4] end
 local function span(t) return ('(x %d..%d, y %d..%d)'):format(t[1], t[1] + t[3], t[2], t[2] + t[4]) end
 
+-- Round corners stay round. A square rect drawn over a rounded one, reaching its corner (a strip along
+-- its edge), shows a hard corner there: seen on a game whose ground strip squared its rounded field's
+-- bottom. Not when what lies under that corner is the strip's own colour (the corner cannot be seen).
+local function rgb(c) return type(c) == 'string' and tonumber(c:match('^#(%x%x%x%x%x%x)$') or '', 16) or c end
+local function holds(n, px, py)           -- does rect node n cover the point px, py (its round corners too)?
+  local x, y, w, h = n[2], n[3], n[4], n[5]
+  if px < x or py < y or px > x + w or py > y + h then return false end
+  local r = math.min(tonumber(n[7]) or 0, w // 2, h // 2)
+  local dx, dy = math.max(x + r - px, px - (x + w - r), 0), math.max(y + r - py, py - (y + h - r), 0)
+  return dx * dx + dy * dy <= r * r
+end
+local function round_corners(nodes)
+  for i, s in ipairs(nodes) do
+    if s[1] == 'rect' and (tonumber(s[7]) or 0) < 2 and s[4] >= 8 and s[5] >= 4 then
+      local x, y, w, h = s[2], s[3], s[4], s[5]
+      for j = i - 1, 1, -1 do
+        local p = nodes[j]
+        local r = p[1] == 'rect' and math.min(tonumber(p[7]) or 0, p[4] // 2, p[5] // 2) or 0
+        if r >= 4 and x >= p[2] - 1 and y >= p[3] - 1 and x + w <= p[2] + p[4] + 1 and y + h <= p[3] + p[5] + 1 then
+          for _, c in ipairs({{0, 0}, {1, 0}, {0, 1}, {1, 1}}) do
+            local cx, cy = p[2] + c[1] * p[4], p[3] + c[2] * p[5]
+            local reach_x = c[1] == 0 and x <= cx + 1 or c[1] == 1 and x + w >= cx - 1
+            local reach_y = c[2] == 0 and y <= cy + 1 or c[2] == 1 and y + h >= cy - 1
+            if reach_x and reach_y then
+              local under                       -- what shows at that corner's tip without the strip
+              local tx, ty = cx + (c[1] == 0 and 1 or -1), cy + (c[2] == 0 and 1 or -1)
+              for k = j - 1, 1, -1 do
+                if nodes[k][1] == 'rect' and holds(nodes[k], tx, ty) then under = nodes[k][6] break end
+              end
+              if rgb(under) ~= rgb(s[6]) then
+                fail('ux-corner', 'the square rect %s covers the round corner (radius %d) of the rect %s at %d, %d: '
+                  .. 'give it radius = %d too, or keep it off that corner', span({x, y, w, h}), r,
+                  span({p[2], p[3], p[4], p[5]}), cx, cy, r)
+              end
+            end
+          end
+          break
+        end
+      end
+    end
+  end
+end
+
 local function judge(out, facts)
   if facts[1] then fail(facts[1].rule, '%s', facts[1].text:gsub('^[%w-]+: ', '')) end
+  round_corners(out.nodes)
   if #out.mains > 1 then
     fail('ux-main', 'buttons %s and %s are both main (accent): give only the screen\'s main action main = true',
       tostring(out.mains[1]), tostring(out.mains[2]))

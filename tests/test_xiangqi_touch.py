@@ -461,7 +461,7 @@ class StatusOverApps(unittest.TestCase):
     breathing ring covered a full-screen board's edge rows; it also covers a square app's corners.
     A timer line sat on the board's top row."""
 
-    GREEN, BG = rgb565(0x205020), rgb565(0x09111E)        # the app's canvas, and its scene's background
+    GREEN = rgb565(0x205020)                              # the app's canvas (and the ring around a square)
     # The rim band the ring would cover, a square app's corners, and the old timer line (y 80).
     _s, _q, _r = Z["size"], Z["square"], Z["ring"]
     PROBES = [(_s // 2, _s - _r // 2), (_r // 2, _s // 2), (_s - _r // 2, _s // 2), (_q + 5, _q + 5),
@@ -485,9 +485,9 @@ class StatusOverApps(unittest.TestCase):
                 steps(r)
 
     def app_pixel(self, x, y):
-        """What the app paints at x, y: its canvas, or its scene's background around a square."""
-        q = self._q if self.canvas == 240 else 0
-        return self.GREEN if q <= x < self._s - q and q <= y < self._s - q else self.BG
+        """What the app paints at x, y: its canvas, and around a square the same green (the ring continues
+        a square that paints its own background: REVIEW gfx-12)."""
+        return self.GREEN
 
     def covered(self, r, seconds=2.5):
         end = time.monotonic() + seconds

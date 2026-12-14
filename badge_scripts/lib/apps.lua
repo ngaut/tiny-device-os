@@ -320,7 +320,7 @@ function A.trace_dialog(p,x,y)
 end
 local function preview_page()
   C.target(-60,-60,360,360,'details')
-  C.add(ui.icon{x=60,y=60,w=240,h=240,key='preview'})
+  C.add(ui.icon{x=0,y=0,w=360,h=360,key='preview'})      -- the whole screen: a dark app is no square on ours
 end
 local function app_page()
   if screen=='working' then C.progress(job.op=='run' and 'Opening app' or 'Saving',job.done,#job.ids)

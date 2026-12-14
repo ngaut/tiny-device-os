@@ -999,21 +999,23 @@ static bool preview(const char *code, uint16_t *screen)
 /* A tile icon is ready: the shell draws its tiles again. */
 static void icon_ready(void) { script_shell_event(KABI_EVENT_ICONS, NULL); }
 
-/* The shell's host images: "icon:<slot>" (a tile icon, its round corners masked) and "preview" (the
-   last app preview shown: its 240 x 240 square). */
-static uint32_t h_image(const char *key, uint16_t *fb, const int clip[4], int x, int y, int w, int h, void *u)
+/* The shell's host images: "icon:<slot>" (a tile icon) and "preview" (the last app preview shown: the
+   whole round screen, the ring around a square app included, so a dark app is not a hard square on the
+   shell's background). Each is shown with the node's round corners (radius: the shell's choice, the edge
+   raster_rect draws). */
+static uint32_t h_image(const char *key, uint16_t *fb, const int clip[4], int x, int y, int w, int h, int radius, void *u)
 {
     (void)u;
     const uint16_t *pixels = NULL;
     uint32_t rev = 0;
-    int slot = 0, at = 0, size = w;
-    int index = 0;
+    int at = 0, size = w;
+    int index = 0, slot = 0;
     if (sscanf(key, "icon:%d", &index) == 1 && (slot = app_catalog_slot(index))) {
         rev = app_preview_icon(slot, app_catalog_source(slot), &pixels);
         size = ICON;
     } else if (!strcmp(key, "preview")) {
         rev = app_preview_screen(&pixels);
-        at = SQ_AT, size = SQ;
+        size = SQ;
     }
     if (!rev || !fb) return rev;
     for (int r = clip[1]; r < clip[3]; r++)
@@ -1022,7 +1024,7 @@ static uint32_t h_image(const char *key, uint16_t *fb, const int clip[4], int x,
             if (px >= w || py >= h || px + at >= size || py + at >= size)
                 continue;                          /* (never past the image: a node may be larger) */
             uint16_t p = pixels[(py + at) * size + px + at];
-            badge_cover(&fb[r * SQ + c], p, slot ? icon_cover(px, py) : 32);   /* (round corners blend into the tile) */
+            badge_cover(&fb[r * SQ + c], p, raster_round_cover(px, py, w, h, (float)radius));
         }
     return rev;
 }

@@ -4,6 +4,7 @@
    SPDX-License-Identifier: Apache-2.0 */
 #pragma once
 #include <stdint.h>
+#include <math.h>
 
 /* fg over bg by a / 32 (0..32). */
 static inline uint16_t badge_blend565(uint16_t fg, uint16_t bg, unsigned a)
@@ -18,6 +19,26 @@ static inline void badge_cover(uint16_t *p, uint16_t color, unsigned a)
 {
     if (a >= 32) *p = color;
     else if (a) *p = badge_blend565(color, *p, a);
+}
+
+/* A round corner's edge, 0..1: a pixel whose centre is dx, dy past the corner circle's centre
+   (radius r). raster_rect's corners and raster_round_cover share it: one edge to tune and test. */
+static inline float raster_corner(float dx, float dy, float r)
+{
+    float c = r + 0.5f - sqrtf(dx * dx + dy * dy);
+    return c <= 0 ? 0 : c >= 1 ? 1 : c;
+}
+
+/* How much of pixel (i, j) a w x h rectangle at 0, 0 with corners of radius r covers, 0..32: the edge
+   raster_rect draws, for a picture shown in that shape (a Kept tile's icon, lua_runtime.c). */
+static inline unsigned raster_round_cover(int i, int j, int w, int h, float r)
+{
+    r = fminf(r, fminf(floorf(w / 2.0f), floorf(h / 2.0f)));
+    if (r <= 0) return 32;
+    float px = i + 0.5f, py = j + 0.5f;
+    float dx = fmaxf(r - px, px - (w - r)), dy = fmaxf(r - py, py - (h - r));
+    if (dx <= 0 || dy <= 0) return 32;
+    return (unsigned)(raster_corner(dx, dy, r) * 32 + 0.5f);
 }
 
 /* Where raster.c draws: a frame buffer (stride pixels a row), the canvas's corner in it (co), the

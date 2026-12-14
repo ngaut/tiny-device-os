@@ -127,7 +127,8 @@ Shapes in a group, in its own coordinates (x, y from its top left corner; colour
 theme):
 @SHAPES@
 Any shape with an id is tappable as that id; a whole group with id = is tappable too (e.lx, e.ly
-say where). Use groups for dials, custom charts, diagrams, boards: each shape repaints only when it
+say where). Round corners stay round: a rect over a rounded rect's corner (a strip along its bottom)
+needs the same radius, or keeps off that corner (the check refuses the hard corner it makes). Use groups for dials, custom charts, diagrams, boards: each shape repaints only when it
 changes. A component is a Lua function returning a group or rows: write one for anything drawn twice.
 
 A canvas is for what shapes cannot do: pixel art, particles, freehand drawing. Redrawn every frame,

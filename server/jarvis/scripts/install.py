@@ -188,6 +188,31 @@ async def _try_once(sess, ctx, code, *, target=None, command=None):
     return None
 
 
+async def open_app(sess, ctx, digest):
+    """Open the Kept app whose tile ID is `digest` (open@, an ID from the `tiles` read: a Jarvis app's
+    revision or a USB/Inbox app's digest; the badge launches it as a tap on its tile would).
+    None when it runs, else the error."""
+    if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+        return "That app is not in Kept."
+    if getattr(sess, "script_hash", None) is None:
+        return "this badge does not run apps"
+    command = "open@" + digest
+    async with sess.install_lock:
+        fut = sess.script_waiter = asyncio.get_running_loop().create_future()
+        try:
+            key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
+            cnonce, snonce = sess.nonces
+            await sess.send(P.SCRIPT, name=command, code="", sig=auth.script_sig(key, snonce, cnonce, command, ""))
+            answer = await asyncio.wait_for(fut, STATUS_WAIT + 4)
+        except asyncio.TimeoutError:
+            return None if sess.script_hash == digest else "the badge did not answer"
+        finally:
+            sess.script_waiter = None
+    if not answer.get("ok"):
+        return answer.get("error") or "refused"
+    return None if sess.script_hash == digest else APP_CHANGED
+
+
 def runs_now(ctx, sess, code):
     """Does this badge run `code`, on this connection or on the one it came back on?"""
     digest = sha(code)
@@ -260,12 +285,13 @@ def revision_source(ctx, sess, digest=None):
 
 async def revision_request(sess, ctx, operation, digest="", code=""):
     """Authenticate a Kept revision read or stage. Neither changes the running session."""
-    if operation != "catalog" and not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+    listing = operation in ("catalog", "tiles")
+    if not listing and not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
         return {"error": APP_CHANGED}
     why = check(code)
     if why:
         return {"error": why}
-    name = operation if operation == "catalog" else f"{operation}@{digest}"
+    name = operation if listing else f"{operation}@{digest}"
     key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
     cn, sn = sess.nonces
     async with sess.install_lock:
@@ -415,7 +441,7 @@ def handle(sess, ctx, m):
         return
     if t == P.SCRIPT_STATUS:
         name = m.get("name")
-        if isinstance(name, str) and (name == "catalog" or name.startswith(("stage@", "source@"))):
+        if isinstance(name, str) and (name in ("catalog", "tiles") or name.startswith(("stage@", "source@"))):
             waiter = getattr(sess, "revision_waiter", None)
             if waiter and waiter[0] == name and not waiter[1].done():
                 waiter[1].set_result(m)
@@ -540,6 +566,19 @@ def setup(app, ctx_key):
                   for s in ctx["sessions"].values() if getattr(s, "script_hash", None) is not None]
         return web.json_response({"dir": str(app_dir(ctx)), "online": online, "events": list(_events(ctx))})
 
+    async def api_open(request):
+        """Open a Kept app by its title on the online badge (the app_open tool's, for tools and tests)."""
+        from ..badge import Badge
+        from . import opening
+        ctx = request["badge_ctx"]
+        b = await body_of(request)
+        sessions = list(_sessions(ctx))
+        if not sessions:
+            return web.json_response({"ok": False, "error": "the badge is not online"}, status=409)
+        result = await opening.open_by_title(Badge(ctx, sessions[0]), str(b.get("title") or ""))
+        return web.json_response(result, status=200 if result.get("ok") else 422)
+
+    app.router.add_post("/api/open", api_open)
     app.router.add_post("/api/script", api_script)
     app.router.add_post("/api/script-msg", api_script_msg)
     app.router.add_get("/api/scripts", api_scripts)

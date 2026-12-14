@@ -44,7 +44,13 @@ end
 function C.wide(on) origin = on and 0 or 60 end
 function C.add(node) put(node) end
 
-function C.box(x, y, w, h, color, r) put(ui.rect{x = x + origin, y = y + origin, w = w, h = h, color = color, radius = r or 0}) end
+-- A surface (card, tile, button, track): round unless r says otherwise. Every square-cornered card found
+-- on the badge was a C.box whose radius was left out; C.rect is for what is square on purpose (a hairline,
+-- a bar of a glyph, a band cleared to the background).
+C.ROUND = 14
+function C.box(x, y, w, h, color, r)
+  put(ui.rect{x = x + origin, y = y + origin, w = w, h = h, color = color, radius = r or math.min(C.ROUND, h // 2, w // 2)})
+end
 function C.rect(x, y, w, h, color) put(ui.rect{x = x + origin, y = y + origin, w = w, h = h, color = color}) end
 function C.line(x1, y1, x2, y2, color, width)
   put(ui.line{x1 = x1 + origin, y1 = y1 + origin, x2 = x2 + origin, y2 = y2 + origin, color = color, width = width})
@@ -200,16 +206,16 @@ end
 -- picked or running app, a dot for an update, its name.
 function C.tile(slot, id, picked, running, name, update, name_px)
   local col, row = slot % 3 * 80, slot // 3 * 83
-  local x, y, size = col + 11, row + 40, 58
+  local x, y, size, round = col + 11, row + 40, 58, 12      -- (58: the firmware's icon, thumbnail.h ICON)
   local marked = picked or running
   local color = picked and C.accent or running and C.warn
   local left, right = col == 0 and 12 or 0, col == 160 and 12 or 0
   C.target(col - left, 35 + row, 80 + left + right, 83, id)
   if marked then C.box(x - 3, y - 3, size + 6, size + 6, color, 15) end
-  C.box(x, y, size, size, C.surface, 12)
+  C.box(x, y, size, size, C.surface, round)
   local first = name:sub(1, (utf8.offset(name, 2) or (#name + 1)) - 1)
   C.label(x + size // 2, y + size // 2 - 12, first, C.dim, 24)
-  put(ui.icon{x = x + origin, y = y + origin, w = size, h = size, key = 'icon:' .. id})
+  put(ui.icon{x = x + origin, y = y + origin, w = size, h = size, key = 'icon:' .. id, radius = round})
   if marked then
     local cx, cy = col + 66, y + size - 7
     C.box(cx - 12, cy - 12, 24, 24, C.bg, 12)
