@@ -14,7 +14,8 @@ at three **gates**, and kept true by a **corpus** of real apps.
 | ux-main | two bright buttons: which one? | more than one main button on a screen |
 | ux-layout | controls too small or overlapping, text on text, text off the glass, a screen that does not fit | the laid-out targets and texts of every screen |
 | ux-dead | a tap that changes nothing | a control whose taps change neither the screen nor the state and ask for nothing, in the rounds and from a fresh start |
-| ux-slow | a tap or tick that lags | instructions per event (1.5 M), per tick against a quarter of the badge, per frame (50 000) |
+| ux-slow | a tap or tick that lags | instructions per event (1.5 M), per tick against a quarter of the badge, per frame (50 000); canvas pixels repainted every frame (33 ms at 0.385 µs a pixel) |
+| ux-empty | a blank where a game field or drawing should be | a group taking a row with no shapes |
 | ux-stale | a clock or battery level that stops changing | on a screen showing the time or the battery %, the same text a minute later (the made-up clock and battery move on; only the ticks the app asks for run) |
 
 A picture covered by another screen (the old ux-covered) cannot happen any more: a screen is one

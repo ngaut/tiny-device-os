@@ -1,0 +1,5 @@
+{"code": "9ea9b853857f1457c109a331677823627da1c9f9b7e41d0e3e8bc0db87445a19", "rule": "ux-layout: a circle", "why": "a tilt game's 300 px field drawn in a 34 px page-row group: it lands on the rows around it (check-8)"}
+{"code": "840a7f033ac17102086332165e6d434cd5b2aed67c55c4b02b1f16babb6875dd", "rule": "ux-layout: a circle", "why": "a breathing circle grows 6 px past its group, over the row above (check-8, check-9)"}
+{"code": "e165e2dcc0eb0c642e0a4f51db3a664bc7b4ef8359cf3c8e48259a18f250d624", "rule": "update handles 'drag'", "why": "drag handling with nothing draggable: the drag it waits for never arrives (the writer's lint)"}
+{"code": "c198eb41b2695b67b00be2f7576a514c8e6b864d3bfe1b39c968c7b1f42752a8", "rule": "ux-stale", "why": "a Sensor Lab screen read the time once and showed it stale (check-11)"}
+{"code": "d843d0121263a74939f7c17255c789350419f11589e23ca9d9298a3d48111999", "rule": "ux-error: [string \"new@check\"]:131: ui.group{...}: its children go in the list itself", "why": "a tilt game's field passed its shapes as shapes = list: ignored, the field drew nothing on the badge (2026-12-14)"}

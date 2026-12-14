@@ -276,6 +276,8 @@ bool jv_file_save(const char *name, const void *data, size_t len)
     return app_data_store_open() && app_data_store_save(p, data, len);
 }
 
+long long jv_file_free(void) { return app_data_store_open() ? app_data_store_free() : -1; }
+
 int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)
 {
     if (!app_data_store_open() || !app_data_store_dir()[0]) return 0;

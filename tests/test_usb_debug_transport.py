@@ -349,6 +349,17 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.owner.drop()                                  # a replugged badge is asked again
         self.assertFalse(self.owner.checked.is_set())
 
+    def test_a_session_that_dropped_awake_rejoins_without_asking(self):
+        asked = []
+        self.owner.check_rest = lambda ask=None: asked.append(1)
+        self.owner.drop()                                  # (awake, a device): a corrupt packet, say
+        self.owner.after_connect()
+        self.assertTrue(self.owner.checked.is_set())       # hellos at once, not after the question
+        self.assertEqual(asked, [])
+        self.owner.checked.clear()
+        self.owner.after_connect()                         # a later connect (no recent drop) asks
+        self.assertEqual(asked, [1])
+
 
 class KeepOnline(unittest.TestCase):
     """Studio and the login item keep an owner (and so the Cloud relay) for a plugged-in badge."""

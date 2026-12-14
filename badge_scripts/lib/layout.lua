@@ -46,7 +46,7 @@ function place_group(g, x, y, w, h, mem, row)
       elseif s then
         local f = shapes[k]
         if not f then
-          error(('ui.group: child %d is a shape (rect, circle, arc, line, path, label, button, image, icon, target), a group, '..
+          error(('ui.group: child %d is a shape (rect, circle, arc, line, path, poly, label, button, image, icon, target), a group, '..
             'a canvas or a page'):format(i), 0)
         end
         local bx, by, bw, bh = f(s, x, y)
@@ -87,7 +87,13 @@ local KINDS = 'title, text, note, big, stat, buttons, choices, checks, segments,
 
 ROW.group = {
   measure = function(r) if not (r.w and r.h) then error('ui.group{w = , h = , ...}: give its w and h', 0) end return {h = r.h} end,
-  draw = function(r, m, x, y, w, h) place_group(r, x + (w - r.w) // 2, y, r.w, r.h, nil, true) end,
+  draw = function(r, m, x, y, w, h)
+    -- (A group that takes a row and draws nothing is a blank on the screen: the check says so.)
+    if #r == 0 and r.w >= Z.tap and r.h >= Z.tap then
+      flaw('ux-empty', 'a %d x %d group draws nothing, a blank on the screen: give it shapes in its list (a background rect shows where it is): ui.group{w = , h = , shapes}', r.w // 1, r.h // 1)
+    end
+    place_group(r, x + (w - r.w) // 2, y, r.w, r.h, nil, true)
+  end,
 }
 ROW.canvas = {
   measure = function(r) if r.h then return {h = r.h} end return {flex = true, nat = 240, min = 40} end,
@@ -233,19 +239,28 @@ function page(p, ox, oy, mem)
   -- taller than a screen, or more than 3 screens, is still a flaw: paging cannot help it, or the page
   -- tries to hold a whole app. (Page overflow was the writer's most common refusal by far.)
   local room = bottom - top - Z.tap - Z.gap
+  -- A row too tall to share a screen with the title gets a screen of its own without it (bare); the
+  -- title stays on the others (it once left every screen for one such row).
   local function parts_of(live, ms, pin)
     local pin_h = pin and (ms[pin].h or ms[pin].min) + 4 or 0
     local parts, cur, used = {}, {}, 0
+    local function close() if #cur > 0 then parts[#parts + 1] = cur end cur, used = {}, 0 end
     for _, i in ipairs(live) do
       if i ~= pin then
         local h = ms[i].h or ms[i].min
-        if h + pin_h > room then return nil end
-        local need = (#cur > 0 and used + 4 or 0) + h
-        if #cur > 0 and need + pin_h > room then parts[#parts + 1], cur, need = cur, {}, h end
-        cur[#cur + 1], used = i, need
+        if h > room then return nil end
+        if h + pin_h > room then
+          close()
+          cur = {i, bare = true}
+          close()
+        else
+          local need = (#cur > 0 and used + 4 or 0) + h
+          if #cur > 0 and need + pin_h > room then close() need = h end
+          cur[#cur + 1], used = i, need
+        end
       end
     end
-    if #cur > 0 then parts[#parts + 1] = cur end
+    close()
     if #parts < 2 or #parts > 3 then return nil end
     return parts
   end
@@ -256,7 +271,8 @@ function page(p, ox, oy, mem)
     if not parts then return nil end
     local key = ('page %d,%d'):format(ox, oy)
     local at = (pen.page(key) or 0) % #parts + 1
-    local sub = {pin}
+    local sub = {}
+    if pin and not parts[at].bare then sub[1] = pin end
     for _, i in ipairs(parts[at]) do sub[#sub + 1] = i end
     local rows_at = {}
     for j, i in ipairs(sub) do rows_at[j] = list[i] end

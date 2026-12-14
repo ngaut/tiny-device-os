@@ -5,6 +5,7 @@ local theme = {}
 theme.colors = {
   bg=0x09111e, surface=0x1d3047, edge=0x415873, ink=0xf3f8ff,
   dim=0xb2c5dd, accent=0x68e3ce, warn=0xffcc71, danger=0xff9eab, rose=0x502538,
+  muted=0x7d91ab,   -- a disabled control's label: readable on surface (about 4:1), clearly not live
 }
 
 -- The screen contract, in full-screen pixels: the shell routes touches and places status by it;

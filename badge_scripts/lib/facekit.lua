@@ -249,43 +249,83 @@ local MOODS = {
   love = function(_, x, y) return heart(x, y) end,
 }
 
--- one eye's rows for a mood: {dy, x0, x1, ...} in pixels from its centre (left eye; the right
--- one is mirrored), sampled every few pixels; computed once per mood
-local function runs(shape, mood, w, h, side, squint)
+-- One eye's outline for a mood (the left eye; the right one is drawn mirrored): at N heights across
+-- the unit square, the x where the shape starts and stops, to a fraction of a pixel. xs holds them
+-- all, height i's from at[i] to at[i + 1] - 1. Too costly for one frame (or the shell's start), it
+-- is made a few heights at a time (outline_step) and kept.
+local N = 49
+local function outline(shape, mood, squint)
   local f = SHAPES[shape] or SHAPES.round
   if mood == 'love' then f = heart end
   local keep = MOODS[mood] or MOODS.neutral
-  local step = max(3, floor(max(w, h) / 12))
-  local out = {}
-  for py = -floor(h / 2), floor(h / 2), step do
-    local y = py / (h / 2)
-    local row, inside, start = {}, false, 0
-    for px = -floor(w / 2), floor(w / 2) + step, step do
-      local x = px / (w / 2)
-      local yy = squint and (y + 0.3) * 1.8 or y
-      local on = px <= floor(w / 2) and keep(f, x, yy, x * side) and true or false
-      if on and not inside then start, inside = px, true
-      elseif not on and inside then row[#row + 1] = start; row[#row + 1] = px; inside = false end
+  return {xs = {}, at = {}, i = 0, on = function(x, y)
+    local yy = squint and (y + 0.3) * 1.8 or y
+    return keep(f, x, yy, x) and true or false
+  end}
+end
+local function outline_step(o, heights)
+  local xs, at, on = o.xs, o.at, o.on
+  for _ = 1, heights do
+    if o.done then return true end
+    local i = o.i + 1
+    o.i = i
+    at[i] = #xs + 1
+    local y = -1 + 2 * (i - 1) / (N - 1)
+    local was, px = false, -1.3
+    for q = 0, 26 do
+      local x = -1.3 + q * 0.1
+      local now = on(x, y)
+      if now ~= was then
+        local lo, hi = px, x
+        for _ = 1, 7 do
+          local mid = (lo + hi) / 2
+          if on(mid, y) == was then lo = mid else hi = mid end
+        end
+        xs[#xs + 1] = (lo + hi) / 2
+        was = now
+      end
+      px = x
     end
-    if #row > 0 then out[#out + 1] = {py, row} end
+    if was then xs[#xs + 1] = 1.3 end
+    if i == N then at[N + 1], o.done, o.on = #xs + 1, true, nil end
   end
-  out.step = step
-  return out
+  return o.done
 end
 
-local function draw_runs(rs, cx, cy, k, scale, mirror, color)
-  local step = rs.step
-  local hgt = max(1, floor(step * k * scale + 0.999))
-  for i = 1, #rs do
-    local r = rs[i]
-    local y = floor(cy + r[1] * k * scale)
-    local row = r[2]
-    for j = 1, #row, 2 do
-      local a, b = row[j] * scale, row[j + 1] * scale
-      if mirror then a, b = -b, -a end
-      gfx.rect(floor(cx + a), y, max(1, floor(b - a)), hgt, color)
+-- Draw an outline at cx, cy, hw x hh pixels from its centre: a strip between each two heights, one
+-- gfx.poly of them all, which the kernel fills with smooth edges as one shape. The eyes were blocks
+-- four or five pixels tall: a staircase on every curve.
+local Q = {}
+local function draw_outline(o, cx, cy, hw, hh, mirror, color)
+  if not o or hh < 0.3 or hw < 0.5 then return end
+  local xs, at, q = o.xs, o.at, 0
+  local sx, step = mirror and -hw or hw, 2 * hh / (N - 1)
+  local ya = cy - hh
+  for i = 1, N - 1 do
+    local yb = ya + step
+    local a0, b0 = at[i], at[i + 1]
+    local na, nb = b0 - a0, at[i + 2] - b0
+    local ym = na == nb and yb or (ya + yb) / 2       -- (an edge appears: each height its half)
+    for j = 0, na - 1, 2 do
+      local l, r = xs[a0 + j], xs[a0 + j + 1]
+      local l2, r2 = l, r
+      if na == nb then l2, r2 = xs[b0 + j], xs[b0 + j + 1] end
+      Q[q + 1], Q[q + 2], Q[q + 3], Q[q + 4] = cx + l * sx, ya, cx + r * sx, ya
+      Q[q + 5], Q[q + 6], Q[q + 7], Q[q + 8] = cx + r2 * sx, ym, cx + l2 * sx, ym
+      q = q + 8
     end
+    if na ~= nb then
+      for j = 0, nb - 1, 2 do
+        local l, r = xs[b0 + j], xs[b0 + j + 1]
+        Q[q + 1], Q[q + 2], Q[q + 3], Q[q + 4] = cx + l * sx, ym, cx + r * sx, ym
+        Q[q + 5], Q[q + 6], Q[q + 7], Q[q + 8] = cx + r * sx, yb, cx + l * sx, yb
+        q = q + 8
+      end
+    end
+    ya = yb
   end
+  for k = #Q, q + 1, -1 do Q[k] = nil end
+  if q >= 8 then gfx.poly(Q, color, 4) end
 end
 
 -- ------------------------------------------------------------ backgrounds
@@ -573,14 +613,60 @@ function K.new(spec)
     return P
   end
 
-  local function eye_runs(mood, eshape, side, squint)
-    local key = mood .. eshape .. side .. (squint and 's' or '')
-    local r = cache[key]
-    if not r then
-      r = runs(eshape, mood, ew, eh, side, squint)
-      cache[key] = r
+  local pending = {}                              -- outlines being made, a few heights a frame
+  local function eye_outline(mood, eshape, squint)
+    local key = mood .. eshape .. (squint and 's' or '')
+    local o = cache[key]
+    if not o then
+      o = outline(eshape, mood, squint)
+      cache[key] = o
+      pending[#pending + 1] = o
     end
-    return r
+    if o.done then return o end
+    if pending[1] ~= o then                        -- (wanted on screen: it is made first, and faster)
+      for j = #pending, 1, -1 do if pending[j] == o then table.remove(pending, j) end end
+      table.insert(pending, 1, o)
+    end
+    o.wanted = true
+    local plain = cache['neutral' .. eshape]       -- (until it is made: the plain eye)
+    return plain and plain.done and plain or nil
+  end
+  local base = SHAPES[shape] and shape or 'round'
+  cache['neutral' .. base] = outline(base, 'neutral', false)
+  outline_step(cache['neutral' .. base], N)         -- (now: the face's first frame needs it)
+  for mood in pairs(MOODS) do
+    local es = type(moods[mood]) == 'table' and moods[mood].eyes or shape
+    if SHAPES[es] then eye_outline(mood, es, false) end
+  end
+  if SHAPES[shape] then eye_outline('thinking', shape, true) end
+  eye_outline('love', 'heart', false)
+  local function make_some()                      -- each frame: four more heights of the next one
+    local o = pending[1]
+    if o and outline_step(o, o.wanted and 6 or 4) then table.remove(pending, 1) end
+  end
+
+  -- What each eye shows when the mood changes: a quick blink, closing on the old shape and opening
+  -- on the new (220 ms); the eyes jumped from round to crescent at once. (Blending the shapes edge
+  -- by edge left holes and stray pieces half way.) Returns the outline and how open it is (0..1).
+  local MORPH_MS, shown = 220, {}
+  local function eye_now(i, target, t)
+    local m = shown[i]
+    if not m then m = {to = target} shown[i] = m end
+    if target and target ~= m.to then
+      local open = 1
+      if m.from then                              -- (mid-way: from how far it already closed)
+        local f = (t - m.t0) / MORPH_MS
+        if f < 0.5 then open = 1 - f * 2 else m.from = m.to open = 0 end
+      end
+      m.from, m.to, m.t0 = m.from or m.to, target, t - (1 - open) * MORPH_MS / 2
+    end
+    if m.from then
+      local f = (t - m.t0) / MORPH_MS
+      if f >= 1 or f < 0 then m.from = nil
+      elseif f < 0.5 then return m.from, max(0.08, 1 - f * 2)
+      else return m.to, max(0.08, f * 2 - 1) end
+    end
+    return m.to, 1
   end
 
   local MOOD_GLYPHS = {surprised = {'O', 'O'}, angry = {'>', '<'}, sleepy = {'-', '-'},
@@ -619,12 +705,11 @@ function K.new(spec)
       return w
     end
     local squint = mood == 'thinking' and i == 2
-    local rs = eye_runs(mood, eshape, 1, squint)
-    draw_runs(rs, cx, cy, k, scale, i == 2, color)
-    if e.highlight ~= false and k > 0.6 and (mood == 'neutral' or mood == 'surprised' or mood == 'thinking') then
-      local hs = max(3, floor(size * 0.16 * scale))
-      local hx = i == 1 and cx - floor(ew * 0.28 * scale) or cx - floor(ew * 0.28 * scale)
-      gfx.rect(hx, cy - floor(eh * 0.3 * scale), hs, hs, pal.accent)
+    local o, open = eye_now(i, eye_outline(mood, eshape, squint), t)
+    draw_outline(o, cx, cy, ew / 2 * scale, eh / 2 * k * open * scale, i == 2, color)
+    if e.highlight ~= false and k * open > 0.6 and (mood == 'neutral' or mood == 'surprised' or mood == 'thinking') then
+      local hr = max(2, floor(size * 0.08 * scale))         -- a round glint, up and to the left
+      gfx.circle(cx - floor(ew * 0.22 * scale), cy - floor(eh * 0.22 * scale), hr, pal.accent, true)
     end
   end
 
@@ -638,18 +723,19 @@ function K.new(spec)
     local inner = i == 1 and 1 or -1              -- toward the nose
     local tilt = mood == 'angry' and 6 or mood == 'sad' and -6 or 0
     if mood == 'thinking' and i == 1 then by = by - 6 end
-    for s = 0, 2 do                               -- three steps make the slant
-      local x = cx - bw // 2 + s * bw // 3
-      local f = (s - 1) * inner                   -- -1 outer .. 1 inner
-      gfx.rect(x, by + floor(f * tilt / 2), bw // 3 + 1, th, color)
-    end
+    local h = th // 2                             -- one slanted stroke, round at its ends
+    gfx.line(cx - bw // 2 + h, by + h - inner * tilt // 2, cx + bw // 2 - h, by + h + inner * tilt // 2, color, th)
   end
 
-  local function curve(cx, cy, w, bend, color, th)
-    local n = 9
-    for i = 0, n - 1 do
-      local u = i / (n - 1) * 2 - 1
-      gfx.rect(floor(cx - w / 2 + i * w / n), floor(cy - bend * (u * u - 0.5)), floor(w / n) + 1, th, color)
+  local function curve(cx, cy, w, bend, color, th)          -- a smooth stroke through 9 points
+    local n, h = 8, th // 2
+    local w2 = w - th
+    local px, py
+    for i = 0, n do
+      local u = i / n * 2 - 1
+      local x, y = floor(cx - w2 / 2 + i * w2 / n + 0.5), floor(cy + h - bend * (u * u - 0.5) + 0.5)
+      if px then gfx.line(px, py, x, y, color, th) end
+      px, py = x, y
     end
   end
 
@@ -662,7 +748,7 @@ function K.new(spec)
         if morph == 0 then wletter(tostring(m.letter or 'O'), 120, my, 28, color, w)
         else swarm('m', tostring(m.letter or 'O'), 120, my, 28, color, w, dt, {eq = level / 100}, t) end
       else
-        gfx.rect(120 - floor(mw * 0.3), my - o // 2, floor(mw * 0.6), o, color)
+        gfx.rect(120 - floor(mw * 0.3), my - o // 2, floor(mw * 0.6), o, color, min(o // 2, 8))
       end
       return
     end
@@ -680,15 +766,17 @@ function K.new(spec)
     local th = max(3, floor(mw / 14))
     if mood == 'thinking' or ms == 'dots' then
       local k = (t // 300) % 3
-      for i = 0, 2 do gfx.rect(106 + i * 12, my - 3, 7, 7, (i == k or ms == 'dots' and mood ~= 'thinking') and color or S.dim) end
+      for i = 0, 2 do gfx.circle(109 + i * 12, my, 4, (i == k or ms == 'dots' and mood ~= 'thinking') and color or S.dim, true) end
     elseif mood == 'surprised' then
-      gfx.rect(114, my - 9, 12, 3, color) gfx.rect(114, my + 6, 12, 3, color)
-      gfx.rect(111, my - 6, 3, 12, color) gfx.rect(126, my - 6, 3, 12, color)
+      gfx.circle(120, my, 9, color, false, 3)
     elseif mood == 'love' then
-      draw_runs(eye_runs('love', 'heart', 1, false), 120, my, 1, 0.35, false, color)
+      draw_outline(eye_outline('love', 'heart', false), 120, my, ew / 2 * 0.35, eh / 2 * 0.35, false, color)
     elseif ms == 'wave' then
+      local px, py
       for i = 0, 10 do
-        gfx.rect(floor(120 - mw / 2 + i * mw / 11), floor(my + 4 * sin(i * 0.9 + t / 220)), floor(mw / 11) + 1, th, color)
+        local x, y = floor(120 - mw / 2 + th / 2 + i * (mw - th) / 10 + 0.5), floor(my + th / 2 + 4 * sin(i * 0.9 + t / 220) + 0.5)
+        if px then gfx.line(px, py, x, y, color, th) end
+        px, py = x, y
       end
     else
       local bend = mood == 'happy' and 14 or mood == 'sad' and -12 or 0
@@ -720,6 +808,7 @@ function K.new(spec)
   function style.background() return S.bg end   -- (around the face: the round screen's rim)
   function style.draw(s, dt)
     local t, mood, phase, level = s.t or 0, s.mood or 'neutral', s.phase or 'idle', s.level or 0
+    make_some()
     local fdt = min(0.1, max(0, (s.dt or dt or 33) / 1000))
     local mm = type(moods[mood]) == 'table' and moods[mood] or {}
     local color = col(mm.color, pal.main)
@@ -755,19 +844,20 @@ function K.new(spec)
           local ph = ((t + i * 700) % 1500) / 1500
           local tx, ty = floor(q.x + (i == 1 and 10 or -10)), floor(q.y + half + 4 + ph * ph * 80)
           local tc = mix(pal.tear, S.bg, ph * 0.7)
-          gfx.rect(tx - 1, ty, 3, 3, tc) gfx.rect(tx - 3, ty + 3, 7, 7, tc) gfx.rect(tx - 2, ty + 10, 5, 2, tc)
+          gfx.circle(tx, ty + 2, 2, tc, true) gfx.circle(tx, ty + 7, 4, tc, true)
         end
       elseif mood == 'sleepy' then                -- z z Z drift up
         for q = 0, 2 do
           local ph = (t / 2200 + q / 3) % 1
-          letter('Z', floor(E[2].x + 12 + ph * 26), floor(E[2].y - 26 - ph * 62), 14 + floor(ph * 21),
-            mix(color, S.bg, ph * ph), 1)
+          local zs = 14 + floor(ph * 21)
+          gfx.text(floor(E[2].x + 12 + ph * 26), floor(E[2].y - 26 - ph * 62 - zs / 2), 'Z', mix(color, S.bg, ph * ph), zs, 'center')
         end
       elseif mood == 'love' then                  -- small hearts float up
         for q = 0, 1 do
           local ph = (t / 1700 + q / 2) % 1
-          letter('\u{2665}', floor(120 + sin(ph * 6 + q * 2) * 50), floor(225 - ph * 170), 14 + floor(ph * 14),
-            mix(color, S.bg, ph * ph), 1)
+          local hs = (14 + ph * 14) / 2
+          draw_outline(eye_outline('love', 'heart', false), 120 + sin(ph * 6 + q * 2) * 50, 225 - ph * 170, hs, hs,
+            false, mix(color, S.bg, ph * ph))
         end
       end
       if phase == 'thinking' then                 -- replication: a block of data hops eye to eye
@@ -778,7 +868,7 @@ function K.new(spec)
           local x = a.x + (b.x - a.x) * f
           local y = a.y - half - 14 - sin(math.pi * f) * 30
           local sz = 7 - tr * 2
-          gfx.rect(floor(x - sz / 2), floor(y - sz / 2), sz, sz, tr == 0 and pal.accent or mix(pal.accent, S.bg, tr * 0.35))
+          gfx.rect(floor(x - sz / 2), floor(y - sz / 2), sz, sz, tr == 0 and pal.accent or mix(pal.accent, S.bg, tr * 0.35), sz // 3)
         end
       end
       if mood == 'neutral' and phase == 'idle' then   -- now and then a letter rebalances

@@ -29,16 +29,20 @@ local function build_labels()
   local function fit(i,e)
     -- Resolve collisions after fitting to the actual font, across all
     -- pages and folders. A user's label gets first choice of the space.
-    local label=C.fit(e.name,16,76)
+    -- A name too long at 16 px is shown smaller, down to 13, before it is cut: most were cut
+    -- ("Tip Calc...", "Habits ...") that fit whole a little smaller.
+    local size=16
+    while size>13 and (gfx.measure(e.name,size))>76 do size=size==16 and 14 or 13 end
+    local label=C.fit(e.name,size,76)
     local key=label:lower()
     local n=i
     while used[label:lower()] do
-      label=C.fit(e.name,16,76,' '..n)
+      label=C.fit(e.name,size,76,' '..n)
       n=math.max(n+1,next_number[key] or 0)
       next_number[key]=n
     end
     used[label:lower()]=true
-    e.short=label
+    e.short,e.size=label,size
   end
   -- Measuring long names needs several font calls each. Bound that work
   -- when a revision or rename rebuilds the directory on a frame callback.
@@ -112,7 +116,7 @@ local function grid_page()
   C.tiles(tabs,folder,inbox_count)
   for slot=0,5 do
     local id=tiles[page*6+slot+1]
-    if id then C.tile(slot,id,selected[id],id==active,labels[id].short,folder==1 and lib.update(id)) end
+    if id then C.tile(slot,id,selected[id],id==active,labels[id].short,folder==1 and lib.update(id),labels[id].size) end
   end
   if #tiles==0 then
     C.symbol(82,'apps')

@@ -101,6 +101,7 @@ clear = "(color)  inside a canvas node: the part being repainted"
 pixels = "(x, y, w, h, rgb565_le)  inside a canvas node"
 indexed = "(x, y, w, h, byte_indices, rgb565_le_palette [, mirrored])  inside a canvas node"
 text = "(x, y, text, color [, size [, align]]) -> width  inside a canvas node; size 8 to 200"
+poly = "({x1, y1, x2, y2, ...}, color [, n])  inside a canvas node: a filled polygon with smooth edges; n: polygons of n points each, filled as one shape"
 
 [lua.scene]                     # gfx.scene's nodes: kind = fields after the kind
 rect = "x, y, w, h, color [, radius]"
@@ -113,6 +114,7 @@ pixels = "x, y, w, h, rgb565_le"
 indexed = "x, y, w, h, indices, palette [, mirrored]"
 canvas = "x, y, w, h, draw(w, h), rev"
 image = "x, y, w, h, key  a picture the host keeps (the shell's tile icons and previews)"
+poly = "{x1, y1, x2, y2, ...}, color [, n]  a filled shape with smooth edges; n: polygons of n points each, as one shape"
 
 [lua.store]                     # the app's own small store on the badge: kept across restarts, reboots and
                                 # in-place updates of a Kept app, erased with the app (app_state.c); the
@@ -134,7 +136,7 @@ wake_word = "() -> ready  local Jarvis wake recognition is running"
 home = "()  stop the app (it stays in Kept)"
 power = "(how)  off (when the key is let go) | sleep"
 forget = "()  pair again"
-gesture = "(name)  to Jarvis and the app's on('gesture')"
+gesture = "(name [, app_only])  to Jarvis and the app's on('gesture'); app_only: the app's alone (swipe_left, swipe_right: a sideways swipe across it)"
 input = "() -> {finger, key}  down now (a timer that ran late must not take a press that ended)"
 frame_rate = "(fps [, app_fps])  target frame rates, 0 to 60: the shell's (30 at startup) and a showing app's (60 until set; the kernel gives a hidden app none)"
 sensors = "(imu, mic [, moving_ms, still_ms])  what the shell uses now: the motion sensor (its motion events, one every moving_ms while the badge moves and still_ms while it is still, 20..2000) and microphone capture; a running wake detector or physical press keeps the microphone active, and app imu() keeps motion active"

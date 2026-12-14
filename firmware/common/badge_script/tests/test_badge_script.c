@@ -595,6 +595,26 @@ static void test_scene(badge_script_t *s)
         "n[2] = {'rect', 10, 10, 5, 5, 'red'} gfx.scene(n) n[2] = nil gfx.scene(n) print('runs', runs)");
     CHECK(!e && strstr(logbuf, "runs\t3") && sq(12, 12) == 0xffff && repainted() == 25, "repainted under a removed node: %s %d", logbuf, repainted());
 
+    /* gfx.poly: solid inside, a half-covered edge pixel blended, and pieces filled as one shape (n):
+       two strips meeting inside a pixel row leave no seam there. */
+    reset();
+    e = badge_script_load(s, "poly", RT
+        "local function draw() gfx.clear('#000000') gfx.poly({10, 10, 30.5, 10, 30.5, 30, 10, 30}, '#ffffff') "
+        "  gfx.poly({40, 40, 60, 40, 60, 50.5, 40, 50.5,  40, 50.5, 60, 50.5, 60, 60, 40, 60}, '#ffffff', 4) end "
+        "gfx.scene({{'canvas', 0, 0, 100, 100, draw, 1}}) "
+        "print('bad', pcall(gfx.poly, {1, 2}, 'red'))");
+    {
+        uint16_t edge = sq(30, 20), seam = sq(50, 50);
+        CHECK(!e && sq(20, 20) == 0xffff && sq(31, 20) == 0 && edge != 0 && edge != 0xffff && seam == 0xffff,
+              "gfx.poly: inside %04x, half edge %04x, seam %04x: %s", sq(20, 20), edge, seam, e ? e : "");
+    }
+
+    /* The poly scene node: a filled shape in a scene, its edges smooth, its points not rounded. */
+    reset();
+    e = badge_script_load(s, "polynode", "gfx.scene({{'poly', {10, 10, 30.5, 10, 30.5, 30, 10, 30}, '#ffffff'}})");
+    CHECK(!e && sq(20, 20) == 0xffff && sq(30, 20) != 0 && sq(30, 20) != 0xffff && sq(31, 20) == 0,
+          "poly node: inside %04x, half edge %04x: %s", sq(20, 20), sq(30, 20), e ? e : "");
+
     /* Clipping: text and shapes never paint outside the dirty rectangle (a neighbour keeps its pixels). */
     reset();
     e = badge_script_load(s, "clip", RT

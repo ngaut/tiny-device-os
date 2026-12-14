@@ -57,6 +57,7 @@ JOBS = [
     ("review_rules", "quick", "python3 tests/test_review_rules.py"),        # REVIEW.md's format
     ("suite_map", "quick", "python3 tests/test_run_suite.py"),              # --changed's table
     ("shell_policy", "quick", f"{PY} -m unittest tests.test_shell_policy"),
+    ("ui_cost", "quick", f"{PY} -m unittest tests.test_ui_cost"),       # facekit within the badge's limits
     ("appkit_drag", "quick", f"{PY} -m unittest tests.test_appkit_drag"),
     ("ignore_build", "quick", f"{PY} -m unittest tests.test_ignore_build"),
     ("script_sync", "quick", f"{PY} tests/test_script_sync.py"),
@@ -89,8 +90,8 @@ JOBS = [
     ("app_state", "quick", f"{CC_ASAN} {FW}/tests/host/test_app_state.c {FW}/main/app_state.c "
                            f"{FW}/tests/host/jv_port_host.c -o {T}/helmet_app_state && {T}/helmet_app_state"),
     ("small_c", "quick", " && ".join(
-        f"cc -std=c11 {'-fsanitize=address,undefined ' if n == 'thumbnail' else ''}{FW}/tests/host/test_{n}.c "
-        f"-o {T}/helmet_{n} && {T}/helmet_{n}" for n in ("thumbnail", "touch_irq", "frame_clock", "wifi_retry"))),
+        f"cc -std=c11 {'-fsanitize=address,undefined ' if n in ('thumbnail', 'raster') else ''}-I{FW}/../common/badge_script/include {FW}/tests/host/test_{n}.c -lm "
+        f"-o {T}/helmet_{n} && {T}/helmet_{n}" for n in ("thumbnail", "touch_irq", "frame_clock", "wifi_retry", "raster"))),
 
     ("e2e", "full", f"{PY} tests/test_e2e.py"),
     ("badge_client", "full", f"{PY} -u tests/test_badge_client.py"),
@@ -159,6 +160,7 @@ CHANGED = [
     ("tests/fixtures/xiangqi.lua", ("chess_app",)),
     ("tests/fixtures/preview_swatch.lua", ("native_journeys", "jarvis_units")),
     ("tests/shell_policy.lua", ("shell_policy",)),
+    ("tests/face_cost.lua", ("ui_cost",)),
     ("tests/appkit_drag.lua", ("appkit_drag",)),
     ("tests/writer_tape/*.jsonl", ("writer_replay",)),
     ("badge_scripts/templates/*.lua", ("templates", "release_inputs", "cloud")),

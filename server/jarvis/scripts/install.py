@@ -86,10 +86,13 @@ def retired(ctx, names):
 
 
 async def sync_files(sess, ctx):
-    """Sync available libraries, and remove those Jarvis no longer has (retired)."""
+    """Sync available libraries and the check's samples, and remove those Jarvis no longer has
+    (retired)."""
     async with sess.files_lock:
-        todo = [(n, d) for n, d in libs(ctx).items() if sess.files.get(n) != hashlib.sha256(d).hexdigest()]
-        todo += [(n, b"") for n in retired(ctx, sess.files) if sess.files.get(n)]     # (empty removes it)
+        keep = libs(ctx) | samples.files(sess)
+        todo = [(n, d) for n, d in keep.items() if sess.files.get(n) != hashlib.sha256(d).hexdigest()]
+        gone = set(retired(ctx, sess.files)) | {samples.NAME}         # (the samples go with the install)
+        todo += [(n, b"") for n in sorted(gone) if sess.files.get(n) and n not in keep]   # (empty removes it)
         if not todo:
             return None
         key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
@@ -142,7 +145,29 @@ def sha(code):
 
 async def try_on(sess, ctx, code, *, target=None, command=None):
     """Send `code` to this badge and wait for its answer: None when it runs it, else the error (the
-    badge checks an app before it runs it: badge_scripts/DESIGN.md)."""
+    badge checks an app before it runs it: badge_scripts/DESIGN.md). The check may first ask what a
+    URL the app fetches answers (samples.py): fetched, and the app tried on again."""
+    learn = samples.fetches(code) and getattr(sess, "files", None) is not None
+    err = None
+    try:
+        for round_ in range(samples.ROUNDS + 1):
+            sess.samples_on, sess.samples_last = learn, round_ == samples.ROUNDS    # last: the rest answer {}
+            err = await _try_once(sess, ctx, code, target=target, command=command)
+            url = samples.wanted(err) if learn and not sess.samples_last else None
+            if not url:
+                return err
+            await samples.learn(sess, ctx, url)
+        return err
+    finally:
+        if getattr(sess, "samples_on", False):
+            sess.samples_on = False
+            try:
+                await sync_files(sess, ctx)             # (an install from Kept answers {} again)
+            except Exception as e:                      # noqa: BLE001 (the next sync retries)
+                log.warning("badge: the check's samples not removed: %r", e)
+
+
+async def _try_once(sess, ctx, code, *, target=None, command=None):
     async with sess.install_lock:
         fut = sess.script_waiter = asyncio.get_running_loop().create_future()
         try:
@@ -150,8 +175,10 @@ async def try_on(sess, ctx, code, *, target=None, command=None):
                 return sess.script_error or "this badge does not run scripts"
             answer = await asyncio.wait_for(fut, transfer_wait(code, install=bool(code)))
         except asyncio.TimeoutError:
-            # A late answer may already have arrived as the hello's script: then it runs this app.
-            return None if code and sess.script_hash == sha(code) else "the badge did not answer"
+            # A late answer may already have arrived as the hello's script: then it runs this app. Or
+            # the link dropped with the answer on it and the badge came back on a new connection,
+            # whose hello names the app (an install said "did not answer" though the app ran).
+            return None if code and runs_now(ctx, sess, code) else "the badge did not answer"
         finally:
             sess.script_waiter = None
         if answer.get("ok") and sess.script_hash != sha(code):
@@ -159,6 +186,13 @@ async def try_on(sess, ctx, code, *, target=None, command=None):
     if not answer.get("ok"):
         return answer.get("error") or "refused"
     return None
+
+
+def runs_now(ctx, sess, code):
+    """Does this badge run `code`, on this connection or on the one it came back on?"""
+    digest = sha(code)
+    return any(getattr(s, "script_hash", None) == digest for s in (sess, *ctx.get("sessions", {}).values())
+               if s is sess or (getattr(s, "device", None) and s.device == sess.device))
 
 
 def _events(ctx):
@@ -463,6 +497,8 @@ def setup(app, ctx_key):
         if not isinstance(allow, list) or any(a not in grants.PERMS for a in allow):
             return web.json_response({"ok": False, "error": f"allow: a list of {', '.join(grants.PERMS)}"}, status=400)
         sessions = list(_sessions(ctx))
+        if not sessions:                          # (a badge gone offline: it once said ok, sent to nobody)
+            return web.json_response({"ok": False, "error": "the badge is not online", "sent": []}, status=409)
         if not any(_runs(ctx, s, ctx.get("admin_app")) for s in sessions):
             ctx.pop("admin_app", None)            # not open: a new app (its old id may be in Kept)
         app = as_app(ctx, code, b.get("title"))
@@ -523,4 +559,4 @@ async def settled(sess, wait=120.0):
 
 
 # Called at run time only; imported last because they read this module's constants.
-from . import runtime, widgets  # noqa: E402
+from . import runtime, samples, widgets  # noqa: E402

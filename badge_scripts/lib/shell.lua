@@ -439,6 +439,7 @@ rt.on('finger',function(state,x,y,at)
     elseif v=='question' then widgets.cancel()
     else widgets.tap('dismiss') end
   elseif action=='page' then apps.swipe(dx)
+  elseif action=='app_swipe' then rt.sys('gesture',dx<0 and 'swipe_left' or 'swipe_right',true)   -- (the app's alone)
   elseif action=='activate' then activate(v,p.id,held)
   elseif action=='app_tap' then
     -- A deliberate stationary press still activates on release.

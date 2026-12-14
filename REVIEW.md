@@ -200,7 +200,38 @@ try: `tilt` (an app's pose), `move` (a gesture motion where the fused pose comes
 detector sees it) and `mic` (what `mic_level()` reads). Status names what is injected (usb-2). A
 Sensor Lab's gestures and clap counter went untested until these existed.
 
-## net: Wi-Fi, Cloud and retries
+### usb-18
+- paths: `firmware/ear-voice/main/usb_link.c`, `firmware/ear-voice/main/usb_owner.c`, `scripts/usb_secure.py`, `server/jarvis/scripts/install.py`
+- tests: `tests/test_badge_workspaces.py`
+
+The badge ends its encrypted USB session only on evidence that lasts: ESP-IDF's "connected" flag
+turns false after one 10 ms tick without the host's 1 ms frames (its 3 ms tolerance is 0 ticks at
+100 Hz), and one such look ended the session about 6 s after the link woke, so the first install's
+answer never came (4 in 5; with or without a screenshot on the wire). USB counts as unplugged after
+0.5 s of it, and a write's stall counts only the time spent waiting (a flash write freezes tasks).
+Every end records why (`usb_owner_ended`), logged as the session goes, and the next session first
+replays the last log lines, which went out on the dying link before. An install whose answer was lost
+with a dropped link counts when the badge comes back running it (`install.runs_now`). Test a USB
+change with installs right after the screen wakes, and with a screenshot during the install: about 1
+in 10 such installs still ends the session on a corrupt packet the Mac reads (about 120 bytes, a
+valid record start, the badge seeing no error); the Mac's error says what the packet was.
+
+### usb-19
+- paths: `scripts/usb_secure.py`
+
+A corrupt packet from the badge is saved raw with the three before it (`logs/usb_corrupt/`, encrypted
+bytes, private) as the session ends: they show whether bytes went missing, came twice or ran two
+packets together. The drops so far came as a voice turn ended while the screen was being mirrored
+(twice exactly 1045 bytes where a packet is at most 1030); read a dump before changing the link.
+
+### usb-20
+- paths: `scripts/usb_broker.py`
+- tests: `tests/test_usb_debug_transport.py`
+
+After a session that dropped moments ago (under 20 s) with the badge awake, the broker sends hellos at
+once instead of first asking the badge's screen whether it rests: the question waited behind the screen
+mirror's frames, and the badge stayed off Jarvis 10 s after every drop. A badge first found, or one that
+dropped while resting, is still asked.
 
 ### net-1
 - paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/wifi_retry.h`, `badge_scripts/lib/wifi.lua`
@@ -370,6 +401,24 @@ Every drag an app is given ends, with `up` or `cancel`: one still open when the 
 down, or 300 ms after the finger has left (`rt.touch()`), is cancelled and logged. A Sensor Lab that
 waited for the end of a drag stopped reading motion; its release was lost once and never found.
 
+### touch-14
+- paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/appkit.lua`, `firmware/ear-voice/main/lua_runtime.c`
+- tests: `tests/test_shell_policy.py`
+
+A sideways swipe across an app (as far as Kept's page turn, mostly across) turns a paged screen's page,
+as its "1/2 ›" does; else the app gets it as a gesture (swipe_left, swipe_right). It goes to the app
+alone (`sys('gesture', name, true)`): a gesture to Jarvis wakes a resting Cloud link. A swipe right after
+a drag the app was given is that drag's, not a page turn.
+
+### touch-15
+- paths: `badge_scripts/lib/appkit.lua`
+- tests: `tests/test_appkit_drag.py`
+
+A press shows while the finger is down: the control's pill is lighter (darker when it is light) until
+the finger lifts or slides 24 px off, recoloured in the finished scene (a copy of its node, so the
+layout's reuse never keeps it). A tap acted only on release, and nothing said the press was felt.
+Disabled controls and drawings that take drags never light.
+
 ## shell: the system shell over apps
 
 ### shell-1
@@ -535,6 +584,46 @@ screen is for: the main button on another screen is a working button in the bott
 choices never page one at a time, and a page that fits again forgets its paging. Try a paged app on
 the badge: an answer and its Next, a keypad and its value.
 
+### ui-14
+- paths: `badge_scripts/lib/ui.lua`
+- tests: `tests/test_app_corpus.py`
+
+A builder called wrong says how it is called, at the app's line (the builders tail-call `node`, so
+the app is level 2): `ui.dots(5)` failed deep in the library with no widget named, and
+`ui.checks(items, done)` or `ui.segments(items, 'id')` were silently ignored and passed the check.
+
+### ui-15
+- paths: `badge_scripts/lib/rows.lua`
+- tests: `tests/test_app_corpus.py`
+
+Try a widget with the data an app really shows, not only small positive numbers: a chart of winter
+temperatures drew its negatives as 0 (a flat line with spikes), and twelve month labels were all cut,
+which the check refused. Its scale includes 0 and the negatives, and its labels thin out.
+
+### ui-16
+- paths: `badge_scripts/lib/apps.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/theme.lua`, `badge_scripts/lib/rows.lua`
+
+Text a wearer must read stays readable: a Kept name too long at 16 px is shown at 14 or 13 before it is
+cut (most were cut that fit a little smaller; at 78 px wide neighbours touched, so 76), and a disabled
+button's label is `muted` (about 4:1 on its pill; the edge colour was 1.75:1). Look at the screen on the
+badge after such a change, and test with long Latin and Chinese names.
+
+### ui-17
+- paths: `badge_scripts/lib/ui.lua`, `badge_scripts/lib/rows.lua`
+- tests: `tests/test_app_corpus.py`
+
+A builder never drops what an app gives it in silence, and a stricter one keeps the apps already kept
+working: a game's field passed its shapes as `shapes = list`, which `ui.group` ignored, so the field
+was blank; now named children are an error that shows the form. `ui.choices(items, id)` (a chosen
+city) was ignored, then an error that broke kept apps on every tap; it lights that choice. Replay the
+vault (`scripts/writer_replay.py --vault`) before making a builder stricter.
+
+### ui-18
+- paths: `badge_scripts/lib/rows.lua`
+
+A chart says how much, not only how things compare: its peak's value stands above it, small, with room
+kept for it (`peak = false` leaves it out); try it with negative, decimal and large values.
+
 ## gfx: drawing, previews and status rings
 
 ### gfx-1
@@ -592,6 +681,37 @@ its initial, read the badge log for the preview's error.
 
 Force a grid repaint while a tile is held: cached thumbnails wait for the grid to paint, and
 release restores the running or selected marker.
+
+### gfx-9
+- paths: `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/thumbnail.h`, `firmware/ear-voice/main/lua_runtime.c`
+- tests: `tests/test_xiangqi_touch.py`, `firmware/ear-voice/tests/host/test_thumbnail.c`
+
+Shape edges are smooth: a pixel an edge of a disc, ring, arc, rounded rectangle or thick line crosses
+is blended with what is under it by how much the shape covers it (hard edges stepped on every pill and
+ring), and so are a Home tile icon's round corners (`thumbnail.h` icon_cover). Interiors stay solid
+runs, so only edge pixels cost more; the outer size is as before. A test
+that reads a shape's pixels allows blended edge colours (a 3 px ring is exactly its colour only in
+its middle), and a repaint must draw what is under a shape before it (the scene fills the background
+first).
+
+### gfx-10
+- paths: `badge_scripts/lib/facekit.lua`, `firmware/common/badge_script/badge_script.c`, `abi/kernel.toml`
+- tests: `firmware/common/badge_script/tests/test_badge_script.c`
+
+Home's face is smooth: an eye is a mood's outline (made a few heights a frame, the neutral one at
+start; a mood change is a quick blink, closing on the old shape and opening on the new: blending two
+shapes edge by edge left holes and stray pieces half way) sent as one `gfx.poly` of strips, which the kernel fills with smooth edges as one shape (strips
+blended one by one leave seams; points rounded to whole pixels stepped again). Count a face change's
+Lua instructions on the host before installing it: the shell's start may spend 200 000 and a frame
+60 000, and a UI that goes over is refused on install (an outline made in one frame was).
+
+### gfx-11
+- paths: `firmware/common/badge_script/raster.c`, `firmware/common/badge_script/include/badge_raster.h`, `firmware/common/badge_script/badge_script.c`
+- tests: `firmware/ear-voice/tests/host/test_raster.c`, `firmware/common/badge_script/tests/test_badge_script.c`
+
+The vector shapes live in raster.c with no Lua (a frame buffer, a clip, a work callback, scratch);
+badge_script.c's gfx calls and scene nodes draw through it. Test a shape change there alone
+(test_raster.c), and add raster.c to every build that compiles badge_script.c.
 
 ## text: fonts and glyphs
 
@@ -961,6 +1081,21 @@ Give an app the truth it would otherwise make up. `brightness()` returns the lev
 shown (its own while it holds one, else the wearer's): without it a Sensor Lab invented 50%,
 showed it and set it on every start.
 
+### gen-21
+- paths: `badge_scripts/lib/appkit.lua`, `badge_scripts/README.md`, `server/jarvis/scripts/prompts.py`
+
+An answer's shape is documented where the writer and app authors read it (README, the permission
+prompt), and a failure looks like one: an HTTP 404 or 500 from `fx.fetch` arrived as `ok = true`
+with the error page as its value; it is `ok = false`, `error = 'HTTP 404'`, the body still in `value`.
+
+### gen-22
+- paths: `scripts/writer_replay.py`, `tests/writer_tape/accepted.jsonl`
+
+A recorded answer the platform now refuses on purpose (a rule added since caught a real bug in it) is
+named in `tests/writer_tape/accepted.jsonl` by its code's fingerprint, the rule and why, and counts as
+refused, not REGRESSED, so a new REGRESSED stands out. Never put a request's words there: the local
+tape holds the wearer's.
+
 ## check: the app check
 
 ### check-1
@@ -1007,7 +1142,7 @@ the simulator or on the badge too.
 Before changing the ui library, the writer's lint or the check, replay what the model wrote
 (`.venv/bin/python scripts/writer_replay.py`, plus `--vault`): a REGRESSED answer is an app the model
 got right that the platform now refuses. The host's `check_app` and the badge share their limits
-(`BADGE_SCRIPT_APP_MEMORY`).
+(`BADGE_SCRIPT_CHECK_MEMORY`, 768 KB: the app plus the check; a running app has `BADGE_SCRIPT_APP_MEMORY`, 512 KB).
 
 ### check-7
 - paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/layout.lua`
@@ -1051,6 +1186,49 @@ A screen showing the time (a time standing alone, not under a label like Started
 shows it right a minute later: the check's clock and battery move on, only the ticks the app asks
 for run, and an unchanged one is `ux-stale`. A Sensor Lab read both once at start, and its Status
 screen asked for no ticks.
+
+### check-12
+- paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/samples.py`, `server/jarvis/scripts/install.py`, `firmware/ear-voice/tests/host/check_app.c`
+- tests: `tests/test_app_corpus.py`
+
+The check judges the screen that shows fetched data, with what the URL really answered (the
+`samples` library; `ux-sample` while Jarvis tries the app on): answered `{}`, a weather app passed
+on its empty screen with every reading on its data screen cut short, and a planted crash there passed
+too. The library is on the badge only while Jarvis tries an app on and is removed explicitly (the
+retired-library path keeps files when Jarvis has no library folder: a switch left behind refused an
+app that fetched seven URLs), so an install from Kept never stops at `ux-sample`; samples stay small
+(the check loads them into the app's 512 KiB).
+
+### check-13
+- paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/prompts.py`
+- tests: `tests/test_app_corpus.py`
+
+What a frame costs includes the pixels the badge repaints, not only the Lua: a game whose 360 px canvas
+was redrawn every frame ran at 12 frames a second while the check counted 1,000 instructions, and the
+writer's own example game was such a canvas. Measure a game's frame rate on the badge after changing
+the cost (`PX_US`) or the example.
+
+### check-14
+- paths: `badge_scripts/lib/check.lua`
+- tests: `tests/test_app_corpus.py`
+
+The check runs a canvas's draw function whenever its rev changes, as the badge repaints it, through a
+gfx that checks each call's arguments and paints nothing: a crash in draw passed the check (it only
+laid screens out) and the app failed as it started on the badge.
+
+### check-15
+- paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/check.lua`
+- tests: `tests/test_app_corpus.py`
+
+A group that takes a page row and draws nothing is `ux-empty`: the wearer sees a blank where a game
+field or drawing should be, and the check passed a game whose field was empty.
+
+### check-16
+- paths: `firmware/common/badge_script/include/badge_script.h`, `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/tests/host/check_app.c`
+
+The check's sandbox has its own memory (`BADGE_SCRIPT_CHECK_MEMORY`, 768 KB), the app plus the check's
+code and exploration: at the app's 512 KB a 16 KB app peaked at 382 KB in the check, so a large app
+would fail a check it runs fine without. The badge and check_app keep the same limit.
 
 ## apps: Kept apps, versions, stores and sources
 
@@ -1257,6 +1435,21 @@ attempt is not one. The attempt's source is still written for the badge to ask b
 Every install path keeps a version in the vault only after a badge accepts it: the admin install
 (`/api/script`) kept refused code as an app to restore, as the writer once did (apps-27).
 
+### apps-29
+- paths: `server/jarvis/scripts/install.py`
+- tests: `tests/test_badge_workspaces.py`
+
+An install no badge took is not a success: `/api/script` for a badge gone offline (its workspace
+stays) answered `ok` with `"sent": []`, and recorded the app's revision and permissions as if it ran.
+
+### apps-30
+- paths: `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/app_host.c`, `firmware/common/app_data_store/app_data_store.c`
+
+Installing a Jarvis app that is already in Kept (its id) while it is not open updates its slot, as an
+edit does; it failed as "check badge storage". A failed save says which: Kept full, the partition full
+(with the KB left), or else; and the store logs why a file was not saved. Try an install of an app
+already kept, and one on a nearly full badge.
+
 ## release: UI packages, the kernel interface and firmware builds
 
 ### release-1
@@ -1317,6 +1510,14 @@ TLS link.
 Jarvis Cloud builds only when a container input changed since the last deployment (the paths
 `.dockerignore` lets in), and builds when it cannot tell; a new container input goes into
 `.dockerignore`, never around it. Firmware-only pushes each built and stored a fresh image.
+
+### release-10
+- paths: `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/*.c`
+
+A static array in the firmware comes out of the chip's internal RAM, which the voice task needs: 22 KB
+of drawing buffers (`gfx.poly`'s) left it unable to start (`voice: ESP_ERR_NO_MEM` at boot, no wake
+word and no Jarvis link) while everything else looked fine. Put large buffers in PSRAM, made on first
+use, and after flashing read the boot log for `ESP_ERR_NO_MEM`.
 
 ## journey: scripted journeys
 

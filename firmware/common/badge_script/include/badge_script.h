@@ -46,9 +46,13 @@ enum {
     /* The system shell's Lua heap (PSRAM, taken only as used; ~5 MB is free). At 512 KB the
        loaded shell peaked within 2 KB of its limit; tests keep half of this free after loading. */
     BADGE_SCRIPT_SHELL_MEMORY = 2 * 1024 * 1024,
-    /* An app's Lua heap (PSRAM): the ui library and its own. The badge's check of a new app and the
-       host's check_app use the same, so the Mac never judges an app more harshly than the badge. */
+    /* An app's Lua heap (PSRAM): the ui library and its own (apps ran at 125-190 KB, 2026-12-14). */
     BADGE_SCRIPT_APP_MEMORY = 512 * 1024,
+    /* The check's sandbox (freed as soon as it has judged): the app, plus the check's own code and what
+       it explores, about 230 KB more. At the app's 512 KB a 16 KB app peaked at 382 KB in the check, so a
+       large app would fail the check that runs fine. The badge's check and the host's check_app use the
+       same, so the Mac never judges an app more harshly than the badge. */
+    BADGE_SCRIPT_CHECK_MEMORY = 768 * 1024,
 };
 
 typedef struct {

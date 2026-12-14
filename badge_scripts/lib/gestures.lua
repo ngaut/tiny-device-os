@@ -196,7 +196,8 @@ end
 -- bottom/top (G.route), dx, dy, drag (it travelled DRAG px at some point), id (the control it holds),
 -- cancel (it left that control), running (an app runs). Returns 'close' (an up-swipe from the
 -- bottom strip closes the panel), 'page' (Kept turns a page), 'activate' (the held control),
--- 'app_tap', or nil and why.
+-- 'app_tap', 'app_swipe' (sideways across an app, as far as Kept's page turn: its pages turn), or nil
+-- and why.
 function G.release(t)
   local dx, dy = t.dx, t.dy
   if t.panel and not t.widget_edge then
@@ -205,6 +206,7 @@ function G.release(t)
     if t.id and not t.cancel and not t.drag then return 'activate' end
     return nil, not t.id and 'no target' or t.cancel and 'left target' or 'drag'
   end
+  if t.drag and t.running and abs(dx) >= G.PAGE and abs(dx) > 1.5 * abs(dy) then return 'app_swipe' end
   if t.drag then return nil, 'drag' end
   if t.running and G.app_tap(t) then return 'app_tap' end
   return nil, t.running and 'strip' or 'no app'

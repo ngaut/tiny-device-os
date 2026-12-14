@@ -198,7 +198,7 @@ end
 
 -- A tile of the Kept grid (thumbnail.h places the icon): its icon over a monogram, the marker of a
 -- picked or running app, a dot for an update, its name.
-function C.tile(slot, id, picked, running, name, update)
+function C.tile(slot, id, picked, running, name, update, name_px)
   local col, row = slot % 3 * 80, slot // 3 * 83
   local x, y, size = col + 11, row + 40, 58
   local marked = picked or running
@@ -220,7 +220,8 @@ function C.tile(slot, id, picked, running, name, update)
     end
   end
   if update then C.box(col + 2, row + 103, 5, 5, C.accent, 2) end
-  C.label(col + 40, row + 101, update and C.fit(name, 16, 66) or name, update and C.accent or color or C.ink, 16)
+  local px = name_px or 16                        -- (a long name smaller: apps.lua)
+  C.label(col + 40, row + 101 + (16 - px) // 2, update and C.fit(name, px, 66) or name, update and C.accent or color or C.ink, px)
 end
 
 -- The arrows stay in place on every page, including the first and last.

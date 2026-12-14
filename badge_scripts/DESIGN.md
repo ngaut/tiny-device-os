@@ -193,7 +193,7 @@ the glass. Rows: `title`, `text`, `note`, `big`, `stat`, `buttons`, `choices`, `
 rows side by side.
 
 **Shapes.** `ui.group{w=, h=, id=, drag=, ...}` holds shapes placed freely in its own coordinates:
-`ui.rect`, `ui.circle`, `ui.arc`, `ui.line`, `ui.path`, `ui.label`. Groups are how an app draws a
+`ui.rect`, `ui.circle`, `ui.arc`, `ui.line`, `ui.path`, `ui.poly` (any filled shape, smooth edges), `ui.label`. Groups are how an app draws a
 dial, a custom chart or a diagram. Each shape is a node, so only the shapes that change are
 repainted.
 
@@ -203,8 +203,9 @@ when `rev` changes.
 
 **Components.** A component is a Lua function that returns a subtree.
 
-`ui.chart{kind='bar'|'line', values, labels=, max=}` and `ui.ring` are built from shapes, so a chart
-updates one bar at a time.
+`ui.chart{kind='bar'|'line', values, labels=, max=, min=}` and `ui.ring` are built from shapes, so a
+chart updates one bar at a time. Its scale runs from 0, or below for negative values (bars hang from
+the 0 line), and its labels thin out to every second or third bar rather than being cut.
 
 Laying out is most of an update's time on the badge (its interpreter runs from a 16 KB instruction
 cache over flash: a cold call costs tens of microseconds), so the library keeps what each surface's
@@ -216,8 +217,9 @@ jitter as it counts and a tick repaints only the digits that changed.
 The tree is laid out into scene nodes and hit targets. `ui.app` keeps the targets: a tap goes to
 the topmost box under it, else to the one control whose padding holds it. A list too long for its
 space pages by itself (its "2/3 ›" control is the runtime's, never the app's); up to four choices
-never page. A page too tall even shrunk pages its rows the same way, into at most three screens with
-its title on each; when the screen's main button is on another screen, the bottom row is that button
+never page, while a checklist pages as any list. A page too tall even shrunk pages its rows the same
+way, into at most three screens with its title on each (a row too tall to share a screen with the
+title has one of its own); when the screen's main button is on another screen, the bottom row is that button
 (it acts) and a small "›". A page that fits again opens on its first screen. A row taller than a
 screen, or a page of more than three screens, is still the check's refusal.
 
@@ -235,8 +237,12 @@ simulator, the same code, without drawing and without waiting:
 
 Answers are made up and deterministic (the clock runs from 09:05 on 2026-12-12 with `now()`, the
 battery from 87% down 1% every 30 s, `brightness()` reads 60, `ask` answers text,
-`fetch` answers `{}`). The store is a scratch copy, so the check never writes the real one.
-Requests are never sent.
+`fetch` answers what its URL really answered when Jarvis tried the app on, else `{}`). The store is a
+scratch copy, so the check never writes the real one. Requests are never sent: for fetch, Jarvis keeps
+what the last few URLs answered (server/jarvis/scripts/samples.py), and while it tries on an app that
+fetches, the badge has them as the library `samples`. A URL the check lacks stops it with `ux-sample`
+and the URL, which Jarvis fetches before trying again (up to four; then the rest answer `{}`). The
+library goes when the install ends.
 
 After every event the view is laid out and judged:
 
@@ -247,8 +253,9 @@ After every event the view is laid out and judged:
 | `ux-cut` | the layout had to cut a text short |
 | `ux-main` | more than one main button on a screen |
 | `ux-layout` | two controls overlap, a control is under 40 px or outside the touch area, a page is too tall, text runs past the glass, overlaps text or crosses a control's edge |
+| `ux-empty` | a group that takes a row draws nothing (its shapes given under a name, or none at all) |
 | `ux-dead` | a control whose taps never change the screen or the state or ask for anything, in the rounds and as the first tap of a fresh start |
-| `ux-slow` | an event takes more than 1.5 M instructions, or ticks need more than 25% of a core |
+| `ux-slow` | an event takes more than 1.5 M instructions, ticks need more than 25% of a core, or every frame repaints more canvas than fits 33 ms (about 0.385 µs a pixel: a 240 px canvas fits, a 360 px one does not) |
 | `ux-stale` | a screen showing the time or the battery % shows the same a minute later (only the ticks the app asks for run) |
 
 A failure returns as the install error, naming the rule, the events that led there and what to

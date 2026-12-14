@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <math.h>
 
 #define ICON 58
 
@@ -19,6 +20,19 @@ static inline bool icon_pixel(int x, int y, bool marked)
     dx = 2*x+1-2*55;
     dy = 2*y+1-2*51;
     return !marked || dx*dx+dy*dy>24*24;
+}
+
+/* How much of pixel (x, y) lies inside the icon's 12px round corners: 0..32. The corner pixels are
+   blended with the tile under them, so the corners are smooth (icon_pixel's cut stepped). */
+static inline unsigned icon_cover(int x, int y)
+{
+    int dx = abs(2*x+1-ICON)-(ICON-24), dy = abs(2*y+1-ICON)-(ICON-24);   /* half pixels past the inset */
+    if (dx<=0 || dy<=0) return 32;
+    int d2 = dx*dx+dy*dy;
+    if (d2 <= 23*23) return 32;
+    if (d2 >= 25*25) return 0;
+    int c = (int)((25 - sqrtf((float)d2)) * 16 + 0.5f);            /* 24 half pixels = the edge, at half */
+    return c < 0 ? 0 : c > 32 ? 32 : (unsigned)c;
 }
 
 static inline int icon_origin(int center, int span)

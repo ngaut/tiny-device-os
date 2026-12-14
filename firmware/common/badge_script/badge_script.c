@@ -1,5 +1,6 @@
 /* Lua scripts on the badge (badge_script.h). SPDX-License-Identifier: Apache-2.0 */
 #include "badge_script.h"
+#include "badge_raster.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -94,6 +95,7 @@ struct badge_script {
     uint32_t limit;             /* VM instructions for this call */
     /* gfx: the frame buffer (RGB565, host realloc) and the last scene drawn into it */
     uint16_t *fb;
+    float *poly;                /* gfx.poly's scratch, made on first use (raster_poly: POLY_BYTES) */
     struct {
         scene_node_t *last, *next;  /* the last scene's nodes; room for the next */
         int (*boxes)[4];            /* what differs, then the rectangles repainted */
@@ -1007,106 +1009,20 @@ static void graphics_work(lua_State *L, unsigned n)
     s->draw_pixels += n;
 }
 
-static int row_from(const badge_script_t *s, float y) { return (int)fmaxf((float)s->clip[1], fminf((float)s->clip[3], y)); }
+/* The shapes (raster.c) draw into this script's frame buffer and clip, counted as its graphics work. */
+static void raster_work(void *ctx, unsigned n) { graphics_work((lua_State *)ctx, n); }
+#define RAS(L, s) (&(raster_t){(s)->fb, FB, (s)->co, (s)->clip, raster_work, (L), (s)->poly})
 
-typedef struct { float sx,sy,ex,ey; bool wide; } wedge_t;
-static void span(lua_State *L, badge_script_t *s, int y, int left, int right, uint16_t color,
-                 float cx, float cy, const wedge_t *w)
+#define POLY_MAX RASTER_POLY_MAX
+/* Its scratch, in the host's memory (PSRAM on the badge) and only once used: the points, the
+   crossings of a sub-row, their directions and a row's coverage. As static arrays they took 22 KB of
+   internal RAM, and the voice task then could not start (ESP_ERR_NO_MEM). */
+#define POLY_BYTES RASTER_POLY_BYTES
+static float *poly_scratch(lua_State *L, badge_script_t *s)
 {
-    if (y < s->clip[1] || y >= s->clip[3]) return;
-    int x0 = left < s->clip[0] ? s->clip[0] : left, x1 = right > s->clip[2] ? s->clip[2] : right;
-    if (x0 >= x1) return;
-    graphics_work(L, (unsigned)(x1 - x0));
-    uint16_t *row = s->fb + (y + s->co) * FB + s->co;
-    if (!w) {
-        for (int x = x0; x < x1; x++) row[x] = color;
-        return;
-    }
-    for (int x = x0; x < x1; x++) {
-        float dx = x - cx, dy = y - cy;
-        bool a = w->sx * dy - w->sy * dx >= -1e-9f, b = dx * w->ey - dy * w->ex >= -1e-9f;
-        if (w->wide ? a || b : a && b) row[x] = color;
-    }
-}
-
-static void circle_rows(lua_State *L, badge_script_t *s, float cx, float cy, float r,
-                        float width, uint16_t color, const wedge_t *w)
-{
-    if (r < 0 || width <= 0) return;
-    int y0 = row_from(s, cy - r), y1 = row_from(s, cy + r + 1);
-    float inner = fmaxf(0, r - width);
-    for (int y = y0; y < y1; y++) {
-        graphics_work(L, 1);
-        float dy = y - cy;
-        float xo = floorf(sqrtf(fmaxf(0, r * r - dy * dy)) + 0.5f);
-        if (fabsf(dy) >= inner) span(L, s, y, cx - xo, cx + xo + 1, color, cx, cy, w);
-        else {
-            float xi = floorf(sqrtf(fmaxf(0, inner * inner - dy * dy)) + 0.5f);
-            span(L, s, y, cx - xo, cx - xi, color, cx, cy, w);
-            span(L, s, y, cx + xi + 1, cx + xo + 1, color, cx, cy, w);
-        }
-    }
-}
-
-static void draw_arc(lua_State *L, badge_script_t *s, float x, float y, float r, double a, double b,
-                     uint16_t color, float width)
-{
-    a = fmod(a, 360); if (a < 0) a += 360;
-    b = fmod(b, 360); if (b < 0) b += 360;
-    float sweep = b - a; if (sweep <= 0) sweep += 360;
-    const float rad = 3.14159265358979323846f / 180;
-    /* Degrees clockwise from 3 o'clock (the screen's y grows down). */
-    wedge_t w = {cosf((float)a * rad), sinf((float)a * rad), cosf((float)b * rad), sinf((float)b * rad), sweep > 180};
-    circle_rows(L, s, x, y, r, width, color, sweep == 360 ? NULL : &w);
-}
-
-/* Scan-convert a thick segment and its round caps once per visible row. */
-static void draw_line(lua_State *L, badge_script_t *s, float ax, float ay, float bx, float by,
-                      uint16_t color, float width)
-{
-    ax += 0.5f, ay += 0.5f, bx += 0.5f, by += 0.5f;
-    if (width <= 0) return;
-    if (width == 1 && (ax == bx || ay == by)) {
-        int x0 = (int)fminf(ax, bx), x1 = (int)fmaxf(ax, bx) + 1;
-        for (int y = row_from(s, fminf(ay, by)), y1 = row_from(s, fmaxf(ay, by) + 1); y < y1; y++)
-            span(L, s, y, x0, x1, color, 0, 0, NULL);
-        return;
-    }
-    float dx = bx - ax, dy = by - ay, len = hypotf(dx, dy), r = width / 2;
-    float nx = len ? -dy / len * r : r, ny = len ? dx / len * r : 0;
-    float xs[] = {ax + nx, bx + nx, bx - nx, ax - nx}, ys[] = {ay + ny, by + ny, by - ny, ay - ny};
-    int y0 = row_from(s, floorf(fminf(ay, by) - r)), y1 = row_from(s, ceilf(fmaxf(ay, by) + r));
-    for (int y = y0; y < y1; y++) {
-        graphics_work(L, 1);
-        float py = y + 0.5f, left = INFINITY, right = -INFINITY;
-        for (int i = 0; i < 4; i++) {
-            int j = (i + 1) % 4;
-            if ((ys[i] <= py && py < ys[j]) || (ys[j] <= py && py < ys[i])) {
-                float x = xs[i] + (py - ys[i]) * (xs[j] - xs[i]) / (ys[j] - ys[i]);
-                left = fminf(left, x); right = fmaxf(right, x);
-            }
-        }
-        for (int i = 0; i < 2; i++) {
-            float cx = i ? bx : ax, cy = i ? by : ay, d = py - cy;
-            if (fabsf(d) < r) {
-                float w = sqrtf(fmaxf(0, r * r - d * d));
-                left = fminf(left, cx - w); right = fmaxf(right, cx + w);
-            }
-        }
-        if (left <= right) span(L, s, y, ceilf(left - 0.5f), ceilf(right - 0.5f), color, 0, 0, NULL);
-    }
-}
-
-static void draw_rect(lua_State *L, badge_script_t *s, float x, float y, float w, float h, uint16_t color, float r)
-{
-    if (w <= 0 || h <= 0) return;
-    r = fmaxf(0, fminf(r, fminf(floorf(w / 2), floorf(h / 2))));
-    for (int row = row_from(s, y), y1 = row_from(s, y + h); row < y1; row++) {
-        graphics_work(L, 1);
-        float i = fminf(row - y, y + h - 1 - row), inset = 0;
-        if (i < r) { float d = r - i - 0.5f; inset = floorf(r - sqrtf(r * r - d * d) + 0.5f); }
-        span(L, s, row, x + inset, x + w - inset, color, 0, 0, NULL);
-    }
+    if (!s->poly) s->poly = s->h.realloc ? s->h.realloc(NULL, POLY_BYTES) : malloc(POLY_BYTES);
+    if (!s->poly) luaL_error(L, "gfx.poly: no memory");
+    return s->poly;
 }
 
 static void draw_pixels(lua_State *L, badge_script_t *s, lua_Integer x, lua_Integer y, lua_Integer w, lua_Integer h,
@@ -1177,7 +1093,7 @@ static int l_gfx_circle(lua_State *L)
     uint16_t color = rgb565(color_at(L, 4));
     bool filled = lua_toboolean(L, 5);
     float width = lua_isnoneornil(L, 6) ? 2 : coord(L, 6);
-    circle_rows(L, s, x, y, r, filled ? r + 1 : width, color, NULL);
+    raster_circle(RAS(L, s), x, y, r, filled ? r + 1 : width, color);
     return 0;
 }
 
@@ -1187,22 +1103,48 @@ static int l_gfx_arc(lua_State *L)
     float x = at_x(L, s, 1), y = at_y(L, s, 2), r = coord(L, 3);
     double a = luaL_checknumber(L, 4), b = luaL_checknumber(L, 5);
     luaL_argcheck(L, isfinite(a) && isfinite(b), 4, "finite angles");
-    draw_arc(L, s, x, y, r, a, b, rgb565(color_at(L, 6)), lua_isnoneornil(L, 7) ? 4 : coord(L, 7));
+    raster_arc(RAS(L, s), x, y, r, a, b, rgb565(color_at(L, 6)), lua_isnoneornil(L, 7) ? 4 : coord(L, 7));
     return 0;
 }
 
 static int l_gfx_line(lua_State *L)
 {
     badge_script_t *s = painter(L);
-    draw_line(L, s, at_x(L, s, 1), at_y(L, s, 2), at_x(L, s, 3), at_y(L, s, 4), rgb565(color_at(L, 5)),
+    raster_line(RAS(L, s), at_x(L, s, 1), at_y(L, s, 2), at_x(L, s, 3), at_y(L, s, 4), rgb565(color_at(L, 5)),
               lua_isnoneornil(L, 6) ? 2 : coord(L, 6));
+    return 0;
+}
+
+/* gfx.poly(points, color [, n]): points {x1, y1, x2, y2, ...} from the canvas's corner; n: they are
+   polygons of n points each, filled as one shape. */
+static int l_gfx_poly(lua_State *L)
+{
+    badge_script_t *s = painter(L);
+    float *xy = poly_scratch(L, s);
+    luaL_checktype(L, 1, LUA_TTABLE);
+    uint16_t color = rgb565(color_at(L, 2));
+    lua_Integer len = luaL_len(L, 1);
+    if (len % 2 || len < 6 || len > 2 * POLY_MAX) luaL_argerror(L, 1, "points: 3 to 1024 x, y pairs");
+    int m = (int)(len / 2);
+    lua_Integer n = luaL_optinteger(L, 3, m);
+    if (n < 3 || m % n) luaL_argerror(L, 3, "n: points a polygon, at least 3, dividing the points");
+    for (int i = 0; i < (int)len; i++) {
+        lua_geti(L, 1, i + 1);
+        int ok;
+        lua_Number v = lua_tonumberx(L, -1, &ok);
+        lua_pop(L, 1);
+        if (!ok || !isfinite(v)) luaL_argerror(L, 1, "points: numbers");
+        v = v > 1e6 ? 1e6 : v < -1e6 ? -1e6 : v;           /* (fractions kept: they are the smooth edge) */
+        xy[i] = (float)v + (float)(i % 2 ? s->oy : s->ox);
+    }
+    raster_poly(RAS(L, s), xy, m, (int)n, color);
     return 0;
 }
 
 static int l_gfx_rect(lua_State *L)
 {
     badge_script_t *s = painter(L);
-    draw_rect(L, s, at_x(L, s, 1), at_y(L, s, 2), coord(L, 3), coord(L, 4), rgb565(color_at(L, 5)),
+    raster_rect(RAS(L, s), at_x(L, s, 1), at_y(L, s, 2), coord(L, 3), coord(L, 4), rgb565(color_at(L, 5)),
               lua_isnoneornil(L, 6) ? 0 : coord(L, 6));
     return 0;
 }
@@ -1309,9 +1251,10 @@ static int l_gfx_decode64(lua_State *L)
 
 /* ---- gfx.scene */
 /* A scene node, read from its table: what it draws and where (canvas coordinates). */
-enum { N_RECT, N_CIRCLE, N_ARC, N_LINE, N_PATH, N_TEXT, N_PIXELS, N_INDEXED, N_CANVAS, N_IMAGE, N_KINDS };
-static const char *const KIND[] = {"rect", "circle", "arc", "line", "path", "text", "pixels", "indexed", "canvas", "image", NULL};
-static const char KINDS_HELP[] = "rect, circle, arc, line, path, text, pixels, indexed, canvas or image";
+enum { N_RECT, N_CIRCLE, N_ARC, N_LINE, N_PATH, N_TEXT, N_PIXELS, N_INDEXED, N_CANVAS, N_IMAGE, N_POLY, N_KINDS };
+static const char *const KIND[] = {"rect", "circle", "arc", "line", "path", "text", "pixels", "indexed", "canvas", "image",
+                                   "poly", NULL};
+static const char KINDS_HELP[] = "rect, circle, arc, line, path, text, pixels, indexed, canvas, image or poly";
 
 typedef struct {
     int kind;
@@ -1424,6 +1367,25 @@ static void read_node(lua_State *L, badge_script_t *s, int t, int node, node_t *
         box[0] -= pad, box[1] -= pad, box[2] += pad, box[3] += pad;
         break;
     }
+    case N_POLY: {
+        if (lua_geti(L, t, 2) != LUA_TTABLE) luaL_error(L, "scene node %d (poly): points is a list {x1, y1, x2, y2, ...}", node);
+        lua_Integer m = luaL_len(L, -1);
+        if (m < 6 || m % 2 || m > 2 * POLY_MAX) luaL_error(L, "scene node %d (poly): points is 3 to %d x, y pairs", node, POLY_MAX);
+        lua_pop(L, 1);
+        n->rgb = field_color(L, t, 3, node, kind);
+        n->size = (int)OPT(4, "n", (lua_Number)(m / 2));
+        if (n->size < 3 || (m / 2) % n->size) luaL_error(L, "scene node %d (poly): n is at least 3 and divides the points", node);
+        box[0] = box[1] = INFINITY, box[2] = box[3] = -INFINITY;
+        lua_geti(L, t, 2);
+        for (lua_Integer i = 1; i <= m; i++) {
+            float v = (float)field(L, lua_gettop(L), (int)i, node, kind, "every point", false, 0);
+            int axis = (int)((i + 1) % 2);
+            box[axis] = fminf(box[axis], v), box[axis + 2] = fmaxf(box[axis + 2], v);
+        }
+        lua_pop(L, 1);
+        box[0] -= 1, box[1] -= 1, box[2] += 2, box[3] += 2;
+        break;
+    }
     case N_TEXT: {
         n->x = NUM(2, "x"), n->y = NUM(3, "y");
         size_t len;
@@ -1485,10 +1447,10 @@ static void read_node(lua_State *L, badge_script_t *s, int t, int node, node_t *
 static void draw_node(lua_State *L, badge_script_t *s, int t, const node_t *n)
 {
     switch (n->kind) {
-    case N_RECT: draw_rect(L, s, n->x, n->y, n->w, n->h, n->color, n->r); break;
-    case N_CIRCLE: circle_rows(L, s, n->x, n->y, n->r, n->filled ? n->r + 1 : n->width, n->color, NULL); break;
-    case N_ARC: draw_arc(L, s, n->x, n->y, n->r, n->a, n->b, n->color, n->width); break;
-    case N_LINE: draw_line(L, s, n->x, n->y, n->w, n->h, n->color, n->width); break;
+    case N_RECT: raster_rect(RAS(L, s), n->x, n->y, n->w, n->h, n->color, n->r); break;
+    case N_CIRCLE: raster_circle(RAS(L, s), n->x, n->y, n->r, n->filled ? n->r + 1 : n->width, n->color); break;
+    case N_ARC: raster_arc(RAS(L, s), n->x, n->y, n->r, n->a, n->b, n->color, n->width); break;
+    case N_LINE: raster_line(RAS(L, s), n->x, n->y, n->w, n->h, n->color, n->width); break;
     case N_PATH: {
         lua_geti(L, t, 2);
         lua_Integer m = luaL_len(L, -1);
@@ -1497,10 +1459,24 @@ static void draw_node(lua_State *L, badge_script_t *s, int t, const node_t *n)
             lua_geti(L, -1, i), lua_geti(L, -2, i + 1);
             float x = (float)clamp_coord(lua_tonumber(L, -2)), y = (float)clamp_coord(lua_tonumber(L, -1));
             lua_pop(L, 2);
-            if (i > 1) draw_line(L, s, px, py, x, y, n->color, n->width);
+            if (i > 1) raster_line(RAS(L, s), px, py, x, y, n->color, n->width);
             px = x, py = y;
         }
         lua_pop(L, 1);
+        break;
+    }
+    case N_POLY: {
+        float *xy = poly_scratch(L, s);
+        lua_geti(L, t, 2);
+        int m = (int)luaL_len(L, -1);
+        for (int i = 0; i < m; i++) {                   /* (fractions kept: they are the smooth edge) */
+            lua_geti(L, -1, i + 1);
+            lua_Number v = lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            xy[i] = (float)(v > 1e6 ? 1e6 : v < -1e6 ? -1e6 : v);
+        }
+        lua_pop(L, 1);
+        raster_poly(RAS(L, s), xy, m / 2, n->size, n->color);
         break;
     }
     case N_TEXT: draw_text(L, s, (lua_Integer)n->x, (lua_Integer)n->y, n->text, n->tw, n->rgb, n->size); break;
@@ -2070,7 +2046,8 @@ static int open_sandbox(lua_State *L)
     static const luaL_Reg gfx[] = {
         {"scene", l_gfx_scene}, {"measure", l_gfx_measure}, {"canvas", l_gfx_canvas}, {"decode64", l_gfx_decode64},
         {"circle", l_gfx_circle}, {"line", l_gfx_line}, {"arc", l_gfx_arc}, {"rect", l_gfx_rect}, {"clear", l_gfx_clear},
-        {"pixels", l_gfx_pixels}, {"indexed", l_gfx_indexed}, {"text", l_gfx_text}, {NULL, NULL},
+        {"pixels", l_gfx_pixels}, {"indexed", l_gfx_indexed}, {"text", l_gfx_text}, {"poly", l_gfx_poly},
+        {NULL, NULL},
     };
     luaL_newlib(L, gfx);
     lua_setfield(L, -2, "gfx");
@@ -2593,7 +2570,7 @@ void badge_script_free(badge_script_t *s)
     event_t e;
     while (pop_event(s, &e)) ev_free(s, e.args);
     void (*release)(void *) = s->h.realloc ? NULL : free;
-    void *owned[] = {s->fb, s->scene.last, s->scene.next, s->scene.boxes, s};
+    void *owned[] = {s->fb, s->poly, s->scene.last, s->scene.next, s->scene.boxes, s};
     for (size_t i = 0; i < sizeof owned / sizeof *owned; i++)
         if (owned[i]) { if (release) release(owned[i]); else s->h.realloc(owned[i], 0); }
 }

@@ -16,6 +16,8 @@ compared with the one recorded then:
 
   kept       passed then, passes now
   REGRESSED  passed then, fails now: the platform broke an app the model got right (exit status 1)
+  refused    passed then, fails now on a rule added since on purpose: the app had that bug
+             (tests/writer_tape/accepted.jsonl names it by its code's fingerprint, the rule and why)
   fixed      failed then, passes now
   failing    failed then, fails now
   judged     no verdict on the code then (the wearer switched apps, the link): now's alone
@@ -25,6 +27,7 @@ prompt change makes the model answer better needs new answers: scripts/app_lab.p
 them on the same tape. Build the simulator first: firmware/ear-voice/tests/host/build.sh.
 """
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -43,6 +46,7 @@ from jarvis.scripts.writer import _code_of, _what, lint, program_libraries  # no
 from scripts.checkout_tmp import TMP                             # noqa: E402
 
 SEED = ROOT / "tests" / "writer_tape"
+ACCEPTED = SEED / "accepted.jsonl"       # {"code": sha256 of the recorded text, "rule": "ux-...", "why": "..."}
 LOCAL = ROOT / "badge_scripts" / ".evals" / "writer.jsonl"
 CHECK = TMP / "check_app"
 LIBS = program_libraries({"cfg": {"server": {"scripts_dir": str(ROOT / "badge_scripts")}}})
@@ -76,6 +80,20 @@ def judge(rec):
     return "ok" if said == "ok" else said
 
 
+def fingerprint(rec):
+    return hashlib.sha256(rec["text"].encode()).hexdigest()
+
+
+def accepted():
+    """{fingerprint: rule} of refusals made on purpose (the request stays out: it is the user's words)."""
+    out = {}
+    for line in ACCEPTED.read_text().splitlines() if ACCEPTED.exists() else []:
+        if line.strip():
+            a = json.loads(line)
+            out[a["code"]] = a["rule"]
+    return out
+
+
 def verdict(then, now):
     if not tape.about_the_code(then):
         return "judged"
@@ -107,7 +125,7 @@ def sources(args):
     recs = []
     tapes = list(args.tape or [])
     if not args.tape and not args.vault:
-        tapes = sorted(SEED.glob("*.jsonl")) + ([] if args.seed else [LOCAL])
+        tapes = sorted(p for p in SEED.glob("*.jsonl") if p != ACCEPTED) + ([] if args.seed else [LOCAL])
     for file in tapes:
         recs += [dict(r, source=str(file)) for r in tape.read(file)]
     for file in args.vault or []:
@@ -135,19 +153,22 @@ def main():
     if not CHECK.exists():
         sys.exit("build the simulator first: firmware/ear-voice/tests/host/build.sh")
 
-    results, counts = [], {}
+    results, counts, known = [], {}, accepted()
     for i, rec in enumerate(sources(args), 1):
         now = judge(rec)
         v = verdict(rec.get("outcome", "ok"), now)
+        rule = known.get(fingerprint(rec))
+        if v == "REGRESSED" and rule and now.startswith(rule):
+            v = "refused"
         counts[v] = counts.get(v, 0) + 1
         results.append({"n": i, "verdict": v, "request": rec.get("request", "")[:120], "then": rec.get("outcome", "ok"),
-                        "now": now, "source": rec.get("source"), "asks": rec.get("asks")})
+                        "now": now, "source": rec.get("source"), "asks": rec.get("asks"), "code": fingerprint(rec)})
     if args.json:
         print(json.dumps({"counts": counts, "results": results}, ensure_ascii=False, indent=1))
     else:
         for r in results:
             line = f"{r['n']:4} {r['verdict']:9} {r['request'][:70]}"
-            if r["verdict"] in ("REGRESSED", "failing", "judged") and r["now"] != "ok":
+            if r["verdict"] in ("REGRESSED", "failing", "judged", "refused") and r["now"] != "ok":
                 line += f"\n          now: {r['now'][:200]}"
             if r["verdict"] == "REGRESSED" and r.get("asks") is not None:
                 line += (f"\n          rebuild: ask Jarvis to rebuild it ({r['asks']} asks kept)" if r["asks"]

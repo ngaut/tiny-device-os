@@ -95,16 +95,26 @@ bool usb_owner_init(bool (*emit)(const uint8_t *,size_t))
 
 uint32_t usb_owner_generation(void) { return atomic_load(&generation); }
 
-static void lock_session(void)
+static const char *ended = "";          /* why the last session ended (usb_owner_ended) */
+static int ended_code;
+
+const char *usb_owner_ended(int *code) { if (code) *code = ended_code; return ended; }
+
+static void lock_session_for(const char *why, int code)
 {
+    if (atomic_load(&generation)) ended = why, ended_code = code;
     atomic_store(&generation,0);
     started=false;
     available=0;
 }
+#define lock_session(why) lock_session_for(why, 0)
+
+void usb_owner_end(const char *why) { if (started) lock_session(why); }
 
 void usb_owner_expire(bool connected)
 {
-    if (started && (!connected || esp_timer_get_time()-last>30000000)) lock_session();
+    if (started && !connected) lock_session("USB not connected for 0.5 s");
+    else if (started && esp_timer_get_time()-last>30000000) lock_session("nothing from the Mac for 30 s");
 }
 
 int usb_owner_receive(bool start,const uint8_t *data,size_t len,uint8_t *out,size_t cap)
@@ -113,7 +123,7 @@ int usb_owner_receive(bool start,const uint8_t *data,size_t len,uint8_t *out,siz
     if (start) {
         if (attempt && now-attempt<500000) return 0;
         attempt=now;
-        lock_session();
+        lock_session("the Mac started a new session");
         if (mbedtls_ssl_session_reset(&tls)) return 0;
         started=true;
         last=now;
@@ -125,7 +135,7 @@ int usb_owner_receive(bool start,const uint8_t *data,size_t len,uint8_t *out,siz
         int rc=mbedtls_ssl_handshake(&tls);
         if (rc==MBEDTLS_ERR_SSL_WANT_READ && !available) return 0;
         if (rc || mbedtls_ssl_get_verify_result(&tls)!=0 || !mbedtls_ssl_get_peer_cert(&tls)) {
-            lock_session();
+            lock_session_for("the handshake failed", rc);
             return 0;
         }
         if (++next==0) next++;
@@ -139,7 +149,8 @@ int usb_owner_receive(bool start,const uint8_t *data,size_t len,uint8_t *out,siz
     int n=mbedtls_ssl_read(&tls,out,cap);
     if (n==MBEDTLS_ERR_SSL_WANT_READ && !available) return 0;
     if (n<=0 || available || mbedtls_ssl_get_bytes_avail(&tls)) {
-        lock_session();
+        lock_session_for(n<=0 ? "a record from the Mac did not read" : available ? "a frame from the Mac held more than one record"
+                         : "a record from the Mac held more than one frame", n<=0 ? n : (int)available);
         return 0;
     }
     last=now;
@@ -149,7 +160,8 @@ int usb_owner_receive(bool start,const uint8_t *data,size_t len,uint8_t *out,siz
 bool usb_owner_write(const uint8_t *data,size_t len)
 {
     if (!generation) return false;
-    if (mbedtls_ssl_write(&tls,data,len)==(int)len) return true;
-    lock_session();
+    int rc=mbedtls_ssl_write(&tls,data,len);
+    if (rc==(int)len) return true;
+    lock_session_for("a write to the Mac failed", rc);
     return false;
 }

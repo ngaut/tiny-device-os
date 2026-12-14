@@ -214,8 +214,15 @@ ACCENT = rgb565(0x68E3CE)
 WARN = rgb565(0xFFCC71)
 
 
+def near(a, b, slack=40):
+    """Two RGB565 colours within slack per 8-bit channel: a ring's edge pixels are blended (smooth)."""
+    def rgb(c):
+        return ((c >> 11) & 31) * 255 // 31, ((c >> 5) & 63) * 255 // 63, (c & 31) * 255 // 31
+    return all(abs(x - y) <= slack for x, y in zip(rgb(a), rgb(b)))
+
+
 def ring_pixels(frame, cx, cy, radius, color):
-    """How many of 16 points on a circle (within 1 px) have this colour."""
+    """How many of 16 points on a circle (within 1 px) have this colour (or nearly: smooth edges)."""
     import math
     seen = 0
     for k in range(16):
@@ -225,7 +232,7 @@ def ring_pixels(frame, cx, cy, radius, color):
             x = round(cx + (radius + dr) * math.cos(a))
             y = round(cy + (radius + dr) * math.sin(a))
             i = 2 * (y * 360 + x)
-            hit = hit or int.from_bytes(frame[i:i + 2], "big") == color
+            hit = hit or near(int.from_bytes(frame[i:i + 2], "big"), color)
         seen += hit
     return seen
 

@@ -12,24 +12,49 @@ ui.app = appkit.app
 
 -- ------------------------------------------------------------------ builders
 -- A node is a table with k (its kind). Builders take the main values positionally and options last.
-local function opts(t) return type(t) == 'table' and t or {} end
+-- A builder called wrong says how it is called, at the app's line: ui.dots(5) failed deep in the
+-- library ("attempt to get length of a number value"), and ui.checks(items, done) or
+-- ui.segments(items, 'id') were silently ignored, the ticks and the selection never shown.
+local HOW = {
+  title = 'ui.title(text)', text = 'ui.text(text, {size =, lines =})', note = 'ui.note(text)',
+  big = 'ui.big(value, {color =})', stat = 'ui.stat(label, value)', bar = 'ui.bar(fraction)',
+  buttons = 'ui.buttons{{id, label, main = true}, ...}', choices = 'ui.choices({{id, label}, ...}, {cols =} or the chosen id)',
+  checks = 'ui.checks{{id, label, done = true}, ...}: an item is done in its own table',
+  segments = 'ui.segments({{id, label}, ...}, selected): selected is the place or the id of the one chosen',
+  dots = 'ui.dots({true, false, ...})', ring = 'ui.ring(fraction, text, {note =})', image = 'ui.image(picture)',
+}
+local LIST = {buttons = true, choices = true, checks = true, segments = true, dots = true, image = true}
 local function node(k, t, ...)
-  local n = {k = k}
-  for key, v in pairs(opts(t)) do n[key] = v end
   local args = table.pack(...)
+  -- Options are {key = value} (or nothing: nil, false, as in cond and {size = 28}).
+  local wrong = t ~= nil and t ~= false and (type(t) ~= 'table' or t[1] ~= nil)
+  for i = 1, args.n do
+    local v = args[i]
+    if LIST[k] and i == 1 then wrong = wrong or (v ~= nil and v ~= false and type(v) ~= 'table')
+    elseif type(v) == 'table' then wrong = true end
+  end
+  if wrong then error(('ui.%s is called %s'):format(k, HOW[k]), 2) end   -- (builders tail-call node)
+  local n = {k = k}
+  for key, v in pairs(t or {}) do n[key] = v end
   for i = 1, args.n do n[i] = args[i] end
   return n
 end
 -- A child that is a plain list (no k), as in ui.group{w = 240, h = 240, shapes}, gives its items in its
 -- place: a list built in a loop is the natural way to write a drawing.
 local LISTS = {page = true, group = true, row = true}
+-- Children given under a name (ui.group{w =, h =, shapes = list}) are an error that shows the form:
+-- ignored, a game's whole field (its ship, rocks and score) drew nothing and passed the check.
 local function children(k, t)
-  if type(t) ~= 'table' then error(('ui.%s{...}: give a table of children'):format(k), 3) end
+  if type(t) ~= 'table' then error(('ui.%s{...}: give a table of children'):format(k), 2) end   -- (builders tail-call)
   local n, max = {k = k}, 0
   for key, v in pairs(t) do
     if math.type(key) == 'integer' and LISTS[k] then
       if key > max then max = key end
     else
+      if LISTS[k] and type(v) == 'table' and type(v[1]) == 'table' and v[1].k then
+        error(('ui.%s{...}: its children go in the list itself, not as %s =: ui.%s{w = , h = , %s} (a list built in a loop may be one item)')
+          :format(k, tostring(key), k, tostring(key)), 2)
+      end
       n[key] = v
     end
   end
@@ -61,11 +86,16 @@ function ui.stat(label, value, o) return node('stat', o, label, value) end
 --@ row ui.buttons{{id, label, main = true, disabled = true, bg =, color =}, ...}   one row of up to 3 buttons
 function ui.buttons(items, o) return node('buttons', o, items) end
 --@ row ui.choices(items, {cols =})    answers, menus, lists, keypads: items {id, label, bg =} or plain labels
---@ row+                                (ids 1, 2, 3...). A long list pages by itself.
-function ui.choices(items, o) return node('choices', o, items) end
---@ row ui.checks{{id, label, done = true}, ...}    a checklist; flip done on its tap
+--@ row+                                (ids 1, 2, 3...); ui.choices(items, id) lights the chosen one. A long list pages by itself.
+-- (A chosen id as the second argument was the natural call, e.g. a city picker's ui.choices(cities, s.city):
+-- ignored once, then an error that broke apps already kept; it lights that choice.)
+function ui.choices(items, o)
+  if o ~= nil and o ~= false and type(o) ~= 'table' then o = {selected = o} end
+  return node('choices', o, items)
+end
+--@ row ui.checks{{id, label, done = true}, ...}    a checklist; flip done on its tap (a long one pages)
 function ui.checks(items, o) return node('checks', o, items) end
---@ row ui.segments({{id, label}, ...}, selected_index)   one mode of a few
+--@ row ui.segments({{id, label}, ...}, selected)   one mode of a few; selected: its place or its id
 function ui.segments(items, selected, o) return node('segments', o, items, selected) end
 --@ row ui.dots({true, false, ...})    marks (days done); not tappable
 function ui.dots(marks, o) return node('dots', o, marks) end
@@ -73,7 +103,7 @@ function ui.dots(marks, o) return node('dots', o, marks) end
 function ui.ring(fraction, text, o) return node('ring', o, fraction, text) end
 --@ row ui.bar(fraction)               a progress bar
 function ui.bar(fraction, o) return node('bar', o, fraction) end
---@ row ui.chart{values = {...}, labels = {...}, kind = 'bar' or 'line', max =}   a chart
+--@ row ui.chart{values = {...}, labels = {...}, kind = 'bar' or 'line', max =, min =}   a chart (negatives hang below 0)
 function ui.chart(t) return children('chart', t) end
 --@ row ui.image(picture)              a picture from fx.picture
 function ui.image(picture, o) return node('image', o, picture) end
@@ -91,6 +121,8 @@ function ui.arc(t) return children('arc', t) end
 --@ shape ui.line{x1, y1, x2, y2, color =, width =}   ui.path{points = {x1, y1, x2, y2, ...}, color =, width =}
 function ui.line(t) return children('line', t) end
 function ui.path(t) return children('path', t) end
+--@ shape ui.poly{points = {x1, y1, x2, y2, x3, y3, ...}, color =}   a filled shape with smooth edges
+function ui.poly(t) return children('poly', t) end
 --@ shape ui.label{x, y, text =, size =, align = 'left'|'center'|'right', color =, w =}   (w: cut to fit)
 function ui.label(t) return children('label', t) end
 --@ shape ui.button{x, y, w, h, id =, label =, main = true}   a pill button

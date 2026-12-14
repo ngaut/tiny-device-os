@@ -2,6 +2,7 @@
 every app breaks the rule it says (-- ux-expect: rule) and the good ones, and every example in the writer's
 prompt, pass. check_app is the badge's kernel, fonts and system libraries on this machine
 (firmware/ear-voice/tests/host/build.sh). No model, no badge, no network."""
+import asyncio
 import os
 import re
 import subprocess
@@ -14,15 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "server"))
 from checkout_tmp import TMP  # noqa: E402
-from jarvis.scripts import prompts  # noqa: E402
+from jarvis.scripts import install, prompts, samples  # noqa: E402
 
 CHECK = TMP / "check_app"
 APPS = sorted((ROOT / "tests" / "apps").glob("*.lua"))
 
 
-def check(path):
+def check(path, **env_more):
     """What the badge's check says about the app at path: 'ok' or the flaw."""
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", **env_more)
     out = subprocess.run([str(CHECK), str(path)], capture_output=True, text=True, timeout=60, env=env)
     return out.stdout.strip()
 
@@ -52,6 +53,89 @@ class AppCorpus(unittest.TestCase):
                     path = Path(folder) / f"{name}.lua"
                     path.write_text(re.search(r"```lua\n(.*?)```", text, re.S)[1])
                     self.assertEqual(check(path), "ok")
+
+
+# A forecast app whose data screen breaks only on real data: '%d' of -3.5 raises. The check's old {}
+# answer showed its "No forecast" screen and passed it.
+URL = "https://api.example.test/forecast?city=beijing"
+FORECAST = """-- jarvis-app 0000000000000000000000000000c0e4 Forecast
+local ui = use 'ui'
+ui.app{
+  init = {},
+  view = function(s)
+    if not s.hours then
+      return ui.page{ui.title('Weather'), ui.note(s.err or 'Loading'), ui.buttons{{'get', 'Refresh', main = true}}}
+    end
+    local values, labels = {}, {}
+    for i, h in ipairs(s.hours) do values[i], labels[i] = h.c, h.at end
+    return ui.page{ui.title(s.city), ui.big(('%d°'):format(s.hours[1].c)),
+      ui.chart{kind = 'line', values = values, labels = labels}, ui.buttons{{'get', 'Refresh', main = true}}}
+  end,
+  update = function(s, e, fx)
+    if e.type == 'start' or e.tap == 'get' then fx.fetch('URL', 'got')
+    elseif e.type == 'got' then
+      if e.ok and type(e.value) == 'table' and e.value.hours then s.city, s.hours = e.value.city, e.value.hours
+      else s.err = 'No forecast' end
+    end
+  end,
+}
+""".replace("URL", URL)
+ANSWER = {"city": "Beijing", "hours": [{"c": -3.5, "at": f"{h:02d}"} for h in range(0, 24, 2)]}
+
+
+@unittest.skipUnless(CHECK.exists(), "build the simulator first: firmware/ear-voice/tests/host/build.sh")
+class FetchSamples(unittest.TestCase):
+    """The check answers fetch with what the URL answered (scripts/samples.py), so the screen showing
+    the data is judged; while Jarvis tries an app on, a URL it lacks is asked for (ux-sample)."""
+
+    def run_check(self, answers, last=False):
+        with tempfile.TemporaryDirectory() as folder:
+            app, lib = Path(folder) / "app.lua", Path(folder) / "samples.lua"
+            app.write_text(FORECAST)
+            env = {}
+            if answers is not None:                     # (None: no library, as an install from Kept)
+                lib.write_bytes(samples.source(answers, last))
+                env["CHECK_SAMPLES"] = str(lib)
+            return check(app, **env)
+
+    def test_the_data_screen_is_judged_with_the_real_answer(self):
+        self.assertEqual(self.run_check(None), "ok")                        # (what the check saw before)
+        said = self.run_check({URL: ANSWER})
+        self.assertTrue(said.startswith("ux-error:"), said)
+        self.assertIn("integer representation", said)
+
+    def test_a_missing_url_is_asked_for_while_jarvis_tries_the_app_on(self):
+        self.assertEqual(self.run_check({"https://other.test/": False}), "ux-sample: " + URL)
+        self.assertEqual(samples.wanted("load: ux-sample: " + URL), URL)
+        self.assertEqual(self.run_check({"https://other.test/": False}, last=True), "ok")   # the rest: {}
+        self.assertEqual(self.run_check({URL: False}), "ok")                # it could not be fetched
+
+    def test_try_on_fetches_what_the_check_asks_and_tries_again(self):
+        sess = type("Sess", (), {})()
+        sess.files, sess.samples, sess.samples_on, sess.samples_last = {}, {}, False, False
+        tries, synced, fetched = [], [], []
+
+        async def once(sess_, ctx, code, **kw):
+            tries.append(sess_.samples_on)
+            return None if URL in sess_.samples else "ux-sample: " + URL
+
+        async def learn(sess_, ctx, url):
+            fetched.append(url)
+            sess_.samples[url] = ANSWER
+
+        async def sync(sess_, ctx):
+            synced.append(sess_.samples_on)
+
+        saved = install._try_once, samples.learn, install.sync_files
+        install._try_once, samples.learn, install.sync_files = once, learn, sync
+        try:
+            self.assertIsNone(asyncio.run(install.try_on(sess, {}, FORECAST, command="new@")))
+            self.assertEqual((tries, fetched, synced), ([True, True], [URL], [False]))
+            tries.clear()
+            self.assertIsNone(asyncio.run(install.try_on(sess, {}, "local ui = use 'ui'", command="new@")))
+            self.assertEqual(tries, [False])                                # (no fetch: nothing to ask)
+        finally:
+            install._try_once, samples.learn, install.sync_files = saved
 
 
 if __name__ == "__main__":

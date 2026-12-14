@@ -84,8 +84,18 @@ local function run(spec)
   local fx = {}
   function fx.ask(prompt, name) rt.ask(prompt, answer(named(name, 'ask'))) end
   function fx.clock(name) rt.clock(answer(named(name, 'clock'))) end
+  -- An HTTP error (status 400 or more) is a failed answer, its body still in e.value: a 404 page once
+  -- arrived as ok = true, and the app showed the error page as its data.
   function fx.fetch(url, name)
-    rt.fetch(url, answer(named(name, 'fetch'), function(r) if type(r) == 'table' then return r.json ~= nil and r.json or r.body end return r end))
+    name = named(name, 'fetch')
+    rt.fetch(url, function(r, err)
+      local e = {type = name, ok = r ~= nil and err == nil, value = r, error = err}
+      if e.ok and type(r) == 'table' then
+        e.value, e.status = r.json ~= nil and r.json or r.body, r.status
+        if (tonumber(r.status) or 200) >= 400 then e.ok, e.error = false, 'HTTP ' .. tostring(r.status) end
+      end
+      deliver(e)
+    end)
   end
   function fx.recall(key, name) rt.recall(key, answer(named(name, 'recall'))) end
   function fx.jarvis(tool, args, name) rt.jarvis(tool, args, answer(named(name, 'jarvis'), function(r) return type(r) == 'table' and r.result or r end)) end
@@ -101,11 +111,35 @@ local function run(spec)
   function fx.show(t, ms) rt.show(t, ms) end
   function fx.sound(name) sfx.play(name) end
 
+  -- A control under the finger shows it: its pill lighter (darker when it is light) until the finger
+  -- lifts or slides off. A tap acted on release and nothing on the screen said the press was felt.
+  -- Only that pill's shape is recoloured in the finished scene: layout and its reuse are untouched.
+  local pressed, press_x, press_y
+  local function shade(c)
+    local r, g, b = c >> 16 & 255, c >> 8 & 255, c & 255
+    local light = (r * 299 + g * 587 + b * 114) // 1000 > 140
+    local function ch(v) return light and v * 4 // 5 or v + (255 - v) // 4 end
+    return ch(r) << 16 | ch(g) << 8 | ch(b)
+  end
+
   function render()
     local out = place(spec.view(state), size, pages, nil, mem)
     targets = out.targets
     rt.targets(targets)
-    gfx.scene(out.nodes, C.bg)
+    local nodes = out.nodes
+    if pressed then
+      for i, n in ipairs(nodes) do
+        if n[1] == 'rect' and math.type(n[6]) == 'integer' and n[2] == pressed[1] and n[3] == pressed[2]
+           and n[4] == pressed[3] and n[5] == pressed[4] then
+          local c = {}
+          for k, v in pairs(n) do c[k] = v end      -- (a copy: the node may be reused next layout)
+          c[6] = shade(n[6])
+          nodes[i] = c
+          break
+        end
+      end
+    end
+    gfx.scene(nodes, C.bg)
   end
 
   function retime()
@@ -152,7 +186,7 @@ local function run(spec)
   -- Every drag an app is given ends, with 'up' or 'cancel': an app that waits for the end stops its
   -- own work meanwhile (a Sensor Lab stopped reading motion, its drag never ended). A drag still open
   -- when the next finger comes down, or 300 ms after the finger has left, is cancelled here.
-  local lifted
+  local lifted, dragged_at = nil, -1000          -- (dragged_at: when the last drag ended; swipes below)
   local function drag_event(t, phase, x, y)
     deliver({type = 'drag', id = t[5], phase = phase, x = x, y = y, lx = x - (t.ox or 0), ly = y - (t.oy or 0)})
   end
@@ -173,13 +207,36 @@ local function run(spec)
       if dragging then close_drag('a new press', x, y) end
       local t = hit(targets, x, y)
       dragging, lifted = t and t.drag and t or nil, nil
+      if t and not t.drag and not t.area and t[5] ~= nil then
+        pressed, press_x, press_y = {t[1], t[2], t[3], t[4]}, x, y
+        render()
+      end
+    elseif pressed and (phase ~= 'move' or (x - press_x) ^ 2 + (y - press_y) ^ 2 > 24 * 24) then
+      pressed = nil                               -- lifted, or slid off: as it was
+      render()
     end
     if not dragging then return end
     local t = dragging
-    if phase == 'up' or phase == 'cancel' then dragging = nil end
+    if phase == 'up' or phase == 'cancel' then dragging, dragged_at = nil, now() end
     drag_event(t, phase, x, y)
   end)
-  rt.on('gesture', function(name) deliver({type = 'gesture', name = name}) end)
+  -- A sideways swipe turns a paged screen's page (left: the next), as its "1/2 ›" does: on a round
+  -- screen a swipe comes before a small pill. Else, or just after a drag the app was given, it is
+  -- the app's gesture (swipe_left, swipe_right).
+  rt.on('gesture', function(name)
+    local swipe = name == 'swipe_left' and 1 or name == 'swipe_right' and -1 or nil
+    if swipe and now() - dragged_at < 400 then return end
+    if swipe then
+      for _, t in ipairs(targets) do
+        if t.more then
+          pages[t.more] = (pages[t.more] or 0) + swipe
+          render()
+          return
+        end
+      end
+    end
+    deliver({type = 'gesture', name = name})
+  end)
   rt.on('message', function(data) deliver({type = 'message', data = data}) end)
   rt.on('phase', function(phase) deliver({type = 'voice', phase = phase}) end)
   rt.on('link', function(state_) deliver({type = 'link', state = state_}) end)

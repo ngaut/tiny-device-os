@@ -85,7 +85,9 @@ class SecurePort:
         if f[:4]!=b"JE"+self.wire_id:
             return  # never surface plaintext console traffic
         if not 6<len(f)<=1030 or crc16(f[:-2])!=int.from_bytes(f[-2:],"big"):
-            raise OSError("Corrupt USB packet")
+            # (what it was says why: cut short, two run together, or changed bytes)
+            said = int.from_bytes(f[7:9], "big") + 5 if len(f) >= 9 and f[4:5] == b"\x17" else None   # a TLS record's own length
+            raise OSError(f"Corrupt USB packet ({len(f)} bytes, the record says {said}, head {f[:6].hex()}, tail {f[-6:].hex()})")
         with self.lock:
             self.rx.write(f[4:-2])
 
@@ -99,7 +101,25 @@ class SecurePort:
             raise OSError("Oversize USB packet")
         for packet in packets:
             if packet:
-                self._packet(unescape(packet))
+                self.recent = (getattr(self, "recent", []) + [packet])[-4:]
+                try:
+                    self._packet(unescape(packet))
+                except OSError:
+                    self._dump()
+                    raise
+
+    def _dump(self):
+        """A corrupt packet's raw bytes and the three before it (encrypted: no plaintext), to the private
+        logs: whether bytes went missing, came twice or ran two packets together."""
+        try:
+            import os
+            folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "usb_corrupt")
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, time.strftime("%Y%m%d-%H%M%S") + ".txt"), "w") as out:
+                for i, raw in enumerate(self.recent):
+                    out.write(f"packet -{len(self.recent) - 1 - i}: {len(raw)} raw bytes\n{raw.hex()}\n")
+        except OSError:
+            pass
 
     def write(self, data):
         if not data.startswith(b"\xc0J") or not data.endswith(b"\xc0"):

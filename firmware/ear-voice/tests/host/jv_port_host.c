@@ -197,6 +197,8 @@ bool jv_file_missing(const char *name)
     return stat(path,&st)<0 && errno==ENOENT;
 }
 
+long long jv_file_free(void) { return -1; }   /* (unknown on the PC) */
+
 bool jv_file_save(const char *name, const void *data, size_t len)
 {
     if (!strcmp(name,"slow_probe")) {

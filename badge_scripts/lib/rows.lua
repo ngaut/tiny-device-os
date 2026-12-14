@@ -117,7 +117,7 @@ ROW.buttons = {
       if t.disabled then
         local s, px = readout(label, size, aw - 8, 16)
         emit({'rect', left, y, aw, h, C.surface, h // 2})
-        text(left + aw // 2, y + (h - px) // 2, s, C.edge, px, 'center', 'control')
+        text(left + aw // 2, y + (h - px) // 2, s, C.muted, px, 'center', 'control')
       else
         local main = t.main or (primary and j == 1)
         local bg = t.bg or (main and C.accent) or C.surface
@@ -140,10 +140,25 @@ ROW.choices = {
     if n == 0 then return {h = 0, cols = cols} end
     local pad = cols >= 3 and n <= cols * 4                  -- a key pad never pages: hidden keys are lost
     -- Nor do up to four answers: one at a time behind "1/4 ›", a quiz hides the choice it asks for.
-    local least = (pad or n <= 4) and rows or math.min(rows, cols > 1 and 1 or 2)
+    -- A checklist is a list and pages as one, two items a screen at least (one and its pager was a
+    -- habit at a time): four habits held the title, the note and the buttons off its screen, and the
+    -- page spread over three screens, the first with no habit on it.
+    local least = (pad or (n <= 4 and not r.list)) and rows or math.min(rows, r.list and 3 or cols > 1 and 1 or 2)
     return {cols = cols, flex = true, nat = rows * 48 + (rows - 1) * 6, min = least * 40 + (least - 1) * 6, pad = pad}
   end,
-  draw = function(r, m, x, y, w, h, primary, key) choices(r[1], x, y, w, h, r.size, m.cols, key) end,
+  draw = function(r, m, x, y, w, h, primary, key)
+    local items = r[1]
+    if r.selected ~= nil then                      -- the chosen one lit (ui.choices(items, id))
+      items = {}
+      for j, it in ipairs(r[1]) do
+        local id, label = item(it, j)
+        local chosen = id == r.selected
+        items[j] = {id = id, label = label, bg = chosen and C.accent or type(it) == 'table' and it.bg or nil,
+          color = chosen and C.bg or type(it) == 'table' and it.color or nil}
+      end
+    end
+    choices(items, x, y, w, h, r.size, m.cols, key)
+  end,
 }
 ROW.checks = {
   measure = function(r, shrink, width) return ROW.choices.measure({r[1], cols = 1, list = true}, shrink, width) end,
@@ -162,7 +177,10 @@ ROW.segments = {
   draw = function(r, m, x, y, w, h)
     local items, n, widest = r[1], #r[1], 0
     for j, it in ipairs(items) do local _, label = item(it, j) widest = math.max(widest, measure(tostring(label), 16)) end
-    local at = math.max(1, math.min(n, tonumber(r[2]) or 1))
+    local at = tonumber(r[2])                  -- the selected one: its place, or its id
+    for j, it in ipairs(items) do if not at and r[2] ~= nil and item(it, j) == r[2] then at = j end end
+    if r[2] ~= nil and not at then error(('ui.segments(items, selected): selected is a place 1..%d or an item\'s id, not %s'):format(n, tostring(r[2])), 0) end
+    at = math.max(1, math.min(n, at or 1))
     if widest > w // n - 10 then                         -- too narrow: one button that steps through them
       local _, label = item(items[at], at)
       local next_id = item(items[at % n + 1], at % n + 1)
@@ -224,41 +242,73 @@ ROW.bar = {
   end,
 }
 ROW.gap = {measure = function(r) return {h = math.max(0, tonumber(r[1]) or 8)} end, draw = function() end}
+local function abs_ok(v) return math.abs(v) >= 100 or v == math.floor(v) end   -- (big or whole: no decimals)
 ROW.chart = {
   measure = function(r) if r.h then return {h = r.h} end return {flex = true, nat = 130, min = 70} end,
   draw = function(r, m, x, y, w, h)
     local values, labels, n = r.values or r[1] or {}, r.labels, #(r.values or r[1] or {})
+    if type(values) ~= 'table' then error('ui.chart{values = {...}}: values is a list of numbers', 0) end
     if n == 0 then return end
-    local top = r.max or 0
-    for _, v in ipairs(values) do top = math.max(top, tonumber(v) or 0) end
-    if top <= 0 then top = 1 end
+    -- The scale runs from 0 (or below, for negative values: a temperature) to the top; 0 is the axis,
+    -- bars stand on it or hang from it. (Negatives once drew as 0: a winter week was a flat line.)
+    local top, low = tonumber(r.max) or 0, math.min(0, tonumber(r.min) or 0)
+    for _, v in ipairs(values) do v = tonumber(v) or 0 top, low = math.max(top, v), math.min(low, v) end
+    if top <= low then top = low + 1 end
     local lh = labels and 16 or 0
-    local ch, base = h - lh - 2, y + h - lh - 2
+    -- The peak's value above it, small: with no axis a chart said how things compare but not how much.
+    -- (peak = false leaves it out.)
+    local peak_i, peak_v = nil, nil
+    if r.peak ~= false and h - lh >= 60 then
+      for j, v in ipairs(values) do v = tonumber(v) if v and (not peak_v or v > peak_v) then peak_i, peak_v = j, v end end
+    end
+    local head = peak_i and 15 or 0
+    local ch, foot = h - lh - 2 - head, y + h - lh - 2
+    local function at(v) return foot - math.floor(ch * ((tonumber(v) or 0) - low) / (top - low)) end
+    local base = at(0)
     local color = r.color or C.accent
     emit({'line', x + 4, base, x + w - 4, base, C.edge, 1})
     local step = (w - 8) / n
     if (r.kind or 'bar') == 'line' then
       local p = {}
       for j, v in ipairs(values) do
-        local cx = x + 4 + math.floor(step * (j - 0.5))
-        p[#p + 1], p[#p + 2] = cx, base - math.floor(ch * math.max(0, tonumber(v) or 0) / top)
+        p[#p + 1], p[#p + 2] = x + 4 + math.floor(step * (j - 0.5)), at(v)
       end
       if #p >= 4 then emit({'path', p, color, 3}) end
       for j = 1, #p, 2 do emit({'circle', p[j], p[j + 1], 3, color, true, 2}) end
     else
       local bw = math.max(2, math.floor(step) - 4)
       for j, v in ipairs(values) do
-        local bh = math.floor(ch * math.max(0, tonumber(v) or 0) / top)
+        local vy = at(v)
         local bx = x + 4 + math.floor(step * (j - 1)) + (math.floor(step) - bw) // 2
-        if bh > 0 then emit({'rect', bx, base - bh, bw, bh, color, math.min(4, bw // 2)}) end
+        local top_y, bh = math.min(vy, base), math.abs(vy - base)
+        if bh > 0 then emit({'rect', bx, top_y, bw, bh, color, math.min(4, bw // 2)}) end
       end
     end
+    if peak_i then
+      local v = peak_v
+      local s = math.type(v) == 'integer' and tostring(v) or (abs_ok(v) and ('%.0f'):format(v) or ('%.1f'):format(v))
+      if v >= 10000 or v <= -10000 then s = ('%.1fk'):format(v / 1000):gsub('%.0k', 'k') end
+      local px = x + 4 + math.floor(step * (peak_i - 0.5))
+      local sw = (measure(s, 12))
+      px = math.max(x + sw // 2, math.min(x + w - sw // 2, px))
+      text(px, at(v) - 14, s, C.dim, 12, 'center', 'chart')
+    end
     if labels then
-      for j, label in ipairs(labels) do
-        local cx = x + 4 + math.floor(step * (j - 0.5))
-        local s, was_cut = fit(label, 14, math.max(8, math.floor(step) - 2))
-        if was_cut then cut(label, 14, math.floor(step) - 2, s) end
-        text(cx, base + 2, s, C.dim, 14, 'center', 'chart')
+      -- Every k-th label, k the fewest bars the widest label needs, so they thin out instead of being
+      -- cut (past about seven bars every label was cut, and the check refused the app).
+      local widest = 0
+      for _, label in ipairs(labels) do widest = math.max(widest, (measure(tostring(label), 14))) end
+      local k = math.max(1, math.ceil((widest + 4) / step))
+      local room, right = math.max(8, math.floor(step * k) - 4), x
+      for j = 1, #labels, k do
+        local s, was_cut = fit(labels[j], 14, room)
+        if was_cut then cut(labels[j], 14, room, s) end
+        local lw = (measure(s, 14))
+        local cx = math.max(x + lw // 2, math.min(x + w - lw // 2, x + 4 + math.floor(step * (j - 0.5))))
+        if cx - lw // 2 >= right then           -- (a label pushed in from the edge may meet the next)
+          text(cx, foot + 2, s, C.dim, 14, 'center', 'chart')
+          right = cx - lw // 2 + lw + 4
+        end
       end
     end
   end,

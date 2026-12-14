@@ -52,10 +52,32 @@ local ANSWER = {
   jarvis = {},
   picture = {w = 120, h = 120, data = string.rep('\0', 120 * 120 * 2)},
 }
+-- What fetch answers: what the URL really answered. While Jarvis tries an app on, the badge has the
+-- library 'samples' (url -> the answer, false for none, '*' for the rest; scripts/samples.py), and a
+-- URL it lacks stops the check with ux-sample and the URL: Jarvis fetches it and tries again. Without
+-- it (check_app, an install from Kept) fetch answers {}, and only the app's empty screen is judged: a
+-- weather app passed with every reading on its data screen cut short, and a planted crash too.
+local got, samples = pcall(use, 'samples')
+local learning = got and type(samples) == 'table'
+if not learning then samples = {} end
+local function copy(v)
+  if type(v) ~= 'table' then return v end
+  local c = {}
+  for k, x in pairs(v) do c[k] = copy(x) end
+  return c
+end
+local function fetched(url)
+  if type(url) ~= 'string' then return ANSWER.fetch end
+  local key = url:sub(1, 230)                 -- (the badge passes at most 255 bytes of a refusal)
+  local v = samples[key]
+  if v == nil then v = samples['*'] end
+  if v == nil and learning then error(setmetatable({text = 'ux-sample: ' .. key}, Flaw), 0) end
+  return v and copy(v) or ANSWER.fetch
+end
 -- The made-up clock's time of day (it runs with now()) and battery (87%, 1% less every 30 s).
 local function clock_now()
   local t = 9 * 3600 + 5 * 60 + (clock_ms - T0) // 1000
-  return {year = 2026, month = 12, day = 12, hour = t // 3600 % 24, min = t // 60 % 60, sec = t % 60, wday = 7}
+  return {year = 2026, month = 12, day = 12, hour = t // 3600 % 24, min = t // 60 % 60, sec = t % 60, wday = 7, yday = 346}
 end
 local function fake_battery() return 87 - (clock_ms - T0) // 30000 end
 local fx = {}
@@ -70,7 +92,7 @@ for kind in pairs({ask = 1, clock = 1, fetch = 1, recall = 1, jarvis = 1, pictur
     local args = table.pack(...)
     local name = named(args[args.n], kind)
     kinds[name] = kind
-    pending[#pending + 1] = {name = name, kind = kind}
+    pending[#pending + 1] = {name = name, kind = kind, url = kind == 'fetch' and args[1] or nil}
     requested = requested + 1
   end
 end
@@ -172,11 +194,48 @@ local function judge(out, facts)
   end
 end
 
+-- A canvas's drawing, run as the badge runs it (when its rev changes), through a gfx that checks each
+-- call's arguments and paints nothing. Never run, a crash in draw passed the check and the app failed
+-- as it started on the badge.
+local real_gfx = gfx
+local KINDS = {n = 'a number', c = 'a colour (0xrrggbb or "#rrggbb")', s = 'text', t = 'a table'}
+local SIG = {clear = 'c', rect = 'nnnnc', circle = 'nnnc', line = 'nnnnc', arc = 'nnnnnc', text = 'nnsc',
+  pixels = 'nnnns', indexed = 'nnnnss', poly = 'tc'}
+local dry_gfx = setmetatable({}, {__index = real_gfx})
+for name, sig in pairs(SIG) do
+  dry_gfx[name] = function(...)
+    local a = table.pack(...)
+    for i = 1, #sig do
+      local k, v = sig:sub(i, i), a[i]
+      local ok = k == 'n' and type(v) == 'number' or k == 'c' and (type(v) == 'number' or type(v) == 'string')
+        or k == 's' and (type(v) == 'string' or type(v) == 'number') or k == 't' and type(v) == 'table'
+      if not ok then error(('gfx.%s: argument %d is %s, not %s'):format(name, i, KINDS[k], type(v)), 2) end
+    end
+    if name == 'text' then return (real_gfx.measure(tostring(a[3]), tonumber(a[5]) or 16)) end
+  end
+end
+local drawn = {}
+local function paint(nodes)
+  for _, n in ipairs(nodes) do
+    if n[1] == 'canvas' then
+      local key = n[2] .. ',' .. n[3] .. ',' .. n[4] .. ',' .. n[5]
+      if drawn[key] ~= n[7] then
+        drawn[key] = n[7]
+        gfx = dry_gfx
+        local ok, err = pcall(n[6], n[4], n[5])
+        gfx = real_gfx
+        if not ok then error(err, 0) end
+      end
+    end
+  end
+end
+
 local function render()
   local facts = {}
   local tree = spec.view(state)
   local out = layout.place(tree, size, pages, facts)
   judge(out, facts)
+  paint(out.nodes)
   local first = ''
   for _, n in ipairs(out.nodes) do if n[1] == 'text' then first = tostring(n[4]) break end end
   last = {targets = out.targets, sig = signature(out.nodes), first = first, nodes = out.nodes}
@@ -218,18 +277,47 @@ local function answer(ok)
     local p = table.remove(pending, 1)
     n = n + 1
     if p.kind == 'after' then deliver({type = p.name}, p.name)
-    elseif ok then deliver({type = p.name, ok = true, value = p.kind == 'clock' and clock_now() or ANSWER[p.kind]}, p.name .. ' answered')
+    elseif ok then
+      local v = p.kind == 'clock' and clock_now() or p.kind == 'fetch' and fetched(p.url) or ANSWER[p.kind]
+      deliver({type = p.name, ok = true, value = v}, p.name .. ' answered')
     else deliver({type = p.name, ok = false, error = 'offline'}, p.name .. ' failed') end
   end
   pending = {}
 end
 
+-- Repainting costs the badge about 0.385 us a pixel, besides the Lua: a game whose 360 px canvas was
+-- redrawn every frame ran at 12 frames a second (44-57 ms a frame), while the check counted only its
+-- 1,000 instructions. A frame should fit 33 ms (30 frames a second; apps ask for 60).
+local PX_US, FRAME_MS = 0.385, 33
+local function canvases()               -- {where -> {rev, px}} of the canvases on screen, and the biggest
+  local out, big = {}, nil
+  for _, n in ipairs(last.nodes) do
+    if n[1] == 'canvas' then
+      out[n[2] .. ',' .. n[3] .. ',' .. n[4] .. ',' .. n[5]] = {rev = n[7], px = n[4] * n[5]}
+      if not big or n[4] * n[5] > big[4] * big[5] then big = n end
+    end
+  end
+  return out, big
+end
+
 local function tick()
   local p = appkit.period(spec, state)
   if p == 'frame' then
+    local revs, least, big = canvases(), math.huge, nil
     for i = 1, 3 do
       clock_ms = clock_ms + 16
       deliver({type = 'frame', dt = 16, n = i}, 'frame', FRAME)
+      local now_revs, now_big = canvases()
+      local px = 0
+      for where, c in pairs(now_revs) do
+        if not revs[where] or revs[where].rev ~= c.rev then px = px + c.px end
+      end
+      revs, big, least = now_revs, now_big, math.min(least, px)
+    end
+    local ms = least * PX_US / 1000
+    if ms > FRAME_MS and big then
+      fail('ux-slow', 'every frame repaints a %dx%d canvas, about %d ms on the badge (under %d frames a second): draw what moves as shapes in a ui.group (only shapes that change repaint), or make the canvas smaller',
+        big[4] // 1, big[5] // 1, math.floor(ms + 0.5), 1000 // FRAME_MS)
     end
   elseif p then
     clock_ms = clock_ms + p
@@ -450,13 +538,13 @@ local function replay()
       tap(more)
     end
     if tapped and not live[id] then
-      fail('ux-dead', 'tapping %s changes nothing on screen and asks for nothing: make it do something, or leave it out',
+      fail('ux-dead', 'tapping %s changes nothing on screen and asks for nothing: make it do something, or leave it out (a button that acts only in some states is disabled = true in the others)',
         type(id) == 'string' and ("'" .. id .. "'") or tostring(id))
     end
   end
   for name in pairs(kinds) do pending[#pending + 1] = {name = name, kind = kinds[name]} end
   answer(false)
-  for _, name in ipairs({'tilt_left', 'tip_forward', 'face_down'}) do deliver({type = 'gesture', name = name}, 'gesture ' .. name) end
+  for _, name in ipairs({'tilt_left', 'tip_forward', 'face_down', 'swipe_left'}) do deliver({type = 'gesture', name = name}, 'gesture ' .. name) end
   deliver({type = 'link', state = 'offline'}, 'offline')
   deliver({type = 'link', state = 'online'}, 'online')
   for _, t in ipairs(last.targets) do

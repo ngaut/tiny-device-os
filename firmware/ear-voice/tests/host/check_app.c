@@ -2,6 +2,8 @@
  * The badge's check, on a PC: an app tried on as Jarvis installs it (badge_scripts/DESIGN.md), with the
  * badge's kernel, fonts and system libraries (badge_scripts/lib). Prints "ok" or the flaw.
  *   check_app <app.lua>       exit 0 when it passes, 1 when the check refuses it, 2 on a usage error
+ *   CHECK_SAMPLES=<file.lua>  the library 'samples': fetch's answers, as Jarvis sends them while it
+ *                             tries an app on (a URL it lacks stops the check with ux-sample)
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stdio.h>
@@ -52,6 +54,9 @@ static char *lib(const char *name, size_t *len, bool *system, void *u)
     *system = false;
     for (size_t i = 0; i < sizeof SYSTEM / sizeof *SYSTEM; i++) if (!strcmp(name, SYSTEM[i])) *system = true;
     char path[1200];
+    /* What Jarvis sends before an install as the library 'samples' (fetch's real answers). */
+    const char *samples = getenv("CHECK_SAMPLES");
+    if (samples && !strcmp(name, "samples")) return read_all(samples, len);
     snprintf(path, sizeof path, "%s/%s.lua", lib_dir, name);
     return read_all(path, len);
 }
@@ -64,7 +69,7 @@ int main(int argc, char **argv)
     char *code = read_all(argv[1], NULL);
     if (!code) { fprintf(stderr, "check_app: cannot read %s\n", argv[1]); return 2; }
     badge_script_host_t h = {.now_ms = now_ms, .log = log_line, .lib = lib, .text = text, .has = has,
-                             .present = present, .trial = trial, .mem_limit = BADGE_SCRIPT_APP_MEMORY,
+                             .present = present, .trial = trial, .mem_limit = BADGE_SCRIPT_CHECK_MEMORY,
                              .step_limit = BADGE_SCRIPT_STEP_LIMIT, .frame_step_limit = BADGE_SCRIPT_FRAME_STEPS};
     badge_script_t *s = badge_script_new(&h);
     const char *e = s ? badge_script_load(s, "new@check", code) : "no memory";

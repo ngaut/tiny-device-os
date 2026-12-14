@@ -41,6 +41,7 @@ class Owner:
         self.held = threading.Event()
         self.ready = threading.Event()   # requests wait for this, not fail, while the badge reconnects
         self.checked = threading.Event() # whether the badge was already resting is known
+        self.awake_drop = None           # when a session with an awake badge dropped (monotonic), or None
         self.stop = threading.Event()
         self.tools = None                # the DebugRelay serving local tools
         # The relay: the bridge's own code, writing through this owner. Never decrypts Cloud bytes.
@@ -107,6 +108,8 @@ class Owner:
         self.ready.clear()
         self.checked.clear()
         if self.bridge:
+            awake = self.device is not None and self.bridge.rest.since is None
+            self.awake_drop = time.monotonic() if awake else None
             self.bridge.rest.awake()
             self.bridge.close_tcp(tell=False, reason='badge disconnected')
         with self.wlock:
@@ -154,9 +157,22 @@ class Owner:
         with self.wlock:
             self.device = device
         self.ready.set()
-        if self.bridge:
-            threading.Thread(target=self.check_rest, daemon=True).start()
+        self.after_connect()
         return True
+
+    # A session that dropped moments ago with the badge awake comes back awake: no need to ask its
+    # screen first (if it rests later, its standby line comes as ever). The question waited behind the
+    # screen mirror's frames, and the badge stayed off Jarvis 10 s after every drop.
+    REJOIN_S = 20
+
+    def after_connect(self):
+        if not self.bridge:
+            return
+        if self.awake_drop is not None and time.monotonic() - self.awake_drop < self.REJOIN_S:
+            self.checked.set()
+        else:
+            threading.Thread(target=self.check_rest, daemon=True).start()
+        self.awake_drop = None
 
     def run(self):
         absent_since = None

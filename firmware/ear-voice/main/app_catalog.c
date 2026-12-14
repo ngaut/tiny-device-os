@@ -320,6 +320,18 @@ static void publish_generated(int slot, app_source_t *src, const char *code, boo
     if (!jv_file_missing(update) && !jv_file_save(update,NULL,0)) jv_log("catalog: stale update %d",slot);
 }
 
+/* Whether a new app has a slot (Kept and Trash share APP_LOCAL_LIMIT). */
+bool app_catalog_room(void)
+{
+    for (int i = 1; i <= APP_LOCAL_LIMIT; i++)
+        if (!catalog[i].id && !reserved[i]
+#ifdef ESP_PLATFORM
+            && app_source_missing(i)
+#endif
+        ) return true;
+    return false;
+}
+
 /* Caller holds switch_lock. Publish only after the atomic store succeeds.
    Jarvis's direct installs: a new app (target 0) or an edit of the running one. */
 int app_catalog_save_generated(int target, const char *code)
@@ -327,10 +339,13 @@ int app_catalog_save_generated(int target, const char *code)
     app_source_t src={0};
     if (app_catalog_busy() || !generated_source(code,&src)) return 0;
     int slot=0;
+    bool again=false;
     for (int i=1;i<=APP_LOCAL_LIMIT;i++) {
         if (catalog[i].id && !strcmp(catalog[i].id,src.id)) {
-            if (i!=target || !generated[i]) goto done;
-            slot=i;
+            /* The same Jarvis app installed again while it is not open: its slot again, its name kept,
+               with the new store it started on, as a new install. (It failed, as "check badge storage".) */
+            if (!generated[i] || (target && i!=target)) goto done;
+            slot=i, again=!target;
             break;
         }
         if (!target && !slot && !catalog[i].id && !reserved[i]
@@ -343,7 +358,7 @@ int app_catalog_save_generated(int target, const char *code)
     char key[16];
     generated_key(slot,key);
     if (!jv_file_save(key,code,strlen(code))) goto done;
-    publish_generated(slot,&src,code,!target);
+    publish_generated(slot,&src,code,!target && !again);
     if (!target) app_state_adopt(slot);   /* the new app's store, never a stale one */
     return slot;
 done:

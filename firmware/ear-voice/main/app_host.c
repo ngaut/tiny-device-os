@@ -106,7 +106,17 @@ static const char *install_remote(const char *name, const char *code)
             activity(code,"generated");
             return NULL;
         }
-        e="Could not save kept app. Check badge storage.";
+        /* Say which: a full Kept, a full partition, or something else ("check badge storage" for all) */
+        static char why[200];
+        long long room = jv_file_free();
+        if (!edit && !app_catalog_room())
+            snprintf(why, sizeof why, "Kept is full (%d apps, Trash included). Empty Trash or remove apps, then try again.",
+                     APP_LOCAL_LIMIT);
+        else if (room >= 0 && room < (long long)strlen(code) + 16384)
+            snprintf(why, sizeof why, "The badge's storage is full (%lld KB free). Empty Trash or remove apps, then try again.",
+                     room / 1024);
+        else snprintf(why, sizeof why, "Could not save kept app. Check badge storage.");
+        e = why;
     }
     snprintf(err,sizeof err,"%s",e);
     const char *old = app_catalog_source(previous);

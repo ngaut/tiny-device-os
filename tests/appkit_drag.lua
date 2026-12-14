@@ -11,10 +11,11 @@ end
 local clock, finger_down, handlers, every = 0, false, {}, nil
 function now() return clock end
 local field = {0, 0, 240, 132, 'field', drag = true, ox = 0, oy = 0}
+local go = {0, 140, 100, 44, 'go'}                -- a button: its pill is the rect node below
 local libs = {
   theme = {colors = {bg = 0}},
   layout = {
-    place = function() return {targets = {field}, nodes = {}} end,
+    place = function() return {targets = {field, go}, nodes = {{'rect', 0, 140, 100, 44, 0x1d3047, 22}}} end,
     hit = function(ts, x, y)
       for _, t in ipairs(ts) do if x >= t[1] and y >= t[2] and x < t[1] + t[3] and y < t[2] + t[4] then return t end end
     end,
@@ -22,7 +23,8 @@ local libs = {
   sfx = {play = function() end},
 }
 function use(name) return assert(libs[name], name) end
-gfx = {canvas = function() end, scene = function() end}
+local shown
+gfx = {canvas = function() end, scene = function(nodes) shown = nodes end}
 local rt = {
   trial = false,
   on = function(name, f) handlers[name] = f end,
@@ -76,4 +78,17 @@ finger_down = true handlers.finger('down', 50, 50)
 handlers.finger('down', 70, 60)
 check(seen('down', 'cancel', 'down'), 'a new press cancels the open drag first')
 finger_down = false handlers.finger('up', 70, 60)
+-- A press on a button shows: its pill lighter while the finger is down, as it was once it lifts or
+-- slides off. A drag on the field never lights anything.
+local function pill() return shown[1][6] end
+finger_down = true handlers.finger('down', 10, 150)
+check(pill() ~= 0x1d3047, 'a pressed button is lit')
+finger_down = false handlers.finger('up', 10, 150)
+check(pill() == 0x1d3047, 'and back once the finger lifts')
+finger_down = true handlers.finger('down', 10, 150) handlers.finger('move', 60, 160)
+check(pill() == 0x1d3047, 'a finger that slides off lets go of it')
+finger_down = false handlers.finger('up', 60, 160)
+finger_down = true handlers.finger('down', 50, 50)
+check(pill() == 0x1d3047, 'a drag on the field lights nothing')
+finger_down = false handlers.finger('up', 50, 50)
 print('ok ' .. count)

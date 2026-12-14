@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "badge_script.h"
+#include "badge_raster.h"
 #include "pose.h"
 #include "cJSON.h"
 #include "jv_crypto.h"
@@ -738,7 +739,7 @@ static char *h_sys(const char *op, const char *args_json, void *u)
         char ev[40];
         snprintf(ev, sizeof ev, "[\"%.24s\"]", a0->valuestring);
         if (app) post_event(app, KABI_EVENT_GESTURE, ev);
-        if (s_hooks.gesture) s_hooks.gesture(a0->valuestring);
+        if (s_hooks.gesture && !cJSON_IsTrue(a1)) s_hooks.gesture(a0->valuestring);   /* (app_only: not Jarvis's) */
     } else if (!strcmp(op, "wifi")) {
         static char buf[2048];                       /* (the script task only) */
         snprintf(buf, sizeof buf, "{}");
@@ -1018,9 +1019,10 @@ static uint32_t h_image(const char *key, uint16_t *fb, const int clip[4], int x,
     for (int r = clip[1]; r < clip[3]; r++)
         for (int c = clip[0]; c < clip[2]; c++) {
             int px = c - x, py = r - y;
-            if (px >= w || py >= h || px + at >= size || py + at >= size || (slot && !icon_pixel(px, py, false)))
+            if (px >= w || py >= h || px + at >= size || py + at >= size)
                 continue;                          /* (never past the image: a node may be larger) */
-            fb[r * SQ + c] = pixels[(py + at) * size + px + at];
+            uint16_t p = pixels[(py + at) * size + px + at];
+            badge_cover(&fb[r * SQ + c], p, slot ? icon_cover(px, py) : 32);   /* (round corners blend into the tile) */
         }
     return rev;
 }
@@ -1058,7 +1060,7 @@ static const char *check_trial(const char *code)
     static char flaw[256];
     badge_script_host_t h = {.now_ms = h_now, .now_us = h_now_us, .lib = h_lib, .log = h_log, .present = no_present,
         .text = h_text, .has = h_has, .imu = h_imu, .store_get = h_store_get, .trial = h_trial,
-        .realloc = jv_realloc_slow, .mem_limit = APP_MEMORY, .step_limit = BADGE_SCRIPT_STEP_LIMIT,
+        .realloc = jv_realloc_slow, .mem_limit = BADGE_SCRIPT_CHECK_MEMORY, .step_limit = BADGE_SCRIPT_STEP_LIMIT,
         .frame_step_limit = FRAME_STEPS};
     badge_script_t *vm = badge_script_new(&h);
     if (!vm) return "No memory to check this app.";

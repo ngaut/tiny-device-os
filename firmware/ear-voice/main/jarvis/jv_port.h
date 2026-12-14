@@ -81,6 +81,7 @@ bool jv_script_pause(char digest[65], bool write);
 bool jv_file_load(const char *name, char **data, size_t *len);
 bool jv_file_missing(const char *name);
 bool jv_file_save(const char *name, const void *data, size_t len);
+long long jv_file_free(void);   /* free bytes where files are kept, or -1 when unknown */
 int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max);
 
 /* A task with a `stack`-byte stack that may be in slow memory (PSRAM on the badge: such a task

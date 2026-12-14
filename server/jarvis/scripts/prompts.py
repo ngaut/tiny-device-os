@@ -81,7 +81,8 @@ Events (e.type, and e.now on every one):
 - 'drag' on a group or canvas with drag = true: e.id, e.phase ('down', 'move', 'up', 'cancel'),
   e.x, e.y, e.lx, e.ly.
 - 'tick' (e.dt ms) and 'frame' (e.dt ms, e.n), as tick asks.
-- 'gesture': e.name is shake, tilt_left, tilt_right, tip_forward, tip_back or face_down.
+- 'gesture': e.name is shake, tilt_left, tilt_right, tip_forward, tip_back or face_down; or swipe_left
+  or swipe_right, a sideways swipe across the screen (a page with "1/2 ›" turns by itself instead).
 - 'voice': e.phase is listening, thinking, speaking or idle. 'heard': e.kind transcript or reply,
   e.text. 'link': e.state online or offline. 'message': e.data from Jarvis.
 - 'command' (with commands below): e.name, e.args; update's return value is the answer.
@@ -129,10 +130,13 @@ Any shape with an id is tappable as that id; a whole group with id = is tappable
 say where). Use groups for dials, custom charts, diagrams, boards: each shape repaints only when it
 changes. A component is a Lua function returning a group or rows: write one for anything drawn twice.
 
-A canvas is for what shapes cannot do: pixel art, particles, freehand drawing, a busy game scene.
+A canvas is for what shapes cannot do: pixel art, particles, freehand drawing. Redrawn every frame,
+it is at most 240 x 240 (repainting costs the badge about 0.4 us a pixel; the check refuses more):
+move shapes in a group instead.
 draw(w, h) paints with gfx in the canvas's own coordinates (0, 0 its corner):
   gfx.clear(color), gfx.rect(x, y, w, h, color, radius), gfx.circle(x, y, r, color, filled, width),
-  gfx.line(x1, y1, x2, y2, color, width), gfx.arc(x, y, r, from_deg, to_deg, color, width) (clockwise
+  gfx.line(x1, y1, x2, y2, color, width), gfx.poly({x1, y1, x2, y2, ...}, color) (a filled shape with
+  smooth edges), gfx.arc(x, y, r, from_deg, to_deg, color, width) (clockwise
   from 3 o'clock), gfx.text(x, y, text, color, size, align) -> width, gfx.pixels(x, y, w, h, rgb565),
   gfx.indexed(x, y, w, h, indices, palette).
 It repaints when rev changes: set rev to something that changes when the picture does (a frame
@@ -181,7 +185,8 @@ PERMISSION_API = {
                 "as a 'command' event and update's return value (text or a table) is the answer.",
     "speak": "fx.say(text) speaks aloud while Jarvis is idle.",
     "converse": "fx.tell(text) starts a conversation turn with Jarvis.",
-    "internet": "fx.fetch(url, 'name') reads a public URL: e.value is the JSON as a table, or the text. "
+    "internet": "fx.fetch(url, 'name') reads a public URL: e.value is the JSON as a table, or the text; "
+                "an HTTP error is e.ok = false (e.error 'HTTP 404'). "
                 "fx.picture(url, 'name') fetches a public image: show e.value with ui.image(e.value).",
 }
 
@@ -271,31 +276,30 @@ ui.app{
 }
 ```"""
 
-FRAME_EXAMPLE = """Example: a game on the whole round screen (a canvas, every frame)
+FRAME_EXAMPLE = """Example: a game on the whole round screen (shapes in a group, every frame)
 ```lua
 -- Catch the stars
 local ui = use 'ui'
 ui.app{
   full = true,
   init = function()
-    return {x = 180, stars = {}, score = 0, frame = 0, spawn = 0, last = 0, over = false}
+    return {x = 180, stars = {}, score = 0, spawn = 0, over = false}
   end,
   view = function(s)
-    return ui.canvas{w = 360, h = 360, rev = s.frame, id = 'field', drag = true, draw = function(w, h)
-      gfx.clear('#070b1c')
-      gfx.circle(180, 180, 170, '#0f1733', true)
-      for _, st in ipairs(s.stars) do
-        gfx.circle(st.x, st.y, 9, '#3a3000', true) gfx.circle(st.x, st.y, 6, '#ffd36e', true)
-      end
-      gfx.rect(s.x - 30, 286, 60, 12, '#68e3ce', 6)
-      gfx.text(180, 44, s.over and ('Score ' .. s.score .. ' · tap to play') or tostring(s.score), '#f3f8ff', 20, 'center')
-    end}
+    local shapes = {ui.circle{x = 180, y = 180, r = 170, color = ui.colors.surface, fill = true}}
+    for _, st in ipairs(s.stars) do
+      shapes[#shapes + 1] = ui.circle{x = st.x // 1, y = st.y // 1, r = 8, color = ui.colors.warn, fill = true}
+    end
+    shapes[#shapes + 1] = ui.rect{x = s.x - 30, y = 286, w = 60, h = 12, color = ui.colors.accent, radius = 6}
+    shapes[#shapes + 1] = ui.label{x = 180, y = 52, size = 20, align = 'center',
+      text = s.over and ('Score ' .. s.score .. ' · tap to play') or tostring(s.score)}
+    return ui.group{w = 360, h = 360, id = 'field', drag = true, shapes}
   end,
   update = function(s, e, fx)
     if e.type == 'frame' then
       local dt = math.min(e.dt, 50) / 1000
-      s.frame, s.spawn = s.frame + 1, s.spawn - dt
-      if s.spawn <= 0 then s.stars[#s.stars + 1] = {x = math.random(80, 280), y = 60} s.spawn = 0.8 end
+      s.spawn = s.spawn - dt
+      if s.spawn <= 0 then s.stars[#s.stars + 1] = {x = math.random(80, 280), y = 70} s.spawn = 0.8 end
       for i = #s.stars, 1, -1 do
         local st = s.stars[i]
         st.y = st.y + 120 * dt
@@ -310,7 +314,8 @@ ui.app{
   tick = function(s) return not s.over and 'frame' or nil end,
 }
 ```
-(A canvas with drag = true gets drag events; here taps move the paddle too.)"""
+(A group with drag = true gets drag events; here taps move the paddle too. Each frame repaints only
+the shapes that moved: a 360 px canvas redrawn every frame runs at about 12 frames a second.)"""
 
 MOTION_EXAMPLE = """Example: steering by tilting the badge
 ```lua

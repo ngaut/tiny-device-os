@@ -30,6 +30,8 @@ bool app_data_store_delete(const char *name);
 bool app_data_store_save(const char *name, const void *data, size_t len);
 bool app_data_store_load(const char *name, char **data, size_t *len);
 const char *app_data_store_dir(void);
+/* Free bytes on the appdata partition, or -1 when unknown (no partition, or a host build). */
+long long app_data_store_free(void);
 
 #ifdef __cplusplus
 }

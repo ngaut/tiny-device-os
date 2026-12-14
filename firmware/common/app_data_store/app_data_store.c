@@ -14,6 +14,9 @@
 #include "esp_rom_crc.h"
 #include "esp_log.h"
 #include "badge_hal.h"
+#ifdef ESP_PLATFORM
+#include "esp_vfs_fat.h"
+#endif
 
 static const char *TAG = "app_data";
 static char s_dir[64];               /* /appdata/<project>, "" without appdata */
@@ -121,6 +124,21 @@ static bool matches_record(const char *path, const uint8_t header[ADS_HEADER],
     return ok;
 }
 
+long long app_data_store_free(void)
+{
+#ifdef ESP_PLATFORM
+    char base[32];
+    const char *slash = s_dir[0] ? strchr(s_dir + 1, '/') : NULL;      /* "/appdata/<project>": "/appdata" */
+    size_t n = slash ? (size_t)(slash - s_dir) : 0;
+    if (!n || n >= sizeof base) return -1;
+    memcpy(base, s_dir, n), base[n] = 0;
+    uint64_t total = 0, free_bytes = 0;
+    return esp_vfs_fat_info(base, &total, &free_bytes) == ESP_OK ? (long long)free_bytes : -1;
+#else
+    return -1;
+#endif
+}
+
 bool app_data_store_save(const char *name, const void *data, size_t len)
 {
     char path[112], tmp[112];
@@ -158,7 +176,11 @@ bool app_data_store_save(const char *name, const void *data, size_t len)
            cannot rename it until the next write. */
         ok = ok && matches_record(tmp, head, data, len);
         if (ok) ok=unlink(path)==0 || errno==ENOENT;
-        if (!ok) unlink(tmp);
+        if (!ok) {                                 /* (say why: a full partition looked like damage) */
+            ESP_LOGW(TAG, "'%s' (%u bytes) not saved: %s; %lld bytes free", name, (unsigned)len, strerror(errno),
+                     app_data_store_free());
+            unlink(tmp);
+        }
         else if (rename(tmp,path)!=0)
             ESP_LOGW(TAG,"'%s' kept at recovery path",name);
     }

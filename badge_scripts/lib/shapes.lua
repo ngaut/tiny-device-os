@@ -31,6 +31,20 @@ function SHAPE.path(s, ox, oy)
   if #p >= 4 then emit({'path', p, s.color or C.accent, s.width or 2}) end
   return x0, y0, x1 - x0, y1 - y0
 end
+-- A filled shape with smooth edges (the kernel's poly): points {x1, y1, ...}; n: polygons of n points
+-- each, filled as one shape.
+function SHAPE.poly(s, ox, oy)
+  local p, out = s.points or s[1], {}
+  if type(p) ~= 'table' or #p < 6 or #p % 2 == 1 then error('ui.poly{points = {x1, y1, x2, y2, x3, y3, ...}}: 3 or more points', 0) end
+  local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+  for i = 1, #p, 2 do
+    local x, y = p[i], p[i + 1]
+    out[i], out[i + 1] = ox + x, oy + y
+    x0, y0, x1, y1 = math.min(x0, x), math.min(y0, y), math.max(x1, x), math.max(y1, y)
+  end
+  emit({'poly', out, s.color or C.accent, s.n})
+  return x0, y0, x1 - x0, y1 - y0
+end
 function SHAPE.label(s, ox, oy)
   local size, align = s.size or 16, s.align or 'left'
   local t = tostring(s.text or s[1] or '')

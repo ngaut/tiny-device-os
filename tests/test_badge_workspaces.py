@@ -1,4 +1,5 @@
 """Two authenticated WebSocket badges on one Jarvis Cloud instance."""
+import asyncio
 import copy
 import sys
 import tempfile
@@ -123,6 +124,15 @@ class BadgeWorkspaces(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(messages[-1]["content"], prompt)
                     await ws.close()
 
+    def test_an_install_whose_answer_the_link_lost_counts_when_the_badge_comes_back_running_it(self):
+        from types import SimpleNamespace as NS
+        code = "-- app\n"
+        old = NS(device="one", script_hash="")                       # the connection that dropped
+        back = NS(device="one", script_hash=scripts.sha(code))       # its hello names the app it runs
+        other = NS(device="two", script_hash=scripts.sha(code))
+        self.assertFalse(scripts.install.runs_now({"sessions": {2: other}}, old, code))
+        self.assertTrue(scripts.install.runs_now({"sessions": {1: back, 2: other}}, old, code))
+
     async def test_reconnect_and_routing(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = copy.deepcopy(config.DEFAULTS)
@@ -156,6 +166,14 @@ class BadgeWorkspaces(unittest.IsolatedAsyncioTestCase):
                 await first.close()
                 await replacement.close()
                 await second.close()
+                # An install no badge takes is refused: it once said ok with "sent": [] (apps-29).
+                for _ in range(100):
+                    if not root["sessions"]:
+                        break
+                    await asyncio.sleep(.02)
+                code = "local ui = use 'ui'\nui.app{view = function() return ui.page{ui.title('x')} end}\n"
+                res = await client.post("/api/script", params={"device": a[0]}, json={"code": code})
+                self.assertEqual((res.status, (await res.json())["sent"]), (409, []))
 
 
 if __name__ == "__main__":

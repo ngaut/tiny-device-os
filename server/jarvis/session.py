@@ -59,6 +59,9 @@ class Session:
         self.shell_up.set()                # change (it starts again), set on its shell_started
         self.shell_error = None     # the system shell's last error (shell_error), None while it runs
         self.programs = {}          # SHA-256 of what the badge runs -> the program's code (grants.running)
+        self.samples = {}           # url -> what it answered: the check's fetch answers (scripts/samples.py)
+        self.samples_on = False     # an install that fetches is tried on: the badge has them, the check asks
+        self.samples_last = False   # its last round: the rest answer {}
         self.widget = None          # what badge_show put on the screen, for the status note
         self.asking = None          # scripts.Asking: badge_ask is waiting for the wearer's answers
 

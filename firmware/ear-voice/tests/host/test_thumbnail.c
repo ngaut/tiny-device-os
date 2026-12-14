@@ -21,6 +21,9 @@ int main(void)
     /* The shell draws a status glyph in the lower right of marked icons. */
     assert(icon_pixel(52,48,false) && !icon_pixel(52,48,true));
     assert(!icon_pixel(0,0,false) && icon_pixel(ICON/2,ICON/2,true));
+    /* the corners blend: outside 0, inside 32, an edge pixel between */
+    assert(icon_cover(0,0) == 0 && icon_cover(ICON/2,ICON/2) == 32 && icon_cover(3,4) == 32);
+    assert(icon_cover(2,4) > 0 && icon_cover(2,4) < 32);
     for (int slot=0; slot<6; ++slot) {
         assert(icon_left(slot)+ICON/2==40+80*(slot%3));
         assert(icon_top(slot)+ICON<103+83*(slot/3));

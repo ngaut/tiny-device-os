@@ -47,6 +47,12 @@ static const char *TAG = "usb_link";
 #define TX_STALL_US 200000           /* the host takes nothing for this long: the bridge is gone */
 #define TX_SPIN_US 1000              /* wait this long busily for the host, then sleep a tick at a time */
 #define TX_FRAME_US 1000000          /* a frame still not out after this: give up (the link closes) */
+#define TX_STEP_US 20000             /* a longer gap between two looks was the badge held up, not the host */
+/* USB counts as unplugged after this long without the host's 1 ms frames. ESP-IDF's flag turns false
+   after one 10 ms tick without one (its 3 ms tolerance is 0 ticks at 100 Hz, and ticks a flash write
+   held up are counted at once), and the badge ended its session on one such look: about 6 s after
+   the link woke, the first install's answer never came (4 in 5). */
+#define UNPLUGGED_US 500000
 
 enum { ST_CLOSED, ST_OPENING, ST_OPEN, ST_GONE };
 
@@ -91,27 +97,38 @@ static uint16_t crc16_more(uint16_t c, const uint8_t *p, size_t n)
 static uint16_t crc16(const uint8_t *p, size_t n) { return crc16_more(0xFFFF, p, n); }
 
 /* ------------------------------------------------------------------ sending */
+/* Why the last session's write gave up, told when the next one starts (owner_changed). */
+static int64_t s_gave_up_waited, s_gave_up_held;
+
 /* Bytes to the USB FIFO (64 bytes, the host takes a packet about every millisecond). While the host
    is slow the sender sleeps instead of spinning (a spin with a trickle of progress would hold the CPU
-   until the task watchdog fires), and a frame that takes over a second is given up. */
+   until the task watchdog fires), and a frame that takes over a second is given up. The host's stall
+   is the time this loop waited for it, not the wall clock: a flash write (an app committed, a library
+   kept) freezes the badge's tasks, and a write caught in one would read as a host that took nothing
+   for 200 ms and end the session. When a write does end one, the next session logs why. */
 static bool fifo_write(const uint8_t *p, size_t n)
 {
-    int64_t start = esp_timer_get_time(), last = start;
+    int64_t prev = esp_timer_get_time(), stalled = 0, spent = 0, held = 0;
     while (n) {
+        int64_t now = esp_timer_get_time(), step = now - prev;
+        prev = now;
+        if (step > TX_STEP_US) { held += step - TX_STEP_US; step = TX_STEP_US; }
+        spent += step;
         if (usb_serial_jtag_ll_txfifo_writable()) {
             uint32_t w = usb_serial_jtag_ll_write_txfifo(p, n);
             p += w;
             n -= w;
-            last = esp_timer_get_time();
+            stalled = 0;
             if (n) usb_serial_jtag_ll_txfifo_flush();
             continue;
         }
         usb_serial_jtag_ll_txfifo_flush();
-        int64_t now = esp_timer_get_time();
-        if (now - last > TX_STALL_US || now - start > TX_FRAME_US) {
+        stalled += step;
+        if (stalled > TX_STALL_US || spent > TX_FRAME_US) {
+            s_gave_up_waited = stalled, s_gave_up_held = held;
             return false;
         }
-        if (now - last < TX_SPIN_US) {
+        if (stalled < TX_SPIN_US) {
             esp_rom_delay_us(30);             /* usually the host takes the packet within microseconds */
         } else {
             vTaskDelay(1);                    /* slow host: let the other tasks (and idle) run */
@@ -162,15 +179,21 @@ static bool wire_send(const uint8_t *data,size_t len)
     return true;
 }
 
+/* Who holds s_tx and since when: the receiving side names it when it waited long (encrypted_in). */
+static TaskHandle_t s_tx_holder;
+static int64_t s_tx_since;
+
 static bool send_for(uint32_t gen,char type,uint8_t cid,uint8_t seq,const uint8_t *data,size_t len)
 {
     static uint8_t inner[FRAME_MAX]; /* held under the TLS lock */
     if (!gen || len>DATA_MAX || xSemaphoreTake(s_tx,pdMS_TO_TICKS(1000))!=pdTRUE) return false;
+    s_tx_holder=xTaskGetCurrentTaskHandle(), s_tx_since=esp_timer_get_time();
     inner[0]='J'; inner[1]=type; inner[2]=cid; inner[3]=seq;
     if (len) memcpy(inner+HEAD,data,len);
     uint16_t crc=crc16(inner,HEAD+len);
     inner[HEAD+len]=crc>>8; inner[HEAD+len+1]=crc;
     bool ok=gen==usb_owner_generation() && usb_owner_write(inner,HEAD+len+2);
+    s_tx_holder=NULL;
     xSemaphoreGive(s_tx);
     return ok;
 }
@@ -180,19 +203,57 @@ static bool send_frame(char type,uint8_t cid,uint8_t seq,const uint8_t *data,siz
     return send_for(usb_owner_generation(),type,cid,seq,data,len);
 }
 
+/* The last log lines, kept while no session carries them (and while one dies): the next session
+   gets them first. The first install on a just-woken link ended the session with nothing in the log,
+   because the lines that would say why went out on the link that was dying. */
+#define RING 24
+#define RING_TEXT 120
+static char (*s_ring)[RING_TEXT];          /* PSRAM */
+static int s_ring_at;
+static portMUX_TYPE s_ring_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static void ring_keep(const char *text)
+{
+    if (!s_ring) return;
+    taskENTER_CRITICAL(&s_ring_lock);
+    snprintf(s_ring[s_ring_at], RING_TEXT, "%s", text);
+    s_ring_at = (s_ring_at + 1) % RING;
+    taskEXIT_CRITICAL(&s_ring_lock);
+}
+
 /* An ESP-IDF driver can log while holding the hardware AES lock. Never
    acquire a TLS lock or wait for the USB host on that driver's stack. */
 static int log_vprintf(const char *fmt,va_list ap)
 {
     uint32_t generation = usb_owner_generation();
-    if (!generation || xPortInIsrContext() || xTaskGetSchedulerState()!=taskSCHEDULER_RUNNING ||
+    if (xPortInIsrContext() || xTaskGetSchedulerState()!=taskSCHEDULER_RUNNING ||
         xTaskGetCurrentTaskHandle()==s_log_task) return 0;
     usb_log_line_t line = {.generation=generation};
     int n=vsnprintf(line.text,sizeof line.text,fmt,ap);
     if (n<=0) return 0;
     if (n>=(int)sizeof line.text) { n=sizeof line.text-1; line.text[n-1]='\n'; }
     line.length=n;
+    ring_keep(line.text);
+    if (!generation) return 0;
     return xQueueSend(s_logs,&line,0)==pdTRUE ? n : 0;
+}
+
+/* A new session: the lines kept before it, oldest first, marked. */
+static void ring_replay(uint32_t gen)
+{
+    if (!s_ring || !s_logs) return;
+    for (int i = 0; i < RING; i++) {
+        usb_log_line_t line = {.generation=gen};
+        taskENTER_CRITICAL(&s_ring_lock);
+        const char *t = s_ring[(s_ring_at + i) % RING];
+        int n = t[0] ? snprintf(line.text, sizeof line.text, "[before this session] %s", t) : 0;
+        taskEXIT_CRITICAL(&s_ring_lock);
+        if (n <= 0) continue;
+        if (n > (int)sizeof line.text - 2) n = sizeof line.text - 2;
+        if (line.text[n-1] != '\n') line.text[n++] = '\n';
+        line.length = n;
+        if (xQueueSend(s_logs, &line, 0) != pdTRUE) break;
+    }
 }
 
 static void log_task(void *arg)
@@ -335,6 +396,17 @@ static void owner_changed(void)
     uint32_t gen=usb_owner_generation();
     if (gen==current) return;
     current=gen;
+    if (!gen) {
+        int code = 0;
+        const char *why = usb_owner_ended(&code);
+        ESP_LOGW(TAG, "usb: the session ended: %s (%d)", why, code);
+    }
+    if (gen) ring_replay(gen);
+    if (gen && s_gave_up_waited) {
+        ESP_LOGW(TAG, "the last USB session ended in a write: the host took nothing for %lld ms (the badge held up %lld ms)",
+                 (long long)(s_gave_up_waited / 1000), (long long)(s_gave_up_held / 1000));
+        s_gave_up_waited = 0;
+    }
     s_hello_us=-HELLO_FRESH_US;
     gone("USB session ended");
     free(upload);
@@ -350,12 +422,18 @@ static void encrypted_in(const uint8_t *f,size_t n)
     static uint8_t plain[FRAME_MAX];
     if (n<=HEAD+2 || f[0]!='J' || (f[1]!='K' && f[1]!='E') ||
         crc16(f,n-2)!=((f[n-2]<<8)|f[n-1])) return;
-    xSemaphoreTake(s_tx,portMAX_DELAY);
+    int64_t asked = esp_timer_get_time();
+    TaskHandle_t holder = NULL;
+    while (xSemaphoreTake(s_tx,pdMS_TO_TICKS(500))!=pdTRUE) holder = holder ? holder : s_tx_holder;
+    int64_t waited = esp_timer_get_time() - asked;
+    if (waited > 500000)        /* (no pong goes out meanwhile: the Mac ends the session after 10 s) */
+        ESP_LOGW(TAG, "usb: the receiver waited %lld ms for the sender (%s)", (long long)(waited / 1000),
+                 holder ? pcTaskGetName(holder) : "?");
     usb_owner_expire(true);
     if (f[1]=='K') memcpy(wire_id,f+2,2);
     else if (memcmp(wire_id,f+2,2)) { xSemaphoreGive(s_tx); return; }
     int count=usb_owner_receive(f[1]=='K',f+HEAD,n-HEAD-2,plain,sizeof plain);
-    if (count==6 && plain[1]=='X') usb_owner_expire(false);
+    if (count==6 && plain[1]=='X') usb_owner_end("the Mac said goodbye");
     owner_changed();
     xSemaphoreGive(s_tx);
     if (count>0 && usb_owner_generation()) frame_in(plain,count);
@@ -400,7 +478,11 @@ static void rx_task(void *arg)
         if (upload && now-upload_at>10000000) { free(upload); upload=NULL; }
         if (!n) {
             if (now-last_rx>100000 && xSemaphoreTake(s_tx,0)==pdTRUE) {
-                usb_owner_expire(usb_serial_jtag_is_connected());
+                static int64_t gone_since;
+                bool connected = usb_serial_jtag_is_connected();
+                if (connected) gone_since = 0;
+                else if (!gone_since) gone_since = now;
+                usb_owner_expire(connected || now - gone_since < UNPLUGGED_US);
                 owner_changed();
                 xSemaphoreGive(s_tx);
             }
@@ -563,7 +645,8 @@ void usb_link_start(void)
     }
     if (!usb_owner_init(wire_send)) return;
     usb_debug_start(send_for);
-    s_logs=xQueueCreateWithCaps(24,sizeof(usb_log_line_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    s_logs=xQueueCreateWithCaps(48,sizeof(usb_log_line_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    s_ring=heap_caps_calloc(RING,RING_TEXT,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (s_logs && xTaskCreateWithCaps(log_task,"usb_logs",8192,NULL,2,&s_log_task,
                                       MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)==pdPASS)
         esp_log_set_vprintf(log_vprintf);
