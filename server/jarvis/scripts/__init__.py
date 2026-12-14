@@ -87,7 +87,6 @@ from .writer import (  # noqa: F401
     GEN_TEMPERATURES,
     GEN_TRIES,
     LOCAL_APP_ACTIVE,
-    LOOKS,
     PERM_TEXT,
     _LUA,
     _NEEDS,

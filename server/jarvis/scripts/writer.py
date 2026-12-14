@@ -94,7 +94,6 @@ _LUA = re.compile(r"```(?:lua)?\s*\n(.*?)```", re.S)
 GEN_TRIES = 3
 UNCHANGED = ("That is the installed revision, unchanged, and the request says it falls short. Find what in this code "
              "keeps the request from showing on the screen and return the whole corrected app.")
-LOOKS = ("ux-layout", "ux-cut", "ux-main", "ux-glyph")   # the check's rules about how a screen looks
 GEN_TEMPERATURES = (0.2, 0.6, 0.9)   # one per try
 
 
@@ -235,6 +234,34 @@ async def progress(sess, text):
 
 NEW_APP = "NEW APP"      # the writer's answer when an "edit" asks for a different app
 
+# What the badge says while the writer works: what it is fixing after a refusal, in the wearer's
+# language. It said "Fixing an error (2/3)..." in English whatever went wrong and whoever asked.
+FIXING = (
+    ("ux-layout", "Making it fit the screen", "调整布局，让它放得下"),
+    ("ux-cut", "Making the words fit", "让文字放得下"),
+    ("ux-glyph", "Swapping signs the screen cannot draw", "换掉屏幕画不出的字符"),
+    ("ux-main", "Choosing one main button", "只留一个主按钮"),
+    ("ux-empty", "Drawing an empty area", "补上空白的画面"),
+    ("ux-dead", "Wiring up a button", "修好没反应的按钮"),
+    ("ux-slow", "Making it faster", "让它更流畅"),
+    ("ux-stale", "Keeping the time up to date", "让时间保持最新"),
+    ("ux-error", "Fixing a crash", "修复出错的地方"),
+)
+
+
+def caption(zh, name="", why=None, attempt=0, tries=0):
+    """The badge's line while the writer works: writing or updating, else what it is fixing (why: the
+    last refusal) and which try this is."""
+    if why is None:
+        if name:
+            return f"正在更新{name}…" if zh else f"Updating {name}…"
+        return "正在写应用…" if zh else "Writing your app…"
+    said = next((z if zh else e for rule, e, z in FIXING if rule + ":" in why), None)
+    if not said and re.search(r"attempt to|stack traceback|\bon (touch|start|tick|frame)\b", why):
+        said = "修复出错的地方" if zh else "Fixing a crash"          # (the badge's own report of a crash)
+    said = said or ("修正代码" if zh else "Fixing the code")
+    return f"{said}（{attempt}/{tries}）…" if zh else f"{said} ({attempt}/{tries})…"
+
 async def program(hv, request, reset=False, allow=(), action="create", interaction="static", app_title=None):
     """badge_program: have the LLM write the badge's script for `request` and put it on the badge.
     allow: permissions the wearer asked for (grants.py; taken only in a turn the wearer started),
@@ -344,7 +371,8 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     last_err = None
     code = description = ""  # the last try's app and what it says it is
     name = app_title or (header[2] if header else "")
-    await progress(sess, f"Updating {name}…" if name else "Writing your app…")
+    zh = bool(re.search(r"[\u4e00-\u9fff]", str(request) + name))
+    await progress(sess, caption(zh, name))
     for attempt in range(GEN_TRIES):
         if attempt and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
             # The badge answered after Jarvis stopped waiting: it runs this try after all.
@@ -352,8 +380,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
             return {"ok": True, "done": description or "the app is running on the badge",
                     "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
         if attempt:
-            why = "Tidying the layout" if re.search(rf"\b({'|'.join(LOOKS)}):", last_err or "") else "Fixing an error"
-            await progress(sess, f"{why} ({attempt + 1}/{GEN_TRIES})…")
+            await progress(sess, caption(zh, name, last_err or "", attempt + 1, GEN_TRIES))
         blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}

@@ -1105,6 +1105,14 @@ crashed. Fix it?"), once a revision and never during a turn or another question;
 on "Fix it" (a billed call the wearer chose), with the error in its request so it works after the app
 was left. Test the offer and a decline on the badge; the fix itself with the writer stood in.
 
+### gen-24
+- paths: `server/jarvis/scripts/writer.py`
+- tests: `tests/test_script_sync.py`
+
+While the writer works the badge says what it is doing in the wearer's language: writing or updating,
+then after a refusal what it is fixing, named from the refusal's rule ("让文字放得下", "Fixing a
+crash"). It said "Fixing an error (2/3)..." in English whatever went wrong and whoever asked.
+
 ## check: the app check
 
 ### check-1

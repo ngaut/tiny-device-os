@@ -146,7 +146,15 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         result = await scripts.program(self.badge, "make a quiz")
         self.assertTrue(result["ok"])
         captions = [c.kwargs["data"]["caption"] for c in self.sess.send.await_args_list]
-        self.assertEqual(captions, ["Writing your app…", "Tidying the layout (2/3)…", "Fixing an error (3/3)…", ""])
+        self.assertEqual(captions, ["Writing your app…", "Making it fit the screen (2/3)…", "Fixing a crash (3/3)…", ""])
+
+    async def test_it_says_what_it_fixes_in_the_wearers_language(self):
+        self.sess.send = AsyncMock()
+        self.install.side_effect = ['load: ux-cut: the text "Tilt left / right" does not fit 104 px. After: start', None]
+        result = await scripts.program(self.badge, "做一个倾斜小游戏")
+        self.assertTrue(result["ok"])
+        captions = [c.kwargs["data"]["caption"] for c in self.sess.send.await_args_list]
+        self.assertEqual(captions, ["正在写应用…", "让文字放得下（2/3）…", ""])
 
     async def test_unclosed_code_block_is_retried_before_install(self):
         self.llm.stream.side_effect = [("```lua\nshow('partial')", []), ("show('Complete')", [])]
