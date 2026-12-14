@@ -13,9 +13,10 @@ Use the [journey inventory](JOURNEYS.md) to choose repeatable USB tests, and
 
 **Format.** Each rule is a `###` heading with its ID, then a `paths:` line (globs of the tracked
 files it applies to; `*` stays within a folder, `**` crosses folders), an optional `tests:` line
-(the test files that enforce or exercise it), then the check in one or two sentences. IDs are
-`<area>-<number>` and stable: never renumber or reuse one; add a rule at the end of its area with
-the next free number, or start an area. Separate rules by a blank line so branches merge cleanly.
+(the test files that enforce or exercise it), then the check in one or two sentences: what must hold
+and how to check it, not the incident behind it (no stories, dates or measurements; the commit
+message keeps the history). IDs are `<area>-<number>` and stable: never renumber or reuse one; add
+a rule at the end of its area with the next free number, or start an area. Separate rules by a blank line so branches merge cleanly.
 `tests/test_review_rules.py` (the suite's `review_rules` job) checks the format, unique IDs, that
 each glob matches a tracked file and that each named test exists.
 
@@ -24,8 +25,8 @@ each glob matches a tracked file and that each named test exists.
 ### proc-1
 - paths: `firmware/**`, `badge_scripts/lib/**`, `server/jarvis/**`, `scripts/**`
 
-Before changing code, trace the failing operation and identify which firmware, UI package and
-server version are actually running.
+Before changing code, trace the failing operation and identify which firmware, UI package and server
+version are actually running.
 
 ### proc-2
 - paths: `firmware/**`, `badge_scripts/lib/**`, `server/jarvis/**`, `scripts/journeys/**`
@@ -44,8 +45,8 @@ storage, reconnects and interrupted updates where relevant.
 - paths: `tests/**`, `scripts/checkout_tmp.py`
 - tests: `tests/run_suite.py`
 
-Run suites that share ports sequentially. Do not edit sources or rebuild shared test binaries
-during a suite; use a fixed snapshot.
+Run suites that share ports sequentially. Do not edit sources or rebuild shared test binaries during
+a suite; use a fixed snapshot.
 
 ### proc-5
 - paths: `**`
@@ -57,8 +58,8 @@ simply to make a changed test pass.
 ### proc-6
 - paths: `firmware/**`, `badge_scripts/lib/**`, `server/jarvis/**`, `deploy/**`
 
-Report exactly what shipped: record the tested source, firmware and UI hashes, and distinguish
-local edits, a GitHub push, a successful Vercel deployment and installation on the badge. Check the
+Report exactly what shipped: record the tested source, firmware and UI hashes, and distinguish local
+edits, a GitHub push, a successful Vercel deployment and installation on the badge. Check the
 deployment status for the pushed commit.
 
 ### proc-7
@@ -81,8 +82,8 @@ rebuild.
 - tests: `tests/test_badge_debug.py`
 
 Operate the actual badge over USB (`scripts/badge.py screen`, `tap`, `status`): send a single
-gesture and verify the resulting screen and state. A gesture or transport acknowledgement alone
-does not prove that a button, saved setting or app state changed.
+gesture and verify the resulting screen and state. A gesture or transport acknowledgement alone does
+not prove that a button, saved setting or app state changed.
 
 ### usb-2
 - paths: `firmware/ear-voice/main/usb_debug.c`, `firmware/ear-voice/main/debug_*.h`, `firmware/ear-voice/main/system_ui.c`
@@ -94,9 +95,9 @@ consume display damage or interfere with an LCD transfer.
 - paths: `firmware/ear-voice/main/usb_*.c`, `firmware/ear-voice/main/jarvis/jv_tls_usb.c`, `scripts/usb_*.py`
 - tests: `tests/test_usb_secure.py`, `tests/test_tls_usb.py`
 
-Test USB enrollment on the hardware with no certificate, an unrelated key, plaintext commands and
-an encrypted replay. Verify rapid reconnection, a trusted capture and input, interrupted
-maintenance and Cloud relay recovery.
+Test USB enrollment on the hardware with no certificate, an unrelated key, plaintext commands and an
+encrypted replay. Verify rapid reconnection, a trusted capture and input, interrupted maintenance
+and Cloud relay recovery.
 
 ### usb-4
 - paths: `firmware/**`, `scripts/usb_identity.py`, `scripts/badge.py`
@@ -115,8 +116,8 @@ owner link and survives reloads, restarts and replugs.
 - paths: `scripts/badge*.py`, `scripts/usb_*.py`, `scripts/update_badge_ui.py`, `scripts/send_app_to_inbox.py`
 - tests: `tests/test_usb_debug_transport.py`
 
-No tool opens the serial port itself: all go through the one owner process and wait their turn
-there instead of failing busy while Studio mirrors or an install runs.
+No tool opens the serial port itself: all go through the one owner process and wait their turn there
+instead of failing busy while Studio mirrors or an install runs.
 
 ### usb-7
 - paths: `scripts/usb_*.py`, `scripts/badge_usb.py`
@@ -137,9 +138,9 @@ unplugging ends the stream, and that `relay_paused` stops its hellos.
 - paths: `scripts/usb_*.py`, `scripts/badge_usb.py`, `scripts/journeys/**`
 - tests: `tests/test_usb_debug_transport.py`
 
-Online USB tests share the bridge's reader: a second reader can consume encrypted Cloud frames and
-lose a pending question even during a short capture. Verify complete debug responses and Cloud
-traffic together, including a slow or disconnected debugger.
+Online USB tests share the bridge's reader and never add a second one, which can consume encrypted
+Cloud frames and lose a pending question. Verify complete debug responses and Cloud traffic
+together, including a slow or disconnected debugger.
 
 ### usb-10
 - paths: `scripts/usb_*.py`, `scripts/journeys/**`, `tests/test_*journeys.py`
@@ -163,101 +164,81 @@ A returning trusted USB route interrupts Wi-Fi backoff.
 ### usb-13
 - paths: `firmware/ear-voice/main/usb_*.c`, `firmware/ear-voice/main/jarvis/jv_crypto.c`, `firmware/ear-voice/main/jarvis/jv_tls_usb.c`
 
-Exercise a complete spoken turn after USB reauthentication. A driver may log with the AES lock
-held: the log hook never encrypts or waits for USB, and queued logs belong to the authenticated
-session that produced them.
+Exercise a complete spoken turn after USB reauthentication. The log hook never encrypts or waits for
+USB (a driver may log with the AES lock held), and queued logs belong to the authenticated session
+that produced them.
 
 ### usb-14
 - paths: `scripts/badge_studio.py`, `scripts/studio/**`
 
-A tool that mirrors the badge costs the badge its CPU: each 259 KB screen read is encrypted on the
-badge. Read the screen only when it can have changed (Studio keeps a resting badge's last frame), and
-check the badge log's `cpu:` lines with the tool open.
+A tool that mirrors the badge reads the screen only when it can have changed (Studio keeps a resting
+badge's last frame), since each read is encrypted on the badge. Check the badge log's `cpu:` lines
+with the tool open.
 
 ### usb-15
 - paths: `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/main/jarvis/jv_ws.c`, `scripts/usb_broker.py`
 
-A dropped link says why, on the side that dropped it: every way out of the badge's Jarvis loop logs
-its reason, and the broker logs the error that ended its USB session (a dropped session takes the
-badge's link and log with it, so the badge cannot report that one). Sixty-three silent drops were
-in the broker's log before this.
+A dropped link logs why on the side that dropped it: every way out of the badge's Jarvis loop logs
+its reason, and the broker logs the error that ended its USB session, which the badge cannot report.
 
 ### usb-16
 - paths: `scripts/usb_secure.py`, `scripts/usb_broker.py`, `firmware/ear-voice/main/usb_link.c`
 - tests: `tests/test_usb_secure.py`
 
-The Mac's reader never waits on a write. The badge cannot read while it sends (one TLS context, one
-lock) and cuts a packet short after 0.2 s without the Mac reading; a reader blocked on the write
-lock (its ping) while another thread sent an app left both sides waiting, and the cut packet ended
-the session ("Corrupt USB packet") and cancelled the turn. Writes go out from a writer thread.
+The Mac's reader never waits on a write: writes go out from a writer thread, because the badge
+cannot read while it sends and cuts a packet short when the Mac stops reading.
 
 ### usb-17
 - paths: `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/main/usb_debug.c`, `scripts/badge_debug.py`
 - tests: `tests/test_badge_debug.py`
 
-A sensor an app uses can be fed over USB, so it is tested on the badge and not left for a hand to
-try: `tilt` (an app's pose), `move` (a gesture motion where the fused pose comes in, so the shell's
-detector sees it) and `mic` (what `mic_level()` reads). Status names what is injected (usb-2). A
-Sensor Lab's gestures and clap counter went untested until these existed.
+Test app sensors on the badge by feeding them over USB: `tilt` (an app's pose), `move` (a gesture
+motion where the fused pose comes in, so the shell's detector sees it) and `mic` (what `mic_level()`
+reads). Status names what is injected (usb-2).
 
 ### usb-18
 - paths: `firmware/ear-voice/main/usb_link.c`, `firmware/ear-voice/main/usb_owner.c`, `scripts/usb_secure.py`, `server/jarvis/scripts/install.py`
 - tests: `tests/test_badge_workspaces.py`
 
-The badge ends its encrypted USB session only on evidence that lasts: ESP-IDF's "connected" flag
-turns false after one 10 ms tick without the host's 1 ms frames (its 3 ms tolerance is 0 ticks at
-100 Hz), and one such look ended the session about 6 s after the link woke, so the first install's
-answer never came (4 in 5; with or without a screenshot on the wire). USB counts as unplugged after
-0.5 s of it, and a write's stall counts only the time spent waiting (a flash write freezes tasks).
-Every end records why (`usb_owner_ended`), logged as the session goes, and the next session first
-replays the last log lines, which went out on the dying link before. An install whose answer was lost
-with a dropped link counts when the badge comes back running it (`install.runs_now`). Test a USB
-change with installs right after the screen wakes, and with a screenshot during the install: about 1
-in 10 such installs still ends the session on a corrupt packet the Mac reads (about 120 bytes, a
-valid record start, the badge seeing no error); the Mac's error says what the packet was.
+The badge ends its encrypted USB session only after 0.5 s of USB reading unplugged (a write's stall
+counts only waiting time), records why (`usb_owner_ended`) and replays the last log lines next
+session; a lost install answer counts when the badge returns running it (`install.runs_now`). Test
+installs right after screen wake and with a screenshot during the install.
 
 ### usb-19
 - paths: `scripts/usb_secure.py`
 
-A corrupt packet from the badge is saved raw with the three before it (`logs/usb_corrupt/`, encrypted
-bytes, private) as the session ends: they show whether bytes went missing, came twice or ran two
-packets together. The drops so far came as a voice turn ended while the screen was being mirrored
-(twice exactly 1045 bytes where a packet is at most 1030); read a dump before changing the link.
+A corrupt packet from the badge is saved raw with the three before it (`logs/usb_corrupt/`,
+encrypted bytes, private) as the session ends; read a dump before changing the link.
 
 ### usb-20
 - paths: `scripts/usb_broker.py`
 - tests: `tests/test_usb_debug_transport.py`
 
-After a session that dropped moments ago (under 20 s) with the badge awake, the broker sends hellos at
-once instead of first asking the badge's screen whether it rests: the question waited behind the screen
-mirror's frames, and the badge stayed off Jarvis 10 s after every drop. A badge first found, or one that
-dropped while resting, is still asked.
+After a session that dropped under 20 s ago with the badge awake, the broker sends hellos at once
+instead of first asking whether the screen rests. A badge first found, or one that dropped while
+resting, is still asked.
 
 ### usb-21
 - paths: `firmware/ear-voice/main/usb_link.c`, `firmware/ear-voice/main/usb_debug.c`, `firmware/ear-voice/main/lua_runtime.c`
 
-Only framed bytes go out on the USB link, and diagnostics never starve the app. The ROM's printf has
-a second channel on this USB port (ESP-IDF leaves it on with a UART console): the task watchdog's
-print landed raw inside a link packet ("Corrupt USB packet", a TLS record failure) and the session
-dropped. The watchdog fired because Studio's mirror, served by `usb_debug` at the script task's
-priority, took half a core beside a game drawing every frame; taps felt stuck. `usb_debug` runs at
-the idle priority. Try a frame-drawing app with Studio's mirror open for a minute: no `task_wdt` in
-`logs/usb_corrupt/` or the badge log, no dropped session in `logs/usb_broker.log`.
+Only framed bytes go out on the USB link (the ROM printf channel included), and `usb_debug` runs at
+idle priority so diagnostics never starve the app. Run a frame-drawing app with Studio's mirror open
+for a minute: no `task_wdt` in `logs/usb_corrupt/` or the badge log, no dropped session in
+`logs/usb_broker.log`.
 
 ### usb-22
 - paths: `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/main/usb_debug.c`
 
-A status read is cheap: Studio's mirror asks for one every frame. It read every system library
-from storage and hashed it each time (about 200 ms of a core); the hashes are kept until the UI
-release is swapped (`ui_exchange`). Time `status` over USB after a change to what it reports.
+A status read stays cheap: system library hashes are kept until the UI release is swapped
+(`ui_exchange`), not reread and rehashed each time. Time `status` over USB after a change to what it
+reports.
 
 ### usb-23
 - paths: `firmware/ear-voice/main/usb_link.c`
 
-The link reads fast while bytes flow, relay or not. With the relay resting (the badge idle), the
-receiver napped 20 ms between 64-byte reads: a tool's upload crawled at 3 KB/s (a 1 KB debug request
-took 400 ms, a silent wake check's set 15 minutes). Time a 1 KB request (`voice.test` chunks) while the
-badge rests, not only right after a boot: about 40 ms.
+The link reads fast while bytes flow, relay or not. Time a 1 KB request (`voice.test` chunks) while
+the badge rests, not only right after a boot: about 40 ms.
 
 ### net-1
 - paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/wifi_retry.h`, `badge_scripts/lib/wifi.lua`
@@ -308,25 +289,23 @@ A second tap at Review or at the first Forget location never confirms deletion.
 - paths: `server/jarvis/admin.html`, `server/jarvis/gateway.py`, `server/jarvis/session.py`, `deploy/vercel/**`, `scripts/usb_broker.py`, `badge_scripts/lib/shell.lua`
 - tests: `tests/test_usb_debug_transport.py`
 
-A resting badge and a background admin tab leave Jarvis Cloud idle: any open connection or periodic
-poll keeps the Vercel instance running and uses up the free tier.
+A resting badge and a background admin tab leave Jarvis Cloud idle: no open connection or periodic
+poll keeps the Vercel instance running.
 
 ### net-9
 - paths: `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/main/jarvis/jv_client.h`
 - tests: `tests/test_link_rest.py`
 
-An unused Cloud link rests (closed after 2 minutes without use, a look-in every 15 minutes) and the wearer
-never sees it offline; whatever needs Jarvis (a press, the wake word, an app's request or send, a gesture)
-wakes it, and a press keeps the words said while it reconnects. A connection held open all day spent four
-days of Vercel's free memory allowance a day.
+An unused Cloud link rests (closed after 2 minutes without use, a look-in every 15 minutes) and the
+wearer never sees it offline. Whatever needs Jarvis (a press, the wake word, an app's request or
+send, a gesture) wakes it, and a press keeps the words said while it reconnects.
 
 ### net-10
 - paths: `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/main/jarvis/jv_ws.c`, `server/jarvis/gateway.py`, `server/jarvis/auth.py`
 - tests: `tests/test_link_rest.py`, `tests/test_device_approval.py`
 
-A refused badge (unknown, rejected, waiting for approval) backs off from a minute to an hour, not a fixed
-minute, and one Jarvis does not know is refused with HTTP 403 before any WebSocket opens. A forgotten badge
-retrying every 62 s kept Jarvis Cloud's instance running around the clock.
+A refused badge (unknown, rejected, waiting for approval) backs off from a minute to an hour, not a
+fixed minute. Jarvis refuses a badge it does not know with HTTP 403 before any WebSocket opens.
 
 ## touch: presses, replays and dense layouts
 
@@ -335,14 +314,14 @@ retrying every 62 s kept Jarvis Cloud's instance running around the clock.
 
 Find the cause before changing the appearance: trace touch down, capture, movement, release, action
 dispatch and completion, and tell a missing sensor event from a cancelled press or a failed
-operation. A larger-looking button is not evidence that the fault is fixed.
+operation. A larger-looking button is not evidence of a fix.
 
 ### touch-2
 - paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/gestures.lua`
 - tests: `tests/shell_policy.lua`, `tests/test_badge_navigation.py`
 
-Keep a press attached to what the user saw: the target covers the visible button and its identity
-is captured on down. Release may tolerate small drift, but never activates a neighbour, a disabled
+Keep a press attached to what the user saw: the target covers the visible button and its identity is
+captured on down. Release may tolerate small drift, but never activates a neighbour, a disabled
 control or a newly opened confirmation.
 
 ### touch-3
@@ -376,9 +355,9 @@ A repeated tap at any point on a destructive entry control misses the confirmati
 ### touch-7
 - paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/rows.lua`, `badge_scripts/lib/keyboard.lua`
 
-For dense touch layouts, replay off-center taps and taps between eligible points; check the
-enlarged choice, Cancel, and changed options while it is open. Exercise a deliberate 720 ms press at
-a chooser cell edge and a drag through it, and use a real finger to assess comfort.
+For dense touch layouts, replay off-center taps and taps between eligible points; check the enlarged
+choice, Cancel, and changed options while it is open. Exercise a deliberate 720 ms press at a
+chooser cell edge and a drag through it, and use a real finger to assess comfort.
 
 ### touch-8
 - paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/rows.lua`
@@ -392,18 +371,16 @@ activation, and stationary contacts near adjacent rows apart from deliberate cor
 - paths: `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/layout.lua`, `server/jarvis/scripts/prompts.py`
 - tests: `tests/test_xiangqi_touch.py`
 
-When points sit closer than a fingertip (a full game board), only legal choices are targets and a
-touch resolves to the nearest legal choice within reach (a piece owns touches close to it), with a
-short reason for a touch that reaches none: the app does this from a drag on its board canvas
-(`tests/fixtures/xiangqi_full.lua`).
+When points sit closer than a fingertip, only legal choices are targets: a touch resolves to the
+nearest legal choice within reach (a piece owns touches close to it), with a short reason when none
+is in reach, from a drag on the app's board canvas (`tests/fixtures/xiangqi_full.lua`).
 
 ### touch-10
 - paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/theme.lua`, `tests/fixtures/touches/*.json`
 - tests: `tests/test_recorded_touches.py`
 
-Size the rim from recorded contacts (Badge Studio's touch reports, `~/Downloads/badge-touch-report*.html`),
-not from debug paths at the very edge: a finger on this round screen's bottom lands 28-49 px in
-from the rim.
+Size the rim from recorded contacts (Badge Studio's touch reports,
+`~/Downloads/badge-touch-report*.html`), not from debug paths at the very edge.
 
 ### touch-11
 - paths: `badge_scripts/lib/**`, `tests/fixtures/touches/*.json`, `scripts/touch_fixture.py`
@@ -423,26 +400,23 @@ folder at that moment.
 - paths: `badge_scripts/lib/appkit.lua`
 - tests: `tests/test_appkit_drag.py`
 
-Every drag an app is given ends, with `up` or `cancel`: one still open when the next finger comes
-down, or 300 ms after the finger has left (`rt.touch()`), is cancelled and logged. A Sensor Lab that
-waited for the end of a drag stopped reading motion; its release was lost once and never found.
+Every drag an app is given ends with `up` or `cancel`: one still open when the next finger comes
+down, or 300 ms after the finger has left (`rt.touch()`), is cancelled and logged.
 
 ### touch-14
 - paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/appkit.lua`, `firmware/ear-voice/main/lua_runtime.c`
 - tests: `tests/test_shell_policy.py`
 
-A sideways swipe across an app (as far as Kept's page turn, mostly across) turns a paged screen's page,
-as its "1/2 ›" does; else the app gets it as a gesture (swipe_left, swipe_right). It goes to the app
-alone (`sys('gesture', name, true)`): a gesture to Jarvis wakes a resting Cloud link. A swipe right after
-a drag the app was given is that drag's, not a page turn.
+A sideways swipe across an app (as far as Kept's page turn, mostly across) turns a paged screen's
+page; otherwise only the app gets it (`sys('gesture', name, true)`, swipe_left or swipe_right), not
+Jarvis. A swipe right after a drag the app was given belongs to that drag.
 
 ### touch-15
 - paths: `badge_scripts/lib/appkit.lua`
 - tests: `tests/test_appkit_drag.py`
 
-A press shows while the finger is down: the control's pill is lighter (darker when it is light) until
-the finger lifts or slides 24 px off, recoloured in the finished scene (a copy of its node, so the
-layout's reuse never keeps it). A tap acted only on release, and nothing said the press was felt.
+While the finger is down, a pressed control's pill is lighter (darker when it is light) until the
+finger lifts or slides 24 px off, drawn on a copy of its node so layout reuse never keeps it.
 Disabled controls and drawings that take drags never light.
 
 ## shell: the system shell over apps
@@ -450,16 +424,16 @@ Disabled controls and drawings that take drags never light.
 ### shell-1
 - paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/captions.lua`, `badge_scripts/lib/halo.lua`, `badge_scripts/lib/chrome.lua`
 
-Shell status that lasts (link state, a timer or counter) never covers a running app: check a
-full-screen board's edge rows and a square app's corners (they reach under the ring's band) while
-offline and with a timer running, and look for key-colour fringes on shell text over an app.
+Lasting shell status (link state, a timer or counter) never covers a running app: check a
+full-screen board's edge rows and a square app's corners while offline and with a timer running, and
+look for key-colour fringes on shell text over an app.
 
 ### shell-2
 - paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/check.lua`
 - tests: `tests/test_app_corpus.py`
 
-Run app control checks through the shell as well as the Lua VM: controls drawn in the top and
-bottom system gesture strips never receive app taps, so keep app targets in the central square.
+Run app control checks through the shell as well as the Lua VM: controls in the top and bottom
+system gesture strips never receive app taps, so keep app targets in the central square.
 
 ### shell-3
 - paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`
@@ -473,17 +447,16 @@ the app is the app's. Home, panels and taps-only apps keep the wide strip.
 - paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`
 - tests: `tests/test_badge_navigation.py`
 
-Check rim gestures on the badge with timed `badge.py trace` paths: a low slow drag keeps the app
-(a slow 10 px drift once opened Kept over an app whose eyes follow the finger), a long rim swipe and
-a short fast rim flick open Kept, and a short slow rim pull settles back.
+Check rim gestures on the badge with timed `badge.py trace` paths: a low slow drag keeps the app, a
+long rim swipe and a short fast rim flick open Kept, and a short slow rim pull settles back.
 
 ### shell-5
 - paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/appkit.lua`
 - tests: `tests/shell_policy.lua`
 
-An app that takes touch hears every press in its own coordinates, a square app's above and below
-its square too (a Happy Face's eyes once ignored a tap at the bottom), and a rim press until it
-becomes a pull, which cancels the app's press; an unmoved rim press is the app's tap.
+An app that takes touch hears every press in its own coordinates, including a square app's presses
+above and below its square, and a rim press until it becomes a pull, which cancels the app's press;
+an unmoved rim press is the app's tap.
 
 ### shell-6
 - paths: `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/shell.lua`
@@ -496,30 +469,30 @@ The touch that wakes a dark screen only wakes it.
 - tests: `tests/shell_policy.lua`, `tests/test_shell_policy.py`
 
 Status, link and touch decisions (routing, when a press becomes a pull, commit or retract, tap or
-double tap, what a release does) are pure functions in `gestures.lua`: extend `tests/shell_policy.lua`
-(plain Lua, milliseconds) for every new case, and keep simulator runs for drawing and timing.
+double tap, what a release does) are pure functions in `gestures.lua`: extend
+`tests/shell_policy.lua` for every new case, and keep simulator runs for drawing and timing.
 
 ### shell-8
 - paths: `badge_scripts/lib/shell.lua`
 
-The shell loads its panels on first use: a module it queries every frame needs an idle answer in
-its proxy, never a load.
+The shell loads its panels on first use: a module it queries every frame needs an idle answer in its
+proxy, never a load.
 
 ### shell-9
 - paths: `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/main/wifi.c`, `badge_scripts/lib/gestures.lua`, `abi/kernel.toml`
 - tests: `tests/test_abi.py`, `tests/shell_policy.lua`
 
 The kernel reports why it is offline and why Wi-Fi failed as codes (`abi/kernel.toml`
-`offline_reasons`, `wifi_problems`); `gestures.lua` words them. Never match a kernel sentence in Lua:
-a new reason is a code in the spec, in C and in `G.OFFLINE` or `G.WIFI_PROBLEMS`.
+`offline_reasons`, `wifi_problems`) that `gestures.lua` words; never match a kernel sentence in Lua.
+A new reason is a code in the spec, in C and in `G.OFFLINE` or `G.WIFI_PROBLEMS`.
 
 ### shell-10
 - paths: `firmware/ear-voice/main/lua_runtime.c`
 - tests: `tests/test_ui_sleep.py`
 
-An app call the kernel forwards to the shell as an event (such as `brightness()`, which a fade calls
-every frame) is coalesced to its latest value per tick and retried when the queue is full; one event
-per call can crowd out the wearer's touches.
+An app call the kernel forwards to the shell as an event (such as `brightness()`) is coalesced to
+its latest value per tick and retried when the queue is full, so it cannot crowd out the wearer's
+touches.
 
 ## ui: the shared UI libraries
 
@@ -534,35 +507,34 @@ exactly one of them.
 - paths: `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/captions.lua`, `badge_scripts/lib/widgets.lua`, `server/jarvis/scripts/widgets.py`
 
 `chrome.lua` builds the shell's screens on the ui libraries (tiles, rows, footers, the status pill)
-and holds the shell's input over what was shown; `captions.lua` the shell's text over Home and
+and holds the shell's input over what was shown; `captions.lua` holds the shell's text over Home and
 apps; Jarvis's widgets are ui pages as apps are.
 
 ### ui-3
 - paths: `badge_scripts/lib/*.lua`, `firmware/ear-voice/main/system_ui.c`
 
 There is one way to build a screen, a tree shown with `gfx.scene`: no compatibility layers, old
-widget paths, or a second button or hit-test implementation (the badge, its UI and Jarvis ship
-together).
+widget paths, or a second button or hit-test implementation.
 
 ### ui-4
 - paths: `badge_scripts/lib/theme.lua`, `badge_scripts/lib/typeset.lua`, `badge_scripts/lib/pen.lua`, `badge_scripts/lib/shapes.lua`, `badge_scripts/lib/rows.lua`, `badge_scripts/lib/layout.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/ui.lua`
 
-Keep the ui libraries lean: every app carries them in its 512 KiB of Lua memory (about a quarter of
-it). The check (`check.lua`) loads only in the sandbox that checks an app.
+Keep the ui libraries lean: every app carries them in its 512 KiB of Lua memory. The check
+(`check.lua`) loads only in the sandbox that checks an app.
 
 ### ui-5
 - paths: `badge_scripts/lib/*.lua`
 - tests: `tests/test_app_corpus.py`
 
 `gfx.measure` returns two values (the width, whether the font has every letter): pass it to
-`math.max`/`math.min` or as a call's last argument only in parentheses, or the boolean leaks in
-(twice an "attempt to compare number with boolean", caught only by running the writer's examples).
+`math.max`/`math.min` or as a call's last argument only in parentheses, so the boolean does not leak
+in.
 
 ### ui-6
 - paths: `badge_scripts/lib/*.lua`
 
-When moving code within a library, a function that names a local declared further down reads a
-global instead, silently.
+When moving code within a library, check that no function names a local declared further down: it
+silently reads a global instead.
 
 ### ui-7
 - paths: `badge_scripts/lib/*.lua`
@@ -585,8 +557,8 @@ bug.
 - paths: `badge_scripts/lib/rows.lua`, `badge_scripts/lib/ui.lua`, `badge_scripts/lib/settings.lua`
 - tests: `tests/test_app_preview_pixels.py`
 
-Run public row and switch controls in an app VM as well as in the shell; check the label, the
-switch and both ends of each row.
+Run public row and switch controls in an app VM as well as in the shell; check the label, the switch
+and both ends of each row.
 
 ### ui-11
 - paths: `badge_scripts/lib/rows.lua`, `badge_scripts/lib/typeset.lua`, `firmware/ear-voice/main/text.c`
@@ -604,51 +576,45 @@ editable.
 - paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/rows.lua`, `badge_scripts/lib/pen.lua`, `badge_scripts/lib/check.lua`
 - tests: `tests/test_app_corpus.py`
 
-A page too tall even shrunk pages itself (at most three screens, its title on each) instead of
-being refused; page overflow was the writer's most common refusal. Paging must not hide what the
-screen is for: the main button on another screen is a working button in the bottom row, up to four
-choices never page one at a time, and a page that fits again forgets its paging. Try a paged app on
-the badge: an answer and its Next, a keypad and its value.
+A page too tall even shrunk pages itself (at most three screens, its title on each) rather than
+being refused: the main button works in the bottom row, up to four choices never page one at a time,
+and a page that fits again stops paging. Try an answer with its Next and a keypad on the badge.
 
 ### ui-14
 - paths: `badge_scripts/lib/ui.lua`
 - tests: `tests/test_app_corpus.py`
 
 A builder called wrong says how it is called, at the app's line (the builders tail-call `node`, so
-the app is level 2): `ui.dots(5)` failed deep in the library with no widget named, and
-`ui.checks(items, done)` or `ui.segments(items, 'id')` were silently ignored and passed the check.
+the app is level 2); check that calls like `ui.dots(5)`, `ui.checks(items, done)` and
+`ui.segments(items, 'id')` fail this way.
 
 ### ui-15
 - paths: `badge_scripts/lib/rows.lua`
 - tests: `tests/test_app_corpus.py`
 
-Try a widget with the data an app really shows, not only small positive numbers: a chart of winter
-temperatures drew its negatives as 0 (a flat line with spikes), and twelve month labels were all cut,
-which the check refused. Its scale includes 0 and the negatives, and its labels thin out.
+Try a widget with the data an app really shows, not only small positive numbers: a chart's scale
+includes 0 and the negatives, and its labels thin out rather than being cut.
 
 ### ui-16
 - paths: `badge_scripts/lib/apps.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/theme.lua`, `badge_scripts/lib/rows.lua`
 
-Text a wearer must read stays readable: a Kept name too long at 16 px is shown at 14 or 13 before it is
-cut (most were cut that fit a little smaller; at 78 px wide neighbours touched, so 76), and a disabled
-button's label is `muted` (about 4:1 on its pill; the edge colour was 1.75:1). Look at the screen on the
-badge after such a change, and test with long Latin and Chinese names.
+Text a wearer must read stays readable: a Kept name too long at 16 px is shown at 14 or 13 px
+(within 76 px) before it is cut, and a disabled button's label is `muted` (about 4:1 on its pill).
+Check on the badge with long Latin and Chinese names.
 
 ### ui-17
 - paths: `badge_scripts/lib/ui.lua`, `badge_scripts/lib/rows.lua`
 - tests: `tests/test_app_corpus.py`
 
-A builder never drops what an app gives it in silence, and a stricter one keeps the apps already kept
-working: a game's field passed its shapes as `shapes = list`, which `ui.group` ignored, so the field
-was blank; now named children are an error that shows the form. `ui.choices(items, id)` (a chosen
-city) was ignored, then an error that broke kept apps on every tap; it lights that choice. Replay the
-vault (`scripts/writer_replay.py --vault`) before making a builder stricter.
+A builder never silently drops what an app gives it (named children in `ui.group` are an error that
+shows the form; `ui.choices(items, id)` lights that choice). Before making a builder stricter,
+replay the vault (`scripts/writer_replay.py --vault`) so kept apps keep working.
 
 ### ui-18
 - paths: `badge_scripts/lib/rows.lua`
 
-A chart says how much, not only how things compare: its peak's value stands above it, small, with room
-kept for it (`peak = false` leaves it out); try it with negative, decimal and large values.
+A chart says how much, not only how things compare: its peak's value stands above it, small, with
+room kept for it (`peak = false` leaves it out); try it with negative, decimal and large values.
 
 ## gfx: drawing, previews and status rings
 
@@ -656,24 +622,23 @@ kept for it (`peak = false` leaves it out); try it with negative, decimal and la
 - paths: `badge_scripts/lib/halo.lua`, `firmware/ear-voice/main/system_ui.c`
 - tests: `tests/test_halo_mask.py`
 
-Status rings share one painter and its buffers: test colour changes under the production memory
-and frame budgets, over a running app, through recovery, and while asleep.
+Status rings share one painter and its buffers: test colour changes under the production memory and
+frame budgets, over a running app, through recovery, and while asleep.
 
 ### gfx-2
 - paths: `firmware/ear-voice/main/app_preview.c`, `firmware/ear-voice/main/system_ui.c`, `firmware/ear-voice/main/thumbnail.h`
 - tests: `tests/test_app_preview_pixels.py`, `firmware/ear-voice/tests/host/test_app_preview.c`
 
-Preview tests assert the composed pixels after cached redraws and status-ring frames: a successful
-cache request does not prove an image survived publication. Native UI drawing shares the Lua
-framebuffer transaction.
+Preview tests assert the composed pixels after cached redraws and status-ring frames, not just a
+successful cache request. Native UI drawing shares the Lua framebuffer transaction.
 
 ### gfx-3
 - paths: `firmware/common/badge_script/**`, `firmware/ear-voice/main/system_ui.c`, `firmware/ear-voice/main/lua_runtime.c`
 - tests: `firmware/common/badge_script/tests/test_badge_script.c`, `firmware/ear-voice/tests/host/test_screen_snapshot.c`
 
-Graphics tests use the production call and frame limits: exercise a complete board with more than
-64 commands, native clipping at extreme coordinates, resource exhaustion through pcall/coroutines,
-and pixel output after composition.
+Graphics tests use the production call and frame limits: exercise a complete board with more than 64
+commands, native clipping at extreme coordinates, resource exhaustion through pcall/coroutines, and
+pixel output after composition.
 
 ### gfx-4
 - paths: `firmware/common/badge_script/**`, `firmware/ear-voice/main/system_ui.c`, `firmware/ear-voice/tests/host/*.c`
@@ -705,62 +670,50 @@ its initial, read the badge log for the preview's error.
 ### gfx-8
 - paths: `badge_scripts/lib/apps.lua`, `badge_scripts/lib/chrome.lua`, `firmware/ear-voice/main/app_preview.c`
 
-Force a grid repaint while a tile is held: cached thumbnails wait for the grid to paint, and
-release restores the running or selected marker.
+Force a grid repaint while a tile is held: cached thumbnails wait for the grid to paint, and release
+restores the running or selected marker.
 
 ### gfx-9
 - paths: `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/thumbnail.h`, `firmware/ear-voice/main/lua_runtime.c`
 - tests: `tests/test_xiangqi_touch.py`, `firmware/ear-voice/tests/host/test_thumbnail.c`
 
-Shape edges are smooth: a pixel an edge of a disc, ring, arc, rounded rectangle or thick line crosses
-is blended with what is under it by how much the shape covers it (hard edges stepped on every pill and
-ring), and so are a Home tile icon's round corners (`thumbnail.h` icon_cover). Interiors stay solid
-runs, so only edge pixels cost more; the outer size is as before. A test
-that reads a shape's pixels allows blended edge colours (a 3 px ring is exactly its colour only in
-its middle), and a repaint must draw what is under a shape before it (the scene fills the background
-first).
+Edge pixels of discs, rings, arcs, rounded rectangles, thick lines and a Home tile icon's round
+corners (`thumbnail.h` icon_cover) blend with what is under them by coverage, and interiors stay
+solid runs. Pixel tests allow blended edge colours, and a repaint draws what is under a shape first.
 
 ### gfx-10
 - paths: `badge_scripts/lib/facekit.lua`, `firmware/common/badge_script/badge_script.c`, `abi/kernel.toml`
 - tests: `firmware/common/badge_script/tests/test_badge_script.c`
 
-Home's face is smooth: an eye is a mood's outline (made a few heights a frame, the neutral one at
-start; a mood change is a quick blink, closing on the old shape and opening on the new: blending two
-shapes edge by edge left holes and stray pieces half way) sent as one `gfx.poly` of strips, which the kernel fills with smooth edges as one shape (strips
-blended one by one leave seams; points rounded to whole pixels stepped again). Count a face change's
-Lua instructions on the host before installing it: the shell's start may spend 200 000 and a frame
-60 000, and a UI that goes over is refused on install (an outline made in one frame was).
+Home's eyes are mood outlines, built a few heights a frame (neutral at start) and sent as one
+`gfx.poly` of strips with unrounded points, which the kernel fills as one smooth shape; a mood
+change is a quick blink. Count a face change's Lua instructions on the host first: at most 200 000
+at the shell's start, 60 000 a frame.
 
 ### gfx-11
 - paths: `firmware/common/badge_script/raster.c`, `firmware/common/badge_script/include/badge_raster.h`, `firmware/common/badge_script/badge_script.c`
 - tests: `firmware/ear-voice/tests/host/test_raster.c`, `firmware/common/badge_script/tests/test_badge_script.c`
 
-The vector shapes live in raster.c with no Lua (a frame buffer, a clip, a work callback, scratch);
-badge_script.c's gfx calls and scene nodes draw through it. Test a shape change there alone
+The vector shapes live in raster.c with no Lua (a frame buffer, a clip, a work callback, scratch),
+and badge_script.c's gfx calls and scene nodes draw through it. Test a shape change there alone
 (test_raster.c), and add raster.c to every build that compiles badge_script.c.
 
 ### gfx-12
 - paths: `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/thumbnail.h`, `badge_scripts/lib/settings.lua`, `badge_scripts/lib/chrome.lua`
 - tests: `firmware/common/badge_script/tests/test_badge_script.c`, `firmware/ear-voice/tests/host/test_thumbnail.c`
 
-No hard-cornered square on the round screen. A 240 app that paints its own background (a face's black)
-had it end in a square inside the theme's ring: the ring takes the colour the square's four corners
-agree on (`gfx.scene`, repainted only when it changes). A Kept tile's picture of such an app fills the
-tile, so its round corners are the tile's: a 20% margin left a 48 px hard-cornered square in it. Every
-shell surface box (`C.box`) has a radius. Look at the badge's screens zoomed in (Kept, Quick controls,
-an app with a dark background), not only at the tests.
+No hard-cornered square on the round screen: around an app that paints its own background the ring
+takes the colour its four corners agree on, a Kept tile's picture of such an app fills the tile, and
+every shell surface box (`C.box`) has a radius. Check the badge's screens zoomed in (Kept, Quick
+controls, a dark app).
 
 ### gfx-13
 - paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/shapes.lua`, `firmware/common/badge_script/include/badge_raster.h`, `firmware/ear-voice/main/lua_runtime.c`, `server/jarvis/scripts/prompts.py`
 - tests: `tests/test_app_corpus.py`, `firmware/common/badge_script/tests/test_badge_script.c`
 
-One shape for each round corner, decided once. A tile icon's radius is the shell's (`ui.icon{radius}`),
-masked by the host with `raster_round_cover`, the edge `raster_rect` draws (`raster_corner`): the C
-side kept its own copy of the tile's size, radius and grid, and that copy hid the hard corner. `C.box`
-is round unless told (`C.ROUND`); `C.rect` is square on purpose. Jarvis's apps: the check refuses a
-square rect over a rounded rect's corner (`ux-corner`, unless what lies under that corner is the
-rect's own colour: `tests/apps/round_ground.lua`), and the writer's guide says so. The app preview
-shows the whole screen, not its middle square.
+Each rounded corner is defined once: tile icons take the shell's radius (`ui.icon{radius}`) and are
+masked with `raster_round_cover`, `C.box` is round by default and `C.rect` square. The check refuses
+a square rect over a rounded rect's corner (`ux-corner`) unless it is over its own colour.
 
 ## text: fonts and glyphs
 
@@ -783,8 +736,7 @@ Verify the same stored Lua app before and after a renderer fix, without replacin
 - paths: `firmware/ear-voice/main/text.c`, `badge_scripts/lib/typeset.lua`, `badge_scripts/lib/pen.lua`
 - tests: `tests/test_badge_journeys.py`
 
-Clip nothing to a text's advance width: glyphs overhang it (a final "e" lost its last column until
-the text box took the overhang, caught by the journeys' label matching).
+Clip nothing to a text's advance width: glyphs overhang it, so the text box includes the overhang.
 
 ### text-4
 - paths: `server/jarvis/scripts/writer.py`, `server/jarvis/check.py`
@@ -805,30 +757,28 @@ lower requested frame rate.
 ### perf-2
 - paths: `badge_scripts/lib/**`, `firmware/ear-voice/main/*.c`
 
-Keep caches bounded by entry count and source size. Compare visible Wi-Fi state rather than raw
-RSSI jitter, and preserve immediate input, moving-panel cadence and sleep/wake behaviour.
+Keep caches bounded by entry count and source size. Compare visible Wi-Fi state rather than raw RSSI
+jitter, and preserve immediate input, moving-panel cadence and sleep/wake behaviour.
 
 ### perf-3
 - paths: `badge_scripts/lib/**`, `firmware/common/badge_script/**`, `firmware/ear-voice/main/lua_runtime.c`
 
-Measure Lua cost on the badge, not the Mac: a tight loop there runs at ~5 M instructions a second,
-but real code (many functions, the string and table libraries, the font) misses the 16 KB
-instruction cache and runs ~10x slower, so a Mac benchmark or an
-instruction count understates it (a 425-instruction layout took 3.5 ms).
+Measure Lua cost on the badge, not the Mac: a Mac benchmark or an instruction count understates real
+code, which misses the badge's instruction cache.
 
 ### perf-4
 - paths: `badge_scripts/lib/**`, `firmware/common/badge_script/**`, `firmware/ear-voice/main/lua_runtime.c`
 
-Time pieces with an app that prints `now()` deltas, pushed with `scripts/badge.py app-send --replace`
-(a changed byte relaunches it). The Lua heap's small blocks come from the kernel's pool, not the
-PSRAM allocator (100 us a table before).
+Time pieces with an app that prints `now()` deltas, pushed with `scripts/badge.py app-send
+--replace` (a changed byte relaunches it). The Lua heap's small blocks come from the kernel's pool,
+not the PSRAM allocator.
 
 ### perf-5
 - paths: `badge_scripts/lib/**`, `firmware/common/badge_script/**`, `firmware/ear-voice/main/system_ui.c`
 
-Measure drawing cost on the badge (a Lua benchmark pushed with local Jarvis's `POST /api/script`,
-`print` lines in the badge log): scaled text, a full-screen clear and present, and Lua allocation
-each cost milliseconds there.
+Measure drawing cost on the badge with a Lua benchmark pushed through local Jarvis's `POST
+/api/script`, reading its `print` lines in the badge log; include scaled text, a full-screen clear
+and present, and Lua allocation.
 
 ### perf-6
 - paths: `firmware/ear-voice/main/*.c`, `badge_scripts/lib/**`
@@ -842,8 +792,8 @@ handler and present time (status `app_last_call`) and the rectangles it repainte
 - paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/halo.lua`, `firmware/ear-voice/main/kernel.c`, `firmware/ear-voice/main/imu.c`
 - tests: `tests/test_ui_sleep.py`
 
-Background connection or idle notifications may update status, but never wake a sleeping screen
-or motion sensor.
+Background connection or idle notifications may update status, but never wake a sleeping screen or
+motion sensor.
 
 ### sleep-2
 - paths: `badge_scripts/lib/shell.lua`, `firmware/ear-voice/main/system_ui.c`, `scripts/update_badge_ui.py`
@@ -855,18 +805,17 @@ Install the UI while already asleep, then test key, touch and voice wake.
 - paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/prefs.lua`
 - tests: `tests/test_ui_sleep.py`
 
-Brightness restoration comes from the shell's store (`prefs.lua`), which survives a reload and a
-reboot, never from a plain Lua variable; replayed app or mood state never wakes the screen, and an
-app's `brightness()` (the `app_light` event) never lights a resting screen. A framebuffer image is
-not proof the backlight is on.
+Brightness restoration comes from the shell's store (`prefs.lua`), never a plain Lua variable;
+replayed app or mood state never wakes the screen, and an app's `brightness()` (the `app_light`
+event) never lights a resting screen. A framebuffer image is not proof the backlight is on.
 
 ### sleep-4
 - paths: `firmware/ear-voice/main/kernel.c`, `firmware/common/badge_hal/**`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`
 - tests: `tests/test_physical_key.py`, `tests/test_ui_sleep.py`
 
-Button checks cover native debounce and the delayed single-click action as well as Lua wake: a
-wake press never puts the screen back to sleep after release. Confirm the physical switch
-separately with key/backlight telemetry and no injected touch.
+Button checks cover native debounce and the delayed single-click action as well as Lua wake, and a
+wake press never puts the screen back to sleep after release. Confirm the physical switch separately
+with key/backlight telemetry and no injected touch.
 
 ### sleep-5
 - paths: `firmware/ear-voice/main/main.c`, `firmware/ear-voice/main/kernel.c`, `firmware/ear-voice/sdkconfig*`
@@ -877,8 +826,8 @@ Check the CPU retention allocation at boot before assessing sleep power.
 - paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`, `badge_scripts/lib/wifi.lua`
 - tests: `tests/shell_policy.lua`
 
-Nothing but use keeps the screen lit: a panel left open rests after 30 s like Home (`G.rests`), and
-only work the wearer waits on counts as use (`G.lively`: talking, a voice turn, a Wi-Fi join or the
+Only use keeps the screen lit: a panel left open rests after 30 s like Home (`G.rests`), and only
+work the wearer waits on counts as use (`G.lively`: talking, a voice turn, a Wi-Fi join or the
 hotspot). In the badge log, `frames: ... panel 1` must not last past the rest delay with no input.
 
 ## motion
@@ -894,8 +843,8 @@ previews.
 - paths: `firmware/common/motion/**`, `firmware/ear-voice/main/pose.c`, `firmware/ear-voice/main/imu.c`, `badge_scripts/lib/motion.lua`
 
 Compare the live sensor with Lua reads over USB (`badge.py motion`) and verify both directions and
-recovery in a Kept app. Tell injected tilts from physical motion, and check gyro calibration at
-rest on hardware.
+recovery in a Kept app. Tell injected tilts from physical motion, and check gyro calibration at rest
+on hardware.
 
 ## voice: turns, speech and conversation
 
@@ -909,15 +858,15 @@ Interrupt a voice turn and a question, reconnect, and check the next turn for st
 - paths: `firmware/ear-voice/main/voice.c`, `firmware/ear-voice/main/jarvis/jv_ws.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
 - tests: `tests/test_voice_uplink.py`
 
-A continuously producing microphone never monopolizes the network loop: bound each upload burst,
-seal the sample boundary at stop, and test slower-than-real-time uplinks with the mic still
-running. Verify that stop reaches the server and that replies and pings still run.
+Bound each upload burst so a continuously producing microphone never monopolizes the network loop,
+and seal the sample boundary at stop. Test slower-than-real-time uplinks with the mic running: stop
+reaches the server and replies and pings still run.
 
 ### voice-3
 - paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`, `server/jarvis/badge_tools.py`
 - tests: `tests/test_turn_ack.py`
 
-Long-running app generation acknowledges the user's request before starting, including silent
+Long-running app generation acknowledges the user's request before starting, including on silent
 tool calls. Test actual audio ordering, a model-supplied acknowledgement, retries, cancellation and
 TTS failure.
 
@@ -925,15 +874,15 @@ TTS failure.
 - paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`, `server/jarvis/badge_tools.py`
 - tests: `tests/test_turn_ack.py`
 
-Confirm success only after the tool succeeds; keep fast resets quiet until their result. Preserve
+Confirm success only after the tool succeeds and keep fast resets quiet until their result. Preserve
 the badge's voice-reply preference.
 
 ### voice-5
 - paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`
 - tests: `tests/test_clarification.py`
 
-Clarification popups get the same voice check before waiting for input: test silent question tool
-calls and later question rounds, not just speech after the user answers. Keep a model-supplied
+Clarification popups get the same voice check before waiting for input, tested on silent question
+tool calls and later question rounds, not only speech after the answer. Keep a model-supplied
 question without adding a duplicate acknowledgement.
 
 ### voice-6
@@ -946,32 +895,30 @@ next model round and the generated app uses that choice. Test cancellation and s
 ### voice-7
 - paths: `server/jarvis/audio.py`, `server/jarvis/turn.py`, `firmware/ear-voice/main/voice.c`
 
-For multi-sentence speech, delay audio delivery and verify that synthesis can advance while
-playback and popup acknowledgements stay ordered.
+For multi-sentence speech, delay audio delivery and verify that synthesis can advance while playback
+and popup acknowledgements stay ordered.
 
 ### voice-8
 - paths: `server/jarvis/audio.py`, `firmware/ear-voice/main/voice.c`, `firmware/ear-voice/main/jarvis/**`, `firmware/ear-voice/sdkconfig*`
 
-Judge speech on the badge's own Wi-Fi to Cloud too, not only over USB (status `last_reply_underruns`
-after plugging back in): underruns stay near zero, the audio sent ahead fits the playback buffer,
-and the TCP window ÷ the round trip to Cloud exceeds the stream's rate (speech is ~33 KB/s; 5760
-bytes at 205 ms gave 28 KB/s).
+Judge speech over the badge's own Wi-Fi to Cloud, not only USB (status `last_reply_underruns` after
+plugging back in). Underruns stay near zero, the audio sent ahead fits the playback buffer, and the
+TCP window ÷ the round trip to Cloud exceeds the stream's rate (~33 KB/s).
 
 ### voice-9
 - paths: `firmware/ear-voice/main/voice.c`, `firmware/ear-voice/main/debug_voice.c`, `firmware/ear-voice/main/wake_word.c`, `scripts/quiet_voice.py`
 - tests: `tests/test_quiet_voice.py`, `tests/test_wake_word.py`
 
-After a hardware debugger pause, check that microphone blocks advance in standby. Use a quiet USB
-voice turn (`badge.py quiet-voice`) to verify wake detection, transcription and reply samples at
-the muted output; cancellation and USB loss release the test mute before the next ordinary turn.
+After a hardware debugger pause, microphone blocks advance in standby. A quiet USB voice turn
+(`badge.py quiet-voice`) verifies wake detection, transcription and reply samples at the muted
+output, and cancellation and USB loss release the test mute before the next ordinary turn.
 
 ### voice-10
 - paths: `badge_scripts/lib/captions.lua`, `badge_scripts/lib/halo.lua`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/facekit.lua`
 
-Watch the screen through a voice turn (`badge.py screen` every second, over an app and on Home):
-listening, thinking and speaking look different at a glance, what was heard and what Jarvis says
-are readable with the sound off, and an answer Jarvis shows (a card or list) is readable over an
-app, not reduced to a title under the glow.
+Watch a voice turn with `badge.py screen` every second, over an app and on Home. Listening, thinking
+and speaking look different at a glance, heard and spoken text reads with the sound off, and a shown
+card or list stays readable over an app, not reduced to a title under the glow.
 
 ### voice-11
 - paths: `server/jarvis/conversation.py`, `server/jarvis/session.py`, `server/jarvis/scripts/writer.py`
@@ -984,24 +931,26 @@ Cloud worker.
 ### voice-12
 - paths: `server/jarvis/conversation.py`, `server/jarvis/session.py`, `server/jarvis/registry.py`
 
-Return to a worker with older history and verify every choice from a full popup. Check a second
-badge with different context and permissions. USB diagnostics may report prior turn counts but
-never record conversation text.
+Return to a worker with older history and verify every choice from a full popup, and check a second
+badge with different context and permissions. USB diagnostics may report prior turn counts but never
+record conversation text.
 
 ### voice-13
 - paths: `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_gate.h`, `firmware/ear-voice/main/wake_gain.h`, `firmware/ear-voice/main/debug_voice.c`, `scripts/wake_check.py`
 - tests: `tests/test_wake_word.py`, `firmware/ear-voice/tests/host/test_wake_gate.c`, `firmware/ear-voice/tests/host/test_wake_gain.c`
 
-"Jarvis" is heard the first time, and the model rests through quiet. WakeNet runs only around sound
-(a permissive VAD opens `wake_gate.h`), first hearing the 768 ms kept while it rested; it cost 11-13%
-of a core all day. The aggressive mode (`DET_MODE_95`): the normal one often needed the name twice.
-The audio ring holds 4 s (a game's frame stalled the model 200 ms, a UI install or an app save up to 1.8 s; 512 ms overflowed) and a gap deafens it for 300 ms, not
-1.5 s. WakeNet's input has an automatic gain (`wake_gain.h`, at most 4x: the microphone gives speech
-at -24 to -30 dBFS). Measure with `badge.py wake-check` (silent: clips at the microphone's levels fed
-as its input, no sound, no turn, no model): in December 2026 normal speech 18/20, soft 8/20, look-alike
-false wakes 3/20; a lower threshold (0.58) heard soft 12/20 but false-woke 6/20, so the model's stays.
-Run a `badge.py ui-install`: `dropped_samples` stays 0. Read the 30 s `wake_word:` line: `resting` near 100% in quiet and near 0% while someone talks
-(macOS `say` near the badge, without the name: no turn, no model call), `dropped_samples` flat.
+WakeNet runs only while the gate's VAD hears sound, hearing first the 768 ms kept before it; the
+audio ring holds 4 s and the input gain is at most 4x. Check with `badge.py wake-check` and a
+`badge.py ui-install`: `dropped_samples` stays 0 and the 30 s `wake_word:` line shows `resting` near
+100% in quiet.
+
+### voice-14
+- paths: `firmware/ear-voice/main/wake_follow.h`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/voice.c`, `badge_scripts/lib/shell.lua`, `abi/kernel.toml`
+- tests: `firmware/ear-voice/tests/host/test_wake_follow.c`, `tests/test_wake_word.py`
+
+Only a reply to the wearer opens the 5 s follow-up window, only lasting speech in it starts a turn,
+and a silent test closes its window. Check with `badge.py wake-check --follow-up` over room noise,
+not white noise: words start turns; quiet, a short noise and words after the window do not.
 
 ## gen: generated apps, the writer and its prompts
 
@@ -1010,8 +959,8 @@ Run a `badge.py ui-install`: `dropped_samples` stays 0. Read the 30 s `wake_word
 - tests: `tests/test_script_sync.py`, `tests/test_app_corpus.py`
 
 Update `server/jarvis/scripts/prompts.py`, examples and documentation together with public library
-changes: `tests/test_script_sync.py` holds the guide to ui.lua's builders and `tests/test_app_corpus.py`
-runs every example under the check.
+changes: `tests/test_script_sync.py` holds the guide to ui.lua's builders and
+`tests/test_app_corpus.py` runs every example under the check.
 
 ### gen-2
 - paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`
@@ -1035,22 +984,21 @@ count.
 ### gen-5
 - paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`
 
-Name the app's on-screen language explicitly (left alone, the writer picked Spanish for English
-requests), and ask the writer for complete, polished apps.
+Name the app's on-screen language explicitly in the prompt, and ask the writer for complete,
+polished apps.
 
 ### gen-6
 - paths: `server/jarvis/scripts/prompts.py`, `badge_scripts/lib/ui.lua`, `badge_scripts/lib/layout.lua`
 
-Generated screens are pages of rows, groups of shapes and canvases, never coordinates added up for
-a whole screen (when the writer added up pixels, about half its tries failed on arithmetic). Extend
-`ui` when a screen it cannot express keeps coming up.
+Generated screens are pages of rows, groups of shapes and canvases, never coordinates added up for a
+whole screen. Extend `ui` when a screen it cannot express keeps coming up.
 
 ### gen-7
 - paths: `server/jarvis/scripts/**`, `server/jarvis/check.py`, `badge_scripts/lib/motion.lua`
 - tests: `tests/test_app_corpus.py`
 
 Run the selected motion prompt example under `check_app` and in the simulator with a tap and a
-moving object; repeat the spoken request after deployment and check the install's check result.
+moving object. Repeat the spoken request after deployment and check the install's check result.
 
 ### gen-8
 - paths: `server/jarvis/scripts/**`, `server/jarvis/check.py`, `badge_scripts/lib/check.lua`
@@ -1068,8 +1016,7 @@ generation with actionable errors, and preserve the shell's own edge controls.
 ### gen-10
 - paths: `server/jarvis/scripts/**`, `deploy/**`
 
-Test the unchanged spoken request again through deployed Jarvis, not a hand-edited replacement
-app.
+Test the unchanged spoken request again through deployed Jarvis, not a hand-edited replacement app.
 
 ### gen-11
 - paths: `server/jarvis/scripts/**`, `badge_scripts/lib/check.lua`, `scripts/app_lab.py`
@@ -1089,8 +1036,8 @@ badge.
 - paths: `server/jarvis/scripts/**`, `badge_scripts/lib/**`
 
 An interactive app changes state, not merely draws its controls: test a selection and a following
-action on the actual saved source. Inspect the result's visible values as well as its buttons (a
-running timer with truncated digits is not a readable app).
+action on the actual saved source. Check that its visible values (such as a running timer's digits)
+are readable, not only its buttons.
 
 ### gen-14
 - paths: `server/jarvis/scripts/**`, `badge_scripts/lib/*.lua`, `firmware/ear-voice/main/lua_runtime.c`
@@ -1109,84 +1056,104 @@ builder in `ui.lua`; change a builder and its line together, never a copy in `pr
 - paths: `badge_scripts/templates/*.lua`, `server/jarvis/scripts/templates.py`
 - tests: `tests/test_templates.py`
 
-A template's parameters reach its app only as an escaped Lua literal (they can never become code);
-every template passes lint and the badge's check in each of its shapes and needs no permission.
+A template's parameters reach its app only as an escaped Lua literal, never as code. Every template
+passes lint and the badge's check in each of its shapes and needs no permission.
 
 ### gen-17
 - paths: `server/jarvis/scripts/writer.py`, `server/jarvis/turn.py`
 - tests: `tests/test_script_sync.py`
 
-A failed tool result says what happens next. After badge_program's tries are spent the turn cannot run
-it again, so the result tells the model not to promise another try; read the final reply of a failed
-turn in `logs/turns.jsonl`.
+A failed tool result says what happens next: once badge_program's tries are spent, it tells the
+model not to promise another try. Read the final reply of a failed turn in `logs/turns.jsonl`.
 
 ### gen-18
 - paths: `server/jarvis/tools.py`, `server/jarvis/scripts/templates.py`, `badge_scripts/templates/**`
 - tests: `tests/test_templates.py`
 
-A tool's instructions to the model say whose words they are for: "call the user 'the user'" meant
-for a description reached the app's screen ("Choose one answer, user."). A template is used only
-when it does everything asked; a counter that "resets each day" needed `daily`, not a promise.
+A tool's instructions to the model say whose words they are for, so wording meant for a description
+never reaches the app's screen. Use a template only when it does everything asked (a counter that
+resets each day needs `daily`).
 
 ### gen-19
 - paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`, `badge_scripts/lib/motion.lua`
 - tests: `tests/test_script_sync.py`, `tests/test_writer_tape.py`
 
-A library's guide for the writer is the library's own header, units included (a summary without
-"degrees" made a level read every tilt as 90). What the text alone shows is wrong is the lint's: a
-'drag' handled with nothing drag = true. The writer's examples pass the lint and the check; the
-seed tape keeps a copy of each, updated with it.
+A library's guide for the writer is the library's own header, units included, and what the text
+alone shows is wrong (a 'drag' handled without drag = true) is the lint's to catch. The writer's
+examples pass the lint and the check, and the seed tape keeps an updated copy of each.
 
 ### gen-20
 - paths: `server/jarvis/scripts/prompts.py`, `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/lua_runtime.c`
 - tests: `firmware/common/badge_script/tests/test_badge_script.c`
 
-Give an app the truth it would otherwise make up. `brightness()` returns the level the app is
-shown (its own while it holds one, else the wearer's): without it a Sensor Lab invented 50%,
-showed it and set it on every start.
+Give an app the truth it would otherwise make up: `brightness()` returns the level the app is shown
+at (its own while it holds one, else the wearer's).
 
 ### gen-21
 - paths: `badge_scripts/lib/appkit.lua`, `badge_scripts/README.md`, `server/jarvis/scripts/prompts.py`
 
-An answer's shape is documented where the writer and app authors read it (README, the permission
-prompt), and a failure looks like one: an HTTP 404 or 500 from `fx.fetch` arrived as `ok = true`
-with the error page as its value; it is `ok = false`, `error = 'HTTP 404'`, the body still in `value`.
+Document an answer's shape where the writer and app authors read it (README, the permission prompt),
+and make a failure look like one: an HTTP 404 or 500 from `fx.fetch` is `ok = false`, `error = 'HTTP
+404'`, with the body in `value`.
 
 ### gen-22
 - paths: `scripts/writer_replay.py`, `tests/writer_tape/accepted.jsonl`
 
-A recorded answer the platform now refuses on purpose (a rule added since caught a real bug in it) is
-named in `tests/writer_tape/accepted.jsonl` by its code's fingerprint, the rule and why, and counts as
-refused, not REGRESSED, so a new REGRESSED stands out. Never put a request's words there: the local
-tape holds the wearer's.
+A recorded answer the platform now refuses on purpose is named in `tests/writer_tape/accepted.jsonl`
+by its code's fingerprint, the rule and why, and counts as refused, not REGRESSED. Never put a
+request's words there: the local tape holds the wearer's.
 
 ### gen-23
 - paths: `server/jarvis/scripts/repair.py`, `server/jarvis/scripts/install.py`
 - tests: `tests/test_repair.py`
 
-When an app Jarvis wrote crashes on the badge, Jarvis says so on the badge and offers the fix ("<app>
-crashed. Fix it?"), once a revision and never during a turn or another question; the writer runs only
-on "Fix it" (a billed call the wearer chose), with the error in its request so it works after the app
-was left. Test the offer and a decline on the badge; the fix itself with the writer stood in.
+When an app Jarvis wrote crashes, the badge offers the fix ("<app> crashed. Fix it?") once per
+revision, never during a turn or another question, and the writer runs only on "Fix it", with the
+error in its request so it works after the app was left. Test the offer and a decline on the badge,
+and the fix with the writer stood in.
 
 ### gen-24
 - paths: `server/jarvis/scripts/writer.py`
 - tests: `tests/test_script_sync.py`
 
-While the writer works the badge says what it is doing in the wearer's language: writing or updating,
-then after a refusal what it is fixing, named from the refusal's rule ("让文字放得下", "Fixing a
-crash"). It said "Fixing an error (2/3)..." in English whatever went wrong and whoever asked.
+While the writer works, the badge says what it is doing in the wearer's language: writing or
+updating, then after a refusal what it is fixing, named from the refusal's rule ("让文字放得下", "Fixing a
+crash").
 
 ### gen-25
 - paths: `server/jarvis/scripts/opening.py`, `server/jarvis/scripts/install.py`, `server/jarvis/tools.py`, `firmware/ear-voice/main/app_host.c`, `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
 - tests: `tests/test_app_open.py`
 
-The wearer can open any Kept app by voice (`app_open`: "open my habits", the badge's `tiles` read and
-`open@<id>`, as a tap on its tile); Jarvis could write, edit and restore apps but not open one. It lists
-every Kept app, USB and Inbox ones too, by `tiles`, not `catalog`: `catalog` feeds the vault and edits,
-whose `source@`/`stage@` take Jarvis revisions only, and must stay Jarvis apps. Inbox and Trash apps do
-not open. A name that matches several apps or none comes back with the names so Jarvis asks; try it on
-the badge from Home and from another app, with a USB app Kept (`POST /api/open {"title": ...}`, no model).
+`app_open` opens any Kept app by name through `tiles` (Jarvis, USB and Inbox apps; `catalog` stays
+Jarvis-only), never an Inbox or Trash app, and returns the names when none or several match. Test
+with `POST /api/open` from Home and from another app.
+
+### gen-26
+- paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/ui.lua`, `server/jarvis/scripts/prompts.py`
+- tests: `tests/test_app_corpus.py`, `tests/apps/long_texts.lua`
+
+A refusal names every flaw of its kind the writer can fix at once: texts cut short are gathered over
+the whole run and named together within the 255 bytes a refusal has, and the guide gives each text
+row's budget in letters and Chinese characters. Gather any rule that can fire many times in one app
+the same way.
+
+### gen-27
+- paths: `server/jarvis/usage.py`, `server/jarvis/vault.py`, `server/jarvis/scripts/install.py`, `server/jarvis/tools.py`
+- tests: `tests/test_usage.py`
+
+Each app the badge opens (a tile tap, app_open, the app at boot) is recorded once from the badge's
+activity and its status reply, in either order, with time on screen capped at 3 h, and an app's
+versions count together by id; `apps_list` and `GET /api/apps` (no model) answer from it. Test on
+the badge: open apps by name, go Home, read `/api/apps`.
+
+### gen-28
+- paths: `server/jarvis/scripts/opening.py`, `server/jarvis/tools.py`, `firmware/ear-voice/main/app_host.c`, `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/app_state.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
+- tests: `tests/test_app_open.py`
+
+`app_remove` (`trash@<id>`) runs only when the wearer asked or agreed, never on an open app;
+`app_data` (`data@<id>`) reads an app only after the wearer agreed in a later turn
+(`grants.allow_read`), and both run only in the wearer's turns. Test with `POST /api/app-data` and
+`/api/app-remove` on an app that saves.
 
 ## check: the app check
 
@@ -1194,22 +1161,21 @@ the badge from Home and from another app, with a USB app Kept (`POST /api/open {
 - paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/theme.lua`, `firmware/ear-voice/tests/host/check_app.c`
 - tests: `tests/test_app_corpus.py`
 
-A fingertip covers about 60 px: an app's controls are at least `ui.zones.tap` px each way and do not
-overlap, and its text overlaps neither other text nor a control's edge (a mark wholly inside its
-control is its own). The check enforces this on every screen an app can reach before install.
+An app's controls are at least `ui.zones.tap` px each way and do not overlap, and its text overlaps
+neither other text nor a control's edge (a mark wholly inside its control is its own). The check
+enforces this on every screen an app can reach before install.
 
 ### check-2
 - paths: `badge_scripts/lib/check.lua`, `server/jarvis/check.py`
 - tests: `tests/test_app_corpus.py`
 
-A rule that refuses a good app is as wrong as one that passes a bad one: after changing a rule, run
-the writer's examples and the corpus under `check_app` (a won game's idle cells once read as dead
-controls; a right answer in the accent colour once read as a second main button).
+A rule must neither refuse a good app nor pass a bad one: after changing a rule, run the writer's
+examples and the corpus under `check_app`.
 
 ### check-3
 - paths: `badge_scripts/lib/check.lua`, `server/jarvis/check.py`, `server/jarvis/scripts/writer.py`
 
-A check that passes while the screen shows nothing the request asked for is a missing rule; an
+A check that passes while the screen shows nothing the request asked for is a missing rule, and an
 unchanged edit goes back to the writer once. A check is done when the installed screen shows the
 request, not when it rejects the bad version.
 
@@ -1218,109 +1184,98 @@ request, not when it rejects the bad version.
 - tests: `tests/test_app_corpus.py`
 
 The check answers every request an app makes and fails it once, so code that runs only when a reply
-arrives is tried: a crash there that reaches the badge is a missing event in the check.
+arrives is tried; a crash there that reaches the badge means an event is missing from the check.
 
 ### check-5
 - paths: `badge_scripts/lib/check.lua`, `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/tests/host/check_app.c`
 
-The check runs in a sandbox of its own before an app loads (`check_trial`): `check_app` passing
-proves the app passes the check, not that it fits its memory while it runs, so run a heavy app in
-the simulator or on the badge too.
+The check runs in its own sandbox before an app loads (`check_trial`), so `check_app` passing does
+not prove the app fits its memory while it runs: run a heavy app in the simulator or on the badge
+too.
 
 ### check-6
 - paths: `badge_scripts/lib/ui.lua`, `badge_scripts/lib/check.lua`, `server/jarvis/scripts/writer.py`, `firmware/ear-voice/tests/host/check_app.c`
 - tests: `tests/test_writer_tape.py`
 
 Before changing the ui library, the writer's lint or the check, replay what the model wrote
-(`.venv/bin/python scripts/writer_replay.py`, plus `--vault`): a REGRESSED answer is an app the model
-got right that the platform now refuses. The host's `check_app` and the badge share their limits
-(`BADGE_SCRIPT_CHECK_MEMORY`, 768 KB: the app plus the check; a running app has `BADGE_SCRIPT_APP_MEMORY`, 512 KB).
+(`.venv/bin/python scripts/writer_replay.py`, plus `--vault`): a REGRESSED answer is a right app the
+platform now refuses. `check_app` and the badge share `BADGE_SCRIPT_CHECK_MEMORY` (768 KB, app plus
+check) and `BADGE_SCRIPT_APP_MEMORY` (512 KB, running app).
 
 ### check-7
 - paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/layout.lua`
 
-A layout refusal names the limit the writer needs, not only the clash: the square's size, or how tall
-a drawing may be on that page. A model fed only "outside the touch area" kept a 270 px group for three
-tries.
+A layout refusal names the limit the writer needs, not only the clash: the square's size, or how
+tall a drawing may be on that page.
 
 ### check-8
 - paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/ui.lua`
 - tests: `tests/test_app_corpus.py`
 
-What the check passes must look right on the badge. A shape drawn outside its page-row group lands on
-the rows around it, so the check refuses it; and a hint must not lead the model to a degenerate fix
-(told "a group may be at most 34 px tall", it squeezed a game field to a strip and passed). Replay
-the tape (`scripts/writer_replay.py`) after changing a refusal's wording.
+What the check passes must look right on the badge: it refuses a shape drawn outside its page-row
+group, and a refusal's hint must not lead the model to a degenerate fix (such as squeezing a game
+field to a strip). Replay the tape (`scripts/writer_replay.py`) after changing a refusal's wording.
 
 ### check-9
 - paths: `badge_scripts/lib/check.lua`
 - tests: `tests/test_app_corpus.py`
 
-The check lets time pass (about 12 s of ticks, or 24 frames) before it judges the screen: a circle
-that grew over the title after the first second passed when only the first 300 ms were laid out.
+The check lets time pass (about 12 s of ticks, or 24 frames) before it judges the screen, so what
+changes after startup is judged too.
 
 ### check-10
 - paths: `badge_scripts/lib/check.lua`
 - tests: `tests/test_app_corpus.py`
 
-The check judges every screen the controls reach, the same on the badge and the Mac: after the
-rounds it taps, on each screen (its title and controls), a control not tried there yet; and it
-feeds a swaying pose and a varying microphone level instead of the real sensors. A Sensor Lab's
-third screen went unjudged (Prev undid Next) with its labels cut short, and a motion app's Center
-was dead on the sensorless Mac but passed on the badge on sensor noise. A drawing that takes drags
-may ignore a press at its middle and may reach into the system's strips.
+The check judges every screen the controls reach, alike on badge and Mac: after its rounds it taps
+an untried control on each screen, and it feeds a swaying pose and a varying microphone level, not
+the real sensors. A drawing that takes drags may ignore a press at its middle and reach into the
+system's strips.
 
 ### check-11
 - paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/prompts.py`
 - tests: `tests/test_app_corpus.py`
 
-A screen showing the time (a time standing alone, not under a label like Started) or the battery %
-shows it right a minute later: the check's clock and battery move on, only the ticks the app asks
-for run, and an unchanged one is `ux-stale`. A Sensor Lab read both once at start, and its Status
-screen asked for no ticks.
+A screen showing the time (standing alone, not under a label like Started) or the battery % shows it
+right a minute later: the check's clock and battery move on, only the ticks the app asks for run,
+and an unchanged one is `ux-stale`.
 
 ### check-12
 - paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/samples.py`, `server/jarvis/scripts/install.py`, `firmware/ear-voice/tests/host/check_app.c`
 - tests: `tests/test_app_corpus.py`
 
-The check judges the screen that shows fetched data, with what the URL really answered (the
-`samples` library; `ux-sample` while Jarvis tries the app on): answered `{}`, a weather app passed
-on its empty screen with every reading on its data screen cut short, and a planted crash there passed
-too. The library is on the badge only while Jarvis tries an app on and is removed explicitly (the
-retired-library path keeps files when Jarvis has no library folder: a switch left behind refused an
-app that fetched seven URLs), so an install from Kept never stops at `ux-sample`; samples stay small
-(the check loads them into the app's 512 KiB).
+The check judges the fetched-data screen with what the URL really answered (the `samples` library;
+`ux-sample` while Jarvis tries the app on). The library is removed explicitly after the try-on, so
+an install from Kept never stops at `ux-sample`; samples stay small enough to load into the app's
+512 KiB.
 
 ### check-13
 - paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/prompts.py`
 - tests: `tests/test_app_corpus.py`
 
-What a frame costs includes the pixels the badge repaints, not only the Lua: a game whose 360 px canvas
-was redrawn every frame ran at 12 frames a second while the check counted 1,000 instructions, and the
-writer's own example game was such a canvas. Measure a game's frame rate on the badge after changing
-the cost (`PX_US`) or the example.
+What a frame costs includes the pixels the badge repaints, not only the Lua. After changing the cost
+(`PX_US`) or the writer's example game, measure a game's frame rate on the badge.
 
 ### check-14
 - paths: `badge_scripts/lib/check.lua`
 - tests: `tests/test_app_corpus.py`
 
-The check runs a canvas's draw function whenever its rev changes, as the badge repaints it, through a
-gfx that checks each call's arguments and paints nothing: a crash in draw passed the check (it only
-laid screens out) and the app failed as it started on the badge.
+The check runs a canvas's draw function whenever its rev changes, as the badge repaints it, through
+a gfx that checks each call's arguments and paints nothing, so a crash in draw fails the check.
 
 ### check-15
 - paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/check.lua`
 - tests: `tests/test_app_corpus.py`
 
-A group that takes a page row and draws nothing is `ux-empty`: the wearer sees a blank where a game
-field or drawing should be, and the check passed a game whose field was empty.
+A group that takes a page row and draws nothing (a blank where a game field or drawing should be) is
+`ux-empty`.
 
 ### check-16
 - paths: `firmware/common/badge_script/include/badge_script.h`, `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/tests/host/check_app.c`
 
-The check's sandbox has its own memory (`BADGE_SCRIPT_CHECK_MEMORY`, 768 KB), the app plus the check's
-code and exploration: at the app's 512 KB a 16 KB app peaked at 382 KB in the check, so a large app
-would fail a check it runs fine without. The badge and check_app keep the same limit.
+The check's sandbox has its own memory (`BADGE_SCRIPT_CHECK_MEMORY`, 768 KB) for the app plus the
+check's code and exploration, so a large app does not fail a check it runs fine without. The badge
+and check_app keep the same limit.
 
 ## apps: Kept apps, versions, stores and sources
 
@@ -1328,9 +1283,9 @@ would fail a check it runs fine without. The badge and check_app keep the same l
 - paths: `firmware/ear-voice/main/app_*.c`, `firmware/ear-voice/main/kernel.c`, `firmware/common/app_data_store/**`
 - tests: `firmware/ear-voice/tests/host/test_app_state.c`
 
-Keep input and networking responsive: never run flash writes or thumbnail generation inline on
-those paths. Bound queued work, acknowledge storage only after it succeeds, preserve the old data
-on failure, and discard replies belonging to disconnected sessions.
+Keep input and networking responsive: never run flash writes or thumbnail generation inline on those
+paths. Bound queued work, acknowledge storage only after it succeeds, preserve the old data on
+failure, and discard replies belonging to disconnected sessions.
 
 ### apps-2
 - paths: `firmware/ear-voice/main/app_*.c`, `firmware/ear-voice/main/system_ui.c`
@@ -1438,8 +1393,8 @@ erases it first (a failed erase keeps the app in Trash).
 - paths: `firmware/common/app_data_store/**`, `firmware/ear-voice/main/lua_runtime.c`
 - tests: `firmware/ear-voice/tests/host/test_app_data_store.c`
 
-The Lua task never waits for a store write (the storage worker writes it, at once after a switch
-and at most once a second while the app keeps saving). A damaged store file is never overwritten.
+The Lua task never waits for a store write (the storage worker writes it, at once after a switch and
+at most once a second while the app keeps saving). A damaged store file is never overwritten.
 
 ### apps-17
 - paths: `firmware/ear-voice/main/app_*.c`, `server/jarvis/scripts/install.py`
@@ -1482,7 +1437,8 @@ read preserves the file and reports failure when PSRAM is exhausted.
 ### apps-22
 - paths: `firmware/ear-voice/main/app_source_store.c`, `server/jarvis/badge.py`, `server/jarvis/scripts/install.py`
 
-Verify source retrieval from a cold Cloud worker, and relaunch the last Jarvis app after reconnecting.
+Verify source retrieval from a cold Cloud worker, and relaunch the last Jarvis app after
+reconnecting.
 
 ### apps-23
 - paths: `firmware/ear-voice/main/app_source_store.c`, `firmware/ear-voice/main/usb_debug.c`, `server/jarvis/protocol.py`, `abi/kernel.toml`
@@ -1517,30 +1473,30 @@ asks alone, never the old code or the conversation.
 - paths: `server/jarvis/scripts/writer.py`, `server/jarvis/scripts/install.py`, `server/jarvis/vault.py`
 - tests: `tests/test_script_sync.py`
 
-The vault keeps only versions the badge accepted: it lists apps to restore, and a refused writer
-attempt is not one. The attempt's source is still written for the badge to ask back.
+The vault keeps only versions the badge accepted, since it lists apps to restore: a refused writer
+attempt is not kept, but its source is still written for the badge to ask back.
 
 ### apps-28
 - paths: `server/jarvis/scripts/install.py`
 - tests: `tests/test_badge_client.py`
 
-Every install path keeps a version in the vault only after a badge accepts it: the admin install
-(`/api/script`) kept refused code as an app to restore, as the writer once did (apps-27).
+Every install path, including the admin install (`/api/script`), keeps a version in the vault only
+after a badge accepts it.
 
 ### apps-29
 - paths: `server/jarvis/scripts/install.py`
 - tests: `tests/test_badge_workspaces.py`
 
 An install no badge took is not a success: `/api/script` for a badge gone offline (its workspace
-stays) answered `ok` with `"sent": []`, and recorded the app's revision and permissions as if it ran.
+stays) must not answer `ok` with `"sent": []` or record the app's revision and permissions as if it
+ran.
 
 ### apps-30
 - paths: `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/app_host.c`, `firmware/common/app_data_store/app_data_store.c`
 
-Installing a Jarvis app that is already in Kept (its id) while it is not open updates its slot, as an
-edit does; it failed as "check badge storage". A failed save says which: Kept full, the partition full
-(with the KB left), or else; and the store logs why a file was not saved. Try an install of an app
-already kept, and one on a nearly full badge.
+Installing a Jarvis app already in Kept (its id) while it is not open updates its slot, as an edit
+does. A failed save names the cause (Kept full, partition full with the KB left, or other) and the
+store logs why; test an already-kept install and one on a nearly full badge.
 
 ## release: UI packages, the kernel interface and firmware builds
 
@@ -1572,8 +1528,8 @@ firmware.
 - paths: `firmware/ear-voice/main/system_ui.c`, `scripts/update_badge_ui.py`, `badge_scripts/lib/shell.lua`
 - tests: `tests/test_badge_ui_update.py`
 
-A system UI release is taken only when its shell loads and draws a frame: test a release whose
-shell fails only on its first frame.
+A system UI release is taken only when its shell loads and draws a frame: test a release whose shell
+fails only on its first frame.
 
 ### release-6
 - paths: `firmware/**`, `scripts/update_badge_ui.py`
@@ -1591,9 +1547,9 @@ their native API.
 ### release-8
 - paths: `firmware/ear-voice/main/CMakeLists.txt`, `firmware/common/*/CMakeLists.txt`, `firmware/ear-voice/sdkconfig*`
 
-Optimize per component (the Lua VM, badge_script, text.c and the heap build at -O2), and check a
-compiler-level change over USB for minutes before it stays: the whole firmware at -O2 hangs its USB
-TLS link.
+Optimize per component (the Lua VM, badge_script, text.c and the heap build at -O2), never the whole
+firmware at -O2 (it hangs the USB TLS link), and check a compiler-level change over USB for minutes
+before it stays.
 
 ### release-9
 - paths: `vercel.json`, `deploy/vercel/ignore_build.sh`, `.dockerignore`, `Dockerfile`
@@ -1601,15 +1557,13 @@ TLS link.
 
 Jarvis Cloud builds only when a container input changed since the last deployment (the paths
 `.dockerignore` lets in), and builds when it cannot tell; a new container input goes into
-`.dockerignore`, never around it. Firmware-only pushes each built and stored a fresh image.
+`.dockerignore`, never around it.
 
 ### release-10
 - paths: `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/*.c`
 
-A static array in the firmware comes out of the chip's internal RAM, which the voice task needs: 22 KB
-of drawing buffers (`gfx.poly`'s) left it unable to start (`voice: ESP_ERR_NO_MEM` at boot, no wake
-word and no Jarvis link) while everything else looked fine. Put large buffers in PSRAM, made on first
-use, and after flashing read the boot log for `ESP_ERR_NO_MEM`.
+Put large firmware buffers in PSRAM, made on first use, not in static arrays that take the internal
+RAM the voice task needs; after flashing, read the boot log for `ESP_ERR_NO_MEM`.
 
 ## journey: scripted journeys
 
@@ -1639,8 +1593,8 @@ Verify panel continuity with a changing value and one score increment per tap.
 - tests: `tests/test_chess_app.py`
 
 When testing a generated opponent, play a legal move and verify the reply on the board. For a local
-neural opponent, inspect the installed Lua for the forward pass and move selection, then repeat
-with Jarvis unreachable.
+neural opponent, inspect the installed Lua for the forward pass and move selection, then repeat with
+Jarvis unreachable.
 
 ### game-2
 - paths: `server/jarvis/scripts/**`, `server/jarvis/tools.py`
@@ -1661,9 +1615,9 @@ choosing a replay, and record which version each result covers.
 - tests: `tests/test_xiangqi_touch.py`
 
 Replay the same seeded landings from a reset board, including adjacent pieces and sparse
-destinations. Count a success only when the intended piece was selected, reached the intended
-square and the opponent replied (a different legal move also changes the board and triggers a
-reply); report the numerator and denominator apart from physical-finger observations.
+destinations. Count a success only when the intended piece was selected, reached the intended square
+and the opponent replied; report the numerator and denominator apart from physical-finger
+observations.
 
 ## mem: Jarvis's event stream and memory
 
@@ -1671,15 +1625,15 @@ reply); report the numerator and denominator apart from physical-finger observat
 - paths: `server/jarvis/events.py`, `server/jarvis/memory.py`, `server/jarvis/standing.py`, `server/jarvis/turn.py`
 - tests: `tests/test_memory_events.py`
 
-Check who reads what: words a program chose (an event's data, a non-plain event name) stay out of
-the status note, the apps' memory reaches the model only through `memory_recall`, marked as data,
-and the user's facts never reach a program's turn or an app. Offer and refuse the `memory_*` tools by
-the turn's origin, not by the model's judgement.
+Check who reads what: program-chosen words (an event's data, a non-plain event name) stay out of the
+status note, apps' memory reaches the model only through `memory_recall`, marked as data, and the
+user's facts never reach a program's turn or an app. Offer and refuse `memory_*` tools by the turn's
+origin, not the model's judgement.
 
 ### mem-2
 - paths: `server/jarvis/memory.py`, `server/jarvis/events.py`
 - tests: `tests/test_memory_events.py`
 
 A subscriber that raises never ends the badge's connection. Change the memory file only through a
-temporary file and a rename, keep the old one until the new one is written, and never write over a
-file that could not be read; test an interrupted migration and a full disk.
+temporary file and a rename, keeping the old one until the new one is written and never writing over
+a file that could not be read; test an interrupted migration and a full disk.

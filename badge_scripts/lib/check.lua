@@ -44,6 +44,29 @@ local function fail(rule, msg, ...)
   error(setmetatable({text = rule .. ': ' .. msg:format(...) .. '. After: ' .. where()}, Flaw), 0)
 end
 
+-- Texts cut short are gathered over the whole run and told at once: stopping at the first, a learning
+-- game spent all three tries fixing one long text a time, each on a deeper screen, and was not made.
+-- (A refusal reaches Jarvis in at most 255 bytes: each text is named by its start.)
+local cuts, cut_seen, first_cut = {}, {}, nil
+local function short(s, n)
+  local stop = utf8.offset(s, n + 1)
+  return stop and s:sub(1, stop - 1) .. '...' or s
+end
+local function note_cut(text)
+  if cut_seen[text] then return end
+  cut_seen[text] = true
+  first_cut = first_cut or where()
+  local quoted = text:match('the text "(.-)" needs') or text:match('"(.-)"') or text
+  cuts[#cuts + 1] = '"' .. short(quoted, 18) .. '"'
+end
+local function cut_report()
+  if #cuts == 0 then return nil end
+  local after = first_cut
+  if #after > 48 then after = '...' .. after:sub(-45) end
+  return ('ux-cut: %d text%s too long (ui.text 3 lines, ui.note 2; ~20 letters or 10 Chinese a line), shorten each: %s. After: %s')
+    :format(#cuts, #cuts == 1 and '' or 's', table.concat(cuts, ', ', 1, math.min(#cuts, 4)), after)
+end
+
 -- Requests: recorded, answered by the check.
 local ANSWER = {
   ask = 'Here is an answer from Jarvis.',
@@ -180,7 +203,10 @@ local function round_corners(nodes)
 end
 
 local function judge(out, facts)
-  if facts[1] then fail(facts[1].rule, '%s', facts[1].text:gsub('^[%w-]+: ', '')) end
+  for _, f in ipairs(facts) do
+    if f.rule == 'ux-cut' then note_cut(f.text)
+    else fail(f.rule, '%s', (f.text:gsub('^[%w-]+: ', ''))) end
+  end
   round_corners(out.nodes)
   if #out.mains > 1 then
     fail('ux-main', 'buttons %s and %s are both main (accent): give only the screen\'s main action main = true',
@@ -624,7 +650,10 @@ if real.brightness then brightness = fake_brightness end
 local ok, err = pcall(replay)
 store, now, tone, melody, imu, mic_level = real.store, real.now, real.tone, real.melody, real.imu, real.mic_level
 battery, brightness = real.battery, real.brightness
-if ok then return nil end
-if getmetatable(err) == Flaw then return err.text end
+if ok then return cut_report() end
+if getmetatable(err) == Flaw then
+  local also = cut_report()
+  return also and not err.text:match('^ux%-cut') and (err.text .. ' Also ' .. also) or err.text
+end
 return ('ux-error: %s. After: %s'):format(tostring(err), where())
 end

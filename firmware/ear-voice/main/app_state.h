@@ -30,6 +30,14 @@ bool app_state_erase(int slot);
 /* Storage worker only: write what changed. Returns ms until a waiting write is due, 0: none. */
 uint32_t app_state_flush(void);
 
+/* A copy of slot's entries (the format above) into dst (KABI_LIMIT_APP_STORE bytes): the running
+   app's from memory, a switched-away app's not yet written, else its file. Its length, or -1 (none,
+   unreadable). For Jarvis reading what an app keeps (data@, app_host.c). */
+int app_state_copy(int slot, char *dst);
+/* Entry at of n: its key and value (not terminated). Returns the next offset, or 0 at the end. */
+size_t app_state_entry(const char *b, size_t n, size_t at, const char **key, size_t *klen,
+                       const char **value, size_t *vlen);
+
 /* The app VM's hooks (badge_script store_get / store_set). Memory only. */
 int app_state_get(const char *key, char *out, size_t cap);
 int app_state_set(const char *key, const char *value, size_t len);

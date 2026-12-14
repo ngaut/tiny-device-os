@@ -106,6 +106,8 @@ static void on_link(jv_link_t link, const char *detail, void *user)
     }
 }
 
+static atomic_int requested_replies;             /* (below: spoken replies on or off) */
+
 static void on_phase(const char *phase, void *user)
 {
     static const char *const PHASES[] = KABI_PHASES;      /* in voice_phase_t's order */
@@ -118,6 +120,15 @@ static void on_phase(const char *phase, void *user)
     taskEXIT_CRITICAL(&s_lock);
     ESP_LOGI(TAG,"phase %s",phase);
     debug_voice_phase(p);
+    /* The wearer's turn (it listened) answered aloud: the next words need no "Jarvis" (wake_follow.h).
+       A reminder or anything Jarvis starts on its own never listened, and opens no window. */
+    static bool listened, spoke;
+    if (p == VOICE_LISTENING) listened = true;
+    if (p == VOICE_SPEAKING) spoke = true;
+    if (p == VOICE_IDLE) {
+        if (listened && spoke && requested_replies) wake_word_follow_up();
+        listened = spoke = false;
+    }
     if (p==VOICE_IDLE && (s_reply_queued || s_reply_silent)) {
         ESP_LOGI(TAG,"reply PCM: queued=%u silent=%u",s_reply_queued,s_reply_silent);
         s_reply_queued=s_reply_silent=0;
@@ -258,6 +269,9 @@ static bool wake_allowed(void)
            (state.phase==VOICE_IDLE || state.phase==VOICE_LISTENING);
 }
 
+/* A follow-up window opened or closed (wake_follow.h): the shell shows it. */
+static void follow_told(bool open) { script_shell_event(KABI_EVENT_VOICE_FOLLOW, open ? "[true]" : "[false]"); }
+
 static bool playback_busy(void)
 {
     sugarat_audio_status_t audio;
@@ -342,6 +356,7 @@ esp_err_t voice_start(void)
                              .sensors = sensors};
     script_set_hooks(&hooks2);
     script_init(s_client);
+    wake_word_on_follow(follow_told);
     if (!wake_word_start(wake_allowed,wake_trigger)) ESP_LOGE(TAG,"wake detector could not start");
     /* Internal-RAM stack: this task writes the device key and the script to NVS (flash), which a
        PSRAM stack must not do. About 4 KB is used at most (two 640-sample buffers, JSON, a frame,

@@ -75,9 +75,9 @@ function ui.row(t) return children('row', t) end
 function ui.group(t) return children('group', t) end
 --@ row ui.title(text)                 size 20
 function ui.title(text, o) return node('title', o, text) end
---@ row ui.text(text, {size =, lines =, color =})   wraps, size 18, up to 3 lines
+--@ row ui.text(text, {size =, lines =, color =})   wraps, size 18, up to 3 lines (about 20 letters or 10 Chinese characters a line)
 function ui.text(text, o) return node('text', o, text) end
---@ row ui.note(text)                  small and dim, up to 2 lines
+--@ row ui.note(text)                  small and dim, up to 2 lines (about 24 letters or 12 Chinese characters a line)
 function ui.note(text, o) return node('note', o, text) end
 --@ row ui.big(value, {color =, size =})   a large value (56 px, smaller when wide)
 function ui.big(value, o) return node('big', o, value) end

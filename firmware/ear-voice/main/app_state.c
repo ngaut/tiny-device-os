@@ -59,6 +59,38 @@ static long find(const char *b, size_t n, const char *key, size_t *size)
     return -1;
 }
 
+int app_state_copy(int slot, char *dst)
+{
+    if (!mu || slot <= 0) return -1;
+    jv_lock(wlock);                        /* (no write of slot's file meanwhile) */
+    jv_lock(mu);
+    int n = -1;
+    if (cur_slot == slot && cur_ok) memcpy(dst, cur, cur_len), n = (int)cur_len;
+    else if (out_slot == slot) memcpy(dst, out, out_len), n = (int)out_len;
+    jv_unlock(mu);
+    if (n < 0) {
+        char key[16], *data = NULL;
+        size_t len = 0;
+        key_of(slot, key);
+        if (jv_file_load(key, &data, &len)) {
+            if (valid(data, len)) memcpy(dst, data, len), n = (int)len;
+        } else if (jv_file_missing(key)) n = 0;          /* nothing kept yet */
+        free(data);
+    }
+    jv_unlock(wlock);
+    return n;
+}
+
+size_t app_state_entry(const char *b, size_t n, size_t at, const char **key, size_t *klen,
+                       const char **value, size_t *vlen)
+{
+    if (at + 3 > n) return 0;
+    size_t k = (unsigned char)b[at], v = (unsigned char)b[at + 1] | (size_t)(unsigned char)b[at + 2] << 8;
+    if (n - at - 3 < k + v) return 0;
+    *key = b + at + 3, *klen = k, *value = b + at + 3 + k, *vlen = v;
+    return at + 3 + k + v;
+}
+
 void app_state_init(void (*notify)(void))
 {
     if (mu) return;

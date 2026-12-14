@@ -10,6 +10,7 @@
 #include "kernel_abi.h"
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static jv_client_t *s_client;
@@ -161,13 +162,51 @@ static void version_launched(int slot)
     activity(app_catalog_source(slot), generated ? "generated" : "local app");
 }
 
+/* Valid UTF-8 with no NUL: text JSON can carry. */
+static bool utf8_text(const unsigned char *s, size_t n)
+{
+    for (size_t i = 0; i < n;) {
+        unsigned c = s[i], more = c < 0x80 ? 0 : (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 9;
+        if (!c || more == 9 || (more && c < 0xC2) || i + more >= n + (more ? 0 : 1)) return false;
+        for (unsigned j = 1; j <= more; j++) if ((s[i + j] & 0xC0) != 0x80) return false;
+        i += more + 1;
+    }
+    return true;
+}
+
+/* What a Kept app keeps (its store), for Jarvis to answer from (data@<id>): {key: value}. A value that
+   is not text says so rather than send bytes JSON cannot carry. */
+static cJSON *app_data_json(const char *id, const char **error)
+{
+    int slot = app_catalog_kept_slot(id);
+    if (!slot) { *error = "That app is not in Kept."; return NULL; }
+    char *b = jv_alloc_big(KABI_LIMIT_APP_STORE);
+    int n = b ? app_state_copy(slot, b) : -1;
+    cJSON *o = n >= 0 ? cJSON_CreateObject() : NULL;
+    if (!o) { free(b); *error = n < 0 && b ? "The app's data could not be read." : "Insufficient memory."; return NULL; }
+    const char *k, *v;
+    size_t kl, vl;
+    for (size_t at = 0; (at = app_state_entry(b, (size_t)n, at, &k, &kl, &v, &vl));) {
+        char key[KABI_LIMIT_APP_STORE_KEY + 1], *value = malloc(vl + 1);
+        if (!value) break;
+        memcpy(key, k, kl), key[kl] = 0;
+        memcpy(value, v, vl), value[vl] = 0;
+        cJSON *s = cJSON_CreateString(utf8_text((const unsigned char *)value, vl) ? value : "(not text)");
+        if (s) cJSON_AddItemToObject(o, key, s);
+        free(value);
+    }
+    free(b);
+    return o;
+}
+
 cJSON *script_kept_read(const char *operation, const char **error, void *user)
 {
     jv_lock(app_switch);
     bool listing=!strcmp(operation,"catalog") || !strcmp(operation,"tiles");
     cJSON *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :
                !strcmp(operation,"tiles") ? app_catalog_tiles_json() :
-               !strncmp(operation,"source@",7) ? app_catalog_revision_json(operation+7,error) : NULL;
+               !strncmp(operation,"source@",7) ? app_catalog_revision_json(operation+7,error) :
+               !strncmp(operation,"data@",5) ? app_data_json(operation+5,error) : NULL;
     if (!code && !*error && listing) *error="Insufficient memory to read Kept.";
     jv_unlock(app_switch);
     return code;
@@ -180,6 +219,8 @@ const char *script_on_script(const char *name, const char *code, void *user)
     if (!strncmp(name,"stage@",6)) {
         err = runtime_check("edit", code);
         if (!err) err = app_catalog_stage(name+6,code);
+    } else if (!strncmp(name,"trash@",6)) {
+        err = app_catalog_trash(name+6);           /* Jarvis moves a Kept app to Trash (asked or agreed) */
     } else if (!strncmp(name,"open@",5)) {
         /* Jarvis opens a Kept app the wearer named ("open my habits"): as a tap on its tile would. */
         int slot = app_catalog_kept_slot(name+5);

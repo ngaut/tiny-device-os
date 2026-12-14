@@ -48,14 +48,29 @@ def at_level(samples, peak):
     return [s * peak / top for s in samples]
 
 
+def room(n, seed):
+    """n samples of room noise at NOISE_RMS: low-passed, as a room's hum is (white noise this loud
+    reads as speech to the badge's voice detector, and no quiet room did)."""
+    rnd, y, out = random.Random(seed), 0.0, []
+    for _ in range(n):
+        y = 0.96 * y + rnd.gauss(0, 1)
+        out.append(y)
+    scale = NOISE_RMS / max(1e-9, (sum(v * v for v in out) / max(1, n)) ** .5)
+    return [v * scale for v in out]
+
+
+def mix(out, seed):
+    noise = room(len(out), seed)
+    pcm = [max(-32768, min(32767, int(s + e))) for s, e in zip(out, noise)]
+    return struct.pack(f"<{len(pcm)}h", *pcm)
+
+
 def fixture(clips, seed=1):
-    """Lead-in, then each clip and a gap, all over steady noise: 16-bit PCM bytes."""
-    rnd = random.Random(seed)
+    """Lead-in, then each clip and a gap, all over room noise: 16-bit PCM bytes."""
     out = [0.0] * (RATE * LEAD_MS // 1000)
     for c in clips:
         out += c + [0.0] * (RATE * GAP_MS // 1000)
-    pcm = [max(-32768, min(32767, int(s + rnd.gauss(0, NOISE_RMS)))) for s in out]
-    return struct.pack(f"<{len(pcm)}h", *pcm)
+    return mix(out, seed)
 
 
 def sets():
@@ -71,6 +86,39 @@ def sets():
     for i in range(0, len(others), 10):
         out[f"look-alikes {i // 10 + 1} normal"] = (10, fixture([at_level(c, 2000) for c in others[i:i + 10]]))
     return out
+
+
+def follow_check(client, say=print):
+    """Follow-ups (wake_follow.h): right after an answer, words without the name start a turn; quiet, a
+    short noise, or words after the window do not. One clip a listen, each opening one window."""
+    with tempfile.TemporaryDirectory() as d:
+        words = [at_level(synth(v, "And what about tomorrow?", d), 2000) for v in VOICES[:5]]
+    rnd = random.Random(2)
+    burst = [rnd.gauss(0, 3000) for _ in range(RATE // 10)]            # 100 ms of a cough-like noise
+    cases = [("words", w, 0) for w in words] + [("quiet", [], 0), ("a short noise", burst, 0),
+                                                ("words 6 s later", words[0], 6000)]
+    results = {}
+    for name, clip, wait_ms in cases:
+        pcm = fixture_once(clip, wait_ms)
+        test_id = upload(client, pcm)
+        try:
+            command(client, test_id, "listen", follow=True)
+            heard = wait_listen(client, test_id, len(pcm) // 2 / RATE)
+        finally:
+            try:
+                command(client, test_id, "cancel")
+            except (RuntimeError, OSError, TimeoutError):
+                pass
+        results.setdefault(name, []).append(heard)
+        say(f"follow-up, {name}: {'turn' if heard else 'nothing'}")
+        sys.stdout.flush()
+    return {k: f"{sum(1 for h in v if h)}/{len(v)} started a turn" for k, v in results.items()}
+
+
+def fixture_once(clip, wait_ms):
+    """One clip after wait_ms of room noise, then 1.5 s more: a follow-up's first words."""
+    out = [0.0] * (RATE * wait_ms // 1000 + RATE // 5) + list(clip) + [0.0] * (RATE * 3 // 2)
+    return mix(out, 3)
 
 
 def command(client, test_id, action, **fields):
@@ -91,6 +139,10 @@ def upload(client, pcm):
 
 def listen(client, test_id, seconds):
     command(client, test_id, "listen")
+    return wait_listen(client, test_id, seconds)
+
+
+def wait_listen(client, test_id, seconds):
     deadline = time.monotonic() + seconds + 20
     while time.monotonic() < deadline:
         r = command(client, test_id, "status")

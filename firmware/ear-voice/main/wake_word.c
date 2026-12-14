@@ -2,6 +2,7 @@
 #include "wake_session.h"
 #include "wake_gate.h"
 #include "wake_gain.h"
+#include "wake_follow.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
 #include "esp_vad.h"
@@ -24,13 +25,18 @@ static const char *TAG = "wake_word";
 extern const uint8_t wake_model_start[] asm("_binary_wake_model_bin_start");
 static int16_t *ring;
 static atomic_uint wr, rd, dropped, frames, detections, elapsed_us, worst_us, mic_peak, chunks, skipped;
-static atomic_bool ready, cancel_requested;
+static atomic_bool ready, cancel_requested, follow_requested, follow_ended;
+static bool listening_test(void);
 static atomic_int gain_q8 = 0, threshold_milli = 0, gate_on = 1, threshold_set = -1;   /* gain 0: automatic */
 static TaskHandle_t task;
 static wake_allowed_fn allowed;
 static wake_trigger_fn trigger;
 
 bool wake_word_ready(void) { return ready; }
+static void (*follow_told)(bool open);
+void wake_word_on_follow(void (*told)(bool open)) { follow_told = told; }
+void wake_word_follow_up(void) { follow_requested = true; }
+void wake_word_follow_end(void) { follow_requested = false; follow_ended = true; }
 void wake_word_cancel(void) { cancel_requested = true; }
 
 void wake_word_feed(const int16_t *pcm, size_t count)
@@ -81,6 +87,8 @@ static void worker(void *arg)
     int vad_n=0, gate_n=0, kept_at=0, kept_n=0;
     wake_gate_t gate={0};
     wake_gain_t loudness={0};
+    wake_follow_t follow={0};
+    bool follow_shown=false;
     const int16_t *feed[WAKE_GATE_KEEP+1];
     bool recording=false;
     unsigned last_dropped=0;
@@ -131,6 +139,28 @@ static void worker(void *arg)
             kept_n=0;
         }
         last_dropped=lost;
+        if (atomic_exchange(&follow_ended,false)) follow=(wake_follow_t){0};
+        if (atomic_exchange(&follow_requested,false)) wake_follow_arm(&follow);
+        if (!recording && follow.armed) {          /* after an answer: the next words need no name */
+            for (int i=0;i<n && follow.armed;i++) {
+                vad_pcm[vad_n++]=ring[(r+i)%RING];      /* (the microphone as it is: the gain lifts noise too) */
+                if (vad_n<480) continue;
+                vad_n=0;
+                bool speech=can && !cancelled && vad_process(vad,vad_pcm,16000,30)==VAD_SPEECH;
+                if (wake_follow_step(&follow,can && !cancelled,speech,30)) {
+                    ESP_LOGI(TAG,"follow-up: speech after the answer");
+                    recording=trigger(true);
+                    recording_since=esp_timer_get_time();
+                    session=(wake_session_t){0}; vad_n=0;
+                    cooldown=esp_timer_get_time()+1500000;
+                }
+            }
+        }
+        bool follow_open=follow.armed && follow.left_ms>0;
+        if (follow_open!=follow_shown) {
+            follow_shown=follow_open;
+            if (follow_told && !listening_test()) follow_told(follow_open);
+        }
         if (recording) {
             for (int i=0;i<n && recording;i++) {
                 vad_pcm[vad_n++]=pcm[i];
@@ -210,6 +240,9 @@ void wake_word_tune(int g, int t, int on, int out[3])
     if (on == 0 || on == 1) gate_on = on;
     out[0] = gain_q8, out[1] = threshold_milli, out[2] = gate_on;
 }
+
+#include "debug_voice.h"
+static bool listening_test(void) { return debug_voice_listening(); }
 
 void wake_word_report(void)
 {

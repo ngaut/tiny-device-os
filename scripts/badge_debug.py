@@ -61,6 +61,7 @@ def add_commands(sub, parents=()):
     group.add_argument('--wav', type=Path, help='16 kHz mono PCM16 WAV containing wake phrase and request')
     p = command('wake-check', help='How often the badge hears "Jarvis", in silence: no sound, no turn, no model')
     p.add_argument('--settings', nargs='+', help='Among: before, auto-gain, "auto-gain 0.58", "auto-gain 0.55"')
+    p.add_argument('--follow-up', action='store_true', help='Check follow-ups instead: words right after an answer, no name')
     command('motion', help='Compare the live sensor and the last reading delivered to Lua')
     p = command('tilt', help='Temporarily feed an absolute pose to the running motion app')
     p.add_argument('pitch', type=int)
@@ -161,7 +162,8 @@ def run(args, client, say=print, note=print):
             from . import wake_check
         else:
             import wake_check
-        result = wake_check.run(client, args.settings, say)
+        result = (wake_check.follow_check(client, say) if args.follow_up
+                  else wake_check.run(client, args.settings, say))
         say(json.dumps(result, indent=2, ensure_ascii=False))
         return result
     if args.command == 'mic':

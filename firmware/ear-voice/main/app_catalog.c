@@ -219,6 +219,21 @@ static cJSON *kept_list(bool every)
 }
 
 cJSON *app_catalog_kept_json(void) { return kept_list(false); }
+
+static char *queue_job(const char *op, int i, int value, const char *name, const char *tag);
+
+/* Jarvis moves a Kept app to Trash (trash@, the wearer asked or agreed): the Trash button's job. It
+   stays there, its store with it, until restored or Trash is emptied. NULL, or why not. */
+const char *app_catalog_trash(const char *id)
+{
+    int slot = app_catalog_kept_slot(id);
+    if (!slot) return "That app is not in Kept.";
+    if (host.active() == slot) return "That app is open: go Home first.";
+    char *queued = queue_job("file", slot, 0, names[slot], "trash");
+    if (!queued) return "Kept is busy. Try again in a moment.";
+    free(queued);
+    return NULL;
+}
 cJSON *app_catalog_tiles_json(void) { return kept_list(true); }
 
 /* The immutable 32-byte ID immediately follows the header prefix. */

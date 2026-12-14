@@ -74,6 +74,36 @@ SPECS = {
             "title": {"type": "string", "description": "The app's name as the user said it"}},
             "required": ["title"]},
     },
+    "apps_list": {
+        "cap": "script",
+        "description": "The apps in Kept, most used first: how often and how recently the user opened each and "
+                       "for how many minutes (counted while the badge is online). For 'what apps do I have', "
+                       "'which do I use', or to suggest removing ones never or long not opened.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    "app_remove": {
+        "cap": "script",
+        "description": "Move an app in Kept to Trash, by its name. Only when the user asked to remove it, or "
+                       "agreed when you offered (apps_list shows apps never or long not opened): ask first. "
+                       "It stays in Trash, with its data, until restored there or Trash is emptied.",
+        "parameters": {"type": "object", "properties": {
+            "title": {"type": "string", "description": "The app's name as the user said it"}},
+            "required": ["title"]},
+    },
+    "app_data": {
+        "cap": "script",
+        "description": "What an app in Kept has saved on the badge (its own store, key: value), by its name. "
+                       "Use it to answer from the user's own records, e.g. 'did I drink water today?' from the "
+                       "habits app, 'what was my best score?' from a game. The first time for an app the user "
+                       "must agree: the result says to ask; when their reply agrees, call again with allowed = "
+                       "true. stop = true when the user says to stop reading that app.",
+        "parameters": {"type": "object", "properties": {
+            "title": {"type": "string", "description": "The app's name as the user said it"},
+            "stop": {"type": "boolean", "description": "The user takes back Jarvis reading this app's data"},
+            "allowed": {"type": "boolean", "description": "Only when the user's reply to your question agreed "
+                        "to you reading this app's data"}},
+            "required": ["title"]},
+    },
     "badge_permissions": {
         "cap": "script",
         "description": "List, grant or revoke what the badge's script may do through Jarvis. A grant waits "
@@ -202,6 +232,17 @@ async def _jarvis_side(session, name, args):
     if name == "app_restore":
         from . import vault
         return await vault.restore(session, args.get("title") or "")
+    if name in ("apps_list", "app_data", "app_remove") and not grants.wearer_turn():
+        return {"ok": False, "error": "only in a turn the wearer started"}   # (the tool list leaves them out too)
+    if name == "apps_list":
+        from . import usage
+        return await usage.apps_list(session)
+    if name in ("app_remove", "app_data"):
+        from .scripts import opening
+        if name == "app_remove":
+            return await opening.remove_by_title(session, args.get("title") or "")
+        return await opening.data_by_title(session, args.get("title") or "", stop=args.get("stop") is True,
+                                           allowed=args.get("allowed") is True)
     if name == "app_open":
         from .scripts import opening
         return await opening.open_by_title(session, args.get("title") or "")
@@ -215,7 +256,8 @@ async def _jarvis_side(session, name, args):
     return None
 
 
-JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_template", "app_restore", "app_open",
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_template", "app_restore", "app_open", "apps_list",
+               "app_remove", "app_data",
                *standing.SPECS, *memory.SPECS}
 
 

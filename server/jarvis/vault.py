@@ -31,6 +31,10 @@ SCHEMA = ("CREATE TABLE IF NOT EXISTS jarvis_vault (device TEXT NOT NULL, digest
           "title TEXT NOT NULL, code TEXT NOT NULL, allow TEXT, first_seen REAL NOT NULL, last_seen_on_badge REAL, "
           "gone_at REAL, PRIMARY KEY (device, digest))")
 COLUMNS = ("digest", "app", "title", "first_seen", "last_seen_on_badge", "gone_at", "allow")
+# How the wearer uses each app (usage.py): opens, the last, and the time it was on screen. Keyed by the
+# app's id for Jarvis's apps (every version together), else by its code's digest (USB and Inbox apps).
+USAGE = ("CREATE TABLE IF NOT EXISTS jarvis_usage (device TEXT NOT NULL, app TEXT NOT NULL, opens INTEGER NOT NULL, "
+         "last_opened REAL, seconds REAL NOT NULL, PRIMARY KEY (device, app))")
 SPECS = ("CREATE TABLE IF NOT EXISTS jarvis_specs (device TEXT NOT NULL, app TEXT NOT NULL, spec TEXT NOT NULL, "
          "updated REAL NOT NULL, PRIMARY KEY (device, app))")
 MAX_ASKS = 30                   # the newest asks of an app (its create stays: it says what the app is)
@@ -61,13 +65,13 @@ class Vault:
         """The rows of each statement; the first call also creates the table, in the same request."""
         first = not self.ready
         if first:
-            statements = [(SCHEMA, ()), (SPECS, ()), *statements]
+            statements = [(SCHEMA, ()), (SPECS, ()), (USAGE, ()), *statements]
         if isinstance(self.db, LocalSQL):
             rows = self.db.run(statements, check_header=first)
         else:
             rows = self.db.run(statements)
         self.ready = True
-        return rows[2:] if first else rows
+        return rows[3:] if first else rows
 
     def keep(self, device, code, now=None):
         """Keep a Jarvis app's code (it has a jarvis-app header); the same code is kept once."""
@@ -126,6 +130,19 @@ class Vault:
         self.run([("INSERT INTO jarvis_specs (device, app, spec, updated) VALUES (?, ?, ?, ?) "
                    "ON CONFLICT (device, app) DO UPDATE SET spec=excluded.spec, updated=excluded.updated",
                    (device, app, json.dumps(spec, ensure_ascii=False), now))])
+
+    def used(self, device, app, opened=None, seconds=0.0):
+        """One more open of app at `opened` (a time), and/or `seconds` more of it on screen."""
+        self.run([("INSERT INTO jarvis_usage (device, app, opens, last_opened, seconds) VALUES (?, ?, ?, ?, ?) "
+                   "ON CONFLICT (device, app) DO UPDATE SET opens=jarvis_usage.opens+excluded.opens, "
+                   "last_opened=COALESCE(excluded.last_opened, jarvis_usage.last_opened), "
+                   "seconds=jarvis_usage.seconds+excluded.seconds",
+                   (device, app, 1 if opened else 0, opened, float(seconds)))])
+
+    def usage(self, device):
+        """{app: {opens, last_opened, seconds}} for this badge."""
+        rows = self.run([("SELECT app, opens, last_opened, seconds FROM jarvis_usage WHERE device=?", (device,))])[0]
+        return {r[0]: {"opens": r[1], "last_opened": r[2], "seconds": r[3]} for r in rows}
 
     def present(self, device, digest, now=None):
         """The badge took this version again (a restore)."""

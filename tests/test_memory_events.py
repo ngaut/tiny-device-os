@@ -315,7 +315,8 @@ class WearerOnlyTools(unittest.IsolatedAsyncioTestCase):
         self.dir.cleanup()
 
     def test_the_specs_are_the_wearer_tools(self):
-        self.assertEqual(set(memory.SPECS), grants.WEARER_TOOLS)
+        self.assertTrue(set(memory.SPECS) <= grants.WEARER_TOOLS)          # (and what apps keep and how they are used)
+        self.assertTrue({"app_data", "apps_list"} <= grants.WEARER_TOOLS)
         self.assertTrue(grants.WEARER_TOOLS <= set(tools.SPECS))
         self.assertFalse(grants.WEARER_TOOLS & grants.tools_for(grants.PERMS))
 
@@ -365,7 +366,7 @@ class WearerOnlyTools(unittest.IsolatedAsyncioTestCase):
         return set(seen)
 
     async def test_the_tools_are_offered_only_in_the_wearers_turns(self):
-        self.assertTrue(grants.WEARER_TOOLS <= await self.tool_list("wearer"))
+        self.assertTrue(set(memory.SPECS) <= await self.tool_list("wearer"))    # (the app tools need a badge that runs apps)
         for origin in ("standing", "program"):
             self.assertFalse(grants.WEARER_TOOLS & await self.tool_list(origin), origin)
 

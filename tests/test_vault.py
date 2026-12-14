@@ -402,8 +402,9 @@ class Cloud(unittest.TestCase):
         first = FakeLibSQL.requests[0][2]["requests"]
         self.assertTrue(first[0]["stmt"]["sql"].startswith("CREATE TABLE IF NOT EXISTS jarvis_vault"))
         self.assertTrue(first[1]["stmt"]["sql"].startswith("CREATE TABLE IF NOT EXISTS jarvis_specs"))
+        self.assertTrue(first[2]["stmt"]["sql"].startswith("CREATE TABLE IF NOT EXISTS jarvis_usage"))
         self.assertEqual(sum("CREATE TABLE" in r["stmt"]["sql"] for _, _, b in FakeLibSQL.requests
-                             for r in b["requests"] if r["type"] == "execute"), 2)    # each table once, first
+                             for r in b["requests"] if r["type"] == "execute"), 3)    # each table once, first
         self.assertTrue(all("?" in r["stmt"]["sql"] or not r["stmt"]["args"] for _, _, b in FakeLibSQL.requests
                             for r in b["requests"] if r["type"] == "execute"))
 

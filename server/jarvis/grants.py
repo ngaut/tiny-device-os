@@ -23,6 +23,12 @@ Who grants:
 A program Jarvis has no record of may do nothing.
 The wearer can take any of it back (badge_permissions).
 
+What Jarvis may read of an app (its own saved data, app_data): nothing until the wearer agrees,
+per app. Jarvis asks, and the model judges the wearer's answer (allow_read()); code holds it to
+having asked about that app, and to the wearer's next turn, never the turn it asked in, so it cannot
+ask and agree for them at once. "Stop reading it" takes it back. Only in a turn the wearer started.
+Kept in grants.json under "readable", by the app's id (a Jarvis app, every version) or its digest.
+
 Stored in server.grants_file (grants.json): programs by the SHA-256 of their code (a new program
 starts from its own grant). Enforced here on the Mac (scripts._do, tools.execute,
 turn.run_turn): everything a program can reach beyond the badge goes through Jarvis.
@@ -41,10 +47,11 @@ PERMS = ("internet", "speak", "converse", "commands")
 PERM_TOOLS = {}                       # (tools a permission opens to a script's own turns: none now)
 FREE_TOOLS = {"status_get", "time_now", "badge_show", "badge_ask", "standing_list"}
 # Never in a turn a program started: they change what runs, or what may.
-ADMIN_TOOLS = {"badge_program", "badge_template", "app_restore", "badge_permissions", "standing_add", "standing_remove"}
+ADMIN_TOOLS = {"badge_program", "badge_template", "app_restore", "badge_permissions", "standing_add", "standing_remove",
+               "app_remove"}
 # Only in a turn the wearer started (not a program's, not a standing instruction's): what Jarvis
 # keeps of the user (memory.py), so nothing but the wearer's own words reads or changes it.
-WEARER_TOOLS = {"memory_remember", "memory_recall", "memory_forget"}
+WEARER_TOOLS = {"memory_remember", "memory_recall", "memory_forget", "app_data", "apps_list"}
 KEEP_PROGRAMS = 64
 
 # Who started the turn (or the program call) running now: ("wearer" | "standing" | "program", allowed).
@@ -157,6 +164,7 @@ def ask(ctx, code, perms):
 def confirm(ctx, text):
     """At the start of the wearer's turn: grant what was asked if their words are a yes. A line for
     the model about it, or None when nothing was pending."""
+    ctx["wearer_turns"] = ctx.get("wearer_turns", 0) + 1         # (a read asked for is answered in a later one)
     p = ctx.pop("pending_grant", None)
     if not p or time.time() - p["t"] > CONFIRM_S:
         return None
@@ -166,6 +174,42 @@ def confirm(ctx, text):
     set_program(ctx, p["code"], of_code(ctx, p["code"]) | set(p["perms"]))
     log.info("the user granted %s %s", who, ", ".join(p["perms"]))
     return f"The user just said yes: {who} may now use {', '.join(p['perms'])}."
+
+
+# ---------------------------------------------------------------- what Jarvis may read of an app
+def readable(ctx, key):
+    """May Jarvis read app `key`'s saved data?"""
+    return key in (_load(ctx).get("readable") or {})
+
+
+def ask_read(ctx, key, title):
+    """Jarvis asks to read app `key`'s data; the wearer answers in their next turn."""
+    ctx["pending_read"] = {"key": key, "title": title, "t": time.time(), "turn": ctx.get("wearer_turns", 0)}
+
+
+def stop_read(ctx, key):
+    """The wearer takes it back. True if it was allowed."""
+    g = _load(ctx)
+    was = (g.get("readable") or {}).pop(key, None) is not None
+    if was:
+        _save(ctx)
+    return was
+
+
+def allow_read(ctx, key):
+    """The model judged that the wearer agreed: recorded only if Jarvis asked about this app, within
+    CONFIRM_S, and the wearer has spoken since (a later turn). None when recorded, else why not."""
+    p = ctx.get("pending_read")
+    if not p or p["key"] != key or time.time() - p["t"] > CONFIRM_S:
+        return "Ask the user first (call app_data without allowed): nothing was asked about this app."
+    if ctx.get("wearer_turns", 0) <= p["turn"]:
+        return "Wait for the user's answer: allowed is only for their reply to your question."
+    ctx.pop("pending_read", None)
+    g = _load(ctx)
+    g.setdefault("readable", {})[key] = {"title": p["title"], "t": time.time()}
+    _save(ctx)
+    log.info("the user let Jarvis read what %s saved", p["title"])
+    return None
 
 
 def revoke(ctx, code, perms):

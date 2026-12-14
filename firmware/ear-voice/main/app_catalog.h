@@ -29,7 +29,8 @@ int app_catalog_startup_generated(void);
 void app_catalog_remember_launch(int slot);
 bool app_catalog_room(void);   /* a slot is free for a new app (Kept and Trash share them) */
 int app_catalog_kept_slot(const char *id);
-struct cJSON *app_catalog_tiles_json(void);  /* the Kept Jarvis app at that revision, or 0 */
+struct cJSON *app_catalog_tiles_json(void);
+const char *app_catalog_trash(const char *id);  /* the Kept Jarvis app at that revision, or 0 */
 int app_catalog_save_generated(int target, const char *code);
 /* switch_lock held. Only signed Kept apps participate in Cloud edits. */
 struct cJSON *app_catalog_kept_json(void);

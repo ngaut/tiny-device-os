@@ -53,6 +53,14 @@ class WakeWordTests(unittest.TestCase):
         self.assertGreater(wake_check.GAP_MS, 1500)                     # (the detector's cooldown)
         self.assertEqual(set(wake_check.SETTINGS["before"]), {"gain_q8", "threshold_milli"})
 
+    def test_follow_up_needs_lasting_speech_right_after_an_answer(self):
+        """wake_follow.h: words right after an answer start a turn; quiet, noise or later words do not."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = str(Path(d) / 'follow')
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror',
+                            str(ROOT / 'firmware/ear-voice/tests/host/test_wake_follow.c'), '-o', exe], check=True)
+            subprocess.run([exe], check=True)
+
     def test_model_offsets(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

@@ -257,7 +257,7 @@ SPECS = {
             "all": {"type": "boolean"}}},
     },
 }
-assert set(SPECS) == grants.WEARER_TOOLS
+assert set(SPECS) <= grants.WEARER_TOOLS          # (the apps' data and use are the wearer's too)
 
 
 def _matches(query, *texts):

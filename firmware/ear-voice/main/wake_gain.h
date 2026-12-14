@@ -1,8 +1,8 @@
 /* The gain on WakeNet's input. This badge's microphone delivers speech at -24 to -30 dBFS a metre
    away (the Mac's speaker: peaks of 1000-2300 over a room at about 900). Over the speaker 4x heard
    16/20 names where 1x heard 13/20 at 40% volume, and 8/20 where 1x heard 2/20 at 15%; in the silent
-   check (badge.py wake-check) soft speech 8/20 where 1x heard 6/20, with no more false wakes (8x heard
-   less). Loud speech close to the badge must not clip: the gain falls as the recent peak rises, so the
+   check (badge.py wake-check, room noise) soft speech 14/20 where 1x heard 9/20, normal 18/20 both,
+   with no more false wakes (8x heard less). Loud speech close to the badge must not clip: the gain falls as the recent peak rises, so the
    loudest peak lands at WAKE_GAIN_TOP.
    Q8 (256 = 1x). Host-tested. */
 #pragma once

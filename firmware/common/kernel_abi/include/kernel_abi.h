@@ -62,6 +62,7 @@
 #define KABI_EVENT_APP "app"
 #define KABI_EVENT_STANDBY "standby"
 #define KABI_EVENT_VOICE_WAKE "voice_wake"
+#define KABI_EVENT_VOICE_FOLLOW "voice_follow"
 #define KABI_EVENT_NAVIGATION "navigation"
 #define KABI_EVENT_APP_SHOW "app_show"
 #define KABI_EVENT_APP_LIGHT "app_light"

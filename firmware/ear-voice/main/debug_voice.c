@@ -75,9 +75,10 @@ void debug_voice_tick(void)
         }
     } else if (run.state==PLAY && run.listen) {
         /* A silent listen: the clip went to the wake detector alone; keep it for the next. */
-        if (run.owner!=usb_owner_generation()) { listening=false; finish("USB disconnected"); }
-        else if (now-run.last_mic>3000000) { listening=false; finish("Microphone sample clock stalled"); }
+        if (run.owner!=usb_owner_generation()) { wake_word_follow_end(); listening=false; finish("USB disconnected"); }
+        else if (now-run.last_mic>3000000) { wake_word_follow_end(); listening=false; finish("Microphone sample clock stalled"); }
         else if (run.cursor==run.size && now>=run.quiet_since+1500000) {
+            wake_word_follow_end();        /* (else a window left open would start a real, billed turn) */
             listening=false;
             run.state=HELD; run.cursor=0; run.deadline=now+LISTEN_KEEP_US;
         }
@@ -139,6 +140,8 @@ void debug_voice_real_turn(void)
 }
 
 /* The wake detector heard the name during a silent listen: counted, and no turn starts (voice.c). */
+bool debug_voice_listening(void) { return listening; }
+
 bool debug_voice_heard(void)
 {
     if (!listening) return false;
@@ -236,12 +239,13 @@ static const char *request_locked(uint32_t owner,cJSON *o,cJSON *out)
         sugarat_audio_status_t audio={0}; sugarat_audio_get_status(&audio);
         if (!(run.state==HELD || (run.state==UPLOAD && run.received==run.size))) return "Incomplete voice fixture";
         if (v.phase!=VOICE_IDLE || !wake_word_ready() || audio.out_active) return "Voice or playback unavailable";
+        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"follow"))) wake_word_follow_up();   /* as after an answer */
         run.listen=true; run.detections=0; run.cursor=0;
         run.started=true; run.last_mic=esp_timer_get_time(); run.quiet_since=0;
         run.state=PLAY; listening=true;
     } else if (!strcmp(action,"cancel")) {
         if (run.state==HELD) { free(run.pcm); run.pcm=NULL; run.state=DONE; allocated=false; }
-        else if (run.state==PLAY && run.listen) { listening=false; finish("Cancelled"); }
+        else if (run.state==PLAY && run.listen) { wake_word_follow_end(); listening=false; finish("Cancelled"); }
         else if (run.state==UPLOAD || run.state==PLAY) finish("Cancelled");
     } else if (strcmp(action,"status")) return "Unknown voice test action";
     static const char *const states[]={"idle","upload","playing","draining","done","held"};

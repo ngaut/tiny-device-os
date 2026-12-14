@@ -35,6 +35,15 @@ def expected(code):
 
 @unittest.skipUnless(CHECK.exists(), "build the simulator first: firmware/ear-voice/tests/host/build.sh")
 class AppCorpus(unittest.TestCase):
+    def test_every_cut_text_is_told_at_once(self):
+        """Long texts on three screens: one refusal names all three, so one retry fixes them (a game
+        once spent its three tries on one text each and was never made)."""
+        said = check(ROOT / "tests" / "apps" / "long_texts.lua")
+        self.assertTrue(said.startswith("ux-cut: 3 texts too long"), said)
+        for start in ("Build a database t", "The front desk und", "Data is copied to "):
+            self.assertIn(start, said)
+        self.assertLessEqual(len(said.encode()), 255 + len("Also "), said)     # (a refusal's room)
+
     def test_every_rule_catches_its_apps_and_good_apps_pass(self):
         self.assertTrue(APPS, "tests/apps holds the corpus")
         for app in APPS:

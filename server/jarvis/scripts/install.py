@@ -192,25 +192,46 @@ async def open_app(sess, ctx, digest):
     """Open the Kept app whose tile ID is `digest` (open@, an ID from the `tiles` read: a Jarvis app's
     revision or a USB/Inbox app's digest; the badge launches it as a tap on its tile would).
     None when it runs, else the error."""
+    answer = await _tile_command(sess, ctx, "open", digest)
+    if isinstance(answer, str):
+        return answer
+    if answer is None:
+        return None if sess.script_hash == digest else "the badge did not answer"
+    if not answer.get("ok"):
+        return answer.get("error") or "refused"
+    return None if sess.script_hash == digest else APP_CHANGED
+
+
+async def trash_app(sess, ctx, digest):
+    """Move the Kept app whose tile ID is `digest` to Trash (trash@: the Trash button's job; it stays
+    there, its data with it, until restored or Trash is emptied). None when moved, else the error."""
+    answer = await _tile_command(sess, ctx, "trash", digest)
+    if isinstance(answer, str):
+        return answer
+    if answer is None:
+        return "the badge did not answer"
+    return None if answer.get("ok") else (answer.get("error") or "refused")
+
+
+async def _tile_command(sess, ctx, verb, digest):
+    """A signed <verb>@<tile id> with an empty body: the badge's answer, None when it gave none, or
+    an error to say."""
     if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
         return "That app is not in Kept."
     if getattr(sess, "script_hash", None) is None:
         return "this badge does not run apps"
-    command = "open@" + digest
+    command = f"{verb}@{digest}"
     async with sess.install_lock:
         fut = sess.script_waiter = asyncio.get_running_loop().create_future()
         try:
             key = getattr(sess, "signing_key", None) or ctx["devices"].key_for(sess.device)
             cnonce, snonce = sess.nonces
             await sess.send(P.SCRIPT, name=command, code="", sig=auth.script_sig(key, snonce, cnonce, command, ""))
-            answer = await asyncio.wait_for(fut, STATUS_WAIT + 4)
+            return await asyncio.wait_for(fut, STATUS_WAIT + 4)
         except asyncio.TimeoutError:
-            return None if sess.script_hash == digest else "the badge did not answer"
+            return None
         finally:
             sess.script_waiter = None
-    if not answer.get("ok"):
-        return answer.get("error") or "refused"
-    return None if sess.script_hash == digest else APP_CHANGED
 
 
 def runs_now(ctx, sess, code):
@@ -299,7 +320,7 @@ async def revision_request(sess, ctx, operation, digest="", code=""):
         sess.revision_waiter = (name, reply)
         try:
             await sess.send(P.SCRIPT, name=name, code=code, sig=auth.script_sig(key, sn, cn, name, code))
-            return await asyncio.wait_for(reply, transfer_wait(code, reading=operation == "source"))
+            return await asyncio.wait_for(reply, transfer_wait(code, reading=operation in ("source", "data")))
         except asyncio.TimeoutError:
             return {"error": "The badge did not acknowledge the revision. Check Kept before retrying."}
         finally:
@@ -365,6 +386,8 @@ def activity(sess, ctx, state):
     if (h, note) == (sess.script_hash, getattr(sess, "script_note", None) or ""):
         return
     sess.script_hash, sess.script_note = h, note or None
+    from .. import usage
+    usage.on_activity(sess, ctx, h, note)                # (which apps the wearer uses: usage.py)
     sess.script_commands = []
     sess.script_status = sess.script_error = None
     if note == "parked":
@@ -441,7 +464,7 @@ def handle(sess, ctx, m):
         return
     if t == P.SCRIPT_STATUS:
         name = m.get("name")
-        if isinstance(name, str) and (name in ("catalog", "tiles") or name.startswith(("stage@", "source@"))):
+        if isinstance(name, str) and (name in ("catalog", "tiles") or name.startswith(("stage@", "source@", "data@"))):
             waiter = getattr(sess, "revision_waiter", None)
             if waiter and waiter[0] == name and not waiter[1].done():
                 waiter[1].set_result(m)
@@ -456,6 +479,8 @@ def handle(sess, ctx, m):
         ev = {"name": "script_status", "data": {"ok": bool(m.get("ok")), "error": sess.script_error}}
         if m.get("ok"):
             sess.script_note = m.get("note") or None
+            from .. import usage
+            usage.on_activity(sess, ctx, sess.script_hash, m.get("note") or "")   # (also told as activity)
         w = getattr(sess, "script_waiter", None)
         if w is not None and not w.done():
             w.set_result(dict(ev["data"]))
@@ -508,6 +533,40 @@ def setup(app, ctx_key):
         except (ValueError, TypeError) as e:
             raise web.HTTPBadRequest(text=json.dumps({"ok": False, "error": str(e) or "bad request"}),
                                      content_type="application/json")
+
+    async def api_apps(request):
+        """Kept with each app's use (usage.apps_list): the apps_list tool without a model."""
+        from .. import usage
+        from ..badge import Badge
+        ctx = request["badge_ctx"]
+        sessions = list(_sessions(ctx))
+        if not sessions:
+            return web.json_response({"ok": False, "error": "the badge is not online"}, status=409)
+        result = await usage.apps_list(Badge(ctx, sessions[0]))
+        return web.json_response(result, status=200 if result.get("ok") else 422)
+
+    async def by_title(request, act):
+        from ..badge import Badge
+        ctx = request["badge_ctx"]
+        sessions = list(_sessions(ctx))
+        if not sessions:
+            return web.json_response({"ok": False, "error": "the badge is not online"}, status=409)
+        b = await body_of(request)
+        result = await act(Badge(ctx, sessions[0]), str(b.get("title") or ""))
+        return web.json_response(result, status=200 if result.get("ok") else 422)
+
+    async def api_app_data(request):
+        """POST {title}: what that Kept app keeps (the app_data tool without a model)."""
+        from . import opening
+
+        async def owner(hv, title):                      # (the local admin: the owner, as for permissions)
+            return await opening.data_by_title(hv, title, asked_by_owner=True)
+        return await by_title(request, owner)
+
+    async def api_app_remove(request):
+        """POST {title}: that Kept app to Trash (the app_remove tool without a model)."""
+        from . import opening
+        return await by_title(request, opening.remove_by_title)
 
     async def api_script(request):
         """Install a program on the online badge as a Jarvis app (as_app), with the permissions it
@@ -579,6 +638,9 @@ def setup(app, ctx_key):
         return web.json_response(result, status=200 if result.get("ok") else 422)
 
     app.router.add_post("/api/open", api_open)
+    app.router.add_get("/api/apps", api_apps)
+    app.router.add_post("/api/app-data", api_app_data)
+    app.router.add_post("/api/app-remove", api_app_remove)
     app.router.add_post("/api/script", api_script)
     app.router.add_post("/api/script-msg", api_script_msg)
     app.router.add_get("/api/scripts", api_scripts)

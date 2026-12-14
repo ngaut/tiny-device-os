@@ -123,7 +123,7 @@ def badge_workspace(root, device):
 async def target_badge(request, handler):
     root = request.app[CTX]
     ctx = root
-    if request.path in {"/api/say", "/api/wifi", "/api/script", "/api/open", "/api/script-msg", "/api/scripts", "/api/standing"}:
+    if request.path in {"/api/say", "/api/wifi", "/api/script", "/api/open", "/api/apps", "/api/app-data", "/api/app-remove", "/api/script-msg", "/api/scripts", "/api/standing"}:
         if "workspaces" in root:
             device = request.query.get("device")
             if device is None and len(root["sessions"]) == 1:

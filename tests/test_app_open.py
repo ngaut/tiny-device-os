@@ -2,6 +2,7 @@
 or the only one containing it, whether Jarvis wrote it or it came over USB or Inbox; several or none:
 the names, so Jarvis can ask. The badge's tiles read and its open@ are stand-ins: no badge, no model."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,10 +23,22 @@ class AppOpen(unittest.IsolatedAsyncioTestCase):
         async def open_app(sess, ctx, digest):
             self.opened.append(digest)
             return None
-        saved = install.revision_request, install.open_app
-        install.revision_request, install.open_app = catalog, open_app
-        self.addCleanup(lambda: setattr(install, "revision_request", saved[0]) or setattr(install, "open_app", saved[1]))
-        self.hv = SimpleNamespace(ctx={}, sess=SimpleNamespace(script_hash=""))
+        async def trash_app(sess, ctx, digest):
+            self.trashed.append(digest)
+            return None
+        async def read(sess, ctx, operation, digest="", code=""):
+            if operation == "data":
+                return {"ok": True, "data": {"day": "2026-12-15", "done": "water,walk"} if digest == "a" * 64 else {}}
+            return await catalog(sess, ctx, operation, digest, code)
+        self.trashed = []
+        saved = install.revision_request, install.open_app, install.trash_app
+        install.revision_request, install.open_app, install.trash_app = read, open_app, trash_app
+        self.addCleanup(lambda: [setattr(install, n, f) for n, f in
+                                 zip(("revision_request", "open_app", "trash_app"), saved)])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        ctx = {"cfg": {"server": {"grants_file": str(Path(folder.name) / "grants.json")}}, "app_dir": Path(folder.name)}
+        self.hv = SimpleNamespace(ctx=ctx, sess=SimpleNamespace(script_hash="", device="a1b2c3d4e5f6"))
 
     async def test_by_its_name_or_words_of_it(self):
         self.assertEqual(await opening.open_by_title(self.hv, "focus"), {"ok": True, "opened": "Focus"})
@@ -40,6 +53,42 @@ class AppOpen(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((none["ok"], len(none["apps"])), (False, 4))
         self.assertEqual(self.opened, [])
 
+
+
+    async def test_remove_moves_the_named_app_to_trash_only(self):
+        out = await opening.remove_by_title(self.hv, "focus")
+        self.assertEqual((out["ok"], out["moved_to_trash"]), (True, "Focus"))
+        self.assertEqual(self.trashed, ["d" * 64])
+        several = await opening.remove_by_title(self.hv, "喝水")              # two match: nothing moves
+        self.assertFalse(several["ok"])
+        self.assertEqual(self.trashed, ["d" * 64])
+
+    async def test_data_is_read_only_after_the_wearer_agrees(self):
+        """The model judges the wearer's answer; code holds it to having asked about that app, and to
+        the wearer's reply (a later turn), so it cannot ask and agree for them in one turn."""
+        from jarvis import grants
+        wearer_turn = lambda: grants.confirm(self.hv.ctx, "")             # (each wearer turn starts here)
+        wearer_turn()
+        self.assertIn("Ask the user first", (await opening.data_by_title(self.hv, "habits", allowed=True))["error"])
+        first = await opening.data_by_title(self.hv, "habits")
+        self.assertEqual((first["ok"], first.get("needs_consent")), (False, True))       # asked, not read
+        same_turn = await opening.data_by_title(self.hv, "habits", allowed=True)
+        self.assertIn("Wait for the user's answer", same_turn["error"])
+        wearer_turn()                                                      # "sure, go ahead"
+        other = await opening.data_by_title(self.hv, "focus", allowed=True)
+        self.assertIn("Ask the user first", other["error"])                # (the agreement was about Habits)
+        out = await opening.data_by_title(self.hv, "habits", allowed=True)
+        self.assertEqual((out["ok"], out["app"], out["data"]["done"]), (True, "Habits 习惯", "water,walk"))
+        wearer_turn()
+        self.assertTrue((await opening.data_by_title(self.hv, "habits"))["ok"])          # kept: not asked again
+        self.assertTrue((await opening.data_by_title(self.hv, "focus")).get("needs_consent"))   # per app
+        stopped = await opening.data_by_title(self.hv, "habits", stop=True)
+        self.assertEqual(stopped["reading"], "stopped")
+        self.assertTrue((await opening.data_by_title(self.hv, "habits")).get("needs_consent"))
+
+    async def test_the_owners_admin_call_reads_without_asking(self):
+        out = await opening.data_by_title(self.hv, "focus", asked_by_owner=True)
+        self.assertEqual((out["ok"], out["data"]), (True, "nothing saved yet"))
 
 if __name__ == "__main__":
     unittest.main()
