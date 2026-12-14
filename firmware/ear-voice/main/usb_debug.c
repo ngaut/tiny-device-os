@@ -9,6 +9,7 @@
 #include "lua_runtime.h"
 #include "wifi.h"
 #include "voice.h"
+#include "wake_word.h"
 #include "sugarat_imu.h"
 #include "sugarat_battery.h"
 #include "sugarat_audio.h"
@@ -267,6 +268,13 @@ static void execute(uint8_t cid,cJSON *o)
         if (!cJSON_IsString(name) || !script_debug_move(name->valuestring))
             error(cid,"name: shake, tilt_left, tilt_right, tip_forward, tip_back or face_down");
         else reply(cid,"json","{}",2);
+    } else if (!strcmp(op->valuestring,"wake.tune")) {        /* the wake detector's gain, threshold, gate */
+        int g=-1,t=-1,on=-1,now[3];
+        integer(o,"gain_q8",&g); integer(o,"threshold_milli",&t); integer(o,"gate",&on);
+        wake_word_tune(g,t,on,now);
+        char body[96];
+        int n=snprintf(body,sizeof body,"{\"gain_q8\":%d,\"threshold_milli\":%d,\"gate\":%d}",now[0],now[1],now[2]);
+        reply(cid,"json",body,n);
     } else if (!strcmp(op->valuestring,"mic.level")) {        /* a made-up microphone level for ms */
         int level,ms;
         if (!integer(o,"level",&level) || !integer(o,"ms",&ms) || !script_debug_mic(level,ms))

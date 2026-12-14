@@ -251,6 +251,14 @@ A status read is cheap: Studio's mirror asks for one every frame. It read every 
 from storage and hashed it each time (about 200 ms of a core); the hashes are kept until the UI
 release is swapped (`ui_exchange`). Time `status` over USB after a change to what it reports.
 
+### usb-23
+- paths: `firmware/ear-voice/main/usb_link.c`
+
+The link reads fast while bytes flow, relay or not. With the relay resting (the badge idle), the
+receiver napped 20 ms between 64-byte reads: a tool's upload crawled at 3 KB/s (a 1 KB debug request
+took 400 ms, a silent wake check's set 15 minutes). Time a 1 KB request (`voice.test` chunks) while the
+badge rests, not only right after a boot: about 40 ms.
+
 ### net-1
 - paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/wifi_retry.h`, `badge_scripts/lib/wifi.lua`
 - tests: `firmware/ear-voice/tests/host/test_wifi_retry.c`
@@ -981,14 +989,18 @@ badge with different context and permissions. USB diagnostics may report prior t
 never record conversation text.
 
 ### voice-13
-- paths: `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_gate.h`
-- tests: `tests/test_wake_word.py`, `firmware/ear-voice/tests/host/test_wake_gate.c`
+- paths: `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_gate.h`, `firmware/ear-voice/main/wake_gain.h`, `firmware/ear-voice/main/debug_voice.c`, `scripts/wake_check.py`
+- tests: `tests/test_wake_word.py`, `firmware/ear-voice/tests/host/test_wake_gate.c`, `firmware/ear-voice/tests/host/test_wake_gain.c`
 
 "Jarvis" is heard the first time, and the model rests through quiet. WakeNet runs only around sound
 (a permissive VAD opens `wake_gate.h`), first hearing the 768 ms kept while it rested; it cost 11-13%
 of a core all day. The aggressive mode (`DET_MODE_95`): the normal one often needed the name twice.
 The audio ring holds 4 s (a game's frame stalled the model 200 ms, a UI install or an app save up to 1.8 s; 512 ms overflowed) and a gap deafens it for 300 ms, not
-1.5 s. Run a `badge.py ui-install`: `dropped_samples` stays 0. Read the 30 s `wake_word:` line: `resting` near 100% in quiet and near 0% while someone talks
+1.5 s. WakeNet's input has an automatic gain (`wake_gain.h`, at most 4x: the microphone gives speech
+at -24 to -30 dBFS). Measure with `badge.py wake-check` (silent: clips at the microphone's levels fed
+as its input, no sound, no turn, no model): in December 2026 normal speech 18/20, soft 8/20, look-alike
+false wakes 3/20; a lower threshold (0.58) heard soft 12/20 but false-woke 6/20, so the model's stays.
+Run a `badge.py ui-install`: `dropped_samples` stays 0. Read the 30 s `wake_word:` line: `resting` near 100% in quiet and near 0% while someone talks
 (macOS `say` near the badge, without the name: no turn, no model call), `dropped_samples` flat.
 
 ## gen: generated apps, the writer and its prompts

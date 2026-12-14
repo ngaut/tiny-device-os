@@ -33,6 +33,26 @@ class WakeWordTests(unittest.TestCase):
                             str(ROOT / 'firmware/ear-voice/tests/host/test_wake_gate.c'), '-o', exe], check=True)
             subprocess.run([exe], check=True)
 
+    def test_input_gain_raises_soft_speech_and_spares_loud(self):
+        """wake_gain.h: WakeNet's input at 4x for soft speech, less for loud, never clipped by it."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = str(Path(d) / 'gain')
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror',
+                            str(ROOT / 'firmware/ear-voice/tests/host/test_wake_gain.c'), '-o', exe], check=True)
+            subprocess.run([exe], check=True)
+
+    def test_silent_check_fixture(self):
+        """wake_check: clips at the badge's real levels, over noise, apart by more than the cooldown."""
+        from scripts import wake_check
+        clip = wake_check.at_level([0, 1000, -4000, 2000], 700)
+        self.assertEqual(max(abs(x) for x in clip), 700)
+        pcm = wake_check.fixture([clip, clip])
+        n = len(pcm) // 2
+        rate = wake_check.RATE
+        self.assertEqual(n, rate * wake_check.LEAD_MS // 1000 + 2 * (4 + rate * wake_check.GAP_MS // 1000))
+        self.assertGreater(wake_check.GAP_MS, 1500)                     # (the detector's cooldown)
+        self.assertEqual(set(wake_check.SETTINGS["before"]), {"gain_q8", "threshold_milli"})
+
     def test_model_offsets(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

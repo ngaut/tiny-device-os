@@ -11,14 +11,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { IDLE, UPLOAD, PLAY, DRAIN, DONE };
+/* HELD: a listened clip kept for the next listen (another threshold, another gain), freed on cancel or
+   after LISTEN_KEEP_US unused. */
+enum { IDLE, UPLOAD, PLAY, DRAIN, DONE, HELD };
+#define LISTEN_KEEP_US 600000000LL
 static SemaphoreHandle_t lock;
-static atomic_bool allocated, replaying, drop_late_reply;
+static atomic_bool allocated, replaying, drop_late_reply, listening;
 static struct {
-    int state, id, phases;
+    int state, id, phases, detections;
     uint32_t owner, reply_samples;
     int peak;
-    bool physical_input, started;
+    bool physical_input, started, listen;
     int16_t *pcm;
     size_t size, received, cursor;
     int64_t deadline, quiet_since, last_mic;
@@ -65,6 +68,18 @@ void debug_voice_tick(void)
             sugarat_audio_test_mute(false);
             run.state=DONE;
             allocated=false;
+        }
+    } else if (run.state==HELD) {
+        if (run.owner!=usb_owner_generation() || now>=run.deadline) {
+            free(run.pcm); run.pcm=NULL; run.state=DONE; allocated=false;
+        }
+    } else if (run.state==PLAY && run.listen) {
+        /* A silent listen: the clip went to the wake detector alone; keep it for the next. */
+        if (run.owner!=usb_owner_generation()) { listening=false; finish("USB disconnected"); }
+        else if (now-run.last_mic>3000000) { listening=false; finish("Microphone sample clock stalled"); }
+        else if (run.cursor==run.size && now>=run.quiet_since+1500000) {
+            listening=false;
+            run.state=HELD; run.cursor=0; run.deadline=now+LISTEN_KEEP_US;
         }
     } else if (run.state==PLAY || run.state==UPLOAD) {
         if (run.owner!=usb_owner_generation()) finish("USB disconnected");
@@ -123,6 +138,17 @@ void debug_voice_real_turn(void)
     drop_late_reply=false;
 }
 
+/* The wake detector heard the name during a silent listen: counted, and no turn starts (voice.c). */
+bool debug_voice_heard(void)
+{
+    if (!listening) return false;
+    enter();
+    bool mine=run.state==PLAY && run.listen;
+    if (mine) run.detections++;
+    leave();
+    return mine;
+}
+
 void debug_voice_wake_start(void)
 {
     if (!replaying) drop_late_reply=false;
@@ -176,7 +202,7 @@ static const char *request_locked(uint32_t owner,cJSON *o,cJSON *out)
     if (!strcmp(action,"begin")) {
         int size=number(o,"samples");
         if (allocated) return "Another voice test is active";
-        if (size<=0 || size>16000*20) return "Expected up to 20 seconds of 16 kHz mono PCM";
+        if (size<=0 || size>16000*60) return "Expected up to 60 seconds of 16 kHz mono PCM";
         int16_t *pcm=heap_caps_malloc(size*sizeof(*pcm),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
         if (!pcm) return "Insufficient replay memory";
         memset(&run,0,sizeof run);
@@ -203,10 +229,23 @@ static const char *request_locked(uint32_t owner,cJSON *o,cJSON *out)
         run.started=true; run.last_mic=esp_timer_get_time();
         run.state=PLAY; run.deadline=run.last_mic+180000000;
         drop_late_reply=false; replaying=true;
+    } else if (!strcmp(action,"listen")) {
+        /* The clip to the wake detector alone, as microphone input: nothing plays, no turn starts,
+           no model is called (debug_voice_heard). Again with the same clip after a wake.tune. */
+        voice_snapshot_t v; voice_snapshot(&v);
+        sugarat_audio_status_t audio={0}; sugarat_audio_get_status(&audio);
+        if (!(run.state==HELD || (run.state==UPLOAD && run.received==run.size))) return "Incomplete voice fixture";
+        if (v.phase!=VOICE_IDLE || !wake_word_ready() || audio.out_active) return "Voice or playback unavailable";
+        run.listen=true; run.detections=0; run.cursor=0;
+        run.started=true; run.last_mic=esp_timer_get_time(); run.quiet_since=0;
+        run.state=PLAY; listening=true;
     } else if (!strcmp(action,"cancel")) {
-        if (run.state==UPLOAD || run.state==PLAY) finish("Cancelled");
+        if (run.state==HELD) { free(run.pcm); run.pcm=NULL; run.state=DONE; allocated=false; }
+        else if (run.state==PLAY && run.listen) { listening=false; finish("Cancelled"); }
+        else if (run.state==UPLOAD || run.state==PLAY) finish("Cancelled");
     } else if (strcmp(action,"status")) return "Unknown voice test action";
-    static const char *const states[]={"idle","upload","playing","draining","done"};
+    static const char *const states[]={"idle","upload","playing","draining","done","held"};
+    cJSON_AddNumberToObject(out,"detections",run.detections);
     cJSON_AddStringToObject(out,"state",states[run.state]);
     if (run.error) cJSON_AddStringToObject(out,"error",run.error);
     cJSON_AddNumberToObject(out,"phases",run.phases);

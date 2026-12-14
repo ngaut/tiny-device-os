@@ -268,6 +268,11 @@ static bool wake_trigger(bool start)
 {
     jv_lock(s_talk_mu);
     bool accepted=false;
+    if (start && debug_voice_heard()) {      /* a silent wake test over USB: counted, no turn */
+        jv_unlock(s_talk_mu);
+        ESP_LOGI(TAG,"wake phrase: heard in a silent test (no turn)");
+        return false;
+    }
     if (start) {
         voice_snapshot_t state;
         voice_snapshot(&state);

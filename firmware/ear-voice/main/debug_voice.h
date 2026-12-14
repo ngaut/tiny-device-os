@@ -15,4 +15,5 @@ void debug_voice_text(const char *kind, const char *text);
 bool debug_voice_reply(const int16_t *pcm, size_t count);
 void debug_voice_real_turn(void);
 void debug_voice_wake_start(void);
+bool debug_voice_heard(void);
 void debug_voice_link_lost(void);

@@ -102,6 +102,16 @@ Run `python3 scripts/badge.py quiet-voice --say "What is two plus three?"` on ma
 
 The authenticated debugger stages a bounded clip in volatile RAM. The badge substitutes it at the microphone sample clock, runs WakeNet and end-of-speech detection, and sends the normal voice turn to Jarvis. Reply audio runs through the playback queue with the physical amplifier disabled. The command reports the test transcript, reply, observed voice phases and nonzero reply audio. The amplifier gate releases after playback drains. The test also expires after a stalled upload or turn. Volume and spoken-reply preferences stay on their ordinary settings. Use an explicit acoustic journey when testing the physical microphone, speaker or room acoustics.
 
+### Silent wake checks
+
+`python3 scripts/badge.py wake-check` measures how often the badge hears "Jarvis" without a sound or a
+turn: macOS writes each phrase to a file, scaled to the levels this badge's microphone delivers (speech
+a metre off peaks near 2000, soft speech near 700, over steady room noise), and the badge feeds each
+set to the wake detector as microphone input (`voice.test` action `listen`). A detection is counted and
+starts no turn, so no model is called and Jarvis may stay online. Each set is uploaded once and heard
+under each setting (`wake.tune`: the input gain, `gain_q8` 0 for automatic; the threshold; the gate).
+It reports detections per set and setting, the look-alike sentences ("Travis", "harvest") as false wakes.
+
 To diagnose a stalled turn, compare two USB `status` snapshots a second apart. `mic_blocks` counts microphone blocks delivered since boot and advances while the badge listens, including in screen standby with wake listening enabled. `audio_restarts` counts audio stream recoveries after a timeout. `audio_test_muted` shows whether a debug test currently holds the amplifier off.
 
 ### Motion

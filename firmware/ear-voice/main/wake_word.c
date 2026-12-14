@@ -1,6 +1,7 @@
 #include "wake_word.h"
 #include "wake_session.h"
 #include "wake_gate.h"
+#include "wake_gain.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
 #include "esp_vad.h"
@@ -24,6 +25,7 @@ extern const uint8_t wake_model_start[] asm("_binary_wake_model_bin_start");
 static int16_t *ring;
 static atomic_uint wr, rd, dropped, frames, detections, elapsed_us, worst_us, mic_peak, chunks, skipped;
 static atomic_bool ready, cancel_requested;
+static atomic_int gain_q8 = 0, threshold_milli = 0, gate_on = 1, threshold_set = -1;   /* gain 0: automatic */
 static TaskHandle_t task;
 static wake_allowed_fn allowed;
 static wake_trigger_fn trigger;
@@ -78,6 +80,7 @@ static void worker(void *arg)
     int16_t vad_pcm[480], gate_pcm[480];
     int vad_n=0, gate_n=0, kept_at=0, kept_n=0;
     wake_gate_t gate={0};
+    wake_gain_t loudness={0};
     const int16_t *feed[WAKE_GATE_KEEP+1];
     bool recording=false;
     unsigned last_dropped=0;
@@ -93,7 +96,26 @@ static void worker(void *arg)
         unsigned r=atomic_load_explicit(&rd,memory_order_relaxed);
         unsigned w=atomic_load_explicit(&wr,memory_order_acquire);
         if (w-r<(unsigned)n) { ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(100)); continue; }
-        for (int i=0;i<n;i++) pcm[i]=ring[(r+i)%RING];
+        unsigned chunk_peak=0;
+        for (int i=0;i<n;i++) {
+            int v=ring[(r+i)%RING];
+            unsigned a=(unsigned)abs(v);
+            if (a>chunk_peak) chunk_peak=a;
+        }
+        int gain=gain_q8 ? gain_q8 : wake_gain_step(&loudness,chunk_peak);     /* (wake_gain.h) */
+        for (int i=0;i<n;i++) {
+            int v=ring[(r+i)%RING];
+            if (gain!=256) { v=v*gain/256; v=v>32767 ? 32767 : v<-32768 ? -32768 : v; }
+            pcm[i]=(int16_t)v;
+        }
+        int want=threshold_milli;
+        if (want!=threshold_set) {
+            if (want) wn->set_det_threshold(model,want/1000.0f,1); else wn->reset_det_threshold(model);
+            threshold_set=want;
+            ESP_LOGI(TAG,"threshold %.3f, gain %s%.2f, gate %s",(double)wn->get_det_threshold(model,1),
+                     gain_q8 ? "" : "auto, now ",gain/256.0,
+                     gate_on ? "on" : "off");
+        }
         atomic_store_explicit(&rd,r+n,memory_order_release);
         bool can=allowed();
         bool cancelled=atomic_exchange(&cancel_requested,false);
@@ -137,7 +159,7 @@ static void worker(void *arg)
                 gate_pcm[gate_n++]=pcm[i];
                 if (gate_n==480) { gate_n=0; heard|=vad_process(gate_vad,gate_pcm,16000,30)==VAD_SPEECH; }
             }
-            int step=wake_gate_step(&gate,heard,(unsigned)(n/16));
+            int step=gate_on ? wake_gate_step(&gate,heard,(unsigned)(n/16)) : WAKE_GATE_RUN;
             if (step==WAKE_GATE_OPENED)
                 for (int k=0;k<kept_n;k++) feed[runs++]=kept+(size_t)((kept_at-kept_n+k+WAKE_GATE_KEEP)%WAKE_GATE_KEEP)*n;
             if (step!=WAKE_GATE_SKIP) { feed[runs++]=pcm; kept_n=0; }
@@ -179,6 +201,14 @@ bool wake_word_start(wake_allowed_fn a, wake_trigger_fn t)
         free(ring); ring=NULL; return false;
     }
     return true;
+}
+
+void wake_word_tune(int g, int t, int on, int out[3])
+{
+    if (g == 0 || (g >= 64 && g <= 64 * 256)) gain_q8 = g;
+    if (t >= 0 && t <= 999) threshold_milli = t;
+    if (on == 0 || on == 1) gate_on = on;
+    out[0] = gain_q8, out[1] = threshold_milli, out[2] = gate_on;
 }
 
 void wake_word_report(void)

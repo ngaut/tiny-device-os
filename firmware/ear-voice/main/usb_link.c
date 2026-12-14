@@ -491,11 +491,12 @@ static void rx_task(void *arg)
                 inside = false;
                 slip_byte(0, true);                     /* (a half frame: dropped by its CRC) */
             }
-            if (!jv_usb_up()) {                                 /* no bridge: hellos are small and slow */
-                vTaskDelay(pdMS_TO_TICKS(usb_serial_jtag_is_connected() ? 20 : 250));   /* (no cable: rest) */
-            }
-            else if (now - last_rx < 3000) esp_rom_delay_us(100);
-            else vTaskDelay(1);
+            /* Bytes flowing (the relay, or a tool while the relay rests): spin, then nap a tick. Only a
+               quiet link naps long: with no relay a tool's upload once crawled at 3 KB/s, 20 ms naps
+               between 64-byte reads (a 1 KB debug request took 400 ms). */
+            if (now - last_rx < 3000) esp_rom_delay_us(100);
+            else if (jv_usb_up() || now - last_rx < 1000000) vTaskDelay(1);
+            else vTaskDelay(pdMS_TO_TICKS(usb_serial_jtag_is_connected() ? 20 : 250));   /* (no cable: rest) */
             continue;
         }
         last_rx = now;
