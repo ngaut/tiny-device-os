@@ -49,6 +49,21 @@ APPS = {
         {"type": "poly", "points": [180, 60, 215, 150, 300, 150, 230, 200, 255, 290, 180, 235, 105, 290, 130, 200,
                                     60, 150, 145, 150], "color": "yellow"},
         {"type": "label", "x": 180, "y": 300, "text": "Star", "size": 28, "align": "center"}]},
+    "Tea timer": {"title": "Tea", "state": {"left": 180, "total": 180}, "timers": {"left": {"then": [{"sound": "alarm"}]}},
+                  "rows": [
+        {"ring": "left / total", "text": "{clock(left)}"},
+        {"choices": ["3 min", "5 min"], "set": "total", "values": [180, 300],
+         "do": [{"set": "left", "to": "total"}, {"pause": "left"}]},
+        {"buttons": [{"label": "Start", "main": True, "do": [{"start": "left"}], "disabled": "left_running or left == 0"},
+                     {"label": "Pause", "do": [{"pause": "left"}], "disabled": "not left_running"},
+                     {"label": "Reset", "do": [{"pause": "left"}, {"set": "left", "to": "total"}],
+                      "disabled": "left == total and not left_running"}]}]},
+    "首都": {"title": "首都", "rows": [
+        {"note": "{deck_at}/{deck_total} · 记住 {deck_known}", "if": "not deck_done"},
+        {"cards": [["法国", "巴黎"], ["日本", "东京"], ["埃及", "开罗"]], "key": "deck",
+         "show": "看答案", "known": "记住了", "again": "再来"},
+        {"big": "全部记住了", "if": "deck_done"},
+        {"buttons": [{"label": "重新开始", "main": True, "do": [{"reset": ["deck"]}]}], "if": "deck_done"}]},
     "Joke": {"title": "A joke", "rows": [{"text": "Why do programmers prefer dark mode? Because light attracts "
                                                   "bugs, and nobody wants more of those on a Monday morning."}]},
 }
@@ -188,8 +203,13 @@ class Apps(unittest.TestCase):
             "1 to 3 buttons": {**ok, "rows": [{"buttons": [{"label": str(i), "do": [{"add": "n"}]} for i in range(4)]}]},
             "is not a name": {"state": {"Count": 0}, "rows": [{"big": "x"}]},
             "starts as a number": {"state": {"n": "zero"}, "rows": [{"big": "x"}]},
-            "key names this checklist": {"state": {"n": 0}, "rows": [{"checks": ["a"], "key": "n"}]},
-            "checklist's own name": {"state": {"list_done": 0}, "rows": [{"checks": ["a"], "key": "list"}]},
+            "key names it": {"state": {"n": 0}, "rows": [{"checks": ["a"], "key": "n"}]},
+            "checklist's, deck's or timer's own name": {"state": {"list_done": 0}, "rows": [{"checks": ["a"], "key": "list"}]},
+            "start names a timer": {**ok, "rows": [{"buttons": [{"label": "Go", "do": [{"start": "n"}]}]}]},
+            "each name a number in state": {**ok, "timers": {"on": {}}},
+            "is .then: .actions..": {**ok, "timers": {"n": {"after": []}}},
+            "each .front, back.": {**ok, "rows": [{"cards": [["only"]], "key": "d", "show": "a", "known": "b", "again": "c"}]},
+            "show: its button's words": {**ok, "rows": [{"cards": [["a", "b"]], "key": "d", "known": "b", "again": "c"}]},
             "each item once": {"rows": [{"checks": ["a", "a"], "key": "l"}]},
             "set names the number": {**ok, "rows": [{"choices": ["a", "b"], "set": "on"}]},
             "one number for each label": {**ok, "rows": [{"choices": ["a", "b"], "set": "n", "values": [1]}]},
@@ -313,6 +333,31 @@ class Tool(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("badge_app", tools.FREE | tools.WEARER)
 
 
+class OnScreen(unittest.IsolatedAsyncioTestCase):
+    """Jarvis sees what the wearer sees: the values of the data app on screen, when they let it read it."""
+
+    async def test_the_values_of_the_open_app(self):
+        code = S.app_code(APPS["Water"], "Water", "e" * 32, LIBRARY)
+        sess = SimpleNamespace(script_hash="d" * 64, script_note="generated", device="dev")
+        hv = SimpleNamespace(sess=sess, ctx={})
+        data = AsyncMock(return_value={"ok": True, "data": {"glasses": "3", "goal": "8"}})
+        with patch.object(install, "revision_source", return_value=code), \
+             patch.object(install, "revision_request", new=data), \
+             patch("jarvis.usage._key", return_value="e" * 32):
+            with patch.object(grants, "readable", return_value=True):
+                values = await dataapps.values_on_screen(hv)
+            with patch.object(grants, "readable", return_value=False):
+                unread = await dataapps.values_on_screen(hv)
+        self.assertEqual(values, {"glasses": 3, "goal": 8})
+        self.assertEqual(data.await_args.args[2:], ("data", "e" * 32))
+        self.assertEqual(unread, "unread")
+        self.assertIn("it shows now: glasses 3, goal 8", dataapps.status(code, values))
+        self.assertIn("unread until they let you read it", dataapps.status(code, unread))
+        written = "-- jarvis-app " + "9" * 32 + " Game\nlocal ui = use 'ui'\nui.app{}\n"
+        with patch.object(install, "revision_source", return_value=written):
+            self.assertIsNone(await dataapps.values_on_screen(hv))      # (not a data app: nothing to read)
+
+
 class Watching(unittest.IsolatedAsyncioTestCase):
     """Standing instructions that watch a data app: its state read as its expressions read it, an if
     that must hold, and words filled from the state, all without a model."""
@@ -322,12 +367,15 @@ class Watching(unittest.IsolatedAsyncioTestCase):
                "rows": [{"checks": ["Bed", "Cat", "Plants"], "key": "chores"}]}
         st = S.state_of(app, {"glasses": "3", "on": "true", "pace": "2.25", "chores": "Cat\nPlants\nGone"})
         self.assertEqual(st, {"glasses": 3, "goal": 8, "on": True, "pace": 2.25, "chores_done": 2, "chores_total": 3})
+        deck = {"state": {"left": 60}, "timers": {"left": {}}, "rows": [{"cards": [["a", "b"], ["c", "d"]], "key": "deck"}]}
+        self.assertEqual(S.state_of(deck, {"deck": "2,1,0|2,1", "left": "12.5"}),
+                         {"left": 12.5, "left_running": False, "deck_at": 2, "deck_total": 2, "deck_known": 1, "deck_done": False})
 
     def test_what_a_due_instruction_does(self):
         from jarvis import standing
         state = {"glasses": 3, "goal": 8}
-        it = {"text": "Say: {glasses} of {goal} glasses, {goal - glasses} to go", "app": "Water", "if": "glasses < goal"}
-        self.assertEqual(standing.watched(it, state), "Say: 3 of 8 glasses, 5 to go")
+        it = {"text": "{glasses} of {goal} glasses, {goal - glasses} to go", "say": True, "app": "Water", "if": "glasses < goal"}
+        self.assertEqual(standing.watched(it, state), "3 of 8 glasses, 5 to go")
         self.assertIsNone(standing.watched(it, {"glasses": 8, "goal": 8}))           # (nothing happens)
         turn = standing.watched({"text": "Encourage me.", "app": "Water"}, state)
         self.assertEqual(turn, "Encourage me. (Water now: glasses 3, goal 8)")
@@ -338,17 +386,20 @@ class Watching(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ctx = {"cfg": {"server": {"standing_file": str(Path(tmp) / "standing.json")}}}
             hv = SimpleNamespace(ctx=ctx, sess=None)
-            add = {"instruction": "Say: {glasses} of {goal}", "daily": "21:00", "app": "water", "if": "glasses < goal"}
+            add = {"say": "{glasses} of {goal}", "daily": "21:00", "app": "water", "if": "glasses < goal"}
             with patch.object(opening, "state_by_title", new=AsyncMock(return_value=({"glasses": 1, "goal": 8}, "Water"))):
                 ok = await standing.tool(hv, "standing_add", add)
                 bad = await standing.tool(hv, "standing_add", dict(add, **{"if": "cups < 3"}))
-                worse = await standing.tool(hv, "standing_add", dict(add, instruction="Say: {cups}"))
+                worse = await standing.tool(hv, "standing_add", dict(add, say="{cups}"))
+                both = await standing.tool(hv, "standing_add", dict(add, instruction="Remind me"))
             self.assertTrue(ok["ok"], ok)
             self.assertEqual(ok["added"]["app"], "Water, if glasses < goal")
             kept = standing.store(ctx).items[0]
             self.assertEqual((kept["app"], kept["if"]), ("Water", "glasses < goal"))
             self.assertIn("cups is not one of the app's names", bad["error"])
             self.assertIn("cups is not one of the app's names", worse["error"])
+            self.assertIn("one of them", both["error"])                         # (instruction or say: the model's choice)
+            self.assertTrue(kept["say"])
             asked = {"ok": False, "needs_consent": True, "app": "Water", "say": "Ask the user"}
             with patch.object(opening, "state_by_title", new=AsyncMock(return_value=(None, asked))):
                 self.assertEqual(await standing.tool(hv, "standing_add", add), asked)
@@ -364,7 +415,7 @@ class Watching(unittest.IsolatedAsyncioTestCase):
         async def speak(_sess, _ctx, text):
             said.append(text)
         ctx = {"cfg": {"server": {}}, "sessions": {}}
-        it = {"id": 7, "text": "Say: {glasses} of {goal} so far", "app": "Water", "if": "glasses < goal", "trigger": {"daily": "21:00"}}
+        it = {"id": 7, "text": "{glasses} of {goal} so far", "say": True, "app": "Water", "if": "glasses < goal", "trigger": {"daily": "21:00"}}
         for glasses, want in ((3, ["3 of 8 so far"]), (8, [])):
             said.clear()
             with patch.object(standing, "badge", return_value=sess), \

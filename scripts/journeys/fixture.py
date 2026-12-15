@@ -225,10 +225,12 @@ def lifecycle(r):
 
 
 def question(n, title="Pick a color", multi=False):
+    # The screen's words are Jarvis's (badge_ask's words), as it sends them.
+    words = dict(cancel="Cancel", sent="Answer sent", failed="Send failed. Tap again", ok="OK", any="Select any")
     return json.dumps(
         {
             "widget": dict(
-                kind="ask", id=str(n), question=title, options=["Blue", "Gold"], multi=multi
+                kind="ask", id=str(n), question=title, options=["Blue", "Gold"], multi=multi, **words
             )
         }
     )

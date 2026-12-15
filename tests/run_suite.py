@@ -80,7 +80,6 @@ JOBS = [
     ("badge_script", "quick", "bash firmware/common/badge_script/tests/run.sh"),
     ("app_corpus", "quick", f"{PY} -m unittest tests.test_app_corpus"),
     ("log_check", "quick", f"{PY} -m unittest tests.test_log_check"),     # badge_scripts/UX.md
-    ("templates", "quick", f"{PY} -m unittest tests.test_templates"),
     ("data_apps", "quick", f"{PY} -m unittest tests.test_data_apps"),
     ("writer_api", "quick", f"{PY} -m unittest tests.test_writer_api"),
     ("writer_replay", "quick", f"{PY} -m unittest tests.test_writer_tape && {PY} scripts/writer_replay.py --seed"),
@@ -167,7 +166,6 @@ CHANGED = [
     ("tests/face_cost.lua", ("ui_cost",)),
     ("tests/appkit_drag.lua", ("appkit_drag",)),
     ("tests/writer_tape/*.jsonl", ("writer_replay",)),
-    ("badge_scripts/templates/*.lua", ("templates", "release_inputs", "cloud")),
     ("tests/screen_lib.lua", ("data_apps",)),
     ("tests/check_usb_owner.py", ()),                  # run by hand against a real badge
     ("tests/studio_browser_smoke.py", ()),             # run by hand with Chrome

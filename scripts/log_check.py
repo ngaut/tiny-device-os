@@ -40,6 +40,7 @@ NAMES = {HIGH: "Serious", MEDIUM: "Worth a look", LOW: "Minor"}
 class Findings:
     def __init__(self):
         self.items = {}
+        self.use = {"turns": 0, "calls": 0, "prompt": 0, "cached": 0, "out": 0}    # (the model's billed tokens)
 
     def add(self, level, kind, example="", when=""):
         f = self.items.setdefault(kind, {"level": level, "kind": kind, "count": 0, "examples": [], "first": when, "last": when})
@@ -51,7 +52,14 @@ class Findings:
             f["examples"].append(example)
 
     def sorted(self):
-        return sorted(self.items.values(), key=lambda f: (f["level"], -f["count"]))
+        out = Report(sorted(self.items.values(), key=lambda f: (f["level"], -f["count"])))
+        out.use = self.use
+        return out
+
+
+class Report(list):
+    """The findings, most serious first, with .use: what the model was asked since the last check."""
+    use = None
 
 
 # ---------------------------------------------------------------- reading only what is new
@@ -192,6 +200,12 @@ def turns(lines, out):
             out.add(LOW, f"Slow first answer (over {SLOW_FIRST_AUDIO_MS // 1000} s)", f"{first} ms: {said}", when)
         if t.get("audio_s") and not str(t.get("transcript") or "").strip():
             out.add(LOW, "A voice turn heard nothing", "", when)
+        rounds = t.get("rounds") or []
+        if rounds:
+            out.use["turns"] += 1
+            out.use["calls"] += len(rounds)
+            for k in ("prompt", "cached", "out"):
+                out.use[k] += sum(int(r.get(k) or 0) for r in rounds)
 
 
 def dumps(folder, marks, peek, out):
@@ -250,9 +264,21 @@ def check(logs=ROOT / "logs", peek=False, tape=TAPE, replay=True):
     return out.sorted()
 
 
+def use_line(use):
+    """One line of what the model was asked (the bill), or "" when it was not."""
+    if not use or not use["calls"]:
+        return ""
+    if not use["prompt"]:
+        return f"Model: {use['turns']} turns, {use['calls']} calls (their tokens were not recorded)."
+    share = round(100 * use["cached"] / use["prompt"])
+    return (f"Model: {use['turns']} turns, {use['calls']} calls, {use['prompt']:,} prompt tokens ({share}% from the "
+            f"provider's cache), {use['out']:,} out.")
+
+
 def show(findings):
+    model = use_line(getattr(findings, "use", None))
     if not findings:
-        return "Nothing went wrong in the logs since the last check."
+        return "\n".join(x for x in ("Nothing went wrong in the logs since the last check.", model) if x)
     lines = []
     for level in (HIGH, MEDIUM, LOW):
         group = [f for f in findings if f["level"] == level]
@@ -264,6 +290,8 @@ def show(findings):
             lines.append(f"  {f['count']:>3} x {f['kind']}{span}")
             for e in f["examples"]:
                 lines.append(f"        {e}")
+    if model:
+        lines.append(model)
     return "\n".join(lines)
 
 

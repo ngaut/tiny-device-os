@@ -25,7 +25,13 @@ async def permissions_tool(hv, args):
         return {"ok": False, "error": "only the user can grant permissions"}
     if not code:
         return {"ok": False, "error": "the badge runs no program"}
+    if args.get("agreed") is True:                    # the model judged the user's reply agreed
+        why = grants.allow(ctx, perms)
+        if why:
+            return {"ok": False, "error": why}
+        return {"ok": True, "done": f"granted: {', '.join(grants.clean(perms))}",
+                "granted": grants.clean(grants.of_code(ctx, code))}
     grants.ask(ctx, code, perms)
     return {"ok": True, "asked": grants.clean(perms),
-            "done": "not granted yet: ask the user whether it may (name what); a plain yes as their next "
-                    "words grants it"}
+            "done": "not granted yet: ask the user whether it may (name what). If their reply agrees, call "
+                    "again with agreed = true."}

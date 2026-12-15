@@ -8,6 +8,5 @@ COPY server/jarvis/*.py server/jarvis/admin.html server/jarvis/
 COPY server/jarvis/scripts/*.py server/jarvis/scripts/
 COPY server/jarvis/data/badge_builtin16.txt server/jarvis/data/
 COPY badge_scripts/lib/*.lua badge_scripts/lib/
-COPY badge_scripts/templates/*.lua badge_scripts/templates/
 COPY deploy/vercel/start.sh deploy/vercel/cloud.toml deploy/vercel/
 CMD ["sh", "deploy/vercel/start.sh"]

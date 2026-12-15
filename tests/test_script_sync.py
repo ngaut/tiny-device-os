@@ -55,7 +55,8 @@ class Sync(unittest.IsolatedAsyncioTestCase):
         with patch.object(scripts.widgets, "_home_node", return_value=self.badge), \
              patch.object(scripts.widgets, "_shell_ready", new_callable=AsyncMock):
             waiting = asyncio.create_task(scripts.ask(None, {"questions": [
-                {"question": "Continue?", "options": ["Yes", "No"]}]}))
+                {"question": "Continue?", "options": ["Yes", "No"]}],
+                "words": {"cancel": "Cancel", "sent": "Sent", "failed": "Not sent, tap again"}}))
             await asyncio.sleep(0)
             q = self.badge.asking
             for wid in (q.widget_id - 1, q.widget_id):
@@ -83,6 +84,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(scripts.writer, "program_libraries", return_value={}))
         self.enterContext(patch.object(scripts.install, "check", return_value=None))
         self.enterContext(patch.object(scripts.writer, "lint", return_value=None))
+        self.enterContext(patch.object(scripts.writer, "say_fixing", new=AsyncMock(return_value="")))  # (its own call)
         self.enterContext(patch.object(scripts.grants, "set_program"))
         self.enterContext(patch.object(scripts.grants, "recorded", return_value=set()))
 
@@ -143,18 +145,40 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.sess.send = AsyncMock()
         self.install.side_effect = ['load: ux-layout: the texts "a" and "b" overlap; give each its own line. After: start',
                                     "on touch: attempt to index a nil value", None]
-        result = await scripts.program(self.badge, "make a quiz")
+        async def writes(*a, **kw):                                        # (a writer takes a while)
+            await asyncio.sleep(0.01)
+            return "```lua\nshow('Ready')\n```", []
+        self.llm.stream.side_effect = writes
+        said = AsyncMock(side_effect=["Making it fit", "Fixing a crash"])          # (the model's words)
+        with patch.object(scripts.writer, "say_fixing", new=said):
+            result = await scripts.program(self.badge, "make a quiz", language="English", caption="Writing your quiz")
         self.assertTrue(result["ok"])
         captions = [c.kwargs["data"]["caption"] for c in self.sess.send.await_args_list]
-        self.assertEqual(captions, ["Writing your app…", "Making it fit the screen (2/3)…", "Fixing a crash (3/3)…", ""])
+        self.assertEqual(captions[0], "Writing your quiz")                    # (the caption the model gave)
+        self.assertIn("Writing your quiz (2/3)", captions)
+        self.assertIn("Writing your quiz (3/3)", captions)
+        self.assertEqual(captions[-1], "")                                    # (nothing left on the badge after)
+        self.assertEqual([c.args[2][:20] for c in said.await_args_list], ["load: ux-layout: the", "on touch: attempt to"])
 
     async def test_it_says_what_it_fixes_in_the_wearers_language(self):
         self.sess.send = AsyncMock()
         self.install.side_effect = ['load: ux-cut: the text "Tilt left / right" does not fit 104 px. After: start', None]
-        result = await scripts.program(self.badge, "做一个倾斜小游戏")
+        async def writes(*a, **kw):                                        # (a writer takes a while)
+            await asyncio.sleep(0.01)
+            return "```lua\nshow('Ready')\n```", []
+        self.llm.stream.side_effect = writes
+        said = AsyncMock(return_value="让文字放得下")                   # (the model's words for the fix)
+        with patch.object(scripts.writer, "say_fixing", new=said):
+            result = await scripts.program(self.badge, "做一个倾斜小游戏", language="简体中文",
+                                           caption="正在写倾斜小游戏")      # (the model names both)
+            await asyncio.sleep(0)
         self.assertTrue(result["ok"])
         captions = [c.kwargs["data"]["caption"] for c in self.sess.send.await_args_list]
-        self.assertEqual(captions, ["正在写应用…", "让文字放得下（2/3）…", ""])
+        self.assertEqual(captions[0], "正在写倾斜小游戏")
+        self.assertIn("正在写倾斜小游戏 (2/3)", captions)
+        self.assertEqual(captions[-1], "")                                    # (late words for a fix: not shown)
+        self.assertEqual(said.await_args.args[1:], ("简体中文", 'load: ux-cut: the text "Tilt left / right" does not fit 104 px. After: start'))
+        self.assertTrue(any("in 简体中文" in str(m.get("content")) for m in self.llm.stream.await_args.args[0]))
 
     async def test_unclosed_code_block_is_retried_before_install(self):
         self.llm.stream.side_effect = [("```lua\nshow('partial')", []), ("show('Complete')", [])]
@@ -199,7 +223,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             {"role": "assistant", "tool_calls": [{"id": "q", "function": {"name": "badge_ask"}}]},
             {"role": "tool", "tool_call_id": "q", "content": '{"answers":["Both sides"]}'},
             {"role": "tool", "tool_call_id": "other", "content": "private response"}]
-        result = await scripts.program(self.badge, "Make a selectable board")
+        result = await scripts.program(self.badge, "Make a selectable board", language="English")
         self.assertTrue(result["ok"])
         messages = self.llm.stream.await_args.args[0]
         self.assertIn(self.sess.history[0], messages)
@@ -208,7 +232,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private response", str(messages))
         request, note = messages[-1]["content"].split("\n\n")
         self.assertEqual(request, "Make a selectable board")
-        self.assertIn("«Make those pieces selectable»", note)      # the wearer's words, not a badge answer
+        self.assertEqual(note, "Write every word on the app's screen in English.")   # (the language the model named)
 
     async def test_switch_during_conversational_model_keeps_new_app(self):
         self.badge.app_at_request = (scripts.sha("original"), None)

@@ -141,6 +141,69 @@ eq(s3.glasses, s2.glasses, 'what else was saved stays')
 kept.goal = '6'
 eq(S.load(def, {version = 'v2', fresh = {'goal'}}).goal, 6, 'once: later changes stay')
 
+-- ---------------------------------------------------------------- a timer and a deck of cards
+eq(S.eval('clock(75)', {}), '1:15', 'clock: m:ss')
+eq(S.eval('clock(3725)', {}), '1:02:05', 'clock: h:mm:ss')
+eq(S.eval('clock(0.2)', {}), '0:01', 'clock: a part of a second shows as one')
+kept = {}
+local tdef = {state = {left = 3, total = 3, rang = false}, timers = {left = {['then'] = {{set = 'rang', to = 'true'}, {sound = 'alarm'}}}},
+              rows = {{k = 'big', text = '{clock(left)}'}, {k = 'buttons', items = {
+                {label = 'Go', ['do'] = {{start = 'left'}}}, {label = 'Hold', ['do'] = {{pause = 'left'}}}}},
+                {k = 'cards', key = 'deck', items = {{'A', 'a'}, {'B', 'b'}}, show = 'Show', known = 'Got it', again = 'Again'}}}
+S.app(tdef)
+s = app.init()
+check(app.tick(s) == nil, 'nothing runs: no ticks')
+eq(s.left_running, false, 'a timer starts stopped')
+sounds = {}
+local function tapdef(d, label, st)
+  app.view(st)                                -- (as the badge: the screen is built again after each change)
+  local _, taps = S.page(d, st)
+  for id, t in pairs(taps) do
+    local r, i = t[1], t[2]
+    local name = type(i) == 'string' and r[i] or (r.items[i].label or r.items[i])
+    if name == label then app.update(st, {tap = id}, fx) return end
+  end
+  error('no control ' .. label)
+end
+app.view(s)
+tapdef(tdef, 'Go', s)
+eq(s.left_running, true, 'start runs it')
+eq(app.tick(s), 250, 'running: ticks every 250 ms')
+app.update(s, {type = 'tick', now = 1000}, fx)
+app.update(s, {type = 'tick', now = 2500}, fx)
+eq(s.left, 1.5, 'it counts down by the time that passed')
+tapdef(tdef, 'Hold', s)
+eq(s.left_running, false, 'pause stops it')
+eq(kept.left, '1.5', 'and keeps where it is')
+app.update(s, {type = 'tick', now = 9000}, fx)
+eq(s.left, 1.5, 'paused: time passing changes nothing')
+tapdef(tdef, 'Go', s)
+app.update(s, {type = 'tick', now = 10000}, fx)
+app.update(s, {type = 'tick', now = 12000}, fx)
+eq(s.left, 0, 'it stops at 0')
+eq(s.rang, true, 'and does its then')
+eq(sounds[#sounds], 'alarm', 'with its sound')
+eq(s.left_running, false, 'stopped at 0')
+-- the deck: show, again (to the end), known, all known
+eq(s.deck_at .. '/' .. s.deck_total, '1/2', 'a deck starts at its first card')
+local page = app.view(s)
+local face = page.rows[3]
+eq(face[1], 'A', 'the front first')
+tapdef(tdef, 'Show', s)
+eq(app.view(s).rows[3][1], 'a', 'then its back')
+tapdef(tdef, 'Again', s)
+eq(app.view(s).rows[3][1], 'B', 'again: that card goes to the end')
+tapdef(tdef, 'Show', s) tapdef(tdef, 'Got it', s)
+eq(s.deck_known, 1, 'known counts')
+tapdef(tdef, 'Show', s) tapdef(tdef, 'Got it', s)
+eq(s.deck_done, true, 'all known: the deck is done')
+eq(#app.view(s).rows, 2, 'and shows no card')
+local again = S.load(tdef)
+eq(again.deck_done, true, 'a deck comes back from the store')
+eq(again.left_running, false, 'a timer waits while its app is closed')
+local one = S.load({state = {}, rows = {{k = 'cards', key = 'deck', items = {{'A', 'a'}}, show = 'S', known = 'K', again = 'A'}}})
+eq(one.deck_at .. '/' .. one.deck_total .. ' ' .. tostring(one.deck_done), '1/1 false', 'the cards changed: dealt afresh')
+
 -- ---------------------------------------------------------------- a screen and a picture
 local tree, taps = S.page({title = 'Hi', rows = {{k = 'text', text = 'Hello {x}'}, {k = 'ring', fraction = 0.5, text = '50%'}}})
 eq(tree.rows[2][1], 'Hello {x}', 'a screen has no state')

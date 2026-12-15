@@ -101,7 +101,6 @@ from .writer import (  # noqa: F401
     program_blocked,
     program_dialogue,
     program_libraries,
-    spoken_language,
 )
 from . import runtime  # noqa: F401
 from .runtime import (  # noqa: F401

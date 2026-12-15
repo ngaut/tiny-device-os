@@ -61,7 +61,7 @@ def lint(code, allowed, libraries):
     if not re.search(r"\bui\.app\s*[{(]", src):
         return ("Write the app as ui.app{init = ..., view = ..., update = ..., tick = ...} with local ui = use 'ui': "
                 "there is no other way to put an app on the badge.")
-    bare = _BARE.search(src)
+    bare = _BARE.search(_STRING.sub('""', src))           # (a call, not words in a string: "{clock(left)}")
     if bare:
         return f"{bare[1]}() is not available to an app: use {_RUNTIME[bare[1]]}."
     for name in re.findall(r"\bgfx\s*\.\s*(\w+)\s*\(", src):
@@ -152,30 +152,13 @@ def program_blocked(sess, create=False):
     return None
 
 
-def language_note(request, dialogue=(), editing=False):
-    """Which language the app's screen uses, named so the writer does not pick one: the wearer's own
-    last words, or the request's."""
+def language_note(language, editing=False):
+    """Which language the app's screen uses, named so the writer does not pick one: the one the model
+    calling badge_program gave (the wearer's)."""
     if editing:
         return ("Keep the app's on-screen language and its first comment (the app's name) unless this request "
                 "asks to change them.")
-    said = next((m["content"] for m in reversed(list(dialogue)) if m.get("role") == "user"
-                 and isinstance(m.get("content"), str) and m["content"].strip()
-                 and not m["content"].startswith("Badge answer")), "") or str(request)
-    said = said.strip()[:200]
-    return f"Write every word on the app's screen in {spoken_language(said)}. (The wearer said: «{said}»)"
-
-
-def spoken_language(text):
-    """The language to name for `text`, by its script: quoting the words alone still got Spanish."""
-    if re.search(r"[\uac00-\ud7af]", text):
-        return "Korean"
-    if re.search(r"[\u3040-\u30ff]", text):
-        return "Japanese"
-    if re.search(r"[\u4e00-\u9fff]", text):
-        return "Chinese, in the same characters (traditional or simplified) as the wearer's words"
-    if re.fullmatch(r"[\x00-\x7f\u2018\u2019\u201c\u201d\u2013\u2014]*", text):
-        return "English"
-    return "the language of the wearer's words"
+    return f"Write every word on the app's screen in {language or 'the language of the request'}."
 
 
 def reported(sess, ctx, digest, live):
@@ -234,42 +217,36 @@ async def progress(sess, text):
 
 NEW_APP = "NEW APP"      # the writer's answer when an "edit" asks for a different app
 
-# What the badge says while the writer works: what it is fixing after a refusal, in the wearer's
-# language. It said "Fixing an error (2/3)..." in English whatever went wrong and whoever asked.
-FIXING = (
-    ("ux-layout", "Making it fit the screen", "调整布局，让它放得下"),
-    ("ux-cut", "Making the words fit", "让文字放得下"),
-    ("ux-glyph", "Swapping signs the screen cannot draw", "换掉屏幕画不出的字符"),
-    ("ux-main", "Choosing one main button", "只留一个主按钮"),
-    ("ux-corner", "Rounding a hard corner", "把生硬的直角改圆"),
-    ("ux-empty", "Drawing an empty area", "补上空白的画面"),
-    ("ux-dead", "Wiring up a button", "修好没反应的按钮"),
-    ("ux-slow", "Making it faster", "让它更流畅"),
-    ("ux-stale", "Keeping the time up to date", "让时间保持最新"),
-    ("ux-error", "Fixing a crash", "修复出错的地方"),
-)
+# What the badge says while the writer works is the model's: the caption the model calling badge_program
+# gave, and after a refusal what is being fixed, in the wearer's language, from a short call of its own.
+FIXING_PROMPT = ("Say in at most six words, in {language}, what you are fixing now in an app for a small round "
+                 "screen, from the problem below, for a line on that screen (as 'Making the words fit'). "
+                 "Answer with the words alone.")
 
 
-def caption(zh, name="", why=None, attempt=0, tries=0):
-    """The badge's line while the writer works: writing or updating, else what it is fixing (why: the
-    last refusal) and which try this is."""
-    if why is None:
-        if name:
-            return f"正在更新{name}…" if zh else f"Updating {name}…"
-        return "正在写应用…" if zh else "Writing your app…"
-    said = next((z if zh else e for rule, e, z in FIXING if rule + ":" in why), None)
-    if not said and re.search(r"attempt to|stack traceback|\bon (touch|start|tick|frame)\b", why):
-        said = "修复出错的地方" if zh else "Fixing a crash"          # (the badge's own report of a crash)
-    said = said or ("修正代码" if zh else "Fixing the code")
-    return f"{said}（{attempt}/{tries}）…" if zh else f"{said} ({attempt}/{tries})…"
+async def say_fixing(llm, language, why):
+    """The words for what the writer fixes after refusal `why`, in the wearer's language ("" if none)."""
+    messages = [{"role": "system", "content": FIXING_PROMPT.format(language=language or "the user's language")},
+                {"role": "user", "content": install.brief(why)[:300]}]
+    try:
+        text, _ = await llm.stream(messages, None, lambda s: None, overrides={"max_tokens": 40, "temperature": 0.2})
+    except Exception as e:                                       # noqa: BLE001 (a caption is never the app's)
+        log.info("badge: no words for the fix: %s", e)
+        return ""
+    words = " ".join((text or "").strip().splitlines()[:1]).strip(" .\"'“”")
+    return words[:40]
 
-async def program(hv, request, reset=False, allow=(), action="create", interaction="static", app_title=None):
+
+async def program(hv, request, reset=False, allow=(), action="create", interaction="static", app_title=None,
+                  language=None, caption=None):
     """badge_program: have the LLM write the badge's script for `request` and put it on the badge.
     allow: permissions the wearer asked for (grants.py; taken only in a turn the wearer started),
     on top of those the current program has. Returns the tool result for the LLM."""
     try:
-        return await _program(hv, request, reset, allow, action, interaction, app_title)
+        return await _program(hv, request, reset, allow, action, interaction, app_title, language, caption)
     finally:
+        for task in getattr(hv, "fixing", ()):        # (words for a fix that come after the end: not shown)
+            task.cancel()
         await progress(_target(hv), "")
 
 
@@ -356,7 +333,7 @@ async def place(a, code, allowed=(), title=None):
     return None
 
 
-async def _program(hv, request, reset, allow, action, interaction, app_title):
+async def _program(hv, request, reset, allow, action, interaction, app_title, language=None, caption=None):
     if action not in ("create", "edit", "rebuild", "undo") and not reset:
         return {"ok": False, "error": "Choose create, edit, undo or rebuild."}
     a = await aim(hv, action, app_title, reset)
@@ -405,7 +382,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         if seen:
             messages.append({"role": "user", "content": seen})
     messages.append({"role": "user", "content": str(request)[:8000] + "\n\n"
-                     + language_note(request, () if rebuild else program_dialogue(hv), editing=bool(current) and not rebuild)})
+                     + language_note(language, editing=bool(current) and not rebuild)})
 
     def asked(code_):
         """The wearer's ask joins the app's intent (vault.py); a rebuild adds no new words."""
@@ -414,8 +391,15 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
     last_err = None
     code = description = ""  # the last try's app and what it says it is
     name = app_title or (header[2] if header else "")
-    zh = bool(re.search(r"[\u4e00-\u9fff]", str(request) + name))
-    await progress(sess, caption(zh, name))
+    caption = " ".join(str(caption or "").split())[:40]         # (the model's words: none, if it gave none)
+    await progress(sess, caption)
+    shown = {"attempt": 0}
+
+    async def fixing(why, attempt):
+        """After a refusal: the model's words for the fix, once they come (unless a later try came first)."""
+        words = await say_fixing(llm, language, why)
+        if words and shown["attempt"] == attempt:
+            await progress(sess, f"{words} ({attempt}/{GEN_TRIES})")
     for attempt in range(GEN_TRIES):
         if attempt and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
             # The badge answered after Jarvis stopped waiting: it runs this try after all.
@@ -423,7 +407,9 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
             return {"ok": True, "done": description or "the app is running on the badge",
                     "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
         if attempt:
-            await progress(sess, caption(zh, name, last_err or "", attempt + 1, GEN_TRIES))
+            shown["attempt"] = attempt + 1
+            await progress(sess, f"{caption} ({attempt + 1}/{GEN_TRIES})".strip())
+            hv.fixing = [*getattr(hv, "fixing", ()), asyncio.create_task(fixing(last_err or "", attempt + 1))]
         blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
@@ -444,7 +430,7 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
             # The tool call said edit, the writer saw a different app: it is created as an app of its own,
             # and the open app and its name stay.
             log.info("badge: %r is a different app from %s: creating it instead", str(request)[:80], name or "the open app")
-            return await _program(hv, request, reset, allow, "create", interaction, None)
+            return await _program(hv, request, reset, allow, "create", interaction, None, language, caption)
         code = _code_of(text)
         # An edit keeps its app's name (its header's title), whatever the writer's own comment says.
         description = (header[2] if header and current else "") or (_what(code) if code else "")

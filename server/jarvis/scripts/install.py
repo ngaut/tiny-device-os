@@ -643,7 +643,7 @@ def setup(app, ctx_key):
 
     async def api_tool(request):
         """Run Jarvis's tool {name} on the online badge with the body as its arguments, checked as the
-        model's are (badge_show, badge_app, badge_template...): for tools and tests, with no model."""
+        model's are (badge_show, badge_app...): for tools and tests, with no model."""
         from .. import tools
         from ..badge import Badge
         ctx, name = request["badge_ctx"], request.match_info["name"]

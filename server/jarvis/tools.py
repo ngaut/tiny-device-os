@@ -6,7 +6,6 @@ import json
 import math
 
 from . import grants, memory, standing
-from .scripts import templates
 
 PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
 
@@ -17,12 +16,8 @@ async def _program(s, a):
     from . import scripts
     return await scripts.program(s, str(a["request"]), reset=bool(a.get("reset")), allow=a.get("allow") or (),
                                  action=a["action"], interaction=a.get("interaction", "static"),
-                                 app_title=a.get("app_title"))
-
-
-async def _template(s, a):
-    params = {k: a[k] for k in ("presets", "cards", "language") if k in a}
-    return await templates.install(s, str(a["request"]), a["template"], str(a["title"]), params)
+                                 app_title=a.get("app_title"), language=a.get("language"),
+                                 caption=a.get("caption"))
 
 
 async def _app(s, a):
@@ -32,7 +27,7 @@ async def _app(s, a):
 
 async def _restore(s, a):
     from . import vault
-    return await vault.restore(s, a.get("title") or "")
+    return await vault.restore(s, a.get("title") or "", a.get("caption") or "")
 
 
 async def _open(s, a):
@@ -84,10 +79,11 @@ async def _time(s, a):
 # Each tool in one place: what the model reads (description, parameters), what it needs of the badge
 # (cap; local: it runs without a badge workspace), who may use it (who: "free" also in a turn a program
 # started; "wearer" only in a turn the wearer started; otherwise the wearer's and standing instructions'
-# turns), fast (its own words suffice: no second model round when it succeeds), and run(session, args).
+# turns), fast (its own words suffice: no second model round when it succeeds), events (also in a turn an
+# event on the badge started, as an app's crash: scripts/repair.py), and run(session, args).
 SPECS = {
     "badge_program": {
-        "cap": "script", "run": _program,
+        "cap": "script", "run": _program, "events": True,
         "description": "Create or update a badge app for drawings, animations, games, clocks or reactions "
                        "to touch, tilt or shaking. Takes 10 to 30 seconds. Use reset to return to the normal face.",
         "parameters": {"type": "object", "properties": {
@@ -103,6 +99,10 @@ SPECS = {
                                       "app again from everything the user asked of it, not from its code (it stopped "
                                       "working after an update, or the user wants it made afresh)."},
             "app_title": {"type": "string", "description": "For an edit to a named app, use its Kept title. Omit for this app."},
+            "language": {"type": "string", "description": "the language the user speaks, which every word on the "
+                         "app's screen is in (e.g. English, 简体中文, 繁體中文)"},
+            "caption": {"type": "string", "description": "what the badge shows while you write it, a few words in "
+                        "the user's language (e.g. 'Writing your tilt game', '正在改大字体')"},
             "reset": {"type": "boolean", "description": "True only to stop the app and return Home."},
             "interaction": {"type": "string", "enum": ["static", "picker", "animated", "motion", "background"],
                             "description": "Choose the primary design: static includes buttons, picker previews items under a finger on boards and maps, animated uses frames, "
@@ -112,27 +112,12 @@ SPECS = {
                                      "starts a conversation), commands (new voice commands)"}},
             "required": ["request", "action"]},
     },
-    "badge_template": {
-        "cap": "script", "run": _template,
-        "description": "Put a ready-made app on the badge at once (about a second, nothing written): "
-                       + templates.describe() + " Use it when one of these does everything the user asks for "
-                       "(anything more, even one feature, is badge_app or badge_program).",
-        "parameters": {"type": "object", "properties": {
-            "request": {"type": "string", "description": "the user's words for the app"},
-            "template": {"type": "string", "enum": list(templates.TEMPLATES)},
-            "title": {"type": "string", "description": "its short title, in the user's language"},
-            "language": {"type": "string", "enum": ["en", "zh"], "description": "its buttons' language: the user's"},
-            "presets": {"type": "array", "items": {"type": "number"}, "description": "timer: minutes, 1 to 4"},
-            "cards": {"type": "array", "items": {"type": "array", "items": {"type": "string"}},
-                      "description": "flashcards: [front, back] pairs, up to 50"}},
-            "required": ["request", "template", "title"]},
-    },
     "badge_app": {
         "cap": "script", "run": _app,
         "description": "Make or change an app at once (about a second, no code written), as data: a page of "
                        "rows with state that taps change, kept on the badge. For apps that count, track, tick "
-                       "off, choose or work something out: a counter, a checklist, a water or habit log, a "
-                       "score keeper, a tip calculator. change sends the whole app again, keeping its name and "
+                       "off, time, quiz, choose or work something out: a counter, a checklist, a water or habit "
+                       "log, a timer, flashcards, a score keeper, a tip calculator. change sends the whole app again, keeping its name and "
                        "what it saved (get reads an app that is not on screen); keep makes the screen badge_show "
                        "showed an app. Games, animation and motion are badge_program.",
         "parameters": {"type": "object", "properties": {
@@ -141,16 +126,21 @@ SPECS = {
             "title": {"type": "string", "description": "create, keep: its short name in Kept, in the user's language"},
             "app_title": {"type": "string", "description": "change, get: a Kept app's name; omit for the app on screen"},
             "app": {"type": "object", "description":
-                    "create, change: {title, state, daily, rows} or {title, picture, bg}. state: names and their "
+                    "create, change: {title, state, daily, timers, rows} or {title, picture, bg}. state: names and their "
                     "first values, numbers or true/false ({\"glasses\": 0, \"goal\": 8}); daily: names and "
                     "checklist keys that start again each day. rows: as badge_show's (no countdown), plus "
                     "{buttons: [{label, do: [actions], main: true}]} (1 to 3), {checks: [items], key} (a "
                     "checklist; key_done and key_total count it), {choices: [labels], set: name, values: "
-                    "[numbers]}; any row takes if: an expression, shown only when it holds; texts show "
+                    "[numbers], do: [actions]}, {cards: [[front, back]], key, show, known, again} (flashcards: "
+                    "the three are its buttons' words; key_at, key_total, key_known, key_done); a button takes "
+                    "disabled: an expression, true when it would do nothing; any row takes if: an expression, "
+                    "shown only when it holds; texts show "
                     "{expressions}, as \"{glasses} of {goal}\". ring and bar take an expression. Actions: "
-                    "{add: name, by, min, max}, {set: name, to}, {toggle: name}, {reset: [names]}, {sound: "
-                    "tick|ok|win|chime}. Expressions: numbers, names, + - * / %, == != < <= > >=, and or not, "
-                    "min max floor round abs."}},
+                    "{add: name, by, min, max}, {set: name, to}, {toggle: name}, {reset: [names]}, {start: "
+                    "timer}, {pause: timer}, {sound: tick|ok|win|chime|alarm}. timers: {name: {then: [actions]}}: "
+                    "a number in state that counts down its seconds while it runs (name_running), then does "
+                    "then. Expressions: numbers, names, + - * / %, == != < <= > >=, and or not, min max floor "
+                    "round abs, clock(seconds) as m:ss."}},
             "required": ["action"]},
     },
     "app_restore": {
@@ -160,7 +150,9 @@ SPECS = {
                        "of, removed ones with the date, so you can tell the user what can come back.",
         "parameters": {"type": "object", "properties": {
             "title": {"type": "string", "description": "The app's name as the user said it or as the list shows "
-                                                       "it, e.g. 'medicine reminder' or '吃药提醒'. Omit to list."}}},
+                                                       "it, e.g. 'medicine reminder' or '吃药提醒'. Omit to list."},
+            "caption": {"type": "string", "description": "with a title: what the badge shows while it comes back, a "
+                        "few words in the user's language"}}},
     },
     "app_open": {
         "cap": "script", "run": _open,
@@ -202,15 +194,18 @@ SPECS = {
     },
     "badge_permissions": {
         "cap": "script", "run": _permissions,
-        "description": "List, grant or revoke what the badge's script may do through Jarvis. A grant waits "
-                       "for the user's spoken yes.",
+        "description": "List, grant or revoke what the badge's script may do through Jarvis. A grant asks "
+                       "first: say what it would let the app do and ask; when the user's reply agrees (in "
+                       "any words), call grant again with agreed = true.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["list", "grant", "revoke"]},
-            "permissions": {"type": "array", "items": {"type": "string", "enum": PERMS}}},
+            "permissions": {"type": "array", "items": {"type": "string", "enum": PERMS}},
+            "agreed": {"type": "boolean", "description": "grant: only when the user's reply to your question "
+                       "agreed"}},
             "required": ["action"]},
     },
     "badge_show": {
-        "cap": "script", "who": "free", "fast": True, "run": _show,
+        "cap": "script", "who": "free", "fast": True, "events": True, "run": _show,
         "description": "Put a screen on the badge at once (no app is written); it stays until tapped. Compose "
                        "it for the answer: a page of rows, top to bottom, or a picture drawn on the whole "
                        "round screen (a drawing, a logo, big words, a face). clear: true removes it. Short "
@@ -242,7 +237,7 @@ SPECS = {
             "clear": {"type": "boolean", "description": "true: take the screen away"}}},
     },
     "badge_ask": {
-        "cap": "script", "who": "free", "run": _ask,
+        "cap": "script", "who": "free", "events": True, "run": _ask,
         "description": "Ask the user 1 to 4 multiple-choice questions on the badge's screen and wait for the "
                        "answers (tapped or said). Say a short line like 'Have a look at the badge' first. Not "
                        "for permissions.",
@@ -252,8 +247,12 @@ SPECS = {
                 "options": {"type": "array", "items": {"type": "string"}, "description": "2 to 4"},
                 "recommended": {"type": "string"},
                 "multi_select": {"type": "boolean"}},
-                "required": ["question", "options"]}}},
-            "required": ["questions"]},
+                "required": ["question", "options"]}},
+            "words": {"type": "object", "description": "the screen's other words, in the user's language: cancel "
+                      "(its Cancel button), sent (once the answer is sent), failed (when sending failed, to tap "
+                      "again); with multi_select also ok (the button that sends the choices) and any (that any "
+                      "number may be chosen)"}},
+            "required": ["questions", "words"]},
     },
     "status_get": {
         "cap": None, "local": True, "who": "free", "run": _status,
@@ -273,6 +272,7 @@ SPECS = {
 FREE = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "free")     # also a program's own turns
 WEARER = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "wearer")  # only the wearer's turns
 FAST = frozenset(n for n, spec in SPECS.items() if spec.get("fast"))
+EVENT = frozenset(n for n, spec in SPECS.items() if spec.get("events"))           # a badge event's turns
 
 
 def schemas(caps):

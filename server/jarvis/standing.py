@@ -4,7 +4,8 @@ A standing instruction is a trigger and a sentence: "every day at 08:00: tell me
 and my first appointment, briefly", "in 25 minutes: tell me the focus time is over", "when I shake
 the badge: say the battery level". When it is due, the sentence goes to Jarvis as a turn of its own
 (marked as a standing instruction), so it can use every tool it has: speak, put something on the
-badge. Nothing new runs on the Mac and no program is written. "Say: ..." alone is said at once.
+badge. Nothing new runs on the Mac and no program is written. An instruction that is only words to say
+(the model gives them as say instead of instruction) is said at once, with no turn.
 
 Triggers (exactly one):
     {"at": <unix time>}                  once (from in_minutes, or a date and time); then removed
@@ -21,8 +22,8 @@ Kept in server.standing_file (local data, like devices.json). The tools standing
 standing_list and standing_remove are how Jarvis manages them; /api/standing lists them.
 
 Watching a data app: an instruction may name one (app) whose values the wearer let Jarvis read. An if
-(an expression of its names, screens.py's) must hold when it is due, else nothing happens; "Say: ..."
-words show its values as {expressions}; any other instruction gets the values with it. All worked out
+(an expression of its names, screens.py's) must hold when it is due, else nothing happens; words to
+say show its values as {expressions}; any other instruction gets the values with it. All worked out
 here, so a reminder that is not needed, or only says words, costs no model turn.
 
 Limits: a time trigger that comes while the user or Jarvis is talking waits for the turn to end;
@@ -68,8 +69,6 @@ TICK = 1.0
 # The tools that change the instructions: never in a turn an instruction started (turn.run_turn), so
 # carrying one out cannot add more.
 CHANGES = ("standing_add", "standing_remove")
-# An instruction that only says something ("Say: nodded.", "说：你好"): Jarvis says it, no model turn.
-_SAY = re.compile(r"\s*(?:say|说)\s*[:：]\s*(.+?)\s*", re.I | re.S)
 
 PREFIX = ("(A standing instruction the user gave earlier is due now. Carry it out without asking "
           "back, briefly; the user may be doing something else.) ")
@@ -178,7 +177,7 @@ def store(ctx):
 
 
 def _view(it):
-    out = {"id": it["id"], "instruction": it["text"], "when": describe(it["trigger"])}
+    out = {"id": it["id"], "say" if it.get("say") else "instruction": it["text"], "when": describe(it["trigger"])}
     if it.get("app"):
         out["app"] = it["app"] + (f", if {it['if']}" if it.get("if") else "")
     if it.get("due"):
@@ -230,12 +229,14 @@ SPECS = {
         "cap": None, "local": True,
         "description": "Save an instruction to carry out later or repeatedly (reminders, routines, briefings): "
                        "use exactly one of in_minutes, at, daily (+ weekdays), every_minutes or on. When it is "
-                       "due you get it as a request and can use all your tools. With app (a data app the user "
-                       "let you read) it watches that app's saved values: if must hold when it is due, else "
-                       "nothing happens; 'Say: ...' may show them as {expressions}, e.g. app 'Water', if "
-                       "'glasses < goal', 'Say: {glasses} of {goal} glasses so far today'.",
+                       "due you get it as a request and can use all your tools; or give say instead: the exact "
+                       "words to say then, with no turn (a plain reminder). With app (a data app the user let "
+                       "you read) it watches that app's saved values: if must hold when it is due, else nothing "
+                       "happens; say may show them as {expressions}, e.g. app 'Water', if 'glasses < goal', "
+                       "say '{glasses} of {goal} glasses so far today'.",
         "parameters": {"type": "object", "properties": {
             "instruction": {"type": "string", "description": "what to do, as a request to Jarvis"},
+            "say": {"type": "string", "description": "instead of instruction: the words to say, as they are"},
             "in_minutes": {"type": "number"},
             "at": {"type": "string", "description": "'HH:MM' or 'YYYY-MM-DD HH:MM'"},
             "daily": {"type": "string", "description": "'HH:MM'"},
@@ -246,7 +247,7 @@ SPECS = {
             "app": {"type": "string", "description": "a Kept data app whose saved values it uses"},
             "if": {"type": "string", "description": "app: an expression of its names that must hold, as "
                    "'glasses < goal' or 'chores_done < chores_total'"}},
-            "required": ["instruction"]},
+            },
     },
     "standing_list": {
         "cap": None, "local": True, "who": "free",
@@ -289,10 +290,15 @@ def tool(hv, name, args):
 
 
 def _add(st, args, extra=None):
-    """standing_add's own work: the instruction kept with its trigger (and extra: app, if)."""
-    text = str(args.get("instruction") or "").strip()[:1000]
+    """standing_add's own work: the instruction (or the words to say) kept with its trigger (and extra:
+    app, if)."""
+    if bool(args.get("instruction")) == bool(args.get("say")):
+        return {"ok": False, "error": "give instruction (a request carried out when due) or say (words said as "
+                                      "they are), one of them"}
+    text = str(args.get("instruction") or args.get("say")).strip()[:1000]
     if not text:
         return {"ok": False, "error": "instruction is empty"}
+    extra = {**(extra or {}), **({"say": True} if args.get("say") else {})}
     if len(st.items) >= MAX_ITEMS:
         return {"ok": False, "error": f"{MAX_ITEMS} standing instructions at most; remove some first"}
     now = _now()
@@ -300,10 +306,11 @@ def _add(st, args, extra=None):
         trig = trigger_from(args, now)
     except (ValueError, TypeError) as e:
         return {"ok": False, "error": str(e)}
-    same = next((x for x in st.items if x["trigger"] == trig and x["text"].strip().lower() == text.lower()), None)
+    same = next((x for x in st.items if x["trigger"] == trig and x["text"].strip().lower() == text.lower()
+                 and bool(x.get("say")) == bool(extra.get("say"))), None)
     if same is not None:                                 # the same again: keep the one there is
         return {"ok": True, "already": _view(same)}
-    it = {"id": st.next_id, "text": text, "trigger": trig, **(extra or {}),
+    it = {"id": st.next_id, "text": text, "trigger": trig, **extra,
           "due": next_due(trig, now), "created": time.strftime("%Y-%m-%d %H:%M"), "runs": 0, "last": None}
     st.next_id += 1
     st.items.append(it)
@@ -323,8 +330,7 @@ async def _add_watching(hv, st, args):
     try:
         if args.get("if"):
             extra["if"] = _known(screens, args["if"], state, "if")
-        m = _SAY.fullmatch(str(args.get("instruction") or ""))
-        for src in re.findall(r"\{(.*?)\}", m.group(1)) if m else ():
+        for src in re.findall(r"\{(.*?)\}", str(args.get("say") or "")):
             _known(screens, src, state, "the words")
     except ValueError as e:
         return {"ok": False, "error": str(e)}
@@ -340,16 +346,15 @@ def _known(screens, src, state, what):
 
 def watched(it, state):
     """What a due instruction watching an app (it["app"]) does with that app's state: None when its if
-    does not hold (nothing happens), else the instruction's words, a "Say:" one filled from the state,
-    another with the state after it (so the turn need not read the app)."""
+    does not hold (nothing happens), else its text: words to say filled from the state, or the request
+    with the state after it (so the turn need not read the app)."""
     from .scripts import screens
     if it.get("if"):
         v = screens.evaluate(it["if"], state)
         if v is False or v is None:
             return None
-    m = _SAY.fullmatch(it["text"])
-    if m:
-        return "Say: " + screens.fill(m.group(1), state)
+    if it.get("say"):
+        return screens.fill(it["text"], state)
     shown = ", ".join(f"{k} {screens.text_of(v)}" for k, v in sorted(state.items()))
     return f"{it['text']} ({it['app']} now: {shown})"
 
@@ -409,11 +414,10 @@ async def _run(ctx, it, why):
     ctx.setdefault("standing_events", collections.deque(maxlen=50)).appendleft(
         {"id": it["id"], "why": why, "t": time.strftime("%H:%M:%S"), "session": sess.id})
     events.publish(ctx, "standing", {"id": it["id"], "why": why})
-    m = _SAY.fullmatch(text)
-    if m:                                                # only words to say: say them, at once
+    if it.get("say"):                                    # only words to say: say them, at once
         from .scripts import speak
         await sess.cancel_turn()
-        sess.turn_task = asyncio.create_task(speak(sess, ctx, m.group(1)))
+        sess.turn_task = asyncio.create_task(speak(sess, ctx, text))
         return True
     await start_turn(sess, ctx, text=PREFIX + text, origin="standing")
     return True

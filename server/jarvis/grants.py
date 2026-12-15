@@ -17,8 +17,9 @@ Who grants:
     - a program Jarvis writes: what the wearer asked for (badge_program's allow, taken only in a
       turn the wearer started, not one a program or a standing instruction started), on top of what
       the program it replaces had;
-    - more for the running program (badge_permissions grant): Jarvis asks, and the wearer's next
-      words grant it only if they are a plain yes (confirm(); decided here, not by the model);
+    - more for the running program (badge_permissions grant): Jarvis asks; the model judges whether
+      the wearer's answer agrees and grants (allow()), held to having asked and to a later turn the
+      wearer started;
     - the admin API (local only): everything, unless the request names less.
 A program Jarvis has no record of may do nothing.
 The wearer can take any of it back (badge_permissions).
@@ -144,33 +145,44 @@ def set_program(ctx, code, allow, node=""):
     _save(ctx)
 
 
-# A grant the wearer is asked to confirm: Jarvis says what the program wants, and only
-# the wearer's next words, if they are a plain yes, grant it. Decided here, not by the model, so
-# text a program passed on cannot talk Jarvis into granting.
-_YES_WORD = (r"(yes|yeah|yep|sure|ok|okay|go ahead|do it|allow it|allow|fine|是|是的|对|好|好的|好吧|可以|行|同意|"
-             r"允许|没问题|嗯|给它|给吧)")
-YES = re.compile(rf"\s*{_YES_WORD}([\s,.!。！，~]*{_YES_WORD})?[\s,.!。！，~]*(please|jarvis|贾维斯|吧|呀|的)?[\s.!。！]*", re.I)
+# A grant the wearer is asked for: Jarvis says what the program wants and asks; the model judges whether
+# the wearer's answer agrees, in their own words and language, and only then grants (allow). The code
+# holds it to having asked for exactly these, within CONFIRM_S, and to the wearer having spoken since in
+# a turn they started, so text a program passed on cannot grant anything.
 CONFIRM_S = 120
 
 
 def ask(ctx, code, perms):
-    """Ask the user for perms for the program `code`: until their next words."""
-    ctx["pending_grant"] = {"code": code, "perms": clean(perms), "t": time.time()}
+    """Jarvis asks the wearer for perms for the program `code`; they answer in a later turn."""
+    ctx["pending_grant"] = {"code": code, "perms": clean(perms), "t": time.time(), "turn": ctx.get("wearer_turns", 0)}
 
 
-def confirm(ctx, text):
-    """At the start of the wearer's turn: grant what was asked if their words are a yes. A line for
-    the model about it, or None when nothing was pending."""
-    ctx["wearer_turns"] = ctx.get("wearer_turns", 0) + 1         # (a read asked for is answered in a later one)
-    p = ctx.pop("pending_grant", None)
+def turn_started(ctx):
+    """At the start of each turn the wearer starts: counted (answers come in a later turn), and a line
+    for the model when a question about permissions is waiting for this answer, else None."""
+    ctx["wearer_turns"] = ctx.get("wearer_turns", 0) + 1
+    p = ctx.get("pending_grant")
     if not p or time.time() - p["t"] > CONFIRM_S:
+        ctx.pop("pending_grant", None)
         return None
-    who = "the badge's program"
-    if not YES.fullmatch(text or ""):
-        return f"The user did not grant {who} {', '.join(p['perms'])} (no plain yes): nothing was granted."
-    set_program(ctx, p["code"], of_code(ctx, p["code"]) | set(p["perms"]))
-    log.info("the user granted %s %s", who, ", ".join(p["perms"]))
-    return f"The user just said yes: {who} may now use {', '.join(p['perms'])}."
+    return (f"You asked the user whether the badge's program may use {', '.join(p['perms'])}: if their words "
+            "agree, call badge_permissions grant with agreed = true; otherwise nothing is granted.")
+
+
+def allow(ctx, perms):
+    """The model judged that the wearer agreed to the grant Jarvis asked for: recorded only if Jarvis asked
+    for these, within CONFIRM_S, and the wearer has spoken since. None when granted, else why not."""
+    p = ctx.get("pending_grant")
+    if not p or time.time() - p["t"] > CONFIRM_S:
+        return "Ask the user first (badge_permissions grant without agreed): nothing was asked."
+    if not set(clean(perms)) <= set(p["perms"]):
+        return f"The user was asked about {', '.join(p['perms'])} only: ask again for the rest."
+    if ctx.get("wearer_turns", 0) <= p["turn"]:
+        return "Wait for the user's answer: agreed is only for their reply to your question."
+    ctx.pop("pending_grant", None)
+    set_program(ctx, p["code"], of_code(ctx, p["code"]) | set(clean(perms)))
+    log.info("the user granted the badge's program %s", ", ".join(clean(perms)))
+    return None
 
 
 # ---------------------------------------------------------------- what Jarvis may read of an app

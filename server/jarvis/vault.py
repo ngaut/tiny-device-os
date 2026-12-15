@@ -377,7 +377,7 @@ def listing(apps, limit=20):
 
 
 # ---------------------------------------------------------------- the app_restore tool
-async def restore(hv, title=""):
+async def restore(hv, title="", caption=""):
     """app_restore: list the apps the vault keeps for this badge, or bring back the removed app whose
     title best matches `title`: it returns to Kept and opens, as a new app from Jarvis does."""
     from . import grants
@@ -410,9 +410,15 @@ async def restore(hv, title=""):
         return {"ok": False, "error": f"No app Jarvis kept matches “{title}”.", "apps": listing(apps, 10)}
     if reported is None:
         return {"ok": False, "error": "Could not read Kept on the badge. Try again in a moment."}
-    app = removed[0]
-    others = [a["title"] for a in removed[1:4]]
-    await writer.progress(sess, f"Bringing back {app['title']}…")
+    # Brought back only by its name (the same, or the one removed app containing the words): which app
+    # words like "the medicine one" mean is the model's to judge, from the list.
+    sure = [a for s, a in ranked if s >= 3 and not a["present"]]
+    if len(sure) != 1:
+        return {"ok": False, "error": "Which app? Pick the one the user's words mean from these (or ask them) and "
+                                      "call again with its exact title.", "apps": listing(removed, 10)}
+    app = sure[0]
+    others = [a["title"] for a in removed if a is not app][:3]
+    await writer.progress(sess, " ".join(str(caption).split())[:40])      # (the model's words, or none)
     try:
         err = "no readable copy"
         for version in candidates(app)[:3]:

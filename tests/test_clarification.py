@@ -39,7 +39,8 @@ class Clarification(unittest.IsolatedAsyncioTestCase):
             last = messages[-1]
             if last['role'] == 'user':
                 return '', [call('badge_ask', {'questions': [
-                    {'question': 'How many seconds?', 'options': ['10', '20', '30']} ]})]
+                    {'question': 'How many seconds?', 'options': ['10', '20', '30']}],
+                    'words': {'cancel': 'Cancel', 'sent': 'Answer sent', 'failed': 'Not sent. Tap again'}})]
             result = json.loads(last['content'])
             if last['tool_call_id'] == 'badge_ask':
                 results.append(result)
@@ -63,7 +64,7 @@ class Clarification(unittest.IsolatedAsyncioTestCase):
                'llm': SimpleNamespace(stream=stream), 'tts': SimpleNamespace(synth=synth),
                'log_turn': lambda s, m: metrics.append(m)}
         with patch.object(turn, 'live_status', return_value='status'), \
-             patch.object(turn.grants, 'confirm', return_value=None), \
+             patch.object(turn.grants, 'turn_started', return_value=None), \
              patch.object(scripts.runtime, 'command_schemas', return_value=[]), \
              patch.object(scripts.widgets, '_shell_ready', new_callable=AsyncMock), \
              patch.object(turn.tools, 'execute', side_effect=execute):

@@ -172,6 +172,9 @@ async def e2e():
           m.get("fast_path") == "llm" and m["tools"][0]["ok"] and "开心" in m["reply"]
           and len(fake["llm_requests"]) - n0 == 1, m)
     check("ASR latency recorded", "asr_ms" in m, m)
+    check("each model round records the tokens billed (prompt, of them cached, out)",
+          m["rounds"][0].get("prompt") == 1200 and m["rounds"][0].get("cached") == 1024 and m["rounds"][0].get("out") == 30,
+          m.get("rounds"))
 
     print("action tool without an acknowledgement")
     fake["silent_tools"] = True

@@ -49,7 +49,7 @@ function W.open(d,idle)
   end
   if d.kind=='ask' then
     question=d
-    d.checked,d.lines,d.failed,d.answered={},nil,nil,nil
+    d.checked,d.lines,d.failed_now,d.answered={},nil,nil,nil
     return
   end
   if d.kind~='screen' then return end
@@ -97,14 +97,14 @@ function W.under() if w then w.under=true end end
 
 local function ask()
   local q=question
-  C.ring(q.page or 'Jarvis',q.failed and 'Send failed. Tap again' or
-         (not q.answered and q.multi and 'Select any' or nil))
+  -- (its words are Jarvis's, in the wearer's language: badge_ask's words)
+  C.ring(q.page or 'Jarvis',q.failed_now and q.failed or (not q.answered and q.multi and q.any or nil))
   if not q.lines then q.lines=C.lines(q.question,16,230,3) end
   local lines=q.lines
   local start=math.max(0,(53-#lines*18)//2)
   for i,line in ipairs(lines) do C.label(120,start+(i-1)*18,line,C.ink) end
   if q.answered then
-    C.label(120,106,'Answer sent',C.accent,22)
+    C.label(120,106,q.sent or '',C.accent,22)
   else
     local top=math.max(55,18*#lines)
     local h=math.min(45,(205-top)//#q.options)
@@ -122,9 +122,9 @@ local function ask()
       end
       if q.checked[i] then C.tick(15,y+h//2,C.bg) end
     end
-    if q.multi then C.footer('submit',124,208,116,38,q.ok or 'OK',C.accent,2,8) end
+    if q.multi then C.footer('submit',124,208,116,38,q.ok or '',C.accent,2,8) end
   end
-  C.footer('cancel',q.multi and 0 or 62,208,116,38,'Cancel',nil,q.multi and 8 or 12,q.multi and 2 or 12)
+  C.footer('cancel',q.multi and 0 or 62,208,116,38,q.cancel or '',nil,q.multi and 8 or 12,q.multi and 2 or 12)
 end
 -- The page of the screen shown (screen.lua's rows; a countdown is this shell's ring).
 function W.page()
@@ -160,7 +160,7 @@ function W.tap(id)
     for i,v in ipairs(q.options) do if q.checked[i] then picked[#picked+1]=v end end
   elseif q.multi then q.checked[id]=not q.checked[id] return
   else picked[1]=q.options[id] end
-  q.failed=rt.send('ask_answer',{id=q.id,picked=picked})==false
-  if not q.failed then q.answered=true end
+  q.failed_now=rt.send('ask_answer',{id=q.id,picked=picked})==false
+  if not q.failed_now then q.answered=true end
 end
 return W

@@ -40,9 +40,9 @@ What Jarvis puts on the screen climbs a ladder, the cheapest step that fits firs
    holds, names that start again each day. Jarvis writes it into an ordinary Kept app that carries
    `screen.lua` and keeps its state in its store, in about a second with no code written; a change
    is the app's data again (it keeps its name and what it saved), and "keep it" makes a shown screen
-   one. Counters, checklists, water and habit logs, score keepers and calculators are data apps.
-3. **A ready-made app** (`badge_template`): a timer or flashcards, whose parameters the model chooses.
-4. **A program the model writes** (`badge_program`), for games, animation, motion and anything else
+   one. Counters, checklists, timers (a state number counting down), flashcards (a `cards` row with the
+   model's own button words), water and habit logs, score keepers and calculators are data apps.
+3. **A program the model writes** (`badge_program`), for games, animation, motion and anything else
    with behaviour of its own (below).
 
 Ask Jarvis for a badge behaviour ("a ball I roll by tilting the badge", "让徽章在你说话

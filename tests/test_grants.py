@@ -39,24 +39,26 @@ def main():
     grants.set_program(ctx, owner, ["speak"], "badge")
     check("a program may do what its record says", grants.running(ctx, Sess(owner)) == {"speak"})
 
-    # the spoken yes
-    yes = ["yes", "可以", "好的", "Yes, go ahead", "嗯", "可以吧", "好的贾维斯", "OK."]
-    no = ["不行", "不可以", "可以但是先别", "yes but only internet", "make a sad face", "", "好像不对"]
-    check("a plain yes, in English or Chinese, and nothing else", all(grants.YES.fullmatch(t) for t in yes)
-          and not any(grants.YES.fullmatch(t) for t in no), [t for t in no if grants.YES.fullmatch(t)])
+    # the wearer's answer, judged by the model: held to Jarvis having asked, and to a later turn of theirs
+    check("granting before asking is refused", "nothing was asked" in grants.allow(ctx, ["internet"])
+          and grants.running(ctx, Sess(owner)) == {"speak"})
     grants.ask(ctx, owner, ["internet"])
-    note = grants.confirm(ctx, "不行")
-    check("a no: nothing granted, and the model is told", "did not grant" in (note or "")
-          and grants.running(ctx, Sess(owner)) == {"speak"} and grants.confirm(ctx, "yes") is None, note)
-    grants.ask(ctx, owner, ["internet"])
-    note = grants.confirm(ctx, "可以")
-    check("a yes grants what was asked, on top of what the program had", "may now use" in (note or "")
-          and grants.running(ctx, Sess(owner)) == {"speak", "internet"}, (note, grants.running(ctx, Sess(owner))))
+    check("agreed in the same turn as the question is refused: their answer comes later",
+          "Wait for the user's answer" in grants.allow(ctx, ["internet"]))
+    note = grants.turn_started(ctx)
+    check("the wearer's next turn tells the model a question is waiting for this answer",
+          "may use internet" in (note or "") and "agreed = true" in note, note)
+    check("only what was asked can be granted", "asked about internet only" in grants.allow(ctx, ["speak", "converse"]))
+    check("the model judged they agreed: granted, on top of what the program had",
+          grants.allow(ctx, ["internet"]) is None and grants.running(ctx, Sess(owner)) == {"speak", "internet"})
+    check("once: the question is answered", "nothing was asked" in grants.allow(ctx, ["internet"])
+          and grants.turn_started(ctx) is None)
     grants.revoke(ctx, owner, ["internet"])
     check("taken back: only what was left", grants.running(ctx, Sess(owner)) == {"speak"})
     grants.ask(ctx, owner, ["converse"])
     ctx["pending_grant"]["t"] -= grants.CONFIRM_S + 1
-    check("a question left too long is forgotten", grants.confirm(ctx, "yes") is None
+    grants.turn_started(ctx)
+    check("a question left too long is forgotten", "nothing was asked" in grants.allow(ctx, ["converse"])
           and grants.running(ctx, Sess(owner)) == {"speak"})
 
     # the origin of the turn: who may grant

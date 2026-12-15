@@ -20,7 +20,7 @@ Answer in the moment: say it, or show it at once with badge_show, a screen you c
 (a value, a list, a chart, a countdown, or a picture you draw: a logo, big words, a face). Make an app
 only for something to use again, or when the user asks for one. An app that counts, tracks, ticks off,
 chooses or works something out is badge_app: data you write, there at once, changed the same way
-("keep it", for a screen you showed, is badge_app keep). A timer or flashcards: badge_template. Only
+("keep it", for a screen you showed, is badge_app keep); timers and flashcards are badge_app too. Only
 games, animation, motion and other behaviour need badge_program, which writes code: use it at once,
 without saying anything first: the badge shows that it is writing, and you speak once, with the
 result. Skip technical phrases such as 'writing a Lua script'. To open an app the user already has
@@ -32,7 +32,9 @@ this turn. Say how to use it if helpful. You cannot see the screen: tell what wa
 looks now. Skip code and tool details unless asked.
 If something failed, explain why in plain language. If permission is pending, ask for it.
 Mention battery or time only when asked. Use the spoken time from the status note.
-When the user asks you to remember something about them, keep it with memory_remember."""
+Keep what will matter again with memory_remember: what the user asks you to remember, and, without
+being asked, a correction or preference about how to serve them that will come up again (their
+language, a style they want, what a name means to them); not one-off details."""
 
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
@@ -160,9 +162,9 @@ async def _speak(queue, tts, sess, delivered, mark):
 
 
 async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
-    """origin: who started the turn: "wearer" (the user), "standing" (an
-    instruction the user gave earlier) or "program" (a badge script's tell(): its tools are what
-    `allowed` permits, grants.py)."""
+    """origin: who started the turn: "wearer" (the user), "standing" (an instruction the user gave
+    earlier), "program" (a badge script's tell(): its tools are what `allowed` permits, grants.py) or
+    "event" (something on the badge Jarvis should know of, as an app's crash: offered())."""
     allowed = frozenset(grants.PERMS if allowed is None else allowed)
     grants.origin.set((origin, allowed))                     # (this turn's task: tools.execute checks it)
     cfg, asr, llm, tts = ctx["cfg"], ctx["asr"], ctx["llm"], ctx["tts"]
@@ -231,24 +233,17 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
 
         caps = effective_caps(sess, ctx)
         system = system_prompt(cfg, caps)
+        hv.app_values = await dataapps.values_on_screen(hv) if origin == "wearer" else None   # (what the wearer sees)
         # The status note is kept in the history too, so that every prompt extends the previous one
         # exactly: the service reuses its cached prompt only for a strict prefix.
         status = {"role": "system", "content": live_status(hv, caps)}
-        agreed = grants.confirm(ctx, text) if origin == "wearer" else None
-        if agreed:                                   # a permission Jarvis asked for: the wearer's answer
-            status["content"] += " " + agreed
+        waiting = grants.turn_started(ctx) if origin == "wearer" else None
+        if waiting:                                  # a permission Jarvis asked for: this may be the answer
+            status["content"] += " " + waiting
         new = [status, {"role": "user", "content": text}]
         hv.turn_messages = new
         m["history_turns"] = sum(msg["role"] == "user" for msg in sess.history)
-        tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
-            + scripts.command_schemas(hv)              # what the badge's script added (command())
-        if origin == "program":                        # a program's turn: its own permissions, no more
-            tool_list = [t for t in tool_list if grants.tool_ok(t["function"]["name"], allowed)]
-        if origin == "standing":                       # an instruction being carried out makes no new ones:
-            tool_list = [t for t in tool_list
-                         if t["function"]["name"] not in standing.CHANGES]
-        if origin != "wearer":                         # what Jarvis keeps of the user: the wearer's turns only
-            tool_list = [t for t in tool_list if t["function"]["name"] not in tools.WEARER]
+        tool_list = offered(hv, caps, origin, allowed)
         m["tools"] = []
         program_failed = False        # badge_program failed this turn: it is not tried again
         program_announced = False
@@ -258,7 +253,8 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             content, calls = await llm.stream(messages, tool_list, on_text, st)
             m.setdefault("rounds", []).append({"ms": round((time.monotonic() - t0) * 1000), "said": len(content or ""),
                                                "calls": len(calls),
-                                               "reasoning": st.get("reasoning_chars", 0)})
+                                               "reasoning": st.get("reasoning_chars", 0),
+                                               **{k: st[k] for k in ("prompt", "cached", "out") if k in st}})
             for s in splitter.flush():
                 say(s)
             splitter.first = False
@@ -358,6 +354,23 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
 STATUS_TOOLS = {"status_get", "time_now"}     # answered from the live status note instead
 
 
+def offered(hv, caps, origin, allowed):
+    """The tools a turn offers the model, by who started it: the wearer (all), a standing instruction
+    (none that change the instructions), a program (what its permissions allow), or an event on the
+    badge (those whose spec says events); what Jarvis keeps of the user only in the wearer's turns."""
+    tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
+        + scripts.command_schemas(hv)                  # what the badge's script added (command())
+    if origin == "program":
+        tool_list = [t for t in tool_list if grants.tool_ok(t["function"]["name"], allowed)]
+    if origin == "standing":
+        tool_list = [t for t in tool_list if t["function"]["name"] not in standing.CHANGES]
+    if origin == "event":
+        tool_list = [t for t in tool_list if t["function"]["name"] in tools.EVENT]
+    if origin != "wearer":
+        tool_list = [t for t in tool_list if t["function"]["name"] not in tools.WEARER]
+    return tool_list
+
+
 _CN_DIGITS = "零一二三四五六七八九"
 
 
@@ -409,7 +422,7 @@ def on_screen(hv):
     header = scripts.APP_HEADER.match(source or "")
     title = header[2] if header else (scripts._what(source) if source else "")
     named = f"the app \u201c{title}\u201d" if title else "an app"
-    data = dataapps.status(source)
+    data = dataapps.status(source, getattr(hv, "app_values", None))
     if data:
         return f"on screen: {named}; {data}; an app for something else is a new app (its own tile; this one stays)"
     return (f"on screen: {named}; a change to this app (its look or behaviour) is a badge_program edit of it; "
@@ -444,7 +457,8 @@ def live_status(hv, caps):
         line = events.status_line(hv.ctx)               # what happened lately (events.py)
         if line:
             bits.append(line)
-        if grants.origin.get()[0] != "program":         # (a program's turn never hears the user's facts)
+        if grants.origin.get()[0] in ("wearer", "standing"):   # (a program's or an event's turn, whose words an
+                                                              # app may have chosen, never hears the user's facts)
             line = memory.summary(hv.ctx)
             if line:
                 bits.append(line)

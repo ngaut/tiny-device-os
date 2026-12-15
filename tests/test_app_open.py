@@ -67,7 +67,7 @@ class AppOpen(unittest.IsolatedAsyncioTestCase):
         """The model judges the wearer's answer; code holds it to having asked about that app, and to
         the wearer's reply (a later turn), so it cannot ask and agree for them in one turn."""
         from jarvis import grants
-        wearer_turn = lambda: grants.confirm(self.hv.ctx, "")             # (each wearer turn starts here)
+        wearer_turn = lambda: grants.turn_started(self.hv.ctx)             # (each wearer turn starts here)
         wearer_turn()
         self.assertIn("Ask the user first", (await opening.data_by_title(self.hv, "habits", allowed=True))["error"])
         first = await opening.data_by_title(self.hv, "habits")

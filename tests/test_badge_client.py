@@ -762,10 +762,13 @@ ui.app{{
             hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))))
         out["grant_asked"] = await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
         out["grant_pending"] = sorted(jgrants.recorded(ctx, net_app) or ())
+        agree = json.dumps({"action": "grant", "permissions": ["internet"], "agreed": True})
+        out["agreed_too_soon"] = await execute(hv, "badge_permissions", agree)      # (no answer from the wearer yet)
         await wearer_says("不行")
         out["after_no"] = sorted(jgrants.recorded(ctx, net_app) or ())
         await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
-        await wearer_says("yes, go ahead")
+        await wearer_says("sure, let it go online")
+        out["grant_back_call"] = await execute(hv, "badge_permissions", agree)     # (the model judged they agreed)
         out["grant_back"] = sorted(jgrants.recorded(ctx, net_app) or ())
         out["mem"] = sorted(p.name for p in sdir.glob("*memory.json"))
         # badge_show's spoken end is Jarvis's own words: said even for a program without speak
@@ -809,13 +812,15 @@ ui.app{{
           pr.get("net_push") == 200 and pr.get("net_denied") == [] and pr.get("list", {}).get("granted") == ["internet", "speak"],
           {k: pr.get(k) for k in ("net_push", "net_denied", "list")})
     check("the wearer takes internet back: refused again; a program cannot grant it back; asked again, "
-          "a no grants nothing and only the wearer's yes brings it back",
+          "agreed before their answer is refused, a no grants nothing, and the model's agreed after their "
+          "answer brings it back",
           pr.get("revoke", {}).get("granted") == ["speak"] and pr.get("revoked_denied") == ["internet"]
           and not pr.get("grant_by_program", {}).get("ok") and pr.get("grant_asked", {}).get("asked") == ["internet"]
-          and pr.get("grant_pending") == ["speak"] and pr.get("after_no") == ["speak"]
+          and pr.get("grant_pending") == ["speak"] and not pr.get("agreed_too_soon", {}).get("ok")
+          and pr.get("after_no") == ["speak"] and pr.get("grant_back_call", {}).get("ok")
           and pr.get("grant_back") == ["internet", "speak"],
           {k: pr.get(k) for k in ("revoke", "revoked_denied", "grant_by_program", "grant_asked", "grant_pending",
-                                  "after_no", "grant_back")})
+                                  "agreed_too_soon", "after_no", "grant_back_call", "grant_back")})
     check("the badge's programs keep their memory on the Mac (memory.json, namespace apps)", "memory.json" in pr.get("mem", []),
           pr.get("mem"))
     check("badge_show's spoken end (Jarvis's own words: the shell says it) is said even when the program has no speak",

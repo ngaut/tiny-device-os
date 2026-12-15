@@ -87,6 +87,19 @@ class LogCheck(unittest.TestCase):
         self.assertIn("A recorded app the model got right now fails: the platform broke it (writer_replay)", serious)
         self.assertFalse([f for f in log_check.check(self.logs, tape=tape) if "Writer tape" in f["kind"]])  # (no new: no replay)
 
+    def test_the_models_use_is_counted(self):
+        turn = {"time": "2026-12-15 09:00:00", "transcript": "hi", "reply": "Hello.", "total_ms": 900,
+                "rounds": [{"ms": 800, "prompt": 3000, "cached": 2400, "out": 20},
+                           {"ms": 400, "prompt": 3100, "cached": 3000, "out": 12}]}
+        with open(self.logs / "turns.jsonl", "a") as f:
+            f.write(json.dumps(turn) + "\n" + json.dumps({"time": "x", "transcript": "old", "rounds": [{"ms": 9}]}) + "\n")
+        found = log_check.check(self.logs, tape=self.logs / "none.jsonl")
+        self.assertEqual(found.use, {"turns": 2, "calls": 3, "prompt": 6100, "cached": 5400, "out": 32})
+        self.assertIn("Model: 2 turns, 3 calls, 6,100 prompt tokens (89% from the provider's cache), 32 out.",
+                      log_check.show(found))
+        again = log_check.check(self.logs, tape=self.logs / "none.jsonl")
+        self.assertEqual(log_check.show(again), "Nothing went wrong in the logs since the last check.")
+
     def test_nothing_says_so(self):
         log_check.check(self.logs, tape=self.logs / "none.jsonl")
         self.assertIn("Nothing went wrong", log_check.show(log_check.check(self.logs, tape=self.logs / "none.jsonl")))

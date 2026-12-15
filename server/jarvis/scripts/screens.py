@@ -144,7 +144,7 @@ def shapes_of(shapes):
 # What screen.lua evaluates, the same grammar: numbers and true/false, + - * / %, == != < <= > >=, and
 # or not, ( ), min max floor round abs, and the app's names.
 _TOKEN = re.compile(r"\s*(?:(\d+\.?\d*)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%<>(),]))")
-FUNCS = {"min", "max", "floor", "round", "abs"}
+FUNCS = {"min", "max", "floor", "round", "abs", "clock"}
 WORDS = {"and", "or", "not", "true", "false"}
 
 
@@ -260,7 +260,13 @@ _ARITH = {"+": lambda a, b: a + b, "-": lambda a, b: a - b, "*": lambda a, b: a 
           "/": lambda a, b: 0 if b == 0 else a / b, "%": lambda a, b: 0 if b == 0 else a % b}
 _CMP = {"==": _eq, "!=": lambda a, b: not _eq(a, b), "<": lambda a, b: _n(a) < _n(b),
         "<=": lambda a, b: _n(a) <= _n(b), ">": lambda a, b: _n(a) > _n(b), ">=": lambda a, b: _n(a) >= _n(b)}
-_FN = {"min": min, "max": max, "floor": math.floor, "abs": abs, "round": lambda x: math.floor(x + 0.5)}
+def _clock(x):
+    s = max(0, math.ceil(x))
+    return "%d:%02d:%02d" % (s // 3600, s // 60 % 60, s % 60) if s >= 3600 else "%d:%02d" % (s // 60, s % 60)
+
+
+_FN = {"min": min, "max": max, "floor": math.floor, "abs": abs, "round": lambda x: math.floor(x + 0.5),
+       "clock": _clock}
 
 
 def evaluate(src, state):
@@ -321,6 +327,14 @@ def state_of(app, data):
             done = set(str(data.get(r["key"]) or "").split("\n"))
             st[r["key"] + "_done"] = sum(1 for item in r["checks"] if item in done)
             st[r["key"] + "_total"] = len(r["checks"])
+        if isinstance(r, dict) and "cards" in r and isinstance(r.get("key"), str):
+            m = re.match(r"(\d+),(\d+),[01]\|", str(data.get(r["key"]) or ""))
+            total = len(r["cards"])
+            at, known = (int(m.group(1)), int(m.group(2))) if m else (1, 0)
+            st.update({r["key"] + "_at": min(at, total), r["key"] + "_total": total, r["key"] + "_known": known,
+                       r["key"] + "_done": at > total})
+    for t in app.get("timers") or {}:
+        st[t + "_running"] = False                  # (a timer waits while its app is closed)
     return st
 
 
@@ -337,21 +351,30 @@ SHOWN = "0000"                      # what an {expression} is counted as, when a
 TAKES = {"text": {"color"}, "note": {"color"}, "big": {"color"}, "stat": {"value"}, "list": set(),
          "ring": {"text", "color"}, "bar": {"color"}, "chart": {"labels", "line"}, "dots": set(),
          "countdown": {"say_at_end", "color"}}
-APP_TAKES = {"buttons": set(), "checks": {"key"}, "choices": {"set", "values"}}
+APP_TAKES = {"buttons": set(), "checks": {"key"}, "choices": {"set", "values", "do"},
+             "cards": {"key", "show", "known", "again"}}
 KINDS = (*TAKES, *APP_TAKES)
 SOUNDS = ("tick", "ok", "win", "chime", "beep", "error", "lose", "alarm")
 NAME = re.compile(r"[a-z][a-z0-9_]{0,23}")
 
 
+def derived(lists=(), decks=(), timers=()):
+    """The names an app's expressions read beside its state (screen.lua's derive)."""
+    return ({f"{k}_{x}" for k in lists for x in ("done", "total")}
+            | {f"{k}_{x}" for k in decks for x in ("at", "total", "known", "done")}
+            | {f"{t}_running" for t in timers})
+
+
 class _Rules:
     """What rows may hold: a screen's (no state), or a data app's (its names: what its expressions read)."""
 
-    def __init__(self, app=False, numbers=(), flags=(), lists=()):
+    def __init__(self, app=False, numbers=(), flags=(), lists=(), decks=(), timers=()):
         self.app, self.numbers, self.flags, self.lists = app, set(numbers), set(flags), set(lists)
+        self.decks, self.timers = set(decks), set(timers)
 
     @property
     def names(self):
-        return self.numbers | self.flags | {f"{k}_done" for k in self.lists} | {f"{k}_total" for k in self.lists}
+        return self.numbers | self.flags | derived(self.lists, self.decks, self.timers)
 
     def expr(self, src, what):
         if isinstance(src, bool) or isinstance(src, (int, float)):
@@ -389,9 +412,10 @@ def _ops(ops, what, rules):
     out = []
     for j, op in enumerate(ops, 1):
         w = f"{what} action {j}"
-        verbs = [k for k in ("add", "set", "toggle", "reset", "sound") if isinstance(op, dict) and k in op]
+        verbs = [k for k in ("add", "set", "toggle", "reset", "start", "pause", "sound") if isinstance(op, dict) and k in op]
         if len(verbs) != 1:
-            raise ValueError(f"{w} is one of {{add, by, min, max}}, {{set, to}}, {{toggle}}, {{reset: [names]}}, {{sound}}")
+            raise ValueError(f"{w} is one of {{add, by, min, max}}, {{set, to}}, {{toggle}}, {{reset: [names]}}, "
+                             "{start: timer}, {pause: timer}, {sound}")
         verb = verbs[0]
         extra = sorted(set(op) - {verb} - ({"by", "min", "max"} if verb == "add" else {"to"} if verb == "set" else set()))
         if extra:
@@ -415,9 +439,13 @@ def _ops(ops, what, rules):
                 raise ValueError(f"{w}: toggle names a true/false in state ({', '.join(sorted(rules.flags)) or 'none'})")
         elif verb == "reset":
             v = [v] if isinstance(v, str) else v
-            if not isinstance(v, list) or not v or any(x not in rules.numbers | rules.flags | rules.lists for x in v):
-                raise ValueError(f"{w}: reset is a list of state names or checklist keys")
+            if not isinstance(v, list) or not v or any(x not in rules.numbers | rules.flags | rules.lists | rules.decks
+                                                       for x in v):
+                raise ValueError(f"{w}: reset is a list of state names, checklist keys and deck keys")
             d["reset"] = v
+        elif verb in ("start", "pause"):
+            if v not in rules.timers:
+                raise ValueError(f"{w}: {verb} names a timer ({', '.join(sorted(rules.timers)) or 'the app has none'})")
         elif v not in SOUNDS:
             raise ValueError(f"{w}: sound is one of {', '.join(SOUNDS)}")
         out.append(d)
@@ -501,11 +529,14 @@ def row_of(r, i, rules):
         items = []
         for j, b in enumerate(v, 1):
             w = f"{what} button {j}"
-            if not isinstance(b, dict) or set(b) - {"label", "do", "main"} or "label" not in b or "do" not in b:
-                raise ValueError(f"{w} is {{label, do: [actions], main: true for the main one}}")
+            if not isinstance(b, dict) or set(b) - {"label", "do", "main", "disabled"} or "label" not in b or "do" not in b:
+                raise ValueError(f"{w} is {{label, do: [actions], main: true for the main one, disabled: an "
+                                 "expression, true when it would do nothing}}")
             item = {"label": rules.live(b["label"], f"{w} label", 12 if len(v) < 3 else 8), "do": _ops(b["do"], w, rules)}
             if b.get("main") is True:
                 item["main"] = True
+            if b.get("disabled") is not None:
+                item["disabled"] = rules.expr(b["disabled"], f"{w} disabled")
             items.append(item)
         out["items"] = items
         return out, 44
@@ -517,7 +548,16 @@ def row_of(r, i, rules):
             raise ValueError(f"{what}: each item once")
         out["key"] = r.get("key")
         return out, min(3, len(v)) * 44
-    # choices: set (a number in state) to the value of the one tapped
+    if k == "cards":                # a deck: the model's cards and its own words for the buttons
+        if not isinstance(v, list) or not 1 <= len(v) <= 50 or any(not isinstance(c, list) or len(c) != 2 for c in v):
+            raise ValueError(f"{what} is a list of 1 to 50 cards, each [front, back]")
+        out["items"] = [[_text(c[0], f"{what} card {j} front", 60), _text(c[1], f"{what} card {j} back", 60)]
+                        for j, c in enumerate(v, 1)]
+        out["key"] = r.get("key")
+        for b in ("show", "known", "again"):
+            out[b] = _text(r.get(b), f"{what} {b}: its button's words, in the user's language", 12)
+        return out, 4 * 26 + GAP + 44
+    # choices: set (a number in state) to the value of the one tapped (then do)
     if not isinstance(v, list) or not 2 <= len(v) <= 8:
         raise ValueError(f"{what} is a list of 2 to 8 labels")
     out["items"] = [_text(x, f"{what} label {j}", 14) for j, x in enumerate(v, 1)]
@@ -528,6 +568,8 @@ def row_of(r, i, rules):
     if not isinstance(values, list) or len(values) != len(v):
         raise ValueError(f"{what}: values has one number for each label")
     out["values"] = [_num(x, f"{what} value", -1e9, 1e9) for x in values]
+    if r.get("do") is not None:
+        out["do"] = _ops(r["do"], what, rules)
     return out, 44 * math.ceil(len(v) / 2)
 
 
@@ -583,7 +625,7 @@ def app_of(args):
     """A data app's definition, checked and normalized (raises ValueError saying what to change)."""
     if not isinstance(args, dict):
         raise ValueError("an app is an object: {title, state, daily, rows} or {title, picture}")
-    a = _head(args, {"state", "daily"})
+    a = _head(args, {"state", "daily", "timers"})
     state = args.get("state") or {}
     if not isinstance(state, dict) or len(state) > 16:
         raise ValueError("state is an object of up to 16 names, each a number or true/false: {\"count\": 0}")
@@ -595,41 +637,55 @@ def app_of(args):
     rows = args.get("rows") if "picture" not in a else []
     if "picture" not in a and (not isinstance(rows, list) or not 1 <= len(rows) <= APP_ROWS):
         raise ValueError(f"rows is a list of 1 to {APP_ROWS} rows")
-    lists = []
+    lists, decks = [], []
     for i, r in enumerate(rows, 1):
-        if isinstance(r, dict) and "checks" in r:
+        kind = next((k for k in ("checks", "cards") if isinstance(r, dict) and k in r), None)
+        if kind:
             key = r.get("key")
-            if not isinstance(key, str) or not NAME.fullmatch(key) or key in state or key in lists:
-                raise ValueError(f"row {i} (checks): key names this checklist (a-z, 0-9 and _), apart from state "
-                                 "names; the app reads key_done and key_total")
-            lists.append(key)
-    rules = _Rules(True, [n for n, v in state.items() if not isinstance(v, bool)],
-                   [n for n, v in state.items() if isinstance(v, bool)], lists)
-    clash = ({f"{k}_done" for k in lists} | {f"{k}_total" for k in lists}) & set(state)
+            if not isinstance(key, str) or not NAME.fullmatch(key) or key in state or key in lists + decks:
+                raise ValueError(f"row {i} ({kind}): key names it (a-z, 0-9 and _), apart from state names; the "
+                                 "app reads " + ("key_done and key_total" if kind == "checks"
+                                                 else "key_at, key_total, key_known and key_done"))
+            (lists if kind == "checks" else decks).append(key)
+    numbers = [n for n, v in state.items() if not isinstance(v, bool)]
+    timers = args.get("timers") or {}
+    if not isinstance(timers, dict) or any(t not in numbers for t in timers):
+        raise ValueError("timers: {name: {then: [actions]}}, each name a number in state (its seconds), which "
+                         "counts down while it runs; {start: name} and {pause: name} run it; clock(name) shows it")
+    rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], lists, decks, timers)
+    clash = derived(lists, decks, timers) & set(state)
     if clash:
-        raise ValueError(f"state: {', '.join(sorted(clash))} is a checklist's own name")
+        raise ValueError(f"state: {', '.join(sorted(clash))} is a checklist's, deck's or timer's own name")
+    if timers:
+        a["timers"] = {}
+        for t, spec in timers.items():
+            if not isinstance(spec, dict) or set(spec) - {"then"}:
+                raise ValueError(f"timers: {t} is {{then: [actions]}}: what happens when it reaches 0")
+            a["timers"][t] = {"then": _ops(spec["then"], f"timer {t} then", rules)} if spec.get("then") else {}
     if "title" in a:
         a["title"] = rules.live(args["title"], "title", 22)
     if state:
         a["state"] = dict(state)
     daily = args.get("daily") or []
-    if not isinstance(daily, list) or any(d not in set(state) | set(lists) for d in daily):
-        raise ValueError("daily is a list of state names and checklist keys to start again each day")
+    if not isinstance(daily, list) or any(d not in set(state) | set(lists) | set(decks) for d in daily):
+        raise ValueError("daily is a list of state names, checklist and deck keys to start again each day")
     if daily:
         a["daily"] = list(daily)
     if "picture" in a:
         return a
-    # Its height: every row always shown, and the tallest of those shown only when their expression holds
-    # (they stand in for each other). One screen, unless a checklist pages it (a long list pages itself).
-    out, used, alternative = [], (22 + GAP if "title" in a else 0), 0
+    # Its height: every row always shown, and the tallest group of rows shown under one condition (rows
+    # under different conditions stand in for each other; a deck's cards show only until it is done).
+    # One screen, unless a checklist pages it (a long list pages itself).
+    out, used, groups = [], (22 + GAP if "title" in a else 0), {}
     for i, r in enumerate(rows, 1):
         row, h = row_of(r, i, rules)
         out.append(row)
-        if "if" in row:
-            alternative = max(alternative, h + GAP)
+        when = " ".join(row["if"].split()) if "if" in row else f"not {row['key']}_done" if row["k"] == "cards" else None
+        if when:
+            groups[when] = groups.get(when, 0) + h + GAP
         else:
             used += h + GAP
-    used += alternative - GAP
+    used += max(groups.values(), default=0) - GAP
     room = 3 * ROOM if lists else ROOM
     if used > room:
         raise ValueError(f"too much for one screen (about {used} px of {room}): leave rows out or make them "
@@ -661,8 +717,7 @@ LUA_WORDS = {"and", "break", "do", "else", "elseif", "end", "false", "for", "fun
 
 
 def lua(v):
-    """A JSON-like value as a Lua literal (strings escaped, so a parameter cannot become code); the
-    templates' parameters use it too."""
+    """A JSON-like value as a Lua literal (strings escaped, so the model's words cannot become code)."""
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, float)):

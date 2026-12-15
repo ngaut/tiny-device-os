@@ -193,7 +193,7 @@ async def make(llm, name, request, interaction, allow, out):
     libs = S.program_libraries({"cfg": {"server": {"scripts_dir": str(LIB.parent)}}})
     system = S.gen_system(allowed, interaction=interaction)
     messages = [{"role": "system", "content": system + "\nCreate a separate app."},
-                {"role": "user", "content": request + "\n\n" + S.language_note(request)}]
+                {"role": "user", "content": request + "\n\n" + S.language_note(None)}]
     report = {"request": request, "interaction": interaction, "attempts": []}
     app_id = secrets.token_hex(16)
     for attempt in range(S.GEN_TRIES):

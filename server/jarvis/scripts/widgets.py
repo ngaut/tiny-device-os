@@ -48,6 +48,32 @@ def questions_of(args):
     return out
 
 
+# The words on a question's screen besides the question: the model's, in the user's language.
+WORDS = {"cancel": "its Cancel button", "sent": "shown once the answer is sent", "failed": "shown when sending "
+         "failed, to tap again", "ok": "multi_select: the button that sends the choices", "any": "multi_select: "
+         "that any number may be chosen"}
+
+
+def words_of(words, multi):
+    """badge_ask's words for its screen, checked (raises ValueError naming what is missing)."""
+    words = words if isinstance(words, dict) else {}
+    need = [k for k in WORDS if k not in ("ok", "any") or multi]
+    missing = [k for k in need if not str(words.get(k) or "").strip()]
+    if missing:
+        raise ValueError("words: give the screen's words in the user's language: "
+                         + "; ".join(f"{k} ({WORDS[k]})" for k in missing))
+    out = {}
+    for k in need:
+        v = " ".join(str(words[k]).split())
+        if _units(v) > (14 if k in ("cancel", "ok") else 26):
+            raise ValueError(f"words: {k} is too long for the badge: {v!r}")
+        bad = undrawable(v)
+        if bad:
+            raise ValueError(f"words: the badge's screen cannot draw {''.join(bad[:12])}")
+        out[k] = v
+    return out
+
+
 class Asking:
     """The questions badge_ask is waiting on: one page each on the badge; a tap on an option (the
     badge's "ask_answer") or what the wearer says or types instead answers the page showing."""
@@ -79,9 +105,9 @@ async def ask(hv, args):
         return {"ok": False, "error": "the badge is not connected"}
     try:
         qs = questions_of(args if isinstance(args, dict) else {})
+        said = words_of(args.get("words"), any(q["multi"] for q in qs))
     except ValueError as e:
         return {"ok": False, "error": str(e)}
-    zh = any(_units(c) == 2 for q in qs for c in q["question"])
     a = sess.asking = Asking(qs)
     end = time.monotonic() + ASK_WAIT
     try:
@@ -89,7 +115,7 @@ async def ask(hv, args):
             q = qs[len(a.answers)]
             a.widget_id = next(_widget_ids)
             w = {"kind": "ask", "id": a.widget_id, "question": q["question"], "options": q["options"],
-                 "multi": q["multi"], "hint": "按住说别的" if zh else "Hold to talk", "ok": "好" if zh else "OK"}
+                 "multi": q["multi"], **said}
             if q["rec"]:
                 w["rec"] = q["rec"]
             if len(qs) > 1:
@@ -156,7 +182,7 @@ async def show(hv, args, keep=True):
     await sess.send(P.SHELL_MSG, data={"widget": w})
     sess.widget = None if w["kind"] == "clear" else dict(w, shown_at=time.time())
     if keep and w["kind"] == "screen" and getattr(hv, "ctx", None) is not None:
-        # What "keep it" keeps (badge_template screen), after it is tapped away or the badge reconnects.
+        # What "keep it" keeps (badge_app keep), after it is tapped away or the badge reconnects.
         hv.ctx["screen"] = {k: v for k, v in args.items() if k != "for_seconds"}     # (checked again then)
     log.info("badge: badge_show %s", json.dumps(w, ensure_ascii=False)[:200])
     return {"ok": True, "shown": "cleared" if w["kind"] == "clear" else describe(w)}

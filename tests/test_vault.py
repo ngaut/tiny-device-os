@@ -256,7 +256,12 @@ class Restore(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["吃药提醒"]["removed"], time.strftime("%Y-%m-%d"))
 
         sess.sent.clear()
-        result = await self.call(sess, title="吃药")
+        guess = await self.call(sess, title="提醒我吃药")             # (its words, not its name)
+        self.assertFalse(guess["ok"])
+        self.assertIn("Which app?", guess["error"])                 # (the model judges which, from the list)
+        self.assertEqual([a["title"] for a in guess["apps"]], ["吃药提醒"])
+        self.assertNotIn("new", sess.scripts_sent())                # (nothing installed on a guess)
+        result = await self.call(sess, title="吃药", caption="正在找回吃药提醒")       # (the model's words)
         self.assertTrue(result["ok"], result)
         self.assertIn("吃药提醒", result["done"])
         self.assertEqual(result["permissions"], ["speak"])
@@ -265,7 +270,7 @@ class Restore(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sess.script_hash, scripts.sha(self.pills))
         self.assertIn(self.pills, sess.kept)
         captions = [kw["data"]["caption"] for t, kw in sess.sent if t == P.SHELL_MSG]
-        self.assertEqual(captions, ["Bringing back 吃药提醒…", ""])
+        self.assertEqual(captions, ["正在找回吃药提醒", ""])
         self.assertEqual(grants.recorded(self.ctx, self.pills), {"speak"})
         self.assertEqual(scripts.revision_source(self.ctx, sess), self.pills)
         [pills] = [v for v in self.vault.versions(DEVICE) if v["digest"] == scripts.sha(self.pills)]

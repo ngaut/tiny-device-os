@@ -95,7 +95,9 @@ async def chat(request):
         args = json.dumps({"questions": [
             {"question": "晚上吃什么？", "options": ["面条", "面包", "不吃了"], "recommended": "面条"},
             {"question": "要什么？", "options": ["水果", "白水", "面包"], "multi_select": True},
-            {"question": "几点吃？", "options": ["六点", "十点"]}]}, ensure_ascii=False)
+            {"question": "几点吃？", "options": ["六点", "十点"]}],
+            "words": {"cancel": "取消", "sent": "已发送", "failed": "没发出去，再点一次", "ok": "好", "any": "可多选"}},
+            ensure_ascii=False)
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_a", "type": "function",
                                                                    "function": {"name": "badge_ask", "arguments": args}}]}}]}))
     elif last["role"] == "tool" and "badge_show" in called:
@@ -140,6 +142,9 @@ async def chat(request):
     else:
         await say("<think>先想一下</think>**你好**，我是 Jarvis。有什么吩咐？")
     try:
+        if (body.get("stream_options") or {}).get("include_usage"):     # (as OpenAI: usage in a last chunk)
+            await r.write(_sse({"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 30,
+                                                         "prompt_tokens_details": {"cached_tokens": 1024}}}))
         await r.write(b"data: [DONE]\n\n")
         await r.write_eof()
     except ConnectionResetError:

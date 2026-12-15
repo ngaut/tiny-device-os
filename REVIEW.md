@@ -795,6 +795,14 @@ and present, and Lua allocation.
 A per-task CPU share over 100% is a broken report, not load. When a tap feels slow, read the tap's
 handler and present time (status `app_last_call`) and the rectangles it repainted.
 
+### perf-7
+- paths: `server/jarvis/backends.py`, `server/jarvis/turn.py`, `scripts/log_check.py`
+- tests: `tests/test_e2e.py`, `tests/test_log_check.py`
+
+Each model round records the tokens billed (prompt, of them cached, out) in `logs/turns.jsonl`, and
+the log check sums them since the last check: when a change touches the prompt or the tools, compare
+the prompt tokens and the cached share before and after.
+
 ## sleep: sleep, wake and the key
 
 ### sleep-1
@@ -1070,13 +1078,6 @@ and never regenerate or roll back over it.
 The writer's reference to the ui library lives once, as `--@ row` / `--@ shape` lines above each
 builder in `ui.lua`; change a builder and its line together, never a copy in `prompts.py`.
 
-### gen-16
-- paths: `badge_scripts/templates/*.lua`, `server/jarvis/scripts/templates.py`
-- tests: `tests/test_templates.py`
-
-A template's parameters reach its app only as an escaped Lua literal, never as code. Every template
-passes lint and the badge's check in each of its shapes and needs no permission.
-
 ### gen-17
 - paths: `server/jarvis/scripts/writer.py`, `server/jarvis/turn.py`
 - tests: `tests/test_script_sync.py`
@@ -1085,12 +1086,12 @@ A failed tool result says what happens next: once badge_program's tries are spen
 model not to promise another try. Read the final reply of a failed turn in `logs/turns.jsonl`.
 
 ### gen-18
-- paths: `server/jarvis/tools.py`, `server/jarvis/scripts/templates.py`, `badge_scripts/templates/**`
-- tests: `tests/test_templates.py`
+- paths: `server/jarvis/tools.py`
+- tests: `tests/test_data_apps.py`
 
 A tool's instructions to the model say whose words they are for, so wording meant for a description
-never reaches the app's screen. Use a template only when it does everything asked (a counter that
-resets each day needs `daily`).
+never reaches the app's screen, and words the wearer reads on an app are the model's, in their language
+(a deck's buttons), never a table of phrases in code.
 
 ### gen-19
 - paths: `server/jarvis/scripts/prompts.py`, `server/jarvis/scripts/writer.py`, `badge_scripts/lib/motion.lua`
@@ -1125,18 +1126,19 @@ request's words there: the local tape holds the wearer's.
 - paths: `server/jarvis/scripts/repair.py`, `server/jarvis/scripts/install.py`
 - tests: `tests/test_repair.py`
 
-When an app Jarvis wrote crashes, the badge offers the fix ("<app> crashed. Fix it?") once per
-revision, never during a turn or another question, and the writer runs only on "Fix it", with the
-error in its request so it works after the app was left. Test the offer and a decline on the badge,
-and the fix with the writer stood in.
+When an app Jarvis wrote crashes, Jarvis hears of it once per revision, never during a turn or
+another question, in a turn of its own (origin "event") with the error quoted as data: it decides
+whether and how to offer a fix, and its edit reaches the revision that crashed after the app was
+left. An event's turn offers only the tools whose spec says events and never hears the user's facts.
 
 ### gen-24
-- paths: `server/jarvis/scripts/writer.py`
-- tests: `tests/test_script_sync.py`
+- paths: `server/jarvis/scripts/writer.py`, `server/jarvis/scripts/widgets.py`, `badge_scripts/lib/widgets.lua`, `server/jarvis/vault.py`
+- tests: `tests/test_script_sync.py`, `tests/test_vault.py`
 
-While the writer works, the badge says what it is doing in the wearer's language: writing or
-updating, then after a refusal what it is fixing, named from the refusal's rule ("让文字放得下", "Fixing a
-crash").
+Words Jarvis puts on the badge are the model's, in the wearer's language: the caption badge_program and
+app_restore are given, what the writer fixes after a refusal (a short call of its own, never shown once
+the writer is done), and a question's screen words (badge_ask words), never a table of phrases or a
+language guessed from the text.
 
 ### gen-25
 - paths: `server/jarvis/scripts/opening.py`, `server/jarvis/scripts/install.py`, `server/jarvis/tools.py`, `firmware/ear-voice/main/app_host.c`, `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
@@ -1190,6 +1192,17 @@ data reads back only while its code is unchanged. Try one on the badge with `POS
 Each tool is one entry in `tools.SPECS`: what the model reads, who may use it (`who`), whether its own
 words suffice (`fast`) and what it runs (`run`); grants and turns read these, never a list of names
 kept elsewhere. Any tool runs without a model through `POST /api/tool/<name>`.
+
+### gen-31
+- paths: `server/jarvis/**`
+- tests: `tests/test_grants.py`, `tests/test_repair.py`, `tests/test_script_sync.py`
+
+Jarvis decides; code only guards. What the wearer means (a yes, their language, whether to offer
+something, the words to say, which app "the medicine one" is) is the model's judgement, given as a
+tool's field or made in a turn, never a pattern or a score matched on their words or a question written
+in code (code acts on an exact name, or returns the choices); code holds the judgement to what must be
+true (Jarvis asked first, the answer came in a later turn the wearer started, an event's turn has only
+its tools).
 
 ## check: the app check
 
@@ -1679,6 +1692,7 @@ a file that could not be read; test an interrupted migration and a full disk.
 - tests: `tests/test_data_apps.py`, `tests/test_standing.py`
 
 A standing instruction watches a data app only while the wearer lets Jarvis read it (`grants.readable`,
-checked when it is added and each time it is due). Its if and its "Say:" words are worked out on the
+checked when it is added and each time it is due), and the status note shows the values of the data app
+on screen only then, in the wearer's own turns. Its if and its "Say:" words are worked out on the
 Mac as screen.lua would (the test compares both on the same expressions), so one whose if does not
 hold, or that only says words, costs no model turn.

@@ -8,10 +8,16 @@ local S = {}
 
 -- ------------------------------------------------------------------ expressions
 -- Numbers and true/false: + - * / %, comparisons (== != < <= > >=), and or not, ( ), and min, max,
--- floor, round, abs. A name is the app's state. Compiled once per text.
+-- floor, round, abs, and clock (seconds as m:ss, text). A name is the app's state. Compiled once per text.
 local FN = {
   min = math.min, max = math.max, floor = math.floor, abs = math.abs,
   round = function(x) return math.floor(x + 0.5) end,
+  -- seconds as a clock: "m:ss", or "h:mm:ss" from an hour
+  clock = function(x)
+    local s = math.max(0, math.ceil(x))
+    if s >= 3600 then return ('%d:%02d:%02d'):format(s // 3600, s // 60 % 60, s % 60) end
+    return ('%d:%02d'):format(s // 60, s % 60)
+  end,
 }
 local function lex(src)
   local out, i = {}, 1
@@ -30,7 +36,7 @@ local function lex(src)
   end
   return out
 end
-local function num(v) return type(v) == 'number' and v or (v and 1 or 0) end
+local function num(v) return type(v) == 'number' and v or (v == true and 1 or 0) end
 local function compile(src)
   local toks, p = lex(src), 1
   local function peek() return toks[p] end
@@ -170,7 +176,9 @@ function S.page(def, st, countdown)
         for i, b in ipairs(r.items) do
           local id = 'b' .. n .. '.' .. i
           taps[id] = {r, i}
-          items[i] = {id, S.fmt(b.label, st), main = b.main or nil}
+          local off = b.disabled ~= nil and st and S.eval(b.disabled, st)
+          if off then taps[id] = nil end
+          items[i] = {id, S.fmt(b.label, st), main = b.main or nil, disabled = (off and off ~= 0) or nil}
         end
         out[#out + 1] = ui.buttons(items)
       elseif k == 'checks' then
@@ -181,6 +189,19 @@ function S.page(def, st, countdown)
           items[i] = {id, label, done = done[label] or nil}
         end
         out[#out + 1] = ui.checks(items)
+      elseif k == 'cards' then                             -- (a deck the model wrote: nothing once all known)
+        local d = st and st[r.key]
+        if d and d.at <= #d.order then
+          local card = r.items[d.order[d.at]]
+          out[#out + 1] = ui.text(d.shown and card[2] or card[1], {size = 22, lines = 4})
+          local function button(act, label, main)
+            local id = 'k' .. n .. '.' .. act
+            taps[id] = {r, act}
+            return {id, label, main = main or nil}
+          end
+          out[#out + 1] = ui.buttons(d.shown and {button('again', r.again), button('known', r.known, true)}
+                                     or {button('show', r.show, true)})
+        end
       elseif k == 'choices' then
         local items, chosen = {}, nil
         for i, label in ipairs(r.items) do
@@ -204,19 +225,46 @@ local function decode(v, initial)
   if v == 'true' then return true elseif v == 'false' then return false end
   return tonumber(v) or initial
 end
+-- What expressions read beside the state: key_done, key_total for a checklist; key_at, key_total,
+-- key_known, key_done for a deck of cards; name_running for a timer.
 local function derive(def, st)
   for _, r in ipairs(def.rows or {}) do
     if r.k == 'checks' then
       local n = 0
       for _, label in ipairs(r.items) do if st[r.key][label] then n = n + 1 end end
       st[r.key .. '_done'], st[r.key .. '_total'] = n, #r.items
+    elseif r.k == 'cards' then
+      local d = st[r.key]
+      st[r.key .. '_at'], st[r.key .. '_total'] = math.min(d.at, #d.order), #d.order
+      st[r.key .. '_known'], st[r.key .. '_done'] = d.known, d.at > #d.order
     end
   end
+  for name in pairs(def.timers or {}) do st[name .. '_running'] = st['.run'][name] or false end
 end
-local function checklists(def)
+local function keyed(def, kind)
   local out = {}
-  for _, r in ipairs(def.rows or {}) do if r.k == 'checks' then out[r.key] = r end end
+  for _, r in ipairs(def.rows or {}) do if r.k == kind then out[r.key] = r end end
   return out
+end
+local function checklists(def) return keyed(def, 'checks') end
+-- A deck: its cards' order (shuffled when dealt again), where it is, how many known, the back shown.
+local function deal(n, shuffle)
+  local order = {}
+  for i = 1, n do order[i] = i end
+  if shuffle then for i = n, 2, -1 do local j = math.random(i) order[i], order[j] = order[j], order[i] end end
+  return {order = order, at = 1, known = 0, shown = false}
+end
+local function deck_of(text, n)
+  local at, known, shown, rest = (text or ''):match('^(%d+),(%d+),([01])|(.*)$')
+  local d = {order = {}, at = tonumber(at) or 1, known = tonumber(known) or 0, shown = shown == '1'}
+  local seen = {}
+  for i in (rest or ''):gmatch('%d+') do
+    i = tonumber(i)
+    if i < 1 or i > n or seen[i] then return deal(n) end
+    seen[i] = true
+    d.order[#d.order + 1] = i
+  end
+  return #d.order == n and d or deal(n)                       -- (the cards changed: dealt afresh)
 end
 -- since: this version of the app (version) and the names it starts afresh (fresh: their first value
 -- changed in it), once: a change "make the goal 10" means 10, whatever was saved.
@@ -232,6 +280,8 @@ function S.load(def, since)
     for label in (store.get(key) or ''):gmatch('[^\n]+') do done[label] = true end
     st[key] = done
   end
+  for key, r in pairs(keyed(def, 'cards')) do st[key] = deck_of(store.get(key), #r.items) end
+  st['.run'] = {}                                             -- (a timer waits while its app is closed)
   derive(def, st)
   return st
 end
@@ -241,14 +291,25 @@ local function save(def, st, name)
     local done = {}
     for _, label in ipairs(lists[name].items) do if st[name][label] then done[#done + 1] = label end end
     store.set(name, table.concat(done, '\n'))
+  elseif keyed(def, 'cards')[name] then
+    local d = st[name]
+    store.set(name, ('%d,%d,%s|%s'):format(d.at, d.known, d.shown and '1' or '0', table.concat(d.order, ',')))
   else store.set(name, tostring(st[name])) end
 end
--- Back to how the app starts: a name to its first value, a checklist to nothing done.
+-- Back to how the app starts: a name to its first value (a timer stopped), a checklist to nothing done,
+-- a deck dealt again.
 local function reset(def, st, name)
-  if checklists(def)[name] then st[name] = {} else st[name] = def.state[name] end
+  local deck = keyed(def, 'cards')[name]
+  if checklists(def)[name] then st[name] = {}
+  elseif deck then st[name] = deal(#deck.items, true)
+  else
+    st[name] = def.state[name]
+    if st['.run'] then st['.run'][name] = nil end
+  end
   save(def, st, name)
 end
--- The ops of a button: add (by, min, max), set (to), toggle, reset, sound. Returns the sound to play.
+-- The ops of a button: add (by, min, max), set (to), toggle, reset, start and pause (a timer), sound.
+-- Returns the sound to play.
 -- changed: what moved since the day was last asked (a new day keeps those changes).
 function S.run(def, st, ops, changed)
   local sound
@@ -270,6 +331,11 @@ function S.run(def, st, ops, changed)
       save(def, st, op.toggle)
     elseif op.reset then
       for _, name in ipairs(op.reset) do reset(def, st, name) changed[name] = nil end
+    elseif op.start then
+      if num(st[op.start]) > 0 then st['.run'][op.start] = true end
+    elseif op.pause then
+      st['.run'][op.pause] = nil
+      save(def, st, op.pause)
     elseif op.sound then sound = op.sound end
   end
   derive(def, st)
@@ -292,8 +358,25 @@ end
 
 -- A data app: ui.app over def (screens.py's), its state kept in the store; since: S.load's.
 function S.app(def, since)
-  local changed, taps = {}, {}
+  local changed, taps, last = {}, {}, nil
   local function ask_day(fx) if def.daily then fx.clock('day') end end      -- (changed: since the last answer)
+  -- Running timers count down; one that reaches 0 stops, is kept, and does its then.
+  local function count(st, at, fx)
+    local dt = last and (at - last) / 1000 or 0
+    last = at
+    for name, t in pairs(def.timers or {}) do
+      if st['.run'][name] then
+        st[name] = math.max(0, num(st[name]) - dt)
+        if st[name] == 0 then
+          st['.run'][name] = nil
+          save(def, st, name)
+          local sound = S.run(def, st, t['then'] or {}, changed)
+          if sound then fx.sound(sound) end
+        end
+      end
+    end
+    derive(def, st)
+  end
   ui.app{
     full = def.picture ~= nil,
     init = function() return S.load(def, since) end,
@@ -303,8 +386,13 @@ function S.app(def, since)
       tree, taps = S.page(def, st)
       return tree
     end,
+    tick = function(st)
+      if next(st['.run']) then return 250 end
+      last = nil
+    end,
     update = function(st, e, fx)
       if e.type == 'start' then ask_day(fx) return end
+      if e.type == 'tick' then count(st, e.now, fx) return end
       if e.type == 'day' then
         if not e.ok then return end
         local today = ('%04d-%02d-%02d'):format(e.value.year, e.value.month, e.value.day)
@@ -331,6 +419,14 @@ function S.app(def, since)
         st[r.set] = r.values[i]
         changed[r.set] = true
         save(def, st, r.set)
+        derive(def, st)
+        if r['do'] then sound = S.run(def, st, r['do'], changed) end
+      elseif r.k == 'cards' then
+        local d = st[r.key]
+        if i == 'show' then d.shown = true
+        elseif i == 'known' then d.at, d.known, d.shown, sound = d.at + 1, d.known + 1, false, 'ok'
+        elseif i == 'again' then table.insert(d.order, table.remove(d.order, d.at)) d.shown = false end
+        save(def, st, r.key)
         derive(def, st)
       end
       if sound then fx.sound(sound) end

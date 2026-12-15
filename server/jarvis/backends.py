@@ -99,6 +99,10 @@ class LLM:
         try:
             return await self.stream_once(messages, tools, heard, stats, overrides)
         except RuntimeError as e:
+            if not said and not self.c.get("_no_usage") and "stream_options" in str(e):
+                log.warning("the LLM service takes no stream_options: token use goes unrecorded from now on")
+                self.c["_no_usage"] = True
+                return await self.stream(messages, tools, on_text, stats, overrides)
             if said or self.c.get("_fixed_temperature") or not _FIXED_TEMPERATURE.search(str(e)):
                 raise
             log.warning("the LLM service takes no temperature: sending none from now on")
@@ -108,7 +112,8 @@ class LLM:
     async def stream_once(self, messages, tools, on_text, stats=None, overrides=None):
         """Streaming chat completion. Visible text is passed to on_text(str) as it arrives.
         Returns (full visible text, list of tool calls). stats, if given, gets reasoning_chars and the
-        reasoning text when the service sends it.
+        reasoning text when the service sends it, and the tokens it billed: prompt (of them cached: the
+        prefix it had seen) and out.
         overrides: request fields that replace the configured ones (temperature, max_tokens)."""
         body = {
             "model": self.c["model"],
@@ -119,6 +124,8 @@ class LLM:
         }
         if tools:
             body["tools"] = tools
+        if not self.c.get("_no_usage"):
+            body["stream_options"] = {"include_usage": True}     # (what a turn costs: the last chunk says)
         body.update(self.c.get("extra") or {})
         body.update(overrides or {})
         self._limit_field(body)
@@ -150,6 +157,11 @@ class LLM:
                     continue
                 if chunk.get("error"):
                     raise RuntimeError(f"LLM error: {chunk['error']}")
+                usage = chunk.get("usage")
+                if stats is not None and isinstance(usage, dict):
+                    stats["prompt"] = usage.get("prompt_tokens") or 0
+                    stats["cached"] = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+                    stats["out"] = usage.get("completion_tokens") or 0
                 for ch in chunk.get("choices") or []:
                     finish = ch.get("finish_reason") or finish
                     d = ch.get("delta") or {}
