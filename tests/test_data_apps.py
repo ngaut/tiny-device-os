@@ -69,6 +69,10 @@ APPS = {
         {"dots": "minutes >= goal"},
         {"chart": "minutes"},
         {"buttons": [{"label": "+5 ({minutes})", "main": True, "do": [{"add": "minutes", "by": 5}]}]}]},
+    "Shopping": {"title": "Shopping", "rows": [
+        {"checks": ["Milk", "Bread"], "key": "shop", "open": True},
+        {"note": "{shop_done} of {shop_total} in the basket"},
+        {"buttons": [{"label": "Clear done", "do": [{"clear_done": "shop"}]}]}]},
     "Joke": {"title": "A joke", "rows": [{"text": "Why do programmers prefer dark mode? Because light attracts "
                                                   "bugs, and nobody wants more of those on a Monday morning."}]},
 }
@@ -368,6 +372,27 @@ class OnScreen(unittest.IsolatedAsyncioTestCase):
 
 class Doing(unittest.IsolatedAsyncioTestCase):
     """badge_app do: what the wearer said, done in a data app as their taps would."""
+
+    def test_an_open_list(self):
+        shop = {"title": "Shopping", "rows": [{"checks": [], "key": "shop", "open": True},
+                                              {"buttons": [{"label": "Clear", "do": [{"clear_done": "shop"}]}]}]}
+        S.app_of(shop)
+        self.assertEqual(S.voice_ops(shop, [{"add_item": "shop", "item": "Oat milk"}, {"check": "shop", "item": "Eggs"}]),
+                         [{"add_item": "shop", "item": "Oat milk"}, {"check": "shop", "item": "Eggs", "to": True}])
+        for ops, why in (([{"add_item": "list", "item": "x"}], "add_item names an open list"),
+                         ([{"add_item": "shop", "item": "x" * 40}], "too long"),
+                         ([{"add_item": "shop", "item": "x", "to": True}], "is .add_item, item.")):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                S.voice_ops(shop, ops)
+        with self.assertRaisesRegex(ValueError, "add_item names an open list"):
+            S.voice_ops(APPS["Chores"], [{"add_item": "chores", "item": "Walk"}])
+        with self.assertRaisesRegex(ValueError, "1 to 20 items"):
+            S.app_of({"rows": [{"checks": [], "key": "c"}]})
+        self.assertEqual(S.state_of(shop, {"shop": "+Milk\n-Eggs\n-Tea"}), {"shop_done": 1, "shop_total": 3})
+        self.assertEqual(S.state_of(shop, {}), {"shop_done": 0, "shop_total": 0})
+        daily = dict(shop, daily=["shop"])
+        self.assertEqual(S.state_of(daily, {".day": "2026-12-14", "shop": "+Milk\n-Eggs"}, today="2026-12-15"),
+                         {"shop_done": 0, "shop_total": 2})
 
     def test_actions_checked_against_the_app(self):
         water, chores = APPS["Water"], APPS["Chores"]

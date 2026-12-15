@@ -160,7 +160,8 @@ local function tapdef(d, label, st)
   local _, taps = S.page(d, st)
   for id, t in pairs(taps) do
     local r, i = t[1], t[2]
-    local name = type(i) == 'string' and r[i] or (r.items[i].label or r.items[i])
+    local items = r.k == 'checks' and S.items(r, st) or r.items
+    local name = type(i) == 'string' and r[i] or (items[i].label or items[i])
     if name == label then app.update(st, {tap = id}, fx) return end
   end
   error('no control ' .. label)
@@ -222,6 +223,33 @@ app.update(s, {type = 'command', name = 'change', args = {{check = 'chores', ite
 eq(kept.chores, '', 'to = false undoes an item')
 eq(app.update(s, {type = 'command', name = 'change', args = 'test'}, fx).error, 'no actions', 'junk changes nothing')
 eq(S.app({state = {}, picture = {}, bg = 'black'}) == nil and app.commands, nil, 'a drawing offers none')
+
+-- ---------------------------------------------------------------- an open list: the wearer's own items
+kept = {}
+local ldef = {state = {}, daily = {},
+              rows = {{k = 'checks', items = {'Milk'}, key = 'shop', open = true},
+                      {k = 'buttons', items = {{label = 'Clear', ['do'] = {{clear_done = 'shop'}}}}}}}
+S.app(ldef)
+s = app.init()
+eq(table.concat(S.items(ldef.rows[1], s), ','), 'Milk', 'nothing saved: its first items')
+local function change(...) return app.update(s, {type = 'command', name = 'change', args = {...}}, fx) end
+said = change({add_item = 'shop', item = 'Eggs'}, {add_item = 'shop', item = 'Milk'}, {check = 'shop', item = 'Milk'})
+eq(table.concat(S.items(ldef.rows[1], s), ','), 'Milk,Eggs', 'added once each')
+eq(kept.shop, '+Milk\n-Eggs', 'kept with what is done')
+eq(said.shop, '+Milk\n-Eggs', 'and told back to Jarvis')
+eq(s.shop_done .. '/' .. s.shop_total, '1/2', 'counted')
+tapdef(ldef, 'Clear', s)
+eq(kept.shop, '-Eggs', 'clear_done takes what is done off')
+change({remove_item = 'shop', item = 'Eggs'})
+eq(kept.shop, '', 'remove_item takes one off')
+for i = 1, S.LIST_MOST do change({add_item = 'shop', item = 'i' .. i}) end
+change({check = 'shop', item = 'i3'})
+change({add_item = 'shop', item = 'more'})
+local now_items = S.items(ldef.rows[1], s)
+eq(#now_items .. ' ' .. now_items[#now_items], S.LIST_MOST .. ' more', 'full: a done item makes room')
+eq(change({add_item = 'shop', item = 'too many'}).error, 'the list is full (30 items)', 'full of things to do: refused')
+s = S.load(ldef)
+eq(#S.items(ldef.rows[1], s), S.LIST_MOST, 'the items come back from the store')
 
 -- ---------------------------------------------------------------- days kept (history)
 kept = {}

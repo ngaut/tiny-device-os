@@ -322,8 +322,12 @@ def state_of(app, data, today=None):
         if kept:                                     # (S.record: the day that ended joins the days kept)
             line = " ".join([data[".day"]] + [str(data.get(h, (app.get("state") or {}).get(h))).lower() for h in kept])
             data[".h"] = (str(data.get(".h") or "").strip() + "\n" + line).strip()
+        opened = {r.get("key") for r in app.get("rows") or () if isinstance(r, dict) and r.get("open") is True}
         for name in app["daily"]:
-            data.pop(name, None)
+            if name in opened and data.get(name) is not None:     # (an open list: its items stay, none done)
+                data[name] = "\n".join("-" + line[1:] for line in str(data[name]).split("\n") if line[1:])
+            else:
+                data.pop(name, None)
     st = {}
     for name, first in (app.get("state") or {}).items():
         v = data.get(name)
@@ -335,7 +339,12 @@ def state_of(app, data, today=None):
             except (TypeError, ValueError):
                 st[name] = first
     for r in app.get("rows") or ():
-        if isinstance(r, dict) and "checks" in r and isinstance(r.get("key"), str):
+        if isinstance(r, dict) and "checks" in r and isinstance(r.get("key"), str) and r.get("open") is True:
+            raw = data.get(r["key"])                   # ("+milk" done, "-eggs" to do; nothing saved: its seeds)
+            marks = ([line[0] for line in str(raw).split("\n") if line[:1] in ("+", "-") and line[1:]]
+                     if raw is not None else ["-"] * len(r["checks"]))
+            st[r["key"] + "_done"], st[r["key"] + "_total"] = marks.count("+"), len(marks)
+        elif isinstance(r, dict) and "checks" in r and isinstance(r.get("key"), str):
             done = set(str(data.get(r["key"]) or "").split("\n"))
             st[r["key"] + "_done"] = sum(1 for item in r["checks"] if item in done)
             st[r["key"] + "_total"] = len(r["checks"])
@@ -371,7 +380,7 @@ SHOWN = "0000"                      # what an {expression} is counted as, when a
 TAKES = {"text": {"color"}, "note": {"color"}, "big": {"color"}, "stat": {"value"}, "list": set(),
          "ring": {"text", "color"}, "bar": {"color"}, "chart": {"labels", "line"}, "dots": set(),
          "countdown": {"say_at_end", "color"}}
-APP_TAKES = {"buttons": set(), "checks": {"key"}, "choices": {"set", "values", "do"},
+APP_TAKES = {"buttons": set(), "checks": {"key", "open"}, "choices": {"set", "values", "do"},
              "cards": {"key", "show", "known", "again"}}
 KINDS = (*TAKES, *APP_TAKES)
 SOUNDS = ("tick", "ok", "win", "chime", "beep", "error", "lose", "alarm")
@@ -432,10 +441,11 @@ def _ops(ops, what, rules):
     out = []
     for j, op in enumerate(ops, 1):
         w = f"{what} action {j}"
-        verbs = [k for k in ("add", "set", "toggle", "reset", "start", "pause", "sound") if isinstance(op, dict) and k in op]
+        verbs = [k for k in ("add", "set", "toggle", "reset", "start", "pause", "clear_done", "sound")
+                 if isinstance(op, dict) and k in op]
         if len(verbs) != 1:
             raise ValueError(f"{w} is one of {{add, by, min, max}}, {{set, to}}, {{toggle}}, {{reset: [names]}}, "
-                             "{start: timer}, {pause: timer}, {sound}")
+                             "{start: timer}, {pause: timer}, {clear_done: checklist}, {sound}")
         verb = verbs[0]
         extra = sorted(set(op) - {verb} - ({"by", "min", "max"} if verb == "add" else {"to"} if verb == "set" else set()))
         if extra:
@@ -463,6 +473,9 @@ def _ops(ops, what, rules):
                                                        for x in v):
                 raise ValueError(f"{w}: reset is a list of state names, checklist keys and deck keys")
             d["reset"] = v
+        elif verb == "clear_done":
+            if v not in rules.lists:
+                raise ValueError(f"{w}: clear_done names a checklist's key ({', '.join(sorted(rules.lists)) or 'the app has none'})")
         elif verb in ("start", "pause"):
             if v not in rules.timers:
                 raise ValueError(f"{w}: {verb} names a timer ({', '.join(sorted(rules.timers)) or 'the app has none'})")
@@ -576,13 +589,18 @@ def row_of(r, i, rules):
         out["items"] = items
         return out, 44
     if k == "checks":
-        if not isinstance(v, list) or not 1 <= len(v) <= 20:
-            raise ValueError(f"{what} is a list of 1 to 20 items")
-        out["items"] = [_text(x, f"{what} item {j}", 28) for j, x in enumerate(v, 1)]
+        is_open = r.get("open") is True                # (an open list: the wearer adds items, badge_app do)
+        if r.get("open") not in (None, True, False):
+            raise ValueError(f"{what}: open is true (the user adds and removes items) or left out")
+        if not isinstance(v, list) or not (0 if is_open else 1) <= len(v) <= 20:
+            raise ValueError(f"{what} is a list of {'0' if is_open else '1'} to 20 items")
+        out["items"] = [item_of(x, f"{what} item {j}") for j, x in enumerate(v, 1)]
         if len(set(out["items"])) != len(out["items"]):
             raise ValueError(f"{what}: each item once")
         out["key"] = r.get("key")
-        return out, min(3, len(v)) * 44
+        if is_open:
+            out["open"] = True
+        return out, (3 if is_open else min(3, len(v))) * 44
     if k == "cards":                # a deck: the model's cards and its own words for the buttons
         if not isinstance(v, list) or not 1 <= len(v) <= 50 or any(not isinstance(c, list) or len(c) != 2 for c in v):
             raise ValueError(f"{what} is a list of 1 to 50 cards, each [front, back]")
@@ -657,6 +675,14 @@ def _head(args, more):
     return s
 
 
+LIST_MOST = 30                      # items an open list holds (screen.lua S.LIST_MOST)
+
+
+def item_of(v, what):
+    """A checklist's item: one line, up to 28 units, drawable."""
+    return _text(v, what, 28)
+
+
 def voice_ops(app, ops):
     """The actions Jarvis runs on a data app for the wearer's words ("I drank two glasses"), checked
     against that app (its definition, as definition_of gives it): a button's actions, or {check: key,
@@ -664,6 +690,7 @@ def voice_ops(app, ops):
     state = app.get("state") or {}
     rows = [r for r in app.get("rows") or [] if isinstance(r, dict)]
     items = {r.get("key"): [str(x) for x in r["checks"]] for r in rows if isinstance(r.get("checks"), list)}
+    opened = {r.get("key") for r in rows if isinstance(r.get("checks"), list) and r.get("open") is True}
     decks = [r.get("key") for r in rows if "cards" in r]
     numbers = [n for n, v in state.items() if not isinstance(v, bool)]
     rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], items, decks,
@@ -674,11 +701,21 @@ def voice_ops(app, ops):
         raise ValueError("do is a list of 1 to 8 actions")
     out = []
     for j, op in enumerate(ops, 1):
-        if isinstance(op, dict) and "check" in op:
+        verb = next((v for v in ("add_item", "remove_item") if isinstance(op, dict) and v in op), None)
+        if verb:                                     # (an open list's items: the user's own words)
+            w, key = f"action {j}", op.get(verb)
+            if key not in opened:
+                raise ValueError(f"{w}: {verb} names an open list's key ({', '.join(sorted(opened)) or 'the app has none: a checklist with open: true'})")
+            if set(op) - {verb, "item"}:
+                raise ValueError(f"{w} is {{{verb}, item}}")
+            out.append({verb: key, "item": item_of(op.get("item"), f"{w} item")})
+        elif isinstance(op, dict) and "check" in op:
             w, key = f"action {j}", op.get("check")
             if key not in items:
                 raise ValueError(f"{w}: check names a checklist's key ({', '.join(sorted(items)) or 'the app has none'})")
-            if op.get("item") not in items[key]:
+            if key in opened:
+                op = dict(op, item=item_of(op.get("item"), f"{w} item"))
+            elif op.get("item") not in items[key]:
                 raise ValueError(f"{w}: item is one of {key}'s items, as written: {', '.join(items[key])}")
             extra = sorted(set(op) - {"check", "item", "to"})
             if extra or not isinstance(op.get("to", True), bool):

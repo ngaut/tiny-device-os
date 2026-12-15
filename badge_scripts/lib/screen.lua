@@ -5,6 +5,13 @@
 -- the app), so a screen kept as an app looks the same, and an app is changed by changing its data.
 local ui = use 'ui'
 local S = {}
+S.LIST_MOST = 30                       -- items an open list holds (each up to 28 letters: within the store)
+-- A checklist's items: its own, or an open list's as the wearer added them (st['.lists'], kept in the
+-- store as "+milk" done and "-eggs" to do, a line each).
+function S.items(r, st)
+  if r.open and st and st['.lists'] then return st['.lists'][r.key] end
+  return r.items
+end
 
 -- ------------------------------------------------------------------ expressions
 -- Numbers and true/false: + - * / %, comparisons (== != < <= > >=), and or not, ( ), and min, max,
@@ -198,7 +205,7 @@ function S.page(def, st, countdown)
         out[#out + 1] = ui.buttons(items)
       elseif k == 'checks' then
         local items, done = {}, st and st[r.key] or {}
-        for i, label in ipairs(r.items) do
+        for i, label in ipairs(S.items(r, st)) do
           local id = 'c' .. n .. '.' .. i
           taps[id] = {r, i}
           items[i] = {id, label, done = done[label] or nil}
@@ -245,9 +252,9 @@ end
 local function derive(def, st)
   for _, r in ipairs(def.rows or {}) do
     if r.k == 'checks' then
-      local n = 0
-      for _, label in ipairs(r.items) do if st[r.key][label] then n = n + 1 end end
-      st[r.key .. '_done'], st[r.key .. '_total'] = n, #r.items
+      local n, items = 0, S.items(r, st)
+      for _, label in ipairs(items) do if st[r.key][label] then n = n + 1 end end
+      st[r.key .. '_done'], st[r.key .. '_total'] = n, #items
     elseif r.k == 'cards' then
       local d = st[r.key]
       st[r.key .. '_at'], st[r.key .. '_total'] = math.min(d.at, #d.order), #d.order
@@ -336,9 +343,23 @@ function S.load(def, since)
     store.set('.v', since.version)
   end
   for name, initial in pairs(def.state or {}) do st[name] = decode(store.get(name), initial) end
-  for key in pairs(checklists(def)) do
-    local done = {}
-    for label in (store.get(key) or ''):gmatch('[^\n]+') do done[label] = true end
+  st['.lists'] = {}
+  for key, r in pairs(checklists(def)) do
+    local done, raw = {}, store.get(key)
+    if r.open then
+      local list = {}
+      if raw == nil then for i, label in ipairs(r.items) do list[i] = label end end
+      for line in (raw or ''):gmatch('[^\n]+') do
+        local mark, label = line:sub(1, 1), line:sub(2)
+        if label ~= '' and (mark == '+' or mark == '-') and #list < S.LIST_MOST then
+          list[#list + 1] = label
+          if mark == '+' then done[label] = true end
+        end
+      end
+      st['.lists'][key] = list
+    else
+      for label in (raw or ''):gmatch('[^\n]+') do done[label] = true end
+    end
     st[key] = done
   end
   for key, r in pairs(keyed(def, 'cards')) do st[key] = deck_of(store.get(key), #r.items) end
@@ -349,7 +370,11 @@ function S.load(def, since)
 end
 local function save(def, st, name)
   local lists = checklists(def)
-  if lists[name] then
+  if lists[name] and lists[name].open then
+    local lines = {}
+    for _, label in ipairs(S.items(lists[name], st)) do lines[#lines + 1] = (st[name][label] and '+' or '-') .. label end
+    store.set(name, table.concat(lines, '\n'))
+  elseif lists[name] then
     local done = {}
     for _, label in ipairs(lists[name].items) do if st[name][label] then done[#done + 1] = label end end
     store.set(name, table.concat(done, '\n'))
@@ -374,7 +399,7 @@ end
 -- Returns the sound to play.
 -- changed: what moved since the day was last asked (a new day keeps those changes).
 function S.run(def, st, ops, changed)
-  local sound
+  local sound, refused
   for _, op in ipairs(ops) do
     if op.add then
       local v = num(st[op.add]) + num(S.eval(op.by or 1, st))
@@ -401,16 +426,42 @@ function S.run(def, st, ops, changed)
     elseif op.check then                                     -- (Jarvis, for the wearer's words: an item done)
       local list = checklists(def)[op.check]
       if list and type(st[op.check]) == 'table' then
-        for _, label in ipairs(list.items) do
+        for _, label in ipairs(S.items(list, st)) do
           if label == op.item then st[op.check][label] = op.to ~= false or nil end
         end
         changed[op.check] = true
         save(def, st, op.check)
       end
+    elseif op.add_item or op.remove_item or op.clear_done then   -- (an open list: the wearer's own items)
+      local key = op.add_item or op.remove_item or op.clear_done
+      local r, list = checklists(def)[key], st['.lists'][key]
+      if r and list then
+        if op.add_item then
+          local have = false
+          for _, label in ipairs(list) do have = have or label == op.item end
+          if not have and #list >= S.LIST_MOST then              -- (full: what is done makes room)
+            for i, label in ipairs(list) do
+              if st[key][label] then table.remove(list, i) st[key][label] = nil break end
+            end
+          end
+          if not have and #list < S.LIST_MOST then list[#list + 1] = op.item
+          elseif not have then refused = ('the list is full (%d items)'):format(S.LIST_MOST) end
+        else
+          for i = #list, 1, -1 do
+            local label = list[i]
+            if (op.remove_item and label == op.item) or (op.clear_done and st[key][label]) then
+              table.remove(list, i)
+              st[key][label] = nil
+            end
+          end
+        end
+        changed[key] = true
+        save(def, st, key)
+      elseif r and op.clear_done then reset(def, st, key) end    -- (a list of its own items: all undone)
     elseif op.sound then sound = op.sound end
   end
   derive(def, st)
-  return sound
+  return sound, refused
 end
 -- A new day: each daily name back to its start, plus what changed since the day was asked.
 function S.new_day(def, st, changed)
@@ -475,10 +526,17 @@ function S.app(def, since)
       if e.type == 'tick' then count(st, e.now, fx) return end
       if e.type == 'command' then                    -- (Jarvis's actions, checked against this app)
         if e.name ~= 'change' or type(e.args) ~= 'table' or #e.args == 0 then return {error = 'no actions'} end
-        local sound = S.run(def, st, e.args, changed)
+        local sound, refused = S.run(def, st, e.args, changed)
         if sound then fx.sound(sound) end
         ask_day(fx)
-        return shown(st)
+        if refused then return {error = refused} end
+        local out = shown(st)
+        for key, list in pairs(st['.lists']) do                  -- (an open list: what is on it now)
+          local lines = {}
+          for _, label in ipairs(list) do lines[#lines + 1] = (st[key][label] and '+' or '-') .. label end
+          out[key] = table.concat(lines, '\n')
+        end
+        return out
       end
       if e.type == 'day' then
         if not e.ok then return end
@@ -499,7 +557,8 @@ function S.app(def, since)
       local sound
       if r.k == 'buttons' then sound = S.run(def, st, r.items[i]['do'] or {}, changed)
       elseif r.k == 'checks' then
-        local label = r.items[i]
+        local label = S.items(r, st)[i]
+        if label == nil then return end
         st[r.key][label] = not st[r.key][label] or nil
         changed[r.key] = true
         save(def, st, r.key)

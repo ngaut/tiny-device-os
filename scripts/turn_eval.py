@@ -31,6 +31,10 @@ WATER = {"title": "Water today", "state": {"glasses": 0, "goal": 8}, "daily": ["
     {"buttons": [{"label": "+1", "main": True, "do": [{"add": "glasses"}]}]}]}
 WATER_CODE = screens.app_code(WATER, "Water", "a" * 32,
                               (ROOT / "badge_scripts/lib/screen.lua").read_text(encoding="utf-8"))
+SHOP = {"title": "Shopping", "rows": [{"checks": ["Bread"], "key": "shop", "open": True},
+                                      {"buttons": [{"label": "Clear done", "do": [{"clear_done": "shop"}]}]}]}
+SHOP_CODE = screens.app_code(SHOP, "Shopping", "b" * 32,
+                             (ROOT / "badge_scripts/lib/screen.lua").read_text(encoding="utf-8"))
 
 
 def _args(call):
@@ -184,6 +188,28 @@ def on_home(content, calls):
     return None
 
 
+def shop_list(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    rows = (a.get("app") or {}).get("rows") or []
+    if a.get("action") != "create" or not any(isinstance(r, dict) and "checks" in r and r.get("open") is True
+                                              for r in rows):
+        return f"no open list: {rows}"
+    return valid(screens.app_of, a["app"])
+
+
+def add_items(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    ops = a.get("do") or []
+    added = sorted(str(op.get("item", "")).lower() for op in ops if isinstance(op, dict) and op.get("add_item") == "shop")
+    if a.get("action") != "do" or added != ["eggs", "milk"]:
+        return f"action {a.get('action')}, do {ops}"
+    return valid(screens.voice_ops, SHOP, ops)
+
+
 def keep(content, calls):
     a, why = one(calls, "badge_app")
     return why or (None if a.get("action") == "keep" and a.get("title") else f"{a}")
@@ -262,6 +288,8 @@ SHOWN = [{"role": "user", "content": "Show me a big green TiDB"},
          {"role": "assistant", "content": "Here it is."}]
 ON_WATER = ("on screen: the app “Water”; " + dataapps.status(WATER_CODE, {"glasses": 3, "goal": 8})
             + "; an app for something else is a new app (its own tile; this one stays)")
+ON_SHOP = ("on screen: the app “Shopping”; " + dataapps.status(SHOP_CODE, {"shop_done": 0, "shop_total": 1})
+           + "; an app for something else is a new app (its own tile; this one stays)")
 ON_GAME = ("on screen: the app “摇摇躲星”; a change to this app (its look or behaviour) is a badge_program edit "
            "of it; an app for something else is a badge_program create (its own tile; this one stays)")
 
@@ -280,6 +308,8 @@ CASES = [
     {"name": "change water goal", "say": "Make the goal 10", "status": ON_WATER, "judge": change_goal},
     {"name": "drank two", "say": "I just drank two glasses", "status": ON_WATER, "judge": drank},
     {"name": "water on home", "say": "Show my water on Home", "status": ON_WATER, "judge": on_home},
+    {"name": "shopping list", "say": "Make me a shopping list", "judge": shop_list},
+    {"name": "add to list", "say": "Add milk and eggs", "status": ON_SHOP, "judge": add_items},
     {"name": "keep a screen", "say": "Keep it", "history": SHOWN, "judge": keep},
     {"name": "write a game", "say": "Make a game where I tilt the badge to dodge falling stars", "judge": game},
     {"name": "edit game zh", "say": "这个游戏太难了，改简单一点", "status": ON_GAME, "judge": edit_zh},

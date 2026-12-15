@@ -130,7 +130,9 @@ SPECS = {
             "do": {"type": "array", "items": {"type": "object"}, "description":
                    "do: the actions, as a button's (names from the app's state): [{\"add\": \"glasses\", \"by\": 2}], "
                    "[{\"set\": \"goal\", \"to\": 10}], [{\"toggle\": \"done\"}], [{\"start\": \"left\"}], or "
-                   "[{\"check\": \"morning\", \"item\": \"Stretch\"}] (a checklist item done; \"to\": false undoes it)"},
+                   "[{\"check\": \"morning\", \"item\": \"Stretch\"}] (a checklist item done; \"to\": false undoes it), "
+                   "[{\"add_item\": \"shop\", \"item\": \"Milk\"}] or remove_item (an open list's items, in the "
+                   "user's words)"},
             "app": {"type": "object", "description":
                     "create, change: the app as data. Examples. A counter: {\"title\": \"Water\", \"state\": "
                     "{\"glasses\": 0, \"goal\": 8}, \"daily\": [\"glasses\"], \"rows\": [{\"ring\": \"glasses / "
@@ -156,13 +158,15 @@ SPECS = {
                                    "name_running while it runs, and does then at 0"},
                         "rows": {"type": "array", "items": {"type": "object"}, "description":
                                  "as badge_show's (no countdown), plus {buttons: [{label, do: [actions], main: true, "
-                                 "disabled: expression}]} (1 to 3), {checks: [items], key}, {choices: [labels], set: "
+                                 "disabled: expression}]} (1 to 3), {checks: [items], key} (open: true for a list the "
+                                 "user adds to, as shopping or to-do: items may start empty), {choices: [labels], set: "
                                  "name, values: [numbers], do: [actions]}, {cards: [[front, back]], key, show, known, "
                                  "again} (show, known, again: its buttons' words). A checklist's or deck's key gives "
                                  "expressions key_done, key_total (and a deck's key_at, key_known): read them, never "
                                  "set them. Any row takes if: an expression, shown only when it holds; texts show "
                                  "{expressions}; ring and bar take one. Actions: {add: name, by, min, max}, {set: name, "
-                                 "to}, {toggle: name}, {reset: [names]}, {start: timer}, {pause: timer}, {sound: "
+                                 "to}, {toggle: name}, {reset: [names]}, {start: timer}, {pause: timer}, {clear_done: "
+                                 "checklist key} (takes ticked items off an open list), {sound: "
                                  "tick|ok|win|chime|alarm}. Expressions: numbers, names, + - * / %, == != < <= > >=, "
                                  "and or not, min max floor round abs, clock(seconds) as m:ss."},
                         "picture": {"type": "array", "items": {"type": "object"}, "description": "instead of rows: "
