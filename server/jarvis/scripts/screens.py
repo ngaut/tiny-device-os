@@ -556,7 +556,8 @@ def row_of(r, i, rules):
         out["key"] = r.get("key")
         for b in ("show", "known", "again"):
             out[b] = _text(r.get(b), f"{what} {b}: its button's words, in the user's language", 12)
-        return out, 4 * 26 + GAP + 44
+        lines = max(min(4, math.ceil(units(face) / 16)) for card in out["items"] for face in card)   # (22 px text)
+        return out, lines * 26 + GAP + 44
     # choices: set (a number in state) to the value of the one tapped (then do)
     if not isinstance(v, list) or not 2 <= len(v) <= 8:
         raise ValueError(f"{what} is a list of 2 to 8 labels")

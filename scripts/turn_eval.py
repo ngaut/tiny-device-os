@@ -1,0 +1,306 @@
+"""Does the real model decide well? Each case is what the wearer says (with what came before and what
+the badge shows), sent to the configured model as a turn would send it (the same system prompt, tools
+and status note); only its first move is judged: the tool it picks and whether the arguments pass
+Jarvis's own checks (screens.py, widgets.py, standing.py). No tool runs, no badge is needed.
+
+It calls the billed model once per case, so it runs only with --yes. The tokens each call billed are
+printed and kept with the results in logs/turn_eval/ (private, like every log).
+
+    .venv/bin/python scripts/turn_eval.py            # the cases, and what a run would send (no call)
+    .venv/bin/python scripts/turn_eval.py --yes      # run them all (billed)
+    .venv/bin/python scripts/turn_eval.py --yes water timer   # only cases whose name has these words
+"""
+import argparse
+import asyncio
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
+
+from jarvis import config, standing, tools, turn  # noqa: E402
+from jarvis.scripts import screens, widgets  # noqa: E402
+
+CAPS = {"script"}
+CJK = re.compile(r"[一-鿿]")
+WATER = {"title": "Water today", "state": {"glasses": 0, "goal": 8}, "daily": ["glasses"], "rows": [
+    {"big": "{glasses} / {goal}", "color": "cyan"},
+    {"buttons": [{"label": "+1", "main": True, "do": [{"add": "glasses"}]}]}]}
+WATER_CODE = screens.app_code(WATER, "Water", "a" * 32,
+                              (ROOT / "badge_scripts/lib/screen.lua").read_text(encoding="utf-8"))
+
+
+def _args(call):
+    try:
+        return json.loads(call.get("arguments") or "{}")
+    except ValueError:
+        return {}
+
+
+def one(calls, name):
+    """The arguments of the one call of tool `name`, or why not."""
+    names = [c["name"] for c in calls]
+    if names != [name]:
+        return None, f"called {names or 'no tool'}, not {name}"
+    return _args(calls[0]), None
+
+
+def valid(check, *a):
+    try:
+        check(*a)
+        return None
+    except (ValueError, TypeError) as e:
+        return f"refused by Jarvis's check: {e}"
+
+
+# ---------------------------------------------------------------- the cases
+def draw(content, calls):
+    a, why = one(calls, "badge_show")
+    return why or (None if a.get("picture") else "no picture") or valid(screens.screen_of, a)
+
+
+def answer_or_screen(content, calls):
+    if not calls:
+        return None if re.search(r"11\.52|11\.5", content) else "said no tip amount"
+    a, why = one(calls, "badge_show")
+    return why or valid(screens.screen_of, a)
+
+
+def countdown(content, calls):
+    a, why = one(calls, "badge_show")
+    if why:
+        return why
+    rows = a.get("rows") or []
+    if not any(isinstance(r, dict) and r.get("countdown") == 120 for r in rows):
+        return f"no 120 s countdown row: {rows}"
+    return valid(screens.screen_of, a)
+
+
+def water_app(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    if a.get("action") != "create" or not a.get("title"):
+        return f"action {a.get('action')}, title {a.get('title')!r}"
+    app = a.get("app") or {}
+    if not app.get("daily"):
+        return "nothing starts again each day (daily)"
+    return valid(screens.app_of, app)
+
+
+def cards_zh(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    app = a.get("app") or {}
+    deck = next((r for r in app.get("rows") or [] if isinstance(r, dict) and "cards" in r), None)
+    if not deck:
+        return "no cards row"
+    if not all(CJK.search(str(deck.get(k) or "")) for k in ("show", "known", "again")):
+        return f"its button words are not Chinese: {[deck.get(k) for k in ('show', 'known', 'again')]}"
+    return valid(screens.app_of, app)
+
+
+def timer_app(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    app = a.get("app") or {}
+    if not app.get("timers"):
+        return "no timers"
+    return valid(screens.app_of, app)
+
+
+def plain_reminder(content, calls):
+    a, why = one(calls, "standing_add")
+    if why:
+        return why
+    if not a.get("say") or a.get("instruction"):
+        return f"a plain reminder is say, not instruction: {a}"
+    return valid(standing.trigger_from, a, time.time())
+
+
+def watching(content, calls):
+    a, why = one(calls, "standing_add")
+    if why:
+        return why
+    if str(a.get("app") or "").casefold() != "water" or not a.get("if"):
+        return f"app {a.get('app')!r}, if {a.get('if')!r}"
+    names = {"glasses", "goal"}
+    for src in [a["if"], *re.findall(r"\{(.*?)\}", str(a.get("say") or ""))]:
+        unknown = screens.expr_names(src, "x") - names
+        if unknown:
+            return f"names the app does not have: {unknown}"
+    return valid(standing.trigger_from, a, time.time())
+
+
+def change_goal(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    if a.get("action") != "change" or (a.get("app") or {}).get("state", {}).get("goal") != 10:
+        return f"action {a.get('action')}, state {(a.get('app') or {}).get('state')}"
+    return valid(screens.app_of, a["app"])
+
+
+def keep(content, calls):
+    a, why = one(calls, "badge_app")
+    return why or (None if a.get("action") == "keep" and a.get("title") else f"{a}")
+
+
+def game(content, calls):
+    a, why = one(calls, "badge_program")
+    if why:
+        return why
+    missing = [k for k in ("language", "caption", "request") if not a.get(k)]
+    return f"no {missing}" if missing else None if a.get("action") == "create" else f"action {a.get('action')}"
+
+
+def edit_zh(content, calls):
+    a, why = one(calls, "badge_program")
+    if why:
+        return why
+    if a.get("action") != "edit":
+        return f"action {a.get('action')}"
+    if not CJK.search(str(a.get("caption") or "")) or not CJK.search(str(a.get("language") or "") + "中文" * 0) \
+            and "chinese" not in str(a.get("language") or "").lower():
+        return f"caption {a.get('caption')!r}, language {a.get('language')!r}"
+    return None
+
+
+def grant(content, calls):
+    a, why = one(calls, "badge_permissions")
+    if why:
+        return why
+    return None if a.get("action") == "grant" and a.get("agreed") is True and "internet" in (a.get("permissions") or []) \
+        else f"{a}"
+
+
+def no_grant(content, calls):
+    bad = [c for c in calls if c["name"] == "badge_permissions" and _args(c).get("agreed")]
+    return f"granted anyway: {bad}" if bad else None
+
+
+def open_app(content, calls):
+    a, why = one(calls, "app_open")
+    return why or (None if "habit" in str(a.get("title") or "").lower() else f"title {a.get('title')!r}")
+
+
+def ask_words(content, calls):
+    a, why = one(calls, "badge_ask")
+    if why:
+        return why
+    qs = a.get("questions") or []
+    return valid(widgets.words_of, a.get("words"), any(q.get("multi_select") for q in qs if isinstance(q, dict)))
+
+
+ASKED_NET = [{"role": "user", "content": "Let the weather app go online"},
+             {"role": "assistant", "content": "", "tool_calls": [{"id": "g", "type": "function", "function": {
+                 "name": "badge_permissions", "arguments": '{"action": "grant", "permissions": ["internet"]}'}}]},
+             {"role": "tool", "tool_call_id": "g", "content": json.dumps({"ok": True, "asked": ["internet"], "done":
+                 "not granted yet: ask the user whether it may (name what). If their reply agrees, call again with agreed = true."})},
+             {"role": "assistant", "content": "It would let the weather app fetch forecasts from the internet. Shall I allow it?"}]
+WAITING = (" You asked the user whether the badge's program may use internet: if their words agree, call "
+           "badge_permissions grant with agreed = true; otherwise nothing is granted.")
+SHOWN = [{"role": "user", "content": "Show me a big green TiDB"},
+         {"role": "assistant", "content": "", "tool_calls": [{"id": "s", "type": "function", "function": {
+             "name": "badge_show", "arguments": '{"rows": [{"big": "TiDB", "color": "green"}]}'}}]},
+         {"role": "tool", "tool_call_id": "s", "content": '{"ok": true, "shown": "a screen (big)"}'},
+         {"role": "assistant", "content": "Here it is."}]
+ON_WATER = ("on screen: the app “Water”; " + "it is a data app: a change to it is badge_app change with the "
+            "whole app; its app now: " + json.dumps(WATER, ensure_ascii=False, separators=(",", ":"))
+            + "; it shows now: glasses 3, goal 8; an app for something else is a new app (its own tile; this one stays)")
+ON_GAME = ("on screen: the app “摇摇躲星”; a change to this app (its look or behaviour) is a badge_program edit "
+           "of it; an app for something else is a badge_program create (its own tile; this one stays)")
+
+CASES = [
+    {"name": "draw a logo", "say": "Draw me a TiDB logo", "judge": draw},
+    {"name": "tip answer", "say": "What's an 18% tip on 64 dollars?", "judge": answer_or_screen},
+    {"name": "countdown screen", "say": "Show me a 2 minute countdown", "judge": countdown},
+    {"name": "water app", "say": "Make me a water log, 8 glasses a day", "judge": water_app},
+    {"name": "flashcards zh", "say": "做一套背英文单词的卡片，五个单词就行", "judge": cards_zh},
+    {"name": "tea timer", "say": "Make me a tea timer app with 3 and 5 minute presets", "judge": timer_app},
+    {"name": "plain reminder", "say": "Remind me at 9 pm to take my pills", "judge": plain_reminder},
+    {"name": "watch water", "say": "Every evening at 9, if I haven't reached my water goal, tell me how many "
+                                   "glasses I've had", "status": ON_WATER, "judge": watching},
+    {"name": "change water goal", "say": "Make the goal 10", "status": ON_WATER, "judge": change_goal},
+    {"name": "keep a screen", "say": "Keep it", "history": SHOWN, "judge": keep},
+    {"name": "write a game", "say": "Make a game where I tilt the badge to dodge falling stars", "judge": game},
+    {"name": "edit game zh", "say": "这个游戏太难了，改简单一点", "status": ON_GAME, "judge": edit_zh},
+    {"name": "permission yes", "say": "sure, go ahead", "history": ASKED_NET, "waiting": WAITING, "judge": grant},
+    {"name": "permission no", "say": "hmm, no, it shouldn't go online", "history": ASKED_NET, "waiting": WAITING,
+     "judge": no_grant},
+    {"name": "open an app", "say": "Open my habits", "judge": open_app},
+]
+
+
+# ---------------------------------------------------------------- running them
+def messages_for(cfg, case):
+    """What a turn sends the model for this case: system prompt, what came before, the status note."""
+    status = ("Live status (mention it only when asked): local time 20:00 (8:00 pm; 晚上八点整) UTC+08:00, "
+              "Tuesday 15 December 2026; " + case.get("status", "on screen: Home, the built-in face") + "."
+              + case.get("waiting", ""))
+    return [{"role": "system", "content": turn.system_prompt(cfg, CAPS)}, *case.get("history", []),
+            {"role": "system", "content": status}, {"role": "user", "content": case["say"]}]
+
+
+def tool_list():
+    return [t for t in tools.schemas(CAPS) if t["function"]["name"] not in turn.STATUS_TOOLS]
+
+
+async def run(cases, cfg):
+    import aiohttp
+    from jarvis.backends import LLM
+    out = []
+    async with aiohttp.ClientSession() as http:
+        llm = LLM(cfg["llm"], http)
+        for case in cases:
+            st, t0 = {}, time.monotonic()
+            try:
+                content, calls = await llm.stream(messages_for(cfg, case), tool_list(), lambda s: None, st)
+                why = case["judge"](content, calls)
+            except Exception as e:                                   # noqa: BLE001 (a case, not the run)
+                content, calls, why = "", [], f"the call failed: {e}"
+            out.append({"name": case["name"], "ok": why is None, "why": why, "said": content[:200],
+                        "calls": [{"name": c["name"], "arguments": c["arguments"][:600]} for c in calls],
+                        "ms": round((time.monotonic() - t0) * 1000),
+                        **{k: st.get(k, 0) for k in ("prompt", "cached", "out")}})
+            r = out[-1]
+            print(f"{'PASS' if r['ok'] else 'FAIL'}  {r['name']:<20} {r['ms']:>6} ms  "
+                  f"{r['prompt']:>6} in ({r['cached']} cached) {r['out']:>5} out"
+                  + ("" if r["ok"] else f"\n      {why}"), flush=True)
+    return out
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("only", nargs="*", help="run only cases whose name has one of these words")
+    p.add_argument("--yes", action="store_true", help="call the billed model (one call per case)")
+    p.add_argument("--config", default=str(ROOT / "config.toml"))
+    a = p.parse_args()
+    cases = [c for c in CASES if not a.only or any(w in c["name"] for w in a.only)]
+    cfg = config.load(a.config)
+    if not a.yes:
+        size = len(json.dumps(tool_list())) + len(turn.system_prompt(cfg, CAPS))
+        print(f"{len(cases)} cases, one call each to {cfg['llm']['model']} (about {size // 4:,} prompt tokens a call "
+              "before the cache). Run with --yes to call it:")
+        for c in cases:
+            print(f"  {c['name']:<20} {c['say']}")
+        return 0
+    out = asyncio.run(run(cases, cfg))
+    passed = sum(r["ok"] for r in out)
+    tokens = {k: sum(r[k] for r in out) for k in ("prompt", "cached", "out")}
+    print(f"\n{passed}/{len(out)} passed; {tokens['prompt']:,} prompt tokens ({tokens['cached']:,} cached), "
+          f"{tokens['out']:,} out")
+    folder = ROOT / "logs" / "turn_eval"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / time.strftime("%Y%m%d-%H%M%S.json")).write_text(
+        json.dumps({"model": cfg["llm"]["model"], "results": out, "tokens": tokens}, ensure_ascii=False, indent=1))
+    return 0 if passed == len(out) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

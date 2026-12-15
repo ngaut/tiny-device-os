@@ -978,6 +978,15 @@ Only a reply to the wearer opens the 5 s follow-up window, only lasting speech i
 and a silent test closes its window. Check with `badge.py wake-check --follow-up` over room noise,
 not white noise: words start turns; quiet, a short noise and words after the window do not.
 
+### voice-15
+- paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`, `server/jarvis/standing.py`, `server/jarvis/memory.py`, `scripts/turn_eval.py`
+- tests: `tests/test_turn_eval.py`
+
+A change to the system prompt or to what a tool tells the model is judged on the real model with
+`scripts/turn_eval.py --yes` (billed: only with the user's OK), before and after, comparing passes and
+tokens; a decision newly given to the model gets a case, and its judge a right and a wrong move in
+`tests/test_turn_eval.py`.
+
 ## gen: generated apps, the writer and its prompts
 
 ### gen-1

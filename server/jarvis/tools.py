@@ -126,21 +126,38 @@ SPECS = {
             "title": {"type": "string", "description": "create, keep: its short name in Kept, in the user's language"},
             "app_title": {"type": "string", "description": "change, get: a Kept app's name; omit for the app on screen"},
             "app": {"type": "object", "description":
-                    "create, change: {title, state, daily, timers, rows} or {title, picture, bg}. state: names and their "
-                    "first values, numbers or true/false ({\"glasses\": 0, \"goal\": 8}); daily: names and "
-                    "checklist keys that start again each day. rows: as badge_show's (no countdown), plus "
-                    "{buttons: [{label, do: [actions], main: true}]} (1 to 3), {checks: [items], key} (a "
-                    "checklist; key_done and key_total count it), {choices: [labels], set: name, values: "
-                    "[numbers], do: [actions]}, {cards: [[front, back]], key, show, known, again} (flashcards: "
-                    "the three are its buttons' words; key_at, key_total, key_known, key_done); a button takes "
-                    "disabled: an expression, true when it would do nothing; any row takes if: an expression, "
-                    "shown only when it holds; texts show "
-                    "{expressions}, as \"{glasses} of {goal}\". ring and bar take an expression. Actions: "
-                    "{add: name, by, min, max}, {set: name, to}, {toggle: name}, {reset: [names]}, {start: "
-                    "timer}, {pause: timer}, {sound: tick|ok|win|chime|alarm}. timers: {name: {then: [actions]}}: "
-                    "a number in state that counts down its seconds while it runs (name_running), then does "
-                    "then. Expressions: numbers, names, + - * / %, == != < <= > >=, and or not, min max floor "
-                    "round abs, clock(seconds) as m:ss."}},
+                    "create, change: the app as data. Examples. A counter: {\"title\": \"Water\", \"state\": "
+                    "{\"glasses\": 0, \"goal\": 8}, \"daily\": [\"glasses\"], \"rows\": [{\"ring\": \"glasses / "
+                    "goal\", \"text\": \"{glasses}/{goal}\"}, {\"buttons\": [{\"label\": \"+1\", \"main\": true, "
+                    "\"do\": [{\"add\": \"glasses\"}]}]}]}. A timer: {\"state\": {\"left\": 180}, \"timers\": "
+                    "{\"left\": {\"then\": [{\"sound\": \"alarm\"}]}}, \"rows\": [{\"big\": \"{clock(left)}\"}, "
+                    "{\"buttons\": [{\"label\": \"Start\", \"main\": true, \"do\": [{\"start\": \"left\"}], "
+                    "\"disabled\": \"left_running\"}]}]}. Flashcards: {\"rows\": [{\"note\": \"{deck_at}/"
+                    "{deck_total}\"}, {\"cards\": [[\"apple\", \"苹果\"]], \"key\": \"deck\", \"show\": \"翻面\", "
+                    "\"known\": \"认识\", \"again\": \"再练\"}]}. Or a drawing: {title, picture, bg}.",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "state": {"type": "object", "description": "every name the app keeps and its first value, a "
+                                  "number or true/false; a timer is one of these (its seconds)"},
+                        "daily": {"type": "array", "items": {"type": "string"}, "description": "names (and checklist or "
+                                  "deck keys) that start again each day"},
+                        "timers": {"type": "object", "description": "{name: {then: [actions]}}: a number in state that "
+                                   "counts its seconds down while it runs; {start: name}, {pause: name} run it; it is "
+                                   "name_running while it runs, and does then at 0"},
+                        "rows": {"type": "array", "items": {"type": "object"}, "description":
+                                 "as badge_show's (no countdown), plus {buttons: [{label, do: [actions], main: true, "
+                                 "disabled: expression}]} (1 to 3), {checks: [items], key}, {choices: [labels], set: "
+                                 "name, values: [numbers], do: [actions]}, {cards: [[front, back]], key, show, known, "
+                                 "again} (show, known, again: its buttons' words). A checklist's or deck's key gives "
+                                 "expressions key_done, key_total (and a deck's key_at, key_known): read them, never "
+                                 "set them. Any row takes if: an expression, shown only when it holds; texts show "
+                                 "{expressions}; ring and bar take one. Actions: {add: name, by, min, max}, {set: name, "
+                                 "to}, {toggle: name}, {reset: [names]}, {start: timer}, {pause: timer}, {sound: "
+                                 "tick|ok|win|chime|alarm}. Expressions: numbers, names, + - * / %, == != < <= > >=, "
+                                 "and or not, min max floor round abs, clock(seconds) as m:ss."},
+                        "picture": {"type": "array", "items": {"type": "object"}, "description": "instead of rows: "
+                                    "shapes, as badge_show's picture"},
+                        "bg": {"type": "string"}}}},
             "required": ["action"]},
     },
     "app_restore": {
@@ -216,7 +233,8 @@ SPECS = {
             "rows": {"type": "array", "description":
                      "a page, up to 8 rows, each one of: {text} (up to 200 letters), {note} (small, dim), "
                      "{big} (a large value, up to 14 letters), {stat, value} (a label and its value), "
-                     "{list: [items]} (up to 8, 22 letters each), {ring: 0..1, text} (a progress ring), "
+                     "{list: [items]} (up to 8, 22 letters each), {ring: 0..1, text} (a progress ring; its "
+                     "text up to 10 letters, as '62%' or '{glasses}/{goal}'), "
                      "{bar: 0..1}, {chart: [numbers], labels, line: true}, {dots: [true, false, ...]} "
                      "(done or not), {countdown: seconds, say_at_end} (the badge counts down and chimes, "
                      "then you say say_at_end). text, note, big, ring, bar and countdown take color.",

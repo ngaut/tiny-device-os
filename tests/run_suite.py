@@ -81,6 +81,7 @@ JOBS = [
     ("app_corpus", "quick", f"{PY} -m unittest tests.test_app_corpus"),
     ("log_check", "quick", f"{PY} -m unittest tests.test_log_check"),     # badge_scripts/UX.md
     ("data_apps", "quick", f"{PY} -m unittest tests.test_data_apps"),
+    ("turn_eval", "quick", f"{PY} -m unittest tests.test_turn_eval"),
     ("writer_api", "quick", f"{PY} -m unittest tests.test_writer_api"),
     ("writer_replay", "quick", f"{PY} -m unittest tests.test_writer_tape && {PY} scripts/writer_replay.py --seed"),
     ("app_data_store", "quick", "bash firmware/ear-voice/tests/host/run_app_data_store.sh"),
@@ -157,6 +158,8 @@ CHANGED = [
     ("tests/run_all.sh", ("suite_map",)),
     ("tests/apps/*.lua", ("app_corpus",)),
     ("scripts/log_check.py", ("log_check",)),
+    ("scripts/turn_eval.py", ("turn_eval",)),
+    ("tests/test_turn_eval.py", ("turn_eval",)),
     ("tests/test_log_check.py", ("log_check",)),
     ("tests/fixtures/touches/*.json", ("recorded_touches",)),
     ("tests/fixtures/xiangqi_full.lua", ("xiangqi_touch", "recorded_touches")),
