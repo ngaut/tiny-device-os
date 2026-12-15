@@ -645,6 +645,38 @@ def _head(args, more):
     return s
 
 
+def voice_ops(app, ops):
+    """The actions Jarvis runs on a data app for the wearer's words ("I drank two glasses"), checked
+    against that app (its definition, as definition_of gives it): a button's actions, or {check: key,
+    item, to} to mark a checklist item done (to: false undoes it). Raises ValueError saying what to fix."""
+    state = app.get("state") or {}
+    rows = [r for r in app.get("rows") or [] if isinstance(r, dict)]
+    items = {r.get("key"): [str(x) for x in r["checks"]] for r in rows if isinstance(r.get("checks"), list)}
+    decks = [r.get("key") for r in rows if "cards" in r]
+    numbers = [n for n, v in state.items() if not isinstance(v, bool)]
+    rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], items, decks,
+                   app.get("timers") or {}, app.get("history") or {})
+    if app.get("picture") is not None:
+        raise ValueError("that app is a drawing: it has nothing to change")
+    if not isinstance(ops, list) or not 1 <= len(ops) <= 8:
+        raise ValueError("do is a list of 1 to 8 actions")
+    out = []
+    for j, op in enumerate(ops, 1):
+        if isinstance(op, dict) and "check" in op:
+            w, key = f"action {j}", op.get("check")
+            if key not in items:
+                raise ValueError(f"{w}: check names a checklist's key ({', '.join(sorted(items)) or 'the app has none'})")
+            if op.get("item") not in items[key]:
+                raise ValueError(f"{w}: item is one of {key}'s items, as written: {', '.join(items[key])}")
+            extra = sorted(set(op) - {"check", "item", "to"})
+            if extra or not isinstance(op.get("to", True), bool):
+                raise ValueError(f"{w} is {{check, item, to}}: to is true (done, the default) or false")
+            out.append({"check": key, "item": op["item"], "to": op.get("to", True)})
+        else:
+            out += _ops([op], f"action {j}", rules)
+    return out
+
+
 def app_of(args):
     """A data app's definition, checked and normalized (raises ValueError saying what to change)."""
     if not isinstance(args, dict):

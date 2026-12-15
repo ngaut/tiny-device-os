@@ -398,6 +398,15 @@ function S.run(def, st, ops, changed)
     elseif op.pause then
       st['.run'][op.pause] = nil
       save(def, st, op.pause)
+    elseif op.check then                                     -- (Jarvis, for the wearer's words: an item done)
+      local list = checklists(def)[op.check]
+      if list and type(st[op.check]) == 'table' then
+        for _, label in ipairs(list.items) do
+          if label == op.item then st[op.check][label] = op.to ~= false or nil end
+        end
+        changed[op.check] = true
+        save(def, st, op.check)
+      end
     elseif op.sound then sound = op.sound end
   end
   derive(def, st)
@@ -439,8 +448,17 @@ function S.app(def, since)
     end
     derive(def, st)
   end
+  -- What the app shows now, for Jarvis after it changed something: its names and what they make.
+  local function shown(st)
+    local out = {}
+    for k, v in pairs(st) do
+      if k:sub(1, 1) ~= '.' and (type(v) == 'number' or type(v) == 'boolean') then out[k] = v end
+    end
+    return out
+  end
   ui.app{
     full = def.picture ~= nil,
+    commands = not def.picture and {change = 'Jarvis does what the wearer said, as their taps would (badge_app do)'} or nil,
     init = function() return S.load(def, since) end,
     view = function(st)
       if def.picture then return S.picture(def) end
@@ -455,6 +473,13 @@ function S.app(def, since)
     update = function(st, e, fx)
       if e.type == 'start' then ask_day(fx) return end
       if e.type == 'tick' then count(st, e.now, fx) return end
+      if e.type == 'command' then                    -- (Jarvis's actions, checked against this app)
+        if e.name ~= 'change' or type(e.args) ~= 'table' or #e.args == 0 then return {error = 'no actions'} end
+        local sound = S.run(def, st, e.args, changed)
+        if sound then fx.sound(sound) end
+        ask_day(fx)
+        return shown(st)
+      end
       if e.type == 'day' then
         if not e.ok then return end
         local today = ('%04d-%02d-%02d'):format(e.value.year, e.value.month, e.value.day)

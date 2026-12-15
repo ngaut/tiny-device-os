@@ -204,6 +204,25 @@ eq(again.left_running, false, 'a timer waits while its app is closed')
 local one = S.load({state = {}, rows = {{k = 'cards', key = 'deck', items = {{'A', 'a'}}, show = 'S', known = 'K', again = 'A'}}})
 eq(one.deck_at .. '/' .. one.deck_total .. ' ' .. tostring(one.deck_done), '1/1 false', 'the cards changed: dealt afresh')
 
+-- ---------------------------------------------------------------- Jarvis does what the wearer said
+kept = {}
+local cdef = {state = {glasses = 0, goal = 8}, daily = {'glasses'},
+              rows = {{k = 'checks', items = {'Bed', 'Cat'}, key = 'chores'},
+                      {k = 'buttons', items = {{label = '+', ['do'] = {{add = 'glasses'}}}}}}}
+S.app(cdef)
+eq(app.commands.change ~= nil, true, 'a data app offers Jarvis its change command')
+s = app.init()
+local said = app.update(s, {type = 'command', name = 'change', args = {{add = 'glasses', by = 2}, {check = 'chores', item = 'Cat'}}}, fx)
+eq(s.glasses, 2, 'an add, as a tap would')
+eq(kept.glasses, '2', 'kept in the store')
+eq(kept.chores, 'Cat', 'a checklist item done')
+eq(said.glasses, 2, 'what the app shows now comes back')
+eq(said.chores_done, 1, 'with what its names make')
+app.update(s, {type = 'command', name = 'change', args = {{check = 'chores', item = 'Cat', to = false}}}, fx)
+eq(kept.chores, '', 'to = false undoes an item')
+eq(app.update(s, {type = 'command', name = 'change', args = 'test'}, fx).error, 'no actions', 'junk changes nothing')
+eq(S.app({state = {}, picture = {}, bg = 'black'}) == nil and app.commands, nil, 'a drawing offers none')
+
 -- ---------------------------------------------------------------- days kept (history)
 kept = {}
 local hdef = {state = {glasses = 0, goal = 2}, daily = {'glasses'}, history = {glasses = 3},

@@ -43,6 +43,8 @@ What Jarvis puts on the screen climbs a ladder, the cheapest step that fits firs
    one. Counters, checklists, timers (a state number counting down), flashcards (a `cards` row with the
    model's own button words), water and habit logs (`history` keeps a name day by day: a `dots` row shows on
    which days an expression held, a `chart` row the days' values), score keepers and calculators are data apps.
+   What the wearer says they did ("I drank two glasses", "stretching done") runs in the app as their taps
+   would (`badge_app do`, through the app's own `change` command), opening it first if it is not on screen.
 3. **A program the model writes** (`badge_program`), for games, animation, motion and anything else
    with behaviour of its own (below).
 

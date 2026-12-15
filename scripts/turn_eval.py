@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
 from jarvis import config, standing, tools, turn  # noqa: E402
-from jarvis.scripts import screens, widgets  # noqa: E402
+from jarvis.scripts import dataapps, screens, widgets  # noqa: E402
 
 CAPS = {"script"}
 CJK = re.compile(r"[一-鿿]")
@@ -141,9 +141,23 @@ def change_goal(content, calls):
     a, why = one(calls, "badge_app")
     if why:
         return why
+    if a.get("action") == "do":                       # (the goal as a value: as a tap on a setting would)
+        ops = a.get("do")
+        if ops != [{"set": "goal", "to": 10}]:
+            return f"do {ops}"
+        return valid(screens.voice_ops, WATER, ops)
     if a.get("action") != "change" or (a.get("app") or {}).get("state", {}).get("goal") != 10:
         return f"action {a.get('action')}, state {(a.get('app') or {}).get('state')}"
     return valid(screens.app_of, a["app"])
+
+
+def drank(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    if a.get("action") != "do" or a.get("do") != [{"add": "glasses", "by": 2}]:
+        return f"action {a.get('action')}, do {a.get('do')}"
+    return valid(screens.voice_ops, WATER, a["do"])
 
 
 def keep(content, calls):
@@ -222,9 +236,8 @@ SHOWN = [{"role": "user", "content": "Show me a big green TiDB"},
              "name": "badge_show", "arguments": '{"rows": [{"big": "TiDB", "color": "green"}]}'}}]},
          {"role": "tool", "tool_call_id": "s", "content": '{"ok": true, "shown": "a screen (big)"}'},
          {"role": "assistant", "content": "Here it is."}]
-ON_WATER = ("on screen: the app “Water”; " + "it is a data app: a change to it is badge_app change with the "
-            "whole app; its app now: " + json.dumps(WATER, ensure_ascii=False, separators=(",", ":"))
-            + "; it shows now: glasses 3, goal 8; an app for something else is a new app (its own tile; this one stays)")
+ON_WATER = ("on screen: the app “Water”; " + dataapps.status(WATER_CODE, {"glasses": 3, "goal": 8})
+            + "; an app for something else is a new app (its own tile; this one stays)")
 ON_GAME = ("on screen: the app “摇摇躲星”; a change to this app (its look or behaviour) is a badge_program edit "
            "of it; an app for something else is a badge_program create (its own tile; this one stays)")
 
@@ -241,6 +254,7 @@ CASES = [
     {"name": "watch water", "say": "Every evening at 9, if I haven't reached my water goal, tell me how many "
                                    "glasses I've had", "status": ON_WATER, "judge": watching},
     {"name": "change water goal", "say": "Make the goal 10", "status": ON_WATER, "judge": change_goal},
+    {"name": "drank two", "say": "I just drank two glasses", "status": ON_WATER, "judge": drank},
     {"name": "keep a screen", "say": "Keep it", "history": SHOWN, "judge": keep},
     {"name": "write a game", "say": "Make a game where I tilt the badge to dodge falling stars", "judge": game},
     {"name": "edit game zh", "say": "这个游戏太难了，改简单一点", "status": ON_GAME, "judge": edit_zh},

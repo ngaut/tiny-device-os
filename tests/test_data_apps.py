@@ -244,7 +244,7 @@ class Apps(unittest.TestCase):
             with self.subTest(app=name):
                 code = S.app_code(app, name, "a" * 32, LIBRARY)
                 self.assertTrue(code.startswith("-- jarvis-app " + "a" * 32 + " " + name + "\n"))
-                self.assertIsNone(writer.lint(code, set(), LIBS))
+                self.assertIsNone(writer.lint(code, dataapps.LINT_ALLOWED, LIBS))
                 self.assertEqual(badge_check(code), "ok")
                 self.assertEqual(S.definition_of(code), app)                 # (the model's own words)
 
@@ -364,6 +364,70 @@ class OnScreen(unittest.IsolatedAsyncioTestCase):
         written = "-- jarvis-app " + "9" * 32 + " Game\nlocal ui = use 'ui'\nui.app{}\n"
         with patch.object(install, "revision_source", return_value=written):
             self.assertIsNone(await dataapps.values_on_screen(hv))      # (not a data app: nothing to read)
+
+
+class Doing(unittest.IsolatedAsyncioTestCase):
+    """badge_app do: what the wearer said, done in a data app as their taps would."""
+
+    def test_actions_checked_against_the_app(self):
+        water, chores = APPS["Water"], APPS["Chores"]
+        self.assertEqual(S.voice_ops(water, [{"add": "glasses", "by": 2}]), [{"add": "glasses", "by": 2}])
+        self.assertEqual(S.voice_ops(chores, [{"check": "chores", "item": "Feed the cat"}]),
+                         [{"check": "chores", "item": "Feed the cat", "to": True}])
+        for ops, why in (([{"add": "cups"}], "add names a number in state"),
+                         ([{"check": "chores", "item": "Walk"}], "item is one of chores's items"),
+                         ([{"check": "todo", "item": "x"}], "check names a checklist's key"),
+                         ([{"check": "chores", "item": "Feed the cat", "to": "yes"}], "to is true"),
+                         ([], "1 to 8 actions")):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                S.voice_ops(chores if "check" in str(ops) else water, ops)
+
+    async def test_done_on_screen_or_after_opening(self):
+        code = S.app_code(APPS["Water"], "Water", "e" * 32, LIBRARY)
+        sess = SimpleNamespace(script_hash="a" * 64, script_note="generated", device="dev", script_commands=[])
+        hv = SimpleNamespace(sess=sess, ctx={})
+        tile = {"id": "d" * 64, "title": "Water"}
+
+        async def opened(s, ctx, digest):               # (the badge starts it, and it offers its command)
+            s.script_hash, s.script_commands = digest, [{"name": "change", "description": "x"}]
+
+        call = AsyncMock(return_value={"ok": True, "result": {"glasses": 3, "goal": 8}})
+        with patch.object(install, "revision_source", return_value=code), \
+             patch("jarvis.scripts.opening._one", new=AsyncMock(return_value=(sess, tile, None))), \
+             patch.object(install, "open_app", new=AsyncMock(side_effect=opened)) as opening, \
+             patch("jarvis.scripts.runtime.call_command", new=call), \
+             patch("jarvis.usage._key", return_value="k"):
+            with patch.object(grants, "readable", return_value=True):
+                r = await dataapps.tool(hv, {"action": "do", "app_title": "water", "do": [{"add": "glasses", "by": 2}]})
+            self.assertEqual(r, {"ok": True, "done": "done in “Water”, which is on screen", "now": "glasses 3, goal 8"})
+            self.assertEqual(opening.await_count, 1)
+            self.assertEqual(call.await_args.args[1:], ("change", [{"add": "glasses", "by": 2}]))
+            with patch.object(grants, "readable", return_value=False):        # (on screen now: not opened again)
+                r = await dataapps.tool(hv, {"action": "do", "do": [{"add": "glasses"}]})
+            self.assertNotIn("now", r)
+            self.assertEqual(opening.await_count, 1)
+            r = await dataapps.tool(hv, {"action": "do", "do": [{"toggle": "glasses"}]})
+            self.assertIn("toggle names a true/false", r["error"])
+        written = "-- jarvis-app " + "9" * 32 + " Game\nlocal ui = use 'ui'\nui.app{}\n"
+        with patch.object(install, "revision_source", return_value=written):
+            r = await dataapps.tool(hv, {"action": "do", "do": [{"add": "glasses"}]})
+        self.assertIn("not a data app", r["error"])
+
+
+    def test_only_a_data_apps_own_change_needs_no_grant(self):
+        from jarvis.scripts import runtime
+        code = S.app_code(APPS["Water"], "Water", "e" * 32, LIBRARY)
+        written = "-- jarvis-app " + "9" * 32 + " Game\nlocal ui = use 'ui'\nui.app{}\n"
+        offer = {"list": [{"name": "change", "description": "x"}]}
+        with patch.object(install, "revision_source", return_value=code):
+            self.assertTrue(runtime._own_change({}, None, "commands", offer))
+            self.assertFalse(runtime._own_change({}, None, "commands", {"list": [{"name": "wire", "description": "x"}]}))
+            self.assertFalse(runtime._own_change({}, None, "fetch", offer))
+        with patch.object(install, "revision_source", return_value=written):
+            self.assertFalse(runtime._own_change({}, None, "commands", offer))
+        sess = SimpleNamespace(script_commands=[{"name": "change", "description": "x"}], programs={}, script_hash="d" * 64)
+        with patch.object(grants, "running", return_value=set()):        # (a data app holds no grants)
+            self.assertEqual(runtime.command_schemas(SimpleNamespace(sess=sess, ctx={})), [])
 
 
 class Watching(unittest.IsolatedAsyncioTestCase):

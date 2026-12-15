@@ -1213,6 +1213,17 @@ in code (code acts on an exact name, or returns the choices); code holds the jud
 true (Jarvis asked first, the answer came in a later turn the wearer started, an event's turn has only
 its tools).
 
+### gen-32
+- paths: `server/jarvis/scripts/runtime.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`
+- tests: `tests/test_data_apps.py`
+
+A data app's one command, change (screen.lua's, run by badge_app do), is Jarvis's own: it needs no
+grant, and only a data app (screens.definition_of finds its definition) offering exactly that name gets
+past the commands permission (runtime._own_change). It never becomes a tool the model sees
+(command_schemas still asks for the grant), Jarvis checks every action against the app first
+(screens.voice_ops), and the values it returns reach the model only when the wearer lets Jarvis read
+that app. An exception wider than that one name lets any app hand the model tools unasked.
+
 ## check: the app check
 
 ### check-1

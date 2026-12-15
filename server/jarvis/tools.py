@@ -119,12 +119,18 @@ SPECS = {
                        "off, time, quiz, choose or work something out: a counter, a checklist, a water or habit "
                        "log, a timer, flashcards, a score keeper, a tip calculator. change sends the whole app again, keeping its name and "
                        "what it saved (get reads an app that is not on screen); keep makes the screen badge_show "
-                       "showed an app. Games, animation and motion are badge_program.",
+                       "showed an app. do records what the user says they did in one of these apps, as their "
+                       "taps would ('I drank two glasses', 'mark stretching done', 'start the tea timer'): it opens "
+                       "the app if needed. Games, animation and motion are badge_program.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["create", "change", "get", "keep"]},
+            "action": {"type": "string", "enum": ["create", "change", "get", "keep", "do"]},
             "request": {"type": "string", "description": "the user's words for it"},
             "title": {"type": "string", "description": "create, keep: its short name in Kept, in the user's language"},
-            "app_title": {"type": "string", "description": "change, get: a Kept app's name; omit for the app on screen"},
+            "app_title": {"type": "string", "description": "change, get, do: a Kept app's name; omit for the app on screen"},
+            "do": {"type": "array", "items": {"type": "object"}, "description":
+                   "do: the actions, as a button's (names from the app's state): [{\"add\": \"glasses\", \"by\": 2}], "
+                   "[{\"set\": \"goal\", \"to\": 10}], [{\"toggle\": \"done\"}], [{\"start\": \"left\"}], or "
+                   "[{\"check\": \"morning\", \"item\": \"Stretch\"}] (a checklist item done; \"to\": false undoes it)"},
             "app": {"type": "object", "description":
                     "create, change: the app as data. Examples. A counter: {\"title\": \"Water\", \"state\": "
                     "{\"glasses\": 0, \"goal\": 8}, \"daily\": [\"glasses\"], \"rows\": [{\"ring\": \"glasses / "
