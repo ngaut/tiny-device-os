@@ -835,6 +835,16 @@ float. A steady share of a task in the kernel's 30 s `cpu:` line has a name befo
 `usb_debug: served` says which requests a Mac tool sent (Studio's mirror asked a sleeping badge's
 status once a second, 4% of a core), and holding the USB link shows what it costs.
 
+### perf-9
+- paths: `badge_scripts/lib/facekit.lua`, `badge_scripts/lib/shell.lua`
+- tests: `tests/face_cost.lua`, `tests/test_ui_cost.py`
+
+Home's face redraws only when it would draw something else: the shell keeps its canvas rev while
+face.still gives the same key, and the kernel then skips the drawing (Home awake went from 36.5% of a
+core to 4.5%). A face feature that moves with time (a background, bob, an animation, a mood's show)
+makes still return nil while it moves; face_cost.lua checks that each still frame draws what the last
+one with that key drew.
+
 ## sleep: sleep, wake and the key
 
 ### sleep-1

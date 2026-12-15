@@ -330,22 +330,26 @@ static void execute(uint8_t cid,cJSON *o)
 
 /* What the worker did since the last report (usb_debug_report): requests, the time they took, and
    the most frequent op, so its share of a CPU in the kernel's "cpu:" line has a name. */
-static unsigned served, served_us, top_count;
-static char top_op[24], last_op[24];
-static unsigned last_count;
+static unsigned served, served_us;
+static struct { char op[24]; unsigned n; } ops[8];
 
 static void counted(const char *op, unsigned us)
 {
     served++; served_us+=us;
-    if (strncmp(op,last_op,sizeof last_op-1)) { strlcpy(last_op,op,sizeof last_op); last_count=0; }
-    if (++last_count>top_count) { top_count=last_count; strlcpy(top_op,op,sizeof top_op); }
+    int k=0;
+    while (k<8 && ops[k].n && strncmp(ops[k].op,op,sizeof ops[k].op-1)) k++;
+    if (k==8) return;                                    /* (more than 8 kinds: the rest uncounted) */
+    if (!ops[k].n) strlcpy(ops[k].op,op,sizeof ops[k].op);
+    ops[k].n++;
 }
 
 void usb_debug_report(void)
 {
-    if (served) ESP_LOGI("usb_debug","served %u requests in %u ms (most: %s x%u)",served,served_us/1000,top_op,top_count);
-    served=served_us=top_count=last_count=0;
-    last_op[0]=top_op[0]=0;
+    int top=0;
+    for (int k=1;k<8;k++) if (ops[k].n>ops[top].n) top=k;
+    if (served) ESP_LOGI("usb_debug","served %u requests in %u ms (most: %s x%u)",served,served_us/1000,ops[top].op,ops[top].n);
+    served=served_us=0;
+    memset(ops,0,sizeof ops);
 }
 
 static void worker(void *unused)

@@ -878,6 +878,27 @@ function K.new(spec)
       end
     end
   end
+  -- When the face would draw the same picture as its last frame, a key for it (else nil): the shell keeps
+  -- its canvas then, and the kernel neither calls draw nor repaints (a face frame took about 60 ms, a
+  -- third of a core at 5 frames a second, though between blinks a plain face does not move). Only the
+  -- plain case: idle, a solid background, no bob or jitter, no blink under way, outline eyes not changing
+  -- shape, a mouth and mood that do not move with time, nothing still being made.
+  local STILL_MOUTH = {line = true, curve = true, none = true, dots = true}
+  function style.still(s)
+    local t, mood = s.t or 0, s.mood or 'neutral'
+    if (s.phase or 'idle') ~= 'idle' or S.kind ~= 'solid' or bob > 0 or jitter > 0 or #extras > 0
+        or pending[1] then return nil end
+    if blink > 0 and mood ~= 'sleepy' and t % blink < 150 then return nil end
+    local mm = type(moods[mood]) == 'table' and moods[mood] or {}
+    local eshape, ms = mm.eyes or shape, mm.mouth or mshape
+    if not SHAPES[eshape] or not STILL_MOUTH[ms] or mood == 'thinking' then return nil end
+    if morph > 0 and (mood == 'sad' or mood == 'sleepy' or mood == 'love') then return nil end
+    for i = 1, 2 do
+      local m = shown[i]
+      if not m or m.from then return nil end      -- (not drawn yet, or changing shape)
+    end
+    return mood .. '|' .. eshape .. '|' .. ms
+  end
   return style
 end
 

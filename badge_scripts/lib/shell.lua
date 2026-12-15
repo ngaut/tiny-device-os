@@ -525,10 +525,16 @@ local function lively()
 end
 -- Home: the face (a canvas node, drawn again every frame it moves) and the lines under it.
 local frames = 0
+-- The face's canvas keeps its rev while the face would draw the same (face.still): the kernel then
+-- skips its drawing, most of a frame's cost on Home.
+local face_rev, face_key = 0, nil
 local function face_frame(dt,m)
   st.mood, st.phase, st.level, st.t, st.dt = m, phase, voice_level(), now(), dt or 33
   frames = frames + 1
-  C.add(ui.canvas{x = 60, y = 60, w = 240, h = 240, rev = frames, draw = function() face.draw(st, st.dt) end})
+  local key = face.still and face.still(st)
+  if not key or key ~= face_key then face_rev = face_rev + 1 end
+  face_key = key
+  C.add(ui.canvas{x = 60, y = 60, w = 240, h = 240, rev = face_rev, draw = function() face.draw(st, st.dt) end})
   for i, l in ipairs(home_lines) do C.label(120, 14 + (i - 1) * 24, l.text, l.rgb, i == 1 and 20 or 16, 220) end
   captions.face(stage)
 end
