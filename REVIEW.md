@@ -1246,6 +1246,17 @@ shown stale or guessed. They are filled again only when what they read may have 
 the day's change. The shell keeps them in its own store, and a message carrying only them never wakes
 the screen.
 
+### gen-34
+- paths: `server/jarvis/scripts/screens.py`, `badge_scripts/lib/screen.lua`
+- tests: `tests/test_data_apps.py`, `tests/screen_lib.lua`
+
+A log entry takes its time from Jarvis's clock answer, never from a clock the badge does not have: one
+made before an answer waits and is stamped by it, counted back to when it was made (the event's now,
+not the answer's arrival), and once an answer came the badge counts on from it with now(). It is kept
+at once ("? text" until stamped), in time order, the newest within LOG_MOST and LOG_BYTES, which
+screens.py counts into the store's budget; the wearer's words from badge_app do are never read as
+{expressions}.
+
 ## check: the app check
 
 ### check-1

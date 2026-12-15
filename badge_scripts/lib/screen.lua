@@ -12,6 +12,10 @@ function S.items(r, st)
   if r.open and st and st['.lists'] then return st['.lists'][r.key] end
   return r.items
 end
+-- A log: entries the wearer adds (a button's or Jarvis's {log: key, text}), each stamped with its day and
+-- time, kept in the store a line each: "YYYY-MM-DD HH:MM text", oldest first, at most LOG_MOST of them
+-- in LOG_BYTES ("? text": one made before the badge knew the time).
+S.LOG_MOST, S.LOG_BYTES = 40, 1000
 
 -- ------------------------------------------------------------------ expressions
 -- Numbers and true/false: + - * / %, comparisons (== != < <= > >=), and or not, ( ), and min, max,
@@ -192,6 +196,17 @@ function S.page(def, st, countdown)
         marks[#marks + 1] = v ~= false and v ~= nil
         out[#out + 1] = ui.dots(marks)
       elseif k == 'dots' then out[#out + 1] = ui.dots(r.marks)
+      elseif k == 'log' then                               -- (the newest first; today's by their time)
+        local list, today, n = st['.logs'][r.key], store.get('.day'), 0
+        for i = #list, 1, -1 do
+          local en = list[i]
+          local is_today = en.day == today or en.ms ~= nil
+          if n < r.show and (is_today or not r.today) then
+            n = n + 1
+            local when = not en.day and '--:--' or is_today and en.hm or en.day:sub(6) .. ' ' .. en.hm
+            out[#out + 1] = ui.text(when .. '  ' .. en.text, {lines = 1, color = r.color})
+          end
+        end
       elseif k == 'countdown' then out[#out + 1] = countdown(r)
       elseif k == 'buttons' then
         local items = {}
@@ -248,7 +263,7 @@ local function decode(v, initial)
   return tonumber(v) or initial
 end
 -- What expressions read beside the state: key_done, key_total for a checklist; key_at, key_total,
--- key_known, key_done for a deck of cards; name_running for a timer.
+-- key_known, key_done for a deck of cards; name_running for a timer; key_today, key_total for a log.
 local function derive(def, st)
   for _, r in ipairs(def.rows or {}) do
     if r.k == 'checks' then
@@ -262,6 +277,12 @@ local function derive(def, st)
     end
   end
   for name in pairs(def.timers or {}) do st[name .. '_running'] = st['.run'][name] or false end
+  local today = store.get('.day')
+  for key, list in pairs(st['.logs'] or {}) do
+    local n = 0
+    for _, en in ipairs(list) do if en.day == today or en.ms then n = n + 1 end end
+    st[key .. '_today'], st[key .. '_total'] = n, #list
+  end
   local last = st['.h'] and st['.h'][#st['.h']]
   for name in pairs(def.history or {}) do
     local v = last and last.v[name]
@@ -315,6 +336,59 @@ local function keyed(def, kind)
   return out
 end
 local function checklists(def) return keyed(def, 'checks') end
+local function logs(def) return keyed(def, 'log') end
+local function log_of(text)
+  local out = {}
+  for line in (text or ''):gmatch('[^\n]+') do
+    local day, hm, rest = line:match('^(%d%d%d%d%-%d%d%-%d%d) (%d%d:%d%d) ?(.*)$')
+    if day then out[#out + 1] = {day = day, hm = hm, text = rest}
+    elseif line:sub(1, 1) == '?' then out[#out + 1] = {text = line:sub(3)} end
+  end
+  return out
+end
+-- In time order: those whose time is unknown first, those still waiting for the clock last.
+local function in_order(list)
+  local key = {}
+  for i, en in ipairs(list) do
+    key[en] = (en.ms and '2' or en.day and '1' .. en.day .. en.hm or '0') .. ('%04d'):format(i)
+  end
+  table.sort(list, function(a, b) return key[a] < key[b] end)
+end
+local function save_log(key, list)
+  while #list > S.LOG_MOST do table.remove(list, 1) end
+  local lines, size = {}, -1
+  for i, en in ipairs(list) do
+    lines[i] = (en.day and en.day .. ' ' .. en.hm or '?') .. (en.text ~= '' and ' ' .. en.text or '')
+    size = size + #lines[i] + 1
+  end
+  while size > S.LOG_BYTES do size = size - #table.remove(lines, 1) - 1 table.remove(list, 1) end
+  store.set(key, table.concat(lines, '\n'))
+end
+local function hm(secs) return ('%02d:%02d'):format(secs // 3600, secs // 60 % 60) end
+-- A new entry, stamped by the clock last answered (st['.clock']: its day, the seconds into it, and when),
+-- else stamped when the clock answers; at: "HH:MM" today, as the wearer said it.
+local function log_add(st, list, text, at)
+  local c, ms, en = st['.clock'], now(), {text = text}
+  local secs = c and c.secs + (ms - c.ms) // 1000
+  if c and secs < 86400 then en.day, en.hm = c.day, at or hm(secs)
+  else en.ms, en.at = ms, at end
+  list[#list + 1] = en
+  in_order(list)
+end
+-- The clock answered (day, secs into it, at ms): entries waiting for it are stamped.
+local function log_stamp(def, st, day, secs, ms)
+  st['.clock'] = {day = day, secs = secs, ms = ms}
+  for key, list in pairs(st['.logs']) do
+    local any = false
+    for _, en in ipairs(list) do
+      if en.ms then
+        en.day, en.hm = day, en.at or hm(math.max(0, secs - math.max(0, ms - en.ms) // 1000))
+        en.ms, en.at, any = nil, nil, true
+      end
+    end
+    if any then in_order(list) save_log(key, list) end
+  end
+end
 -- A deck: its cards' order (shuffled when dealt again), where it is, how many known, the back shown.
 local function deal(n, shuffle)
   local order = {}
@@ -363,6 +437,8 @@ function S.load(def, since)
     st[key] = done
   end
   for key, r in pairs(keyed(def, 'cards')) do st[key] = deck_of(store.get(key), #r.items) end
+  st['.logs'] = {}
+  for key in pairs(logs(def)) do st['.logs'][key] = log_of(store.get(key)) end
   st['.run'] = {}                                             -- (a timer waits while its app is closed)
   st['.h'] = days_of(def, store.get('.h'))
   derive(def, st)
@@ -378,16 +454,18 @@ local function save(def, st, name)
     local done = {}
     for _, label in ipairs(lists[name].items) do if st[name][label] then done[#done + 1] = label end end
     store.set(name, table.concat(done, '\n'))
+  elseif logs(def)[name] then save_log(name, st['.logs'][name])
   elseif keyed(def, 'cards')[name] then
     local d = st[name]
     store.set(name, ('%d,%d,%s|%s'):format(d.at, d.known, d.shown and '1' or '0', table.concat(d.order, ',')))
   else store.set(name, tostring(st[name])) end
 end
 -- Back to how the app starts: a name to its first value (a timer stopped), a checklist to nothing done,
--- a deck dealt again.
+-- a deck dealt again, a log emptied.
 local function reset(def, st, name)
   local deck = keyed(def, 'cards')[name]
   if checklists(def)[name] then st[name] = {}
+  elseif logs(def)[name] then st['.logs'][name] = {}
   elseif deck then st[name] = deal(#deck.items, true)
   else
     st[name] = def.state[name]
@@ -395,7 +473,8 @@ local function reset(def, st, name)
   end
   save(def, st, name)
 end
--- The ops of a button: add (by, min, max), set (to), toggle, reset, start and pause (a timer), sound.
+-- The ops of a button: add (by, min, max), set (to), toggle, reset, start and pause (a timer), log
+-- (text) and unlog, sound.
 -- Returns the sound to play.
 -- changed: what moved since the day was last asked (a new day keeps those changes).
 function S.run(def, st, ops, changed)
@@ -458,6 +537,17 @@ function S.run(def, st, ops, changed)
         changed[key] = true
         save(def, st, key)
       elseif r and op.clear_done then reset(def, st, key) end    -- (a list of its own items: all undone)
+    elseif op.log then                                       -- (an entry, stamped with the time)
+      local list = st['.logs'][op.log]
+      if list then log_add(st, list, op.text and S.fmt(op.text, st) or '', op.at) save(def, st, op.log) end
+    elseif op.unlog then                                     -- (the newest entry, or the newest of that text)
+      local list = st['.logs'][op.unlog]
+      if list then
+        for i = #list, 1, -1 do
+          if op.text == nil or list[i].text == op.text then table.remove(list, i) break end
+        end
+        save(def, st, op.unlog)
+      end
     elseif op.sound then sound = op.sound end
   end
   derive(def, st)
@@ -481,7 +571,8 @@ end
 -- A data app: ui.app over def (screens.py's), its state kept in the store; since: S.load's.
 function S.app(def, since)
   local changed, taps, last = {}, {}, nil
-  local function ask_day(fx) if def.daily or def.history then fx.clock('day') end end   -- (changed: since the last answer)
+  local has_log = next(logs(def)) ~= nil
+  local function ask_day(fx) if def.daily or def.history or has_log then fx.clock('day') end end   -- (changed: since the last answer)
   -- Running timers count down; one that reaches 0 stops, is kept, and does its then.
   local function count(st, at, fx)
     local dt = last and (at - last) / 1000 or 0
@@ -536,6 +627,14 @@ function S.app(def, since)
           for _, label in ipairs(list) do lines[#lines + 1] = (st[key][label] and '+' or '-') .. label end
           out[key] = table.concat(lines, '\n')
         end
+        for key, list in pairs(st['.logs']) do                   -- (a log: its newest entries)
+          local lines = {}
+          for i = math.max(1, #list - 9), #list do
+            local en = list[i]
+            lines[#lines + 1] = (en.day and en.day .. ' ' .. en.hm or 'now') .. ' ' .. en.text
+          end
+          out[key] = table.concat(lines, '\n')
+        end
         return out
       end
       if e.type == 'day' then
@@ -547,6 +646,11 @@ function S.app(def, since)
             S.new_day(def, st, changed)
           end
           store.set('.day', today)
+        end
+        if has_log then
+          local v = e.value
+          log_stamp(def, st, today, (v.hour or 0) * 3600 + (v.min or 0) * 60 + (v.sec or 0), e.now or now())
+          derive(def, st)
         end
         changed = {}
         return

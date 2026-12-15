@@ -154,8 +154,8 @@ async def do(hv, title, ops):
 
 
 async def values_on_screen(hv, wait=1.5):
-    """The values the data app on screen shows now (screens.state_of), so Jarvis sees what the wearer
-    sees: only when the wearer let Jarvis read that app (grants.readable, as app_data), else "unread";
+    """The values the data app on screen shows now (screens.state_of, and its logs' newest entries), so
+    Jarvis sees what the wearer sees: only when the wearer let Jarvis read that app (grants.readable, as app_data), else "unread";
     None when no data app is on screen or the badge does not answer within `wait` seconds."""
     from .. import grants, usage
     sess = getattr(hv, "sess", None)
@@ -173,7 +173,7 @@ async def values_on_screen(hv, wait=1.5):
     except (TimeoutError, asyncio.TimeoutError):
         return None
     data = answer.get("data") if answer.get("ok") else None
-    return screens.state_of(app, data) if isinstance(data, dict) else None
+    return {**screens.state_of(app, data), **screens.log_entries(app, data)} if isinstance(data, dict) else None
 
 
 def status(source, values=None, most=1500):

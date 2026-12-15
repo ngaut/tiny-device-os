@@ -35,6 +35,10 @@ SHOP = {"title": "Shopping", "rows": [{"checks": ["Bread"], "key": "shop", "open
                                       {"buttons": [{"label": "Clear done", "do": [{"clear_done": "shop"}]}]}]}
 SHOP_CODE = screens.app_code(SHOP, "Shopping", "b" * 32,
                              (ROOT / "badge_scripts/lib/screen.lua").read_text(encoding="utf-8"))
+KNEE = {"title": "Knee", "rows": [{"big": "{pain_today} today"}, {"log": "pain", "show": 3},
+                                  {"buttons": [{"label": "Hurts", "main": True, "do": [{"log": "pain", "text": "hurts"}]}]}]}
+KNEE_CODE = screens.app_code(KNEE, "Knee", "c" * 32,
+                             (ROOT / "badge_scripts/lib/screen.lua").read_text(encoding="utf-8"))
 
 
 def _args(call):
@@ -210,6 +214,34 @@ def add_items(content, calls):
     return valid(screens.voice_ops, SHOP, ops)
 
 
+def diary(content, calls):
+    """A log app: entries with their time, added by a button."""
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    app = a.get("app") or {}
+    rows = app.get("rows") or []
+    if a.get("action") != "create" or not any(isinstance(r, dict) and "log" in r for r in rows):
+        return f"no log row: {rows}"
+    ops = [op for r in rows if isinstance(r, dict) for b in r.get("buttons") or () if isinstance(b, dict)
+           for op in b.get("do") or () if isinstance(op, dict)]
+    if not any("log" in op for op in ops):
+        return "no button logs an entry"
+    return valid(screens.app_of, app)
+
+
+def logged_at(content, calls):
+    """'my knee hurt at 3': one entry in the log, at 15:00."""
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    ops = a.get("do") or []
+    entries = [op for op in ops if isinstance(op, dict) and op.get("log") == "pain"]
+    if a.get("action") != "do" or len(entries) != 1 or str(entries[0].get("at", "")).lstrip("0") != "15:00".lstrip("0"):
+        return f"action {a.get('action')}, do {ops}"
+    return valid(screens.voice_ops, KNEE, ops)
+
+
 def keep(content, calls):
     a, why = one(calls, "badge_app")
     return why or (None if a.get("action") == "keep" and a.get("title") else f"{a}")
@@ -290,6 +322,8 @@ ON_WATER = ("on screen: the app “Water”; " + dataapps.status(WATER_CODE, {"g
             + "; an app for something else is a new app (its own tile; this one stays)")
 ON_SHOP = ("on screen: the app “Shopping”; " + dataapps.status(SHOP_CODE, {"shop_done": 0, "shop_total": 1})
            + "; an app for something else is a new app (its own tile; this one stays)")
+ON_KNEE = ("on screen: the app “Knee”; " + dataapps.status(KNEE_CODE, {"pain_today": 0, "pain_total": 2})
+           + "; an app for something else is a new app (its own tile; this one stays)")
 ON_GAME = ("on screen: the app “摇摇躲星”; a change to this app (its look or behaviour) is a badge_program edit "
            "of it; an app for something else is a badge_program create (its own tile; this one stays)")
 
@@ -310,6 +344,9 @@ CASES = [
     {"name": "water on home", "say": "Show my water on Home", "status": ON_WATER, "judge": on_home},
     {"name": "shopping list", "say": "Make me a shopping list", "judge": shop_list},
     {"name": "add to list", "say": "Add milk and eggs", "status": ON_SHOP, "judge": add_items},
+    {"name": "symptom diary", "say": "Make me an app to note each time my knee hurts, so I can tell my doctor when",
+     "judge": diary},
+    {"name": "logged at", "say": "My knee hurt at three this afternoon", "status": ON_KNEE, "judge": logged_at},
     {"name": "keep a screen", "say": "Keep it", "history": SHOWN, "judge": keep},
     {"name": "write a game", "say": "Make a game where I tilt the badge to dodge falling stars", "judge": game},
     {"name": "edit game zh", "say": "这个游戏太难了，改简单一点", "status": ON_GAME, "judge": edit_zh},

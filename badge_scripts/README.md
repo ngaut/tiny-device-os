@@ -47,6 +47,11 @@ What Jarvis puts on the screen climbs a ladder, the cheapest step that fits firs
    would (`badge_app do`, through the app's own `change` command), opening it first if it is not on screen. A checklist with `open: true` is the wearer's own list
    (shopping, to-do): items are added and removed by voice (`add_item`, `remove_item`) and kept on the badge
    as `+done` / `-to do` lines; a `clear_done` button takes the ticked ones off.
+   A `log` row is a diary of when things happened (coffee, symptoms, meals): a button's or Jarvis's
+   `{log: key, text}` adds an entry stamped with the time (Jarvis's clock answer, then the badge's own
+   count of the time since; `at: "HH:MM"` when the wearer said when), kept as `YYYY-MM-DD HH:MM text`
+   lines, the newest 40 within 1000 bytes; `unlog` takes the newest off, and `key_today`, `key_total`
+   count them.
    Home shows up to two lines above the face that Jarvis composes (`badge_home`): plain, or filled on the
    Mac from a data app the wearer let it read, again on coming back Home and at the day's change; the
    shell keeps them, so they show offline, and receiving them never wakes the screen.

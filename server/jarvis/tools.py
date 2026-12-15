@@ -117,7 +117,7 @@ SPECS = {
         "description": "Make or change an app at once (about a second, no code written), as data: a page of "
                        "rows with state that taps change, kept on the badge. For apps that count, track, tick "
                        "off, time, quiz, choose or work something out: a counter, a checklist, a water or habit "
-                       "log, a timer, flashcards, a score keeper, a tip calculator. change sends the whole app again, keeping its name and "
+                       "log, a diary of when things happened (coffee, symptoms, meals), a timer, flashcards, a score keeper, a tip calculator. change sends the whole app again, keeping its name and "
                        "what it saved (get reads an app that is not on screen); keep makes the screen badge_show "
                        "showed an app. do records what the user says they did in one of these apps, as their "
                        "taps would ('I drank two glasses', 'mark stretching done', 'start the tea timer'): it opens "
@@ -132,7 +132,9 @@ SPECS = {
                    "[{\"set\": \"goal\", \"to\": 10}], [{\"toggle\": \"done\"}], [{\"start\": \"left\"}], or "
                    "[{\"check\": \"morning\", \"item\": \"Stretch\"}] (a checklist item done; \"to\": false undoes it), "
                    "[{\"add_item\": \"shop\", \"item\": \"Milk\"}] or remove_item (an open list's items, in the "
-                   "user's words)"},
+                   "user's words), [{\"log\": \"cups\", \"text\": \"espresso\", \"at\": \"08:30\"}] (an entry in "
+                   "a log, in the user's words; at only when they said when, else it is now) or [{\"unlog\": \"cups\"}] "
+                   "(takes the newest off; with text, the newest of that text)"},
             "app": {"type": "object", "description":
                     "create, change: the app as data. Examples. A counter: {\"title\": \"Water\", \"state\": "
                     "{\"glasses\": 0, \"goal\": 8}, \"daily\": [\"glasses\"], \"rows\": [{\"ring\": \"glasses / "
@@ -161,12 +163,14 @@ SPECS = {
                                  "disabled: expression}]} (1 to 3), {checks: [items], key} (open: true for a list the "
                                  "user adds to, as shopping or to-do: items may start empty), {choices: [labels], set: "
                                  "name, values: [numbers], do: [actions]}, {cards: [[front, back]], key, show, known, "
-                                 "again} (show, known, again: its buttons' words). A checklist's or deck's key gives "
-                                 "expressions key_done, key_total (and a deck's key_at, key_known): read them, never "
-                                 "set them. Any row takes if: an expression, shown only when it holds; texts show "
+                                 "again} (show, known, again: its buttons' words), {log: key, show: 1 to 8, today: true} (the "
+                                 "newest entries of a log, each with the time it was added: for when things happened). "
+                                 "A checklist's or deck's key gives expressions key_done, key_total (and a deck's "
+                                 "key_at, key_known), a log's key_today and key_total: read them, never set them. Any row takes if: an expression, shown only when it holds; texts show "
                                  "{expressions}; ring and bar take one. Actions: {add: name, by, min, max}, {set: name, "
                                  "to}, {toggle: name}, {reset: [names]}, {start: timer}, {pause: timer}, {clear_done: "
-                                 "checklist key} (takes ticked items off an open list), {sound: "
+                                 "checklist key} (takes ticked items off an open list), {log: key, text} (an entry "
+                                 "stamped with the time; text may show {expressions}), {unlog: key} (the newest off), {sound: "
                                  "tick|ok|win|chime|alarm}. Expressions: numbers, names, + - * / %, == != < <= > >=, "
                                  "and or not, min max floor round abs, clock(seconds) as m:ss."},
                         "picture": {"type": "array", "items": {"type": "object"}, "description": "instead of rows: "

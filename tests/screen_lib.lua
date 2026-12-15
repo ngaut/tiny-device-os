@@ -282,6 +282,50 @@ for i, m in ipairs(p.rows[2][1]) do marks[i] = tostring(m) end
 eq(table.concat(marks, ','), 'false,true,false,true', 'dots: on each day kept, and today, did it hold?')
 eq(#S.load(hdef)['.h'], 3, 'the days kept come back from the store')
 
+-- ---------------------------------------------------------------- a log: entries with their time
+kept = {}
+local ms = 1000
+function now() return ms end
+local gdef = {state = {}, rows = {{k = 'log', key = 'cups', show = 3},
+                                   {k = 'log', key = 'cups', show = 8, today = true},
+                                   {k = 'buttons', items = {{label = 'Coffee', ['do'] = {{log = 'cups', text = 'coffee'}}},
+                                                            {label = 'Undo', ['do'] = {{unlog = 'cups'}}}}}}}
+S.app(gdef)
+s = app.init()
+local function clock(d, h, m, at)
+  app.update(s, {type = 'day', ok = true, now = at or ms, value = {year = 2026, month = 12, day = d, hour = h, min = m, sec = 0}}, fx)
+end
+tapdef(gdef, 'Coffee', s)                                   -- before the clock ever answered
+eq(kept.cups, '?' .. ' coffee', 'kept at once, its time not yet known')
+eq(s.cups_today .. '/' .. s.cups_total, '1/1', 'counted as today while it waits')
+ms = 4000
+clock(14, 9, 30)                                            -- the answer, 3 s after the tap
+eq(kept.cups, '2026-12-14 09:29 coffee', 'stamped by the clock: when it was tapped')
+ms = 4000 + 61 * 60 * 1000
+tapdef(gdef, 'Coffee', s)                                   -- 61 minutes later: stamped at once
+eq(kept.cups, '2026-12-14 09:29 coffee\n2026-12-14 10:31 coffee', 'stamped from the last answer')
+change({log = 'cups', text = 'tea', at = '08:00'})          -- Jarvis: "I had tea at eight"
+eq(kept.cups, '2026-12-14 08:00 tea\n2026-12-14 09:29 coffee\n2026-12-14 10:31 coffee', 'in time order')
+said = change({unlog = 'cups', text = 'tea'})
+eq(kept.cups, '2026-12-14 09:29 coffee\n2026-12-14 10:31 coffee', 'unlog: the newest of that text')
+eq(said.cups, '2026-12-14 09:29 coffee\n2026-12-14 10:31 coffee', 'told back to Jarvis')
+clock(15, 7, 0)                                             -- the next day
+tapdef(gdef, 'Coffee', s)
+eq(s.cups_today .. '/' .. s.cups_total, '1/3', 'today: only the new day\'s')
+p = app.view(s)
+eq(p.rows[1][1], '07:00  coffee', 'the newest first, today\'s by its time')
+eq(p.rows[2][1], '12-14 10:31  coffee', 'an earlier day by its date')
+eq(p.rows[3][1], '12-14 09:29  coffee', 'as many as it shows')
+eq(p.rows[4][1], '07:00  coffee', 'today: only today\'s')
+eq(p.rows[5].k, 'buttons', 'and nothing more')
+tapdef(gdef, 'Undo', s)
+eq(s.cups_total, 2, 'unlog: the newest')
+for _ = 1, 60 do tapdef(gdef, 'Coffee', s) end
+eq(#S.load(gdef)['.logs'].cups, S.LOG_MOST, 'only the newest LOG_MOST kept')
+check(#kept.cups <= S.LOG_BYTES, 'within LOG_BYTES')
+app.update(s, {type = 'command', name = 'change', args = {{reset = {'cups'}}}}, fx)
+eq(kept.cups, '', 'reset empties it')
+
 -- ---------------------------------------------------------------- a screen and a picture
 local tree, taps = S.page({title = 'Hi', rows = {{k = 'text', text = 'Hello {x}'}, {k = 'ring', fraction = 0.5, text = '50%'}}})
 eq(tree.rows[2][1], 'Hello {x}', 'a screen has no state')

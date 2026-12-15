@@ -73,6 +73,13 @@ APPS = {
         {"checks": ["Milk", "Bread"], "key": "shop", "open": True},
         {"note": "{shop_done} of {shop_total} in the basket"},
         {"buttons": [{"label": "Clear done", "do": [{"clear_done": "shop"}]}]}]},
+    "Coffee": {"title": "Coffee", "rows": [
+        {"big": "{cups_today} today"},
+        {"log": "cups", "show": 3, "today": True, "if": "cups_today > 0"},
+        {"note": "Nothing yet today", "if": "cups_today == 0"},
+        {"buttons": [{"label": "Coffee", "main": True, "do": [{"log": "cups", "text": "coffee"}, {"sound": "tick"}]},
+                     {"label": "Tea", "do": [{"log": "cups", "text": "tea"}]},
+                     {"label": "Undo", "do": [{"unlog": "cups"}], "disabled": "cups_total == 0"}]}]},
     "Joke": {"title": "A joke", "rows": [{"text": "Why do programmers prefer dark mode? Because light attracts "
                                                   "bugs, and nobody wants more of those on a Monday morning."}]},
 }
@@ -213,7 +220,7 @@ class Apps(unittest.TestCase):
             "is not a name": {"state": {"Count": 0}, "rows": [{"big": "x"}]},
             "starts as a number": {"state": {"n": "zero"}, "rows": [{"big": "x"}]},
             "key names it": {"state": {"n": 0}, "rows": [{"checks": ["a"], "key": "n"}]},
-            "checklist's, deck's or timer's own name": {"state": {"list_done": 0}, "rows": [{"checks": ["a"], "key": "list"}]},
+            "checklist's, deck's, timer's or log's own name": {"state": {"list_done": 0}, "rows": [{"checks": ["a"], "key": "list"}]},
             "start names a timer": {**ok, "rows": [{"buttons": [{"label": "Go", "do": [{"start": "n"}]}]}]},
             "each name a number in state": {**ok, "timers": {"on": {}}},
             "is .then: .actions..": {**ok, "timers": {"n": {"after": []}}},
@@ -393,6 +400,35 @@ class Doing(unittest.IsolatedAsyncioTestCase):
         daily = dict(shop, daily=["shop"])
         self.assertEqual(S.state_of(daily, {".day": "2026-12-14", "shop": "+Milk\n-Eggs"}, today="2026-12-15"),
                          {"shop_done": 0, "shop_total": 2})
+
+    def test_a_log(self):
+        coffee = APPS["Coffee"]
+        a = S.app_of(coffee)
+        self.assertEqual(a["rows"][1], {"k": "log", "if": "cups_today > 0", "key": "cups", "show": 3, "today": True})
+        self.assertEqual(S.voice_ops(coffee, [{"log": "cups", "text": "espresso", "at": "8:05"}, {"unlog": "cups"},
+                                              {"log": "cups", "text": "a {cups_total}"}]),
+                         [{"log": "cups", "text": "espresso", "at": "08:05"}, {"unlog": "cups"},
+                          {"log": "cups", "text": "a (cups_total)"}])           # (the wearer's words, never read)
+        for ops, why in (([{"log": "mugs"}], "log names a log's key"),
+                         ([{"log": "cups", "at": "25:00"}], "HH:MM"),
+                         ([{"log": "cups", "text": "x" * 30}], "too long"),
+                         ([{"unlog": "cups", "at": "08:00"}], "does not take at")):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                S.voice_ops(coffee, ops)
+        for app, why in (({"rows": [{"log": "Cups"}]}, "log is its key"),
+                         ({"state": {"cups": 0}, "rows": [{"log": "cups"}]}, "apart from state names"),
+                         ({"rows": [{"log": "cups", "show": 9}]}, "show, how many"),
+                         ({"rows": [{"log": "cups"}], "daily": ["cups"]}, "daily is a list"),
+                         ({"rows": [{"buttons": [{"label": "x", "do": [{"log": "cups"}]}]}]}, "log names a log row's key"),
+                         ({"rows": [{"log": k, "show": 1} for k in "abcd"]}, "too big to keep")):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                S.app_of(app)
+        with self.assertRaisesRegex(ValueError, "has one of"):
+            S.screen_of({"rows": [{"log": "cups"}]})                          # (a screen keeps nothing)
+        self.assertEqual(S.state_of(coffee, {"cups": "2026-12-14 09:00 tea\n2026-12-15 08:00 coffee\n? tea"},
+                                    today="2026-12-15"), {"cups_today": 1, "cups_total": 3})
+        self.assertEqual(S.log_entries(coffee, {"cups": "2026-12-14 09:00 tea\n2026-12-15 08:00 coffee\n? tea"}, most=2),
+                         {"cups (newest)": "12-15 08:00 coffee; ? tea"})
 
     def test_actions_checked_against_the_app(self):
         water, chores = APPS["Water"], APPS["Chores"]
