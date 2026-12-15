@@ -825,6 +825,16 @@ Each model round records the tokens billed (prompt, of them cached, out) in `log
 the log check sums them since the last check: when a change touches the prompt or the tools, compare
 the prompt tokens and the cached share before and after.
 
+### perf-8
+- paths: `firmware/ear-voice/main/voice.c`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/jarvis/jv_client.c`, `firmware/ear-voice/components/sugarat_audio/src/sugarat_audio.c`, `firmware/ear-voice/main/usb_debug.c`, `scripts/studio/studio.js`
+- tests: `tests/test_wake_word.py`
+
+What runs on every microphone sample runs all day: no double-precision math there (the S3 has no
+unit for it; one double sum per sample was 2% of a core), no division per sample, and integers or
+float. A steady share of a task in the kernel's 30 s `cpu:` line has a name before it is fixed:
+`usb_debug: served` says which requests a Mac tool sent (Studio's mirror asked a sleeping badge's
+status once a second, 4% of a core), and holding the USB link shows what it costs.
+
 ## sleep: sleep, wake and the key
 
 ### sleep-1

@@ -139,8 +139,10 @@ jv_client_t *jv_client_new(const jv_config_t *config)
 void jv_client_mic(jv_client_t *c, const int16_t *s, size_t n)
 {
     jv_lock(c->mu);
+    size_t at = c->wr % RING;                /* (one division a block, not one a sample: RING is no power of 2) */
     for (size_t i = 0; i < n; i++) {
-        c->ring[(c->wr + i) % RING] = s[i];
+        c->ring[at] = s[i];
+        if (++at == RING) at = 0;
     }
     c->wr += n;
     if (c->talking && c->wr - c->rd > RING) {

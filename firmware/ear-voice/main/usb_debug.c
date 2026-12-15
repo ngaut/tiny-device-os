@@ -23,6 +23,7 @@
 #include <strings.h>
 #include "esp_mac.h"
 #include "esp_timer.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -327,14 +328,37 @@ static void execute(uint8_t cid,cJSON *o)
     } else error(cid,"unknown op");
 }
 
+/* What the worker did since the last report (usb_debug_report): requests, the time they took, and
+   the most frequent op, so its share of a CPU in the kernel's "cpu:" line has a name. */
+static unsigned served, served_us, top_count;
+static char top_op[24], last_op[24];
+static unsigned last_count;
+
+static void counted(const char *op, unsigned us)
+{
+    served++; served_us+=us;
+    if (strncmp(op,last_op,sizeof last_op-1)) { strlcpy(last_op,op,sizeof last_op); last_count=0; }
+    if (++last_count>top_count) { top_count=last_count; strlcpy(top_op,op,sizeof top_op); }
+}
+
+void usb_debug_report(void)
+{
+    if (served) ESP_LOGI("usb_debug","served %u requests in %u ms (most: %s x%u)",served,served_us/1000,top_op,top_count);
+    served=served_us=top_count=last_count=0;
+    last_op[0]=top_op[0]=0;
+}
+
 static void worker(void *unused)
 {
     request_t request;
     for (;;) {
         if (xQueueReceive(queue,&request,portMAX_DELAY)!=pdTRUE) continue;
+        int64_t began=esp_timer_get_time();
         cJSON *o=cJSON_ParseWithOpts(request.json,NULL,true);
         request_generation=request.generation;
         if (request_generation==usb_owner_generation() && cJSON_IsObject(o)) execute(request.cid,o); else error(request.cid,"invalid JSON");
+        cJSON *op=cJSON_IsObject(o) ? cJSON_GetObjectItemCaseSensitive(o,"op") : NULL;
+        counted(cJSON_IsString(op) ? op->valuestring : "?",(unsigned)(esp_timer_get_time()-began));
         cJSON_Delete(o);
         memset(&request,0,sizeof request); /* do not retain network passwords */
         busy=false;

@@ -289,7 +289,9 @@ async function run(){
         write('connection', 'Connected over USB.');
         write('hint', asleep ? 'Press the physical button to wake the badge.' :
           controlling ? 'Gestures reach your badge when you release.' : 'View only');
-        if (asleep && !info.motion.running) delay = 950;
+        // A sleeping screen does not change: ask every 5 s (each ask is a status the badge builds, about
+        // 80 ms of its CPU; once a second it was a steady 4% of a core while a Studio tab stayed open).
+        if (asleep && !info.motion.running) delay = 5000;
       } else {
         review.update(JSON.parse(r.headers.get('X-Badge')||'{}'),true,captureHeaders,data);
         write('status','Offline simulator');

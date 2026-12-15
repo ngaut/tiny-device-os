@@ -209,9 +209,11 @@ static void on_mic(const int16_t *samples, size_t count, void *user)
     jv_client_mic(s_client, samples, count);
     wake_word_feed(samples, count);
     if (!count) return;
-    double sum = 0;
-    for (size_t i = 0; i < count; i++) sum += (double)samples[i] * samples[i];
-    double db = 10.0 * log10(sum / count / (32768.0 * 32768.0) + 1e-12);
+    /* (integers and a float: the S3 has no double-precision unit, and a double sum here, two software
+       operations a sample 16 000 times a second, was most of the microphone task's 3% of a core) */
+    int64_t sum = 0;
+    for (size_t i = 0; i < count; i++) sum += (int32_t)samples[i] * samples[i];
+    float db = 10.0f * log10f((float)sum / (float)count / (32768.0f * 32768.0f) + 1e-12f);
     int level = db <= -60 ? 0 : db >= 0 ? 100 : (int)((db + 60) * 100 / 60);
     int was = s_mic_level < 0 ? 0 : s_mic_level;
     s_mic_level = level > was ? level : was - (was - level + 7) / 8;

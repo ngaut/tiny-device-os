@@ -21,6 +21,7 @@
 #include "text.h"
 #include "voice.h"
 #include "wake_word.h"
+#include "usb_debug.h"
 #include "wifi.h"
 
 static const char *TAG = "kernel";
@@ -539,6 +540,7 @@ void kernel_run(void)
                      contacts,releases,deferred,cancelled);
             script_frame_report();
             wake_word_report();
+            usb_debug_report();
             uint32_t waits, timeouts;
             hal_lcd_te_stats(&waits, &timeouts);
             ESP_LOGI(TAG, "display sync: %u waits, %u timeouts", (unsigned)waits, (unsigned)timeouts);
