@@ -323,8 +323,7 @@ esp_err_t hal_appdata_dir(char *out, size_t out_len)
     }
     xSemaphoreGive(s_appdata_mu);
     if (r != ESP_OK) return r;
-    const esp_app_desc_t *d = esp_app_get_description();      /* the same directory as before */
-    int n = snprintf(out, out_len, "%s/%s", APPDATA_BASE, d ? d->project_name : "badge");
+    int n = snprintf(out, out_len, "%s/%s", APPDATA_BASE, esp_app_get_description()->project_name);
     if (n < 0 || (size_t)n >= out_len) return ESP_ERR_INVALID_SIZE;
     if (mkdir(out, 0777) != 0 && errno != EEXIST) return ESP_FAIL;
     return ESP_OK;

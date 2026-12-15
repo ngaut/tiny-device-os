@@ -19,7 +19,6 @@ Each job's output is kept in $CHECKOUT_TMP/suite/<name>.log; a failing job's tai
 import argparse
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time

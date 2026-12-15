@@ -69,10 +69,10 @@ def main():
     check("the badge never sends typed text", "TEXT" not in used_c)
     check("every badge -> Jarvis message is one Jarvis knows", not [m for m in up if m not in used_py],
           [m for m in up if m not in used_py])
-    unread = {"METRICS", "AUDIO_END"}
+    unread = {"AUDIO_END"}                 # (the test clients play to it)
     check("every Jarvis -> badge message is one Jarvis sends", not [m for m in down if m not in used_py],
           [m for m in down if m not in used_py])
-    check("every Jarvis -> badge message is one the badge reads (but metrics, audio_end)",
+    check("every Jarvis -> badge message is one the badge reads (but audio_end)",
           not [m for m in down if m not in used_c and m not in unread], [m for m in down if m not in used_c and m not in unread])
     check("Jarvis uses no message type the spec does not list",
           not [m for m in used_py if m.isupper() and m not in ("WS_PATH", "NODE") and isinstance(getattr(P, m, None), str)

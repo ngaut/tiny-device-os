@@ -32,7 +32,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
     @asynccontextmanager
     async def worker(self, root, number, udp_port):
         cfg = copy.deepcopy(config.DEFAULTS)
-        cfg["server"].update(devices_file=str(root / "devices.json"), workspace_dir=str(root / str(number)),
+        cfg["server"].update(devices_file=str(root / "devices.sqlite3"), workspace_dir=str(root / str(number)),
                              log_dir=str(root), scripts_dir=str(root / "public"))
         ctx = dict(cfg=cfg, llm=SimpleNamespace(stream=AsyncMock()), asr=None, tts=None)
         async with TestServer(gateway.make_app(ctx)) as server:

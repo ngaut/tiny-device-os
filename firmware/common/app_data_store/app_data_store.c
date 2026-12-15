@@ -29,11 +29,6 @@ const char *app_data_store_dir(void) { return s_dir; }
 
 static bool s_opened, s_open_ok;
 
-bool app_data_store_unavailable(void)
-{
-    return !app_data_store_open() && hal_appdata_available();
-}
-
 bool app_data_store_open(void)
 {
     if (s_opened) {
@@ -41,7 +36,7 @@ bool app_data_store_open(void)
     }
     s_opened = true;
     if (!hal_appdata_available()) {
-        ESP_LOGI(TAG, "no appdata partition: files go to NVS");
+        ESP_LOGW(TAG, "no appdata partition: the badge keeps no files");
         return false;
     }
     const size_t int_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);

@@ -1011,8 +1011,8 @@ WakeNet runs only while the gate's VAD hears sound that is also louder than the 
 the room's mean level, learnt from the chunks that are not loud), hearing first the 768 ms kept before
 it; the audio ring holds 4 s and the input gain is at most 4x. The VAD alone opened on a quiet room's
 noise a third to half of the time, each opening about 11% of a core. A change to the gate or its
-margin is checked with `badge.py wake-check --settings "gate vad" auto-gain` (soft and normal
-"Jarvis" heard as often as before, look-alikes no more) and on the badge's 30 s `wake_word:` line:
+margin is checked with `badge.py wake-check --settings "gate off" auto-gain` (soft and normal
+"Jarvis" heard as often as with no gate, look-alikes no more) and on the badge's 30 s `wake_word:` line:
 `resting` near 100% in quiet, with `vad`, `loud` and `floor` saying which half shut it, and
 `dropped_samples` 0 after a `badge.py ui-install`.
 
@@ -1201,7 +1201,7 @@ language guessed from the text.
 
 `app_open` opens any Kept app by name through `tiles` (Jarvis, USB and Inbox apps; `catalog` stays
 Jarvis-only), never an Inbox or Trash app, and returns the names when none or several match. Test
-with `POST /api/open` from Home and from another app.
+with `POST /api/tool/app_open` from Home and from another app.
 
 ### gen-26
 - paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/ui.lua`, `server/jarvis/scripts/prompts.py`
@@ -1218,8 +1218,8 @@ the same way.
 
 Each app the badge opens (a tile tap, app_open, the app at boot) is recorded once from the badge's
 activity and its status reply, in either order, with time on screen capped at 3 h, and an app's
-versions count together by id; `apps_list` and `GET /api/apps` (no model) answer from it. Test on
-the badge: open apps by name, go Home, read `/api/apps`.
+versions count together by id; `apps_list` (`POST /api/tool/apps_list`, no model) answers from it. Test on
+the badge: open apps by name, go Home, read `/api/tool/apps_list`.
 
 ### gen-28
 - paths: `server/jarvis/scripts/opening.py`, `server/jarvis/tools.py`, `firmware/ear-voice/main/app_host.c`, `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/app_state.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
@@ -1228,7 +1228,7 @@ the badge: open apps by name, go Home, read `/api/apps`.
 `app_remove` (`trash@<id>`) runs only when the wearer asked or agreed, never on an open app;
 `app_data` (`data@<id>`) reads an app only after the wearer agreed in a later turn
 (`grants.allow_read`), and both run only in the wearer's turns. Test with `POST /api/app-data` and
-`/api/app-remove` on an app that saves.
+`/api/tool/app_remove` on an app that saves.
 
 ### gen-29
 - paths: `server/jarvis/scripts/screens.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`

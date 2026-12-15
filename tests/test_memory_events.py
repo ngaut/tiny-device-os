@@ -237,32 +237,6 @@ class Memory(unittest.TestCase):
         self.assertEqual(len(memory.user_forget(self.ctx)), memory.USER_FACTS - 1)
         self.assertEqual(memory.summary(self.ctx), "")
 
-    def test_the_old_apps_memory_moves_in_atomically(self):
-        (self.path / memory.OLD).write_text(json.dumps({"count": 41, "best": [1, 2]}))
-        self.assertEqual(memory.app_get(self.ctx, "count"), 41)
-        self.assertEqual(self.file()["apps"], {"count": 41, "best": [1, 2]})
-        self.assertFalse((self.path / memory.OLD).exists())
-        self.assertEqual(json.loads((self.path / (memory.OLD + ".migrated")).read_text()),
-                         {"count": 41, "best": [1, 2]}, "the old bytes are kept, renamed")
-
-    def test_an_interrupted_migration_finishes_and_loses_nothing(self):
-        (self.path / memory.FILE).write_text(json.dumps({"v": 1, "user": {}, "apps": {"count": 41}}))
-        (self.path / memory.OLD).write_text(json.dumps({"count": 41}))       # the crash came before the rename
-        self.assertEqual(memory.app_get(self.ctx, "count"), 41)
-        self.assertFalse((self.path / memory.OLD).exists())
-        self.assertTrue((self.path / (memory.OLD + ".migrated")).exists())
-
-    def test_a_failed_migration_write_reads_the_old_file_in_place(self):
-        (self.path / memory.OLD).write_text(json.dumps({"count": 41}))
-        with patch.object(memory.Memory, "_write", side_effect=OSError("disk full")), \
-                self.assertLogs("jarvis.memory", "WARNING"):
-            self.assertEqual(memory.app_get(self.ctx, "count"), 41)
-        self.assertTrue((self.path / memory.OLD).exists(), "nothing renamed while the new file is unwritten")
-        self.assertFalse((self.path / memory.FILE).exists())
-        memory.app_set(self.ctx, "best", 7)                 # the disk is back: the next write moves it in
-        self.assertEqual(self.file()["apps"], {"count": 41, "best": 7})
-        self.assertFalse((self.path / memory.OLD).exists())
-
     def test_an_unreadable_file_is_never_written_over(self):
         (self.path / memory.FILE).write_text("{not json")
         with self.assertLogs("jarvis.memory", "WARNING"):
@@ -272,12 +246,6 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreadable"):
             memory.user_set(self.ctx, "name", "Ada")
         self.assertEqual((self.path / memory.FILE).read_text(), "{not json")
-        (self.path / memory.OLD).write_text("[broken")
-        (self.path / memory.FILE).unlink()
-        self.ctx.pop("memory")
-        with self.assertLogs("jarvis.memory", "WARNING"):
-            self.assertIsNone(memory.app_get(self.ctx, "count"))
-        self.assertEqual((self.path / memory.OLD).read_text(), "[broken", "an unreadable old file is left alone")
 
     def test_each_badge_workspace_has_its_own_memory(self):
         from jarvis.gateway import badge_workspace
@@ -317,7 +285,7 @@ class WearerOnlyTools(unittest.IsolatedAsyncioTestCase):
     def test_the_specs_are_the_wearer_tools(self):
         self.assertTrue(set(memory.SPECS) <= tools.WEARER)          # (and what apps keep and how they are used)
         self.assertTrue({"app_data", "apps_list", "app_remove"} <= tools.WEARER)
-        self.assertFalse(tools.WEARER & grants.tools_for(grants.PERMS))
+        self.assertFalse(tools.WEARER & grants.program_tools())
 
     async def call(self, who, name, args):
         async def run():

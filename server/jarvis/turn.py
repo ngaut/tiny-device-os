@@ -125,7 +125,7 @@ def failure_phrase(cfg, zh):
     """What the wearer hears when a turn fails (the model gave no answer to say it in their words): in
     the language they last spoke, Chinese when their words were."""
     j = cfg["jarvis"]
-    return (j.get("error_phrase_zh") or "抱歉，我这边出了点问题。") if zh else j["error_phrase"]
+    return j["error_phrase_zh"] if zh else j["error_phrase"]
 
 
 async def _speak(queue, tts, sess, delivered, mark):

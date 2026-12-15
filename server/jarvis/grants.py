@@ -38,14 +38,12 @@ import contextvars
 import hashlib
 import json
 import logging
-import re
 import time
 from pathlib import Path
 
 log = logging.getLogger("jarvis.grants")
 
 PERMS = ("internet", "speak", "converse", "commands")
-PERM_TOOLS = {}                       # (tools a permission opens to a script's own turns: none now)
 # Which turns may use which tool is each tool's own "who" (tools.py): tools.FREE also in a turn a
 # program started; tools.WEARER only in a turn the wearer started (what Jarvis keeps of the user, and the
 # user's apps), so nothing but the wearer's own words reads or changes it; the rest in the wearer's and
@@ -199,7 +197,7 @@ def ask_read(ctx, key, title):
 def let_read(ctx, key, title):
     """The owner lets Jarvis read app `key`'s data (the local admin API, which may do everything)."""
     g = _load(ctx)
-    g.setdefault("readable", {})[key] = {"title": title, "t": time.time(), "by": "owner"}
+    g.setdefault("readable", {})[key] = {"title": title, "t": time.time()}
     _save(ctx)
     log.info("the owner let Jarvis read what %s saved", title)
 
@@ -236,27 +234,21 @@ def revoke(ctx, code, perms):
     return set(left)
 
 
-def tools_for(allowed):
+def program_tools():
     """The tools a turn a program started may use (its commands aside: tool_ok)."""
     from . import tools
-    out = set(tools.FREE)
-    for p in allowed:
-        out |= PERM_TOOLS.get(p, set())
-    return out - tools.WEARER
+    return set(tools.FREE) - tools.WEARER
 
 
 def tool_ok(name, allowed):
     """May a turn a program with `allowed` started use the tool `name`?"""
     if name.startswith("cmd_"):
         return "commands" in allowed
-    return name in tools_for(allowed)
+    return name in program_tools()
 
 
 def needed(op, args):
     """The permission a program's call (script_call op, args) needs, or None."""
-    if op == "tool":
-        name = str(args.get("name", ""))
-        return next((p for p, t in PERM_TOOLS.items() if name in t), None)
     if op == "picture":
         return "internet"                            # (a picture from the web: the badge has no camera)
     if op == "commands" and not args.get("list"):

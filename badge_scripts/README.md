@@ -14,7 +14,7 @@ badge_scripts/lib/<name>.lua           libraries the badge keeps: a script loads
 badge_scripts/.revisions/<sha256>      every Jarvis app version installed (local data)
 badge_scripts/memory.json              what apps remember()ed and the user's facts (memory.py; local data)
 
-Only lib/ is tracked here. The other files are local user data, like devices.json.
+Only lib/ is tracked here. The other files are local user data.
 ```
 
 Every app Jarvis installs is a Kept app on the badge, signed with the badge's own key over this
@@ -196,7 +196,7 @@ After installing firmware with the JUI1 loader, close open panels and run this
 from the repository root (`ui-install` runs under `.venv-usb`, with pyserial).
 
 ```sh
-python3 scripts/badge.py ui-install --badge A1:B2     # or: scripts/update_badge_ui.py --badge A1:B2
+python3 scripts/badge.py ui-install --badge A1:B2
 ```
 
 The USB installer reads the system UI (`[names] system_ui` in abi/kernel.toml) from `lib/`. Use trusted sources and a trusted USB host. The shell has
@@ -289,7 +289,7 @@ User apps live in writable storage and run offline. Send one or more files
 over USB with the badge ID or its last four hex digits.
 
 ```sh
-python3 scripts/badge.py app-send --badge A1:B2 /path/to/app.lua    # or: scripts/send_app_to_inbox.py
+python3 scripts/badge.py app-send --badge A1:B2 /path/to/app.lua
 ```
 
 The uploader reads the originals and sends them through the process that owns the

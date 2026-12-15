@@ -11,5 +11,5 @@ cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-result -fsa
   "$FW/main/app_source_store.c" "$FW/main/jarvis/jv_crypto.c" \
   -I"$HERE/stub_ads" -I"$FW/../common/app_data_store" "$FW/../common/app_data_store/app_data_store.c" "$HERE/test_app_data_store.c" -o "$T/test_app_data_store"
 "$T/test_app_data_store" absent >/dev/null
-"$T/test_app_data_store" unavailable >/dev/null
+"$T/test_app_data_store" mount-fails >/dev/null
 "$T/test_app_data_store" | grep -v "^[IW] " | tail -1

@@ -59,10 +59,9 @@ check("flash_args names the app image and where it goes", app_off is not None an
 parts = [{"label": "nvs", "type": "data", "subtype": "nvs", "offset": 0x9000, "size": 0x6000},
          {"label": "factory", "type": "app", "subtype": "factory", "offset": 0x10000, "size": 0x400000}]
 check("same layout, factory app where expected: only the app is written",
-      badge.plan(parts, parts, False, 0x10000) == "app")
-check("another layout, a launcher on the badge, or the app elsewhere: a full flash",
-      badge.plan(parts, parts[:1], False, 0x10000) == "full" and badge.plan(parts, parts, True, 0x10000) == "full"
-      and badge.plan(parts, parts, False, 0x20000) == "full")
+      badge.plan(parts, parts, 0x10000) == "app")
+check("another layout or the app elsewhere: a full flash",
+      badge.plan(parts, parts[:1], 0x10000) == "full" and badge.plan(parts, parts, 0x20000) == "full")
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

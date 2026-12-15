@@ -123,8 +123,8 @@ def badge_workspace(root, device):
 async def target_badge(request, handler):
     root = request.app[CTX]
     ctx = root
-    if request.path in {"/api/say", "/api/wifi", "/api/script", "/api/open", "/api/apps", "/api/app-data", "/api/app-remove",
-                        "/api/script-msg", "/api/scripts", "/api/standing"} or request.path.startswith("/api/tool/"):
+    if request.path in {"/api/say", "/api/wifi", "/api/script", "/api/app-data", "/api/script-msg",
+                        "/api/scripts", "/api/standing"} or request.path.startswith("/api/tool/"):
         if "workspaces" in root:
             device = request.query.get("device")
             if device is None and len(root["sessions"]) == 1:
@@ -157,7 +157,7 @@ def make_app(ctx):
     ctx["turn_seq"] = 0
     log_dir = Path(ctx["cfg"]["server"]["log_dir"])
     log_dir.mkdir(parents=True, exist_ok=True)
-    turn_log = logs.Rolling(log_dir / "turns.jsonl", logs.part(ctx["cfg"]["server"].get("log_cap_mb", 40)))
+    turn_log = logs.Rolling(log_dir / "turns.jsonl", logs.part(ctx["cfg"]["server"]["log_cap_mb"]))
 
     def log_turn(sess, m):
         ctx["turn_seq"] += 1
@@ -430,9 +430,7 @@ async def handle(sess, ctx, m):
             scripts.activity(sess, ctx, m["activity"])
         if isinstance(m.get("files"), dict):
             sess.files = {k: v for k, v in m["files"].items() if isinstance(k, str) and isinstance(v, str)}
-        sess.state.update({k: v for k, v in m.items() if k not in ("v", "type", "caps", "files")})
-        if "caps" in m:
-            sess.set_caps(m["caps"])
+        sess.state.update({k: v for k, v in m.items() if k not in ("v", "type", "files")})
     elif t == P.TURN:
         action = m.get("action")
         if action == "start" and _asking(sess, ctx):   # an answer to badge_ask: the turn waits for it

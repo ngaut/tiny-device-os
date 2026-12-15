@@ -163,7 +163,7 @@ The Lua shell tests are in `firmware/common/badge_script/tests/test_badge_script
 | Charging and standby battery use | Measure current with USB removed and while charging, with the screen and wake detection in each supported state. Battery percentage alone cannot establish drain. |
 | IMU alignment and gameplay | Physically rotate and shake the badge. Check axis sign, drift, latency and gameplay against the live sensor. |
 | Production generation and popup | Use a disposable app slot or badge. Check a real model's question, spoken acknowledgement, choices, resulting Lua and state changes. Use a reviewed app recipe after generation. |
-| Factory installation, key loss and storage failures | Use a spare badge for recovery, launcher replacement, re-enrollment, full storage, power loss, actual deletion and rollback. The default runner never commits these changes. |
+| Factory installation, key loss and storage failures | Use a spare badge for recovery, re-enrollment, full storage, power loss, actual deletion and rollback. The default runner never commits these changes. |
 | Browser and multi-device UX | Inspect a real Studio session, switch badges, revoke access, reload and test browser navigation. Backend policy tests alone do not establish the browser experience. |
 
 ## Adding a journey

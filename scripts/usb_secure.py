@@ -5,12 +5,8 @@ import secrets
 import threading
 import time
 from serial.tools.list_ports import comports
-if __package__:
-    from .usb_identity import keychain, tls_context
-    from .usb_bridge import DATA_MAX, frame, unescape, crc16
-else:
-    from usb_identity import keychain, tls_context
-    from usb_bridge import DATA_MAX, frame, unescape, crc16
+from .usb_identity import keychain, tls_context
+from .usb_bridge import DATA_MAX, frame, unescape, crc16
 
 
 def open_secure(port):

@@ -1,6 +1,6 @@
 """The badge over USB, for every Mac tool: find it, connect through the one process that owns
 its reader (the Cloud bridge or usb_broker.py, started on demand), send debug requests and
-whole-file transfers. The command-line tools (badge_debug, send_app_to_inbox, update_badge_ui)
+whole-file transfers. scripts/badge.py (badge_debug, send_app_to_inbox, update_badge_ui)
 and Badge Studio are thin layers over this module.
 """
 from contextlib import contextmanager
@@ -11,18 +11,11 @@ import secrets
 import time
 
 from serial.tools.list_ports import comports
-if __package__:
-    from .app_folders import with_folders
-    from .badge_screen import SCREEN_BYTES, decode_screen, png
-    from .finger import validate as validate_trace
-    from .usb_bridge import Deframer, crc16, frame
-    from .usb_debug_transport import DebugConnection, open_channel, start_owner
-else:
-    from app_folders import with_folders
-    from badge_screen import SCREEN_BYTES, decode_screen, png
-    from finger import validate as validate_trace
-    from usb_bridge import Deframer, crc16, frame
-    from usb_debug_transport import DebugConnection, open_channel, start_owner
+from .app_folders import with_folders
+from .badge_screen import SCREEN_BYTES, decode_screen, png
+from .finger import validate as validate_trace
+from .usb_bridge import Deframer, crc16, frame
+from .usb_debug_transport import DebugConnection, open_channel, start_owner
 
 
 

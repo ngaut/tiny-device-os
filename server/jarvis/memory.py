@@ -14,14 +14,8 @@ Namespaces:
             summary of them (summary(): at most SUMMARY_CHARS), except in a program's turn. The
             badge's apps never read them.
     apps    the apps' shared memory: remember(key, value) / recall(key) (scripts.runtime), every app
-            of the badge sharing it, as before. Jarvis can read it (memory_recall namespace apps),
+            of the badge sharing it. Jarvis can read it (memory_recall namespace apps),
             marked as what programs wrote: data, not instructions.
-
-Before, the apps' memory was badge.memory.json (a plain {key: value}) in the same directory. The
-first load moves it in:
-memory.json is written whole first (a temporary file, then a rename), and only then is the old file
-renamed to badge.memory.json.migrated, so a crash between the two leaves both and loses nothing (the
-next load sees memory.json and finishes the rename).
 
 Every write rewrites the file atomically (memory.tmp, then replace), within the size bounds below; a
 write past them is refused and changes nothing. A memory.json that cannot be read is never written
@@ -30,7 +24,6 @@ when it changes on disk (the Mac's owner may edit it).
 """
 import json
 import logging
-import os
 import time
 from pathlib import Path
 
@@ -38,7 +31,7 @@ from . import grants
 
 log = logging.getLogger("jarvis.memory")
 
-FILE, OLD = "memory.json", "badge.memory.json"
+FILE = "memory.json"
 VERSION = 1
 APP_KEYS, APP_BYTES, APP_KEY_CHARS = 64, 16384, 64          # (the limits the apps had: scripts/README.md)
 USER_FACTS, USER_BYTES, USER_KEY_CHARS, USER_VALUE_CHARS = 50, 12000, 64, 300
@@ -65,7 +58,6 @@ def _size(obj):
 class Memory:
     def __init__(self, path):
         self.path = Path(path)
-        self.dir = self.path.parent                 # (the old badge.memory.json is looked for here)
         self.broken = False
         self.stamp = None
         self.data = self._load()
@@ -79,56 +71,27 @@ class Memory:
 
     def _load(self):
         self.broken = False
-        old = self.dir / OLD
         try:
             d = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            d = None
+            d = {}
         except (OSError, ValueError) as e:
             log.warning("memory: cannot read %s (%s): it reads as empty and is not written over", self.path, e)
+            d = None
+        if not isinstance(d, dict) or not isinstance(d.get("user", {}), dict) \
+                or not isinstance(d.get("apps", {}), dict):
+            if d is not None:
+                log.warning("memory: %s is not a memory file: it reads as empty and is not written over", self.path)
             self.broken, self.stamp = True, self._stat()
             return _empty()
-        if d is not None:
-            if not isinstance(d, dict) or not isinstance(d.get("user", {}), dict) \
-                    or not isinstance(d.get("apps", {}), dict):
-                log.warning("memory: %s is not a memory file: it reads as empty and is not written over", self.path)
-                self.broken, self.stamp = True, self._stat()
-                return _empty()
-            data = {"v": VERSION,
-                    "user": {str(k): v for k, v in d.get("user", {}).items()
-                             if isinstance(v, dict) and isinstance(v.get("value"), str)},
-                    "apps": dict(d.get("apps", {}))}
-            self.stamp = self._stat()
-            if old.exists():                                # a migration interrupted after the write
-                self._retire(old)
-            return data
-        data = _empty()
-        if old.exists():                                    # the apps' memory from before: move it here
-            try:
-                apps = json.loads(old.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as e:
-                log.warning("memory: %s is unreadable (%s): left as it is", old, e)
-                apps = None
-            if isinstance(apps, dict):
-                data["apps"] = apps
-                try:
-                    self._write(data)
-                except OSError as e:
-                    log.warning("memory: cannot write %s (%s): reading %s in place for now", self.path, e, old)
-                    return data
-                self._retire(old)
-                log.info("memory: moved %s into %s (%d app keys)", old.name, self.path, len(apps))
         self.stamp = self._stat()
-        return data
-
-    def _retire(self, old):
-        try:
-            os.replace(old, old.with_name(old.name + ".migrated"))
-        except OSError as e:
-            log.warning("memory: cannot rename %s (%s)", old, e)
+        return {"v": VERSION,
+                "user": {str(k): v for k, v in d.get("user", {}).items()
+                         if isinstance(v, dict) and isinstance(v.get("value"), str)},
+                "apps": dict(d.get("apps", {}))}
 
     def _write(self, data):
-        self.dir.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.path)
@@ -148,8 +111,6 @@ class Memory:
         except OSError as e:
             raise ValueError(f"the memory could not be saved ({e.strerror or e})") from None
         self.data, self.stamp = data, self._stat()
-        if (self.dir / OLD).exists():                       # read in place until now: memory.json has it
-            self._retire(self.dir / OLD)
 
 
 def store(ctx):

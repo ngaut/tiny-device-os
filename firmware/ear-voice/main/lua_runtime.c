@@ -694,7 +694,7 @@ static char *h_sys(const char *op, const char *args_json, void *u)
     badge_script_t *app = s_vm[APP].bs;
     if (!strcmp(op, "catalog")) {
         if (cJSON_IsString(a0)) out = app_catalog_op(a0->valuestring, cJSON_IsNumber(a1) ? a1->valueint : 0,
-                                                cJSON_IsBool(a2) ? cJSON_IsTrue(a2) : cJSON_IsNumber(a2) ? a2->valueint : -1,
+                                                cJSON_IsBool(a2) ? cJSON_IsTrue(a2) : -1,
                                                 cJSON_GetStringValue(a3), cJSON_GetStringValue(a4));
     } else if (!strcmp(op, "voice_replies")) {
         if (s_hooks.voice_replies) {

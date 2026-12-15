@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
 from jarvis import config, standing, tools, turn  # noqa: E402
-from jarvis.scripts import dataapps, screens, widgets  # noqa: E402
+from jarvis.scripts import dataapps, screens  # noqa: E402
 
 CAPS = {"script"}
 CJK = re.compile(r"[一-鿿]")
@@ -304,14 +304,6 @@ def no_grant(content, calls):
 def open_app(content, calls):
     a, why = one(calls, "app_open")
     return why or (None if "habit" in str(a.get("title") or "").lower() else f"title {a.get('title')!r}")
-
-
-def ask_words(content, calls):
-    a, why = one(calls, "badge_ask")
-    if why:
-        return why
-    qs = a.get("questions") or []
-    return valid(widgets.words_of, a.get("words"), any(q.get("multi_select") for q in qs if isinstance(q, dict)))
 
 
 ASKED_NET = [{"role": "user", "content": "Let the weather app go online"},

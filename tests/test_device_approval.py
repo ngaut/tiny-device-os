@@ -109,24 +109,6 @@ class DeviceApproval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await ws.receive_json())["type"], "error")
         await ws.close()
 
-    async def test_old_key_and_fingerprint_cannot_enroll(self):
-        import hashlib
-        device = "123456abcdef"
-        identity = {"device": device, "key": "a" * 64}
-        public = "04" + "1" * 128
-        pin = hashlib.sha256(f"{device}:{public}".encode()).hexdigest()
-        config.apply_key(self.cfg, {"JARVIS_DEVICES": json.dumps({device: {"key": identity["key"]}}),
-                                    "JARVIS_BADGE_PINS": pin})
-        admin = await self.worker()
-        ws = await admin.ws_connect("/badge")
-        await ws.send_json({"type": "hello", "device": device, "cnonce": auth.new_nonce(), "p256": public})
-        self.assertEqual((await ws.receive_json())["message"], "unknown device")
-        await ws.close()
-        result = await admin.post("/api/device", json={"device": identity["device"], "revoke": True},
-                                  headers=self.headers)
-        self.assertEqual(result.status, 200)
-        await self.login(await self.worker(), identity, "unknown device")
-
     async def test_a_badge_naming_an_unknown_id_is_refused_before_the_websocket(self):
         # (a forgotten badge retrying would otherwise hold an open connection Jarvis Cloud pays for)
         admin = await self.worker()

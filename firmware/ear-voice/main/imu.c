@@ -50,14 +50,6 @@ static void imu_task(void *arg)
     }
 }
 
-static esp_err_t sensor_on(void)
-{
-    sugarat_imu_config_t cfg = sugarat_imu_default_config();
-    cfg.sample_hz = 100;
-    cfg.step_detection = false;
-    return sugarat_imu_start(&cfg);
-}
-
 /* On or off as wanted. The sampling task and its I2C stop when off; the fusion task sleeps. */
 void imu_want(unsigned who, bool on)
 {
@@ -65,7 +57,7 @@ void imu_want(unsigned who, bool on)
     s_want = want;
     if (!s_pose || (want != 0) == s_on) return;
     if (want) {
-        esp_err_t err = sensor_on();
+        esp_err_t err = sugarat_imu_start(NULL);   /* 100 Hz, the badge's axes */
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "IMU start failed: %s", esp_err_to_name(err));
             return;
@@ -88,7 +80,7 @@ esp_err_t imu_start(void)
     pose_init();
     s_sampling=jv_mutex_new();
     if (!s_sampling) return ESP_ERR_NO_MEM;
-    esp_err_t err = sensor_on();
+    esp_err_t err = sugarat_imu_start(NULL);   /* 100 Hz, the badge's axes */
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IMU start failed: %s", esp_err_to_name(err));
         return err;

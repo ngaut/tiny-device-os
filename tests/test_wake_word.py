@@ -51,7 +51,6 @@ class WakeWordTests(unittest.TestCase):
         rate = wake_check.RATE
         self.assertEqual(n, rate * wake_check.LEAD_MS // 1000 + 2 * (4 + rate * wake_check.GAP_MS // 1000))
         self.assertGreater(wake_check.GAP_MS, 1500)                     # (the detector's cooldown)
-        self.assertEqual(set(wake_check.SETTINGS["before"]), {"gain_q8", "threshold_milli", "gate"})
         self.assertEqual(wake_check.SETTINGS["auto-gain"], {"gain_q8": 0, "threshold_milli": 0, "gate": 1,
                                                             "above_x10": 0})      # (what it leaves: the default)
         for s in wake_check.SETTINGS.values():                          # (the fields wake.tune reads)

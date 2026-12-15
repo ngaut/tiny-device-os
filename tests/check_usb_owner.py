@@ -6,8 +6,8 @@ import subprocess
 import time
 import serial
 from serial.tools.list_ports import comports
-from scripts.badge_debug import Client, decode_screen
-from scripts.send_app_to_inbox import target
+from scripts.badge_screen import decode_screen
+from scripts.badge_usb import Client, target
 from scripts.usb_bridge import frame
 from scripts.usb_identity import keychain, new_pair
 from scripts.usb_secure import SecurePort
@@ -28,7 +28,7 @@ def check(suffix):
             while time.monotonic()<end:
                 assert not dev.read(dev.in_waiting or 1), "Unexpected unlocked output"
 
-        def legacy():
+        def plaintext():
             for op in ['status','screen','gesture','motion.tilt','wifi.scan','wifi.join','network.probe','jarvis.host']:
                 payload=dict(op=op)
                 if op=='jarvis.host':
@@ -50,7 +50,7 @@ def check(suffix):
         client.device.finish()
         time.sleep(.25)
         dev.reset_input_buffer()
-        legacy()
+        plaintext()
         quiet(2.5)
         print('Plaintext debug, control, uploads, relay and logs blocked',flush=True)
 
@@ -72,7 +72,7 @@ def check(suffix):
                 print(label,'client certificate refused:',type(e).__name__,flush=True)
             else:
                 raise AssertionError('Unauthorized handshake completed')
-            legacy()
+            plaintext()
             quiet(1)
         time.sleep(.6)
         client=trusted()
@@ -80,7 +80,7 @@ def check(suffix):
         for field in ('apps','ui_hashes','panel','active_slot','app_taps_queued'):
             assert before[field]==status[field],field
         assert len(decode_screen(*client.request('screen')))==259200
-        legacy()
+        plaintext()
         assert client.status()['panel']==before['panel']
 
         # Replay an authenticated record. TLS must invalidate the session.

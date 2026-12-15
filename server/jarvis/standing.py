@@ -18,7 +18,7 @@ Jarvis's live status reads: the badge coming online, its gestures and its apps' 
 (badge:<name>) are published there, and _on_event runs the instructions waiting for them. Each
 instruction carried out is published back as a "standing" event (never a trigger itself).
 
-Kept in server.standing_file (local data, like devices.json). The tools standing_add,
+Kept in server.standing_file (local data). The tools standing_add,
 standing_list and standing_remove are how Jarvis manages them; /api/standing lists them.
 
 Watching a data app: an instruction may name one (app) whose values the wearer let Jarvis read. An if

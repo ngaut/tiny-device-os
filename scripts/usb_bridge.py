@@ -32,12 +32,12 @@ import time
 
 import serial
 from serial.tools.list_ports import comports
-if __package__:
-    from .usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
-else:
-    from usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not __package__:                 # run as scripts/usb_bridge.py: import as the scripts package
+    sys.path[0], __package__ = ROOT, "scripts"
+from .usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader  # noqa: E402
+
 DATA_MAX = 1024
 CLOUD_HOST = 'tiny-device-os.vercel.app'   # the badge's default Jarvis Cloud
 REST_GRACE = 120          # seconds a badge rests before the relay sleeps
@@ -385,10 +385,7 @@ class RollingLog:
 
 
 def main():
-    if __package__:
-        from .usb_secure import open_secure
-    else:
-        from usb_secure import open_secure
+    from .usb_secure import open_secure
     os.umask(0o077)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     device = ap.add_mutually_exclusive_group()

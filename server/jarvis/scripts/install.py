@@ -46,7 +46,6 @@ def app_dir(ctx):
 # differs, each signed like a script (auth.file_sig).
 _FILE = re.compile(r"^[a-z][a-z0-9_]{0,%d}$" % (P.LIMITS["file_name"] - 1))   # a library's name (badge_script_name_ok)
 MAX_FILES = P.LIMITS["files"]
-SHELL = "shell"                 # the system shell: a library the badge runs in a Lua state of its own
 SYSTEM_UI = frozenset(P.NAMES["system_ui"])      # installed over USB, never synced
 APP_UI = frozenset(P.NAMES["app_ui"])            # the system UI an app may use(); the rest is the shell's or ui's own
 SHELL_CALL_BASE = P.LIMITS["shell_call_base"]    # its requests to Jarvis: ids from here (trusted)
@@ -540,17 +539,6 @@ def setup(app, ctx_key):
             raise web.HTTPBadRequest(text=json.dumps({"ok": False, "error": str(e) or "bad request"}),
                                      content_type="application/json")
 
-    async def api_apps(request):
-        """Kept with each app's use (usage.apps_list): the apps_list tool without a model."""
-        from .. import usage
-        from ..badge import Badge
-        ctx = request["badge_ctx"]
-        sessions = list(_sessions(ctx))
-        if not sessions:
-            return web.json_response({"ok": False, "error": "the badge is not online"}, status=409)
-        result = await usage.apps_list(Badge(ctx, sessions[0]))
-        return web.json_response(result, status=200 if result.get("ok") else 422)
-
     async def by_title(request, act):
         from ..badge import Badge
         ctx = request["badge_ctx"]
@@ -570,11 +558,6 @@ def setup(app, ctx_key):
         async def owner(hv, title):                      # (the local admin: the owner, as for permissions)
             return await opening.data_by_title(hv, title, asked_by_owner=True, let_read=let)
         return await by_title(request, owner)
-
-    async def api_app_remove(request):
-        """POST {title}: that Kept app to Trash (the app_remove tool without a model)."""
-        from . import opening
-        return await by_title(request, opening.remove_by_title)
 
     async def api_script(request):
         """Install a program on the online badge as a Jarvis app (as_app), with the permissions it
@@ -633,18 +616,6 @@ def setup(app, ctx_key):
                   for s in ctx["sessions"].values() if getattr(s, "script_hash", None) is not None]
         return web.json_response({"dir": str(app_dir(ctx)), "online": online, "events": list(_events(ctx))})
 
-    async def api_open(request):
-        """Open a Kept app by its title on the online badge (the app_open tool's, for tools and tests)."""
-        from ..badge import Badge
-        from . import opening
-        ctx = request["badge_ctx"]
-        b = await body_of(request)
-        sessions = list(_sessions(ctx))
-        if not sessions:
-            return web.json_response({"ok": False, "error": "the badge is not online"}, status=409)
-        result = await opening.open_by_title(Badge(ctx, sessions[0]), str(b.get("title") or ""))
-        return web.json_response(result, status=200 if result.get("ok") else 422)
-
     async def api_tool(request):
         """Run Jarvis's tool {name} on the online badge with the body as its arguments, checked as the
         model's are (badge_show, badge_app...): for tools and tests, with no model."""
@@ -664,11 +635,8 @@ def setup(app, ctx_key):
         result = await tools.run(Badge(ctx, sessions[0]), name, args)
         return web.json_response(result, status=200 if result.get("ok") else 422)
 
-    app.router.add_post("/api/open", api_open)
     app.router.add_post("/api/tool/{name}", api_tool)
-    app.router.add_get("/api/apps", api_apps)
     app.router.add_post("/api/app-data", api_app_data)
-    app.router.add_post("/api/app-remove", api_app_remove)
     app.router.add_post("/api/script", api_script)
     app.router.add_post("/api/script-msg", api_script_msg)
     app.router.add_get("/api/scripts", api_scripts)

@@ -458,14 +458,14 @@ ui.app{{
         told = ctx["turns"][0] if ctx["turn_seq"] > t1 else {}
         # a name that passes the first check but resolves to this Mac when connecting (DNS
         # rebinding) is refused by the connection's own resolver
-        saved = jscripts._public, jscripts._address_ok
-        jscripts._public, jscripts.runtime._address_ok = (lambda h: True), real_ok
+        saved = jscripts.runtime._public, jscripts.runtime._address_ok
+        jscripts.runtime._public, jscripts.runtime._address_ok = (lambda h: True), real_ok
         try:
             await jscripts.fetch(ctx, f"http://localhost:{JV}/api/status")
             rebound = "fetched"
         except ValueError as e:
             rebound = str(e)
-        jscripts._public, jscripts.runtime._address_ok = saved
+        jscripts.runtime._public, jscripts.runtime._address_ok = saved
         # removing the program takes its commands and status line from Jarvis too; a picture it asked
         # for that arrives after it is gone does not stick
         real_picture = jscripts.runtime.picture

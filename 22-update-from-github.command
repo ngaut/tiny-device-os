@@ -2,7 +2,7 @@
 # Updates this folder from its origin remote: fast-forward only, so local commits or
 # edits stop it instead of being overwritten. If GitHub's history was rewritten (e.g. to take
 # private data out) and this folder has no commits or edits of its own, it moves to the new history;
-# untracked and ignored files (config.toml, devices.json, local/, logs...) are never touched. GitHub may ask
+# untracked and ignored files (config.toml, devices.sqlite3, logs...) are never touched. GitHub may ask
 # you to sign in once (with the GitHub CLI: gh auth login; otherwise a personal access token as the
 # password, which macOS keeps in the keychain). If server Python changed, restart
 # 3-jarvis-server.command afterwards.

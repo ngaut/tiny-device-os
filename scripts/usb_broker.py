@@ -21,12 +21,8 @@ import time
 
 import serial
 
-if __package__:
-    from .usb_bridge import CLOUD_HOST, Bridge, Deframer, RollingLog, crc16, frame, jarvis_addr
-    from .usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
-else:
-    from usb_bridge import CLOUD_HOST, Bridge, Deframer, RollingLog, crc16, frame, jarvis_addr
-    from usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
+from .usb_bridge import CLOUD_HOST, Bridge, Deframer, RollingLog, crc16, frame, jarvis_addr
+from .usb_debug_transport import DebugConnection, DebugRelay, ReaderBusy, claim_reader
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IDLE_SECONDS = 60
@@ -66,10 +62,7 @@ class Owner:
         """A badge already resting logs no new standby line: ask its screen before the first hello."""
         try:
             if ask is None:
-                if __package__:
-                    from .badge_usb import Client
-                else:
-                    from badge_usb import Client
+                from .badge_usb import Client
                 def ask():
                     conn = DebugConnection(self.port)
                     try:
@@ -208,10 +201,7 @@ class Owner:
 
 
 def main():
-    if __package__:
-        from .usb_secure import open_secure
-    else:
-        from usb_secure import open_secure
+    from .usb_secure import open_secure
     os.umask(0o077)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--port', required=True)

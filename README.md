@@ -122,10 +122,8 @@ namespaces. `user` holds facts about the wearer that Jarvis keeps with `memory_r
 `memory_recall` / `memory_forget`, offered only in turns the wearer started, never in one a program or
 a standing instruction started; its status note carries a short summary of them (600 characters at
 most; not in a program's turn). `apps` is what the badge's apps `remember()` and `recall()`, shared
-by them all; Jarvis can read it, the apps never read the user's facts. The apps' memory used to be
-`badge.memory.json`: the first load moves it in (memory.json written first, then the old file renamed
-to `badge.memory.json.migrated`). Writes replace the file atomically within size limits; an
-unreadable `memory.json` is never written over.
+by them all; Jarvis can read it, the apps never read the user's facts. Writes replace the file
+atomically within size limits; an unreadable `memory.json` is never written over.
 
 ## Latency
 
@@ -185,7 +183,7 @@ In `config.toml`:
 ## Version control
 
 `22-update-from-github.command` updates this checkout from its configured `origin` remote (fast-forward only, so local edits are never overwritten). `.gitignore` keeps private and
-generated files out (config.toml, devices.json, grants.json, standing.json, the badge's
+generated files out (config.toml, devices.sqlite3, grants.json, standing.json, the badge's
 script and its memory, logs, venvs, builds). Keys, passwords and the like never go in the
 repository: they live in config.toml or the environment.
 

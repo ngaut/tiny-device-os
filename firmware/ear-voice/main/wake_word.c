@@ -29,7 +29,7 @@ static atomic_uint wr, rd, dropped, frames, detections, elapsed_us, worst_us, mi
 static atomic_uint vad_chunks, loud_chunks, room_floor;      /* (the gate's two halves, for the log) */
 static atomic_bool ready, cancel_requested, follow_requested, follow_ended;
 static bool listening_test(void);
-/* gate_on: 1 the VAD and the room's floor (wake_gate_loud), 2 the VAD alone (as before), 0 no gate. */
+/* gate_on: 1 the VAD and the room's floor (wake_gate_loud), 0 no gate. */
 static atomic_int gain_q8 = 0, threshold_milli = 0, gate_on = 1, threshold_set = -1;   /* gain 0: automatic */
 static atomic_int above_x10 = 0;      /* the gate's margin over the room, in tenths (0: WAKE_GATE_ABOVE) */
 static TaskHandle_t task;
@@ -200,7 +200,7 @@ static void worker(void *arg)
             room_floor=(unsigned)gate.floor;
             if (heard) vad_chunks++;
             if (loud) loud_chunks++;
-            if (gate_on==1) heard=heard && loud;
+            heard=heard && loud;
             int step=gate_on ? wake_gate_step(&gate,heard,(unsigned)(n/16)) : WAKE_GATE_RUN;
             if (step==WAKE_GATE_OPENED)
                 for (int k=0;k<kept_n;k++) feed[runs++]=kept+(size_t)((kept_at-kept_n+k+WAKE_GATE_KEEP)%WAKE_GATE_KEEP)*n;
@@ -249,7 +249,7 @@ void wake_word_tune(int g, int t, int on, int above, int out[4])
 {
     if (g == 0 || (g >= 64 && g <= 64 * 256)) gain_q8 = g;
     if (t >= 0 && t <= 999) threshold_milli = t;
-    if (on >= 0 && on <= 2) gate_on = on;
+    if (on == 0 || on == 1) gate_on = on;
     if (above >= 0 && above <= 100) above_x10 = above;
     out[0] = gain_q8, out[1] = threshold_milli, out[2] = gate_on, out[3] = above_x10;
 }

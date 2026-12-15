@@ -19,8 +19,7 @@ at three **gates**, and kept true by a **corpus** of real apps.
 | ux-empty | a blank where a game field or drawing should be | a group taking a row with no shapes |
 | ux-stale | a clock or battery level that stops changing | on a screen showing the time or the battery %, the same text a minute later (the made-up clock and battery move on; only the ticks the app asks for run) |
 
-A picture covered by another screen (the old ux-covered) cannot happen any more: a screen is one
-tree, drawn once per event.
+A picture covered by another screen cannot happen: a screen is one tree, drawn once per event.
 
 ## Facts
 

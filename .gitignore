@@ -1,55 +1,41 @@
 # local, private or generated: never committed
 config.toml
-config.toml.old
-devices.json
-devices.json.lock
-.device-registry-*
+standing.json
+standing.tmp
+grants.json
+grants.tmp
+home.json
+home.tmp
+logs/
+/output/
+
 # Private SQLite databases, WAL/SHM files, rollback journals
 *.[sS][qQ][lL][iI][tT][eE]*
 *.[dD][bB]
 *.[dD][bB]-*
 *.[dD][bB][3]
 *.[dD][bB][3]-*
-standing.json
-standing.tmp
-grants.json
-grants.tmp
-devices.tmp
-logs/
-_to_delete/
+
+# the badge's apps, their memory and history (Jarvis writes and removes them): local data
+badge_scripts/*/
+!badge_scripts/lib/
+badge_scripts/memory.json
+badge_scripts/memory.tmp
+
 .venv*/
 __pycache__/
 *.pyc
 .DS_Store
-*.tgz
-*.bundle
+
 firmware/*/build/
+dist/
 # the component manager writes dependencies.lock with this machine's paths
 firmware/*/dependencies.lock
 firmware/*/managed_components/
 firmware/*/sdkconfig.old
-# the badge's script, its memory and history (Jarvis writes and removes them): local data, like
-# devices.json; badge_scripts/main/ and sim/ are from before one badge
-badge_scripts/*/
-badge_scripts/badge.lua
-badge_scripts/badge.memory.json*
-badge_scripts/memory.json
-badge_scripts/memory.tmp
-badge_scripts/.history/
-!badge_scripts/lib/
-!badge_scripts/templates/
-dist/
-local/
-/firmware/ear-voice/main/private_apps.inc
-/firmware/ear-voice/main/private_libs.inc
-
-# Local screenshots, test reports and rendered reviews
-/output/
 
 # Machine-specific deployment configuration
 .env
 .env.*
 .vercel/
 deploy/vercel/badge-pins.txt
-home.json
-home.tmp

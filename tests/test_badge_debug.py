@@ -9,7 +9,8 @@ import unittest
 import zlib
 
 from scripts.finger import finger_path, validate
-from scripts.badge_debug import Client, SCREEN_BYTES, decode_screen, png
+from scripts.badge_screen import SCREEN_BYTES, decode_screen, png
+from scripts.badge_usb import Client
 from scripts.usb_bridge import Deframer, crc16, frame
 from scripts.send_app_to_inbox import install, kept_app, replace
 from scripts.gen_abi import load as load_abi

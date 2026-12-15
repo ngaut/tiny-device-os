@@ -1,5 +1,4 @@
-"""Install a matched system UI on one badge over USB. No reboot or Wi-Fi."""
-import argparse
+"""scripts/badge.py ui-install: install a matched system UI on one badge over USB. No reboot or Wi-Fi."""
 import sys
 import tomllib
 from pathlib import Path
@@ -38,10 +37,7 @@ REASONS = dict(panel="a panel is open", finger="a finger is on the screen", key=
 
 def wait_until_idle(device, limit=WAIT_SECONDS, say=print):
     """Wait, instead of failing, while the badge is in a state that refuses a UI swap."""
-    if __package__:
-        from .badge_usb import Client
-    else:
-        from badge_usb import Client
+    from .badge_usb import Client
     client, told, deadline = Client(device), None, time.monotonic() + limit
     while True:
         busy = client.status().get("ui_update_busy") or []
@@ -56,10 +52,7 @@ def wait_until_idle(device, limit=WAIT_SECONDS, say=print):
 
 
 def install(device, data, wait=0):
-    if __package__:
-        from .badge_usb import transfer
-    else:
-        from badge_usb import transfer
+    from .badge_usb import transfer
     deadline = time.monotonic() + wait
     while True:
         if wait:
@@ -88,23 +81,8 @@ def add_arguments(parser):
 
 def update(badge, recover=False):
     """Install badge_scripts/lib as one release (or recover the built-in UI); returns its SHA-256."""
-    if __package__:
-        from .badge_usb import connection
-    else:
-        from badge_usb import connection
+    from .badge_usb import connection
     data = RECOVER if recover else package()
     with connection(badge) as device:
         return install(device, data, WAIT_SECONDS)
 
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--badge", default='', help="Badge ID or suffix, e.g. A1:B2 (default: the only badge on USB)")
-    add_arguments(parser)
-    args = parser.parse_args()
-    digest = update(args.badge, args.recover)
-    print("Built-in UI restored." if args.recover else f"Installed and verified UI {digest[:12]}.")
-
-
-if __name__ == "__main__":
-    main()

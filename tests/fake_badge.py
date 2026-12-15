@@ -59,7 +59,7 @@ class Badge:
         """hello -> challenge (check the server's proof) -> auth (auth.py); the key is never sent."""
         cnonce = auth.new_nonce()
         await self.send(P.HELLO, node=NODE, fw="fake-0.1", abi=P.ABI_VERSION, caps=self.caps, device=self.a.device,
-                        cnonce=cnonce, codec="pcm16", script="")          # it runs scripts; Home on screen
+                        cnonce=cnonce, script="")          # it runs scripts; Home on screen
         msg = await self.ws.receive(timeout=10)
         m = json.loads(msg.data) if msg.type == aiohttp.WSMsgType.TEXT else {}
         if m.get("type") != P.CHALLENGE:

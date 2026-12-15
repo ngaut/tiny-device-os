@@ -22,36 +22,24 @@ goes back to the LLM to fix.
 
 Modules: install (what the badge keeps and runs), prompts (what the writer is told), writer
 (lint and the generation loop), runtime (what a running app asks of Jarvis) and widgets
-(badge_show and badge_ask). Everything is re-exported here; patch a name where it is defined
+(badge_show and badge_ask). What Jarvis and the tests use is re-exported here; patch a name where it is defined
 (scripts.install.try_on), since the modules call each other through their module.
 """
 from ..zones import ZONES  # noqa: F401
-from .. import protocol as P, grants, conversation, auth  # noqa: F401
+from .. import protocol as P, grants  # noqa: F401
 from . import install  # noqa: F401
 from .install import (  # noqa: F401
     APP_CHANGED,
     APP_HEADER,
     MAX_CODE,
     MAX_FILE,
-    MAX_FILES,
-    MAX_MSG,
-    SHELL,
-    SHELL_CALL_BASE,
     APP_UI,
-    STATUS_WAIT,
     SYSTEM_UI,
-    _FILE,
-    _NAME,
-    _dir,
-    _events,
-    _known,
-    _sessions,
     activity,
     check,
     handle,
     libs,
     app_dir,
-    as_app,
     install_app,
     push,
     remember_revision,
@@ -62,93 +50,46 @@ from .install import (  # noqa: F401
     sha,
     sync,
     sync_files,
-    transfer_wait,
     try_on,
 )
 from . import prompts  # noqa: F401
 from .prompts import (  # noqa: F401
-    BACKGROUND_EXAMPLE,
-    BOARD_EXAMPLE,
     EXAMPLES,
-    FRAME_EXAMPLE,
     GEN_MARK,
     GEN_SYSTEM,
     GROUP_EXAMPLE,
-    LIBRARY_GUIDES,
     MOTION_EXAMPLE,
-    PAGE_EXAMPLE,
     PERMISSION_API,
     STORE_GUIDE,
-    _zoned,
     gen_system,
 )
 from . import writer  # noqa: F401
 from .writer import (  # noqa: F401
-    GEN_TEMPERATURES,
     GEN_TRIES,
     LOCAL_APP_ACTIVE,
-    PERM_TEXT,
-    _LUA,
-    _NEEDS,
-    _USE,
     _code_of,
-    _perm_note,
     _target,
     _what,
-    language_note,
     lint,
     program,
-    program_blocked,
-    program_dialogue,
     program_libraries,
 )
 from . import runtime  # noqa: F401
 from .runtime import (  # noqa: F401
-    ASK_ANSWER,
-    ASK_PROMPT,
-    ASK_SYSTEM,
-    CMD_PREFIX,
-    FETCH_BODY,
-    FETCH_BYTES,
-    IMAGE_BYTES,
-    IMAGE_PIXELS,
-    INVOKE_WAIT,
-    JSON_DEPTH,
-    PICTURE,
-    RATES,
-    SCRIPT_TOOLS,
     _address_ok,
-    _brief,
-    _command_nodes,
-    _cut,
-    _depth,
     _do,
-    _get_public,
-    _image_bytes,
-    _invoke_ids,
     _public,
-    _public_resolver,
-    _rate_ok,
     answer_call,
     command_schemas,
     fetch,
     invoke,
-    picture,
     speak,
 )
 from . import screens, widgets  # noqa: F401
-from .screens import BADGE_GLYPHS, undrawable  # noqa: F401
+from .screens import BADGE_GLYPHS  # noqa: F401
 from .widgets import (  # noqa: F401
-    ASK_WAIT,
     Asking,
-    SHELL_WAIT,
-    _home_node,
-    _shell_ready,
-    _units,
-    _widget_ids,
     ask,
-    questions_of,
-    reshow,
     show,
     widget_status,
 )

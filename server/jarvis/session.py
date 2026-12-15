@@ -66,9 +66,6 @@ class Session:
         self.widget = None          # what badge_show put on the screen, for the status note
         self.asking = None          # scripts.Asking: badge_ask is waiting for the wearer's answers
 
-    def set_caps(self, value):
-        self.caps = _caps(value)
-
     # ---- sending
     async def send(self, type_, **kw):
         if self.ws.closed:

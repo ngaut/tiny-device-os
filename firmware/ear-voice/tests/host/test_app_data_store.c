@@ -69,12 +69,12 @@ static void test_source_records(void)
     jv_sha256_text(code, strlen(code), digest);
     app_source_t src = {digest, "[\"Test\"]", code}, out = {0};
 
-    /* Write the previous firmware's exact on-disk format, independently of import. */
+    /* Write the on-disk record (digest NUL title NUL code) directly, independently of import. */
     char record[128];
     int n = snprintf(record, sizeof record, "%s%c%s%c%s", digest, 0, src.title_json, 0, code);
-    CHECK(app_data_store_save("lua-05", record, n), "prepare legacy record");
+    CHECK(app_data_store_save("lua-05", record, n), "prepare a record");
     CHECK(app_source_read(5, &out) && !strcmp(out.code, code) &&
-          !strcmp(out.title_json, src.title_json), "preserve existing app");
+          !strcmp(out.title_json, src.title_json), "read it back");
     app_source_release(&out);
     CHECK(!app_source_import(0, &src, &out) && !app_source_import(65, &src, &out),
           "only writable app slots are eligible");
@@ -109,7 +109,7 @@ int main(int argc, char **argv)
     if (argc==2) {
         present=strcmp(argv[1],"absent")!=0;
         mount_failure=true;
-        return app_data_store_open() || app_data_store_unavailable()!=present;
+        return app_data_store_open();       /* no partition, or a failed mount: no files */
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     snprintf(g_dir, sizeof g_dir, "/tmp/ads_test_%d", (int)getpid());

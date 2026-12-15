@@ -97,7 +97,7 @@ class BadgeWorkspaces(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = copy.deepcopy(config.DEFAULTS)
             cfg["server"].update(workspace_dir=tmp + "/private", log_dir=tmp, admin_token="fixture",
-                                 devices_file=tmp + "/devices.json", scripts_dir=tmp)
+                                 devices_file=tmp + "/devices.sqlite3", scripts_dir=tmp)
             identity = None
             token = None
             for prompt, count in [("Let's play Chinese chess.", 0), ("Can I select the pieces?", 1)]:
@@ -137,7 +137,7 @@ class BadgeWorkspaces(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = copy.deepcopy(config.DEFAULTS)
             cfg["server"].update(workspace_dir=tmp + "/badges", log_dir=tmp,
-                                 devices_file=tmp + "/devices.json", scripts_dir=tmp)
+                                 devices_file=tmp + "/devices.sqlite3", scripts_dir=tmp)
             root = {"cfg": cfg}
             app = gateway.make_app(root)
             a, b = [root["devices"].add("test", "") for _ in range(2)]

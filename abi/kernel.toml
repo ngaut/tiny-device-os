@@ -5,7 +5,7 @@
 #
 # version: bump it when anything here changes meaning (a name renamed or removed, a limit lowered).
 # The badge says its version in hello ("abi"); Jarvis warns when it is not its own.
-version = 11
+version = 12
 
 # ---------------------------------------------------------------- the wire
 # Text frames: JSON {"v": 1, "type": <name>, ...}. Binary frames: one kind byte, then audio.
@@ -22,7 +22,7 @@ audio_up = 1                    # badge -> Jarvis: the microphone
 audio_down = 2                  # Jarvis -> badge: Jarvis's voice
 
 [wire.up]                       # badge -> Jarvis: type = its fields
-hello = "{node, fw, abi, caps:[...], device, cnonce, codec, script, files, script_note?, conversation_resume?}"
+hello = "{node, fw, abi, caps:[...], device, cnonce, script, files, script_note?, conversation_resume?}"
 auth = "{mac}  the answer to challenge"
 pair = "{node, code}  instead of hello, from a badge without a key"
 state = "{battery, wifi, ..., files?: {name: SHA-256}}  state and effective library manifest updates"
@@ -189,8 +189,6 @@ motion = "(pitch, roll, az, gx, gy, gz, still)  the shell, while it asked for th
 [names]
 phases = ["idle", "listening", "thinking", "speaking"]
 links = ["finding", "pairing", "connecting", "online", "offline"]
-text_kinds = ["transcript", "reply"]
-touch_kinds = ["tap", "double_tap"]
 gestures = ["shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down"]
 # Why the link is offline (the link event's detail when offline) and why Wi-Fi last failed (sys('wifi').problem):
 # codes, never sentences; the shell words them (gestures.lua G.OFFLINE, G.WIFI_PROBLEMS).
@@ -200,9 +198,9 @@ offline_reasons = ["no_wifi", "cloud_timeout", "tls_failed", "ws_refused", "unre
                    "replaced", "connection_lost", "not_found"]
 wifi_problems = ["out_of_range", "security", "sign_in", "join_failed", "signal_lost", "dropped", "start_failed",
                  "scan_failed", "address_lost", "no_ip", "join_timeout", "none_nearby"]
-# (policy, not kernel: they move to the Lua shell with the face; listed so every copy agrees)
+# (the Lua shell's faces, facekit.lua; listed so every copy agrees)
 moods = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"]
-# The system UI: one trusted release installed over USB (scripts/update_badge_ui.py), in this order:
+# The system UI: one trusted release installed over USB (scripts/badge.py ui-install), in this order:
 # ui's parts (badge_scripts/DESIGN.md, "Libraries"), the check, then the shell. The badge takes the
 # names a release carries (system_ui.c), so changing this list needs a UI update, not firmware; the
 # firmware's own offline copy (the recovery UI) is this list as it was when it was built. Jarvis never

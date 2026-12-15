@@ -1,4 +1,4 @@
-# Badge ↔ Jarvis server protocol (v1; the kernel's interface: version 4)
+# Badge ↔ Jarvis server protocol (v1; the kernel's interface: abi/kernel.toml, version 12)
 
 WebSocket: `ws://<Mac address>:8765/badge`, or `wss://<host>/badge` for a cloud Jarvis (port 443, TLS; `deploy/vercel/`). A paired
 badge names its ID in the URL (`/badge?device=<12 hex>`), so a Jarvis that does not know it answers HTTP 403 before
@@ -46,7 +46,7 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
 1. Within 10 s of connecting, the badge sends `hello`. It names its key by id and never sends it:
 
    ```json
-   {"v":1,"type":"hello","node":"badge","fw":"0.1","abi":3,"caps":["battery"],"device":"3f9a0c1d2e4b","cnonce":"<32 hex>","codec":"pcm16"}
+   {"v":1,"type":"hello","node":"badge","fw":"0.1","abi":12,"caps":["battery"],"device":"3f9a0c1d2e4b","cnonce":"<32 hex>"}
    ```
 
    - `device` is the id from pairing, or `shared` for clients using `server.device_key` from
@@ -76,7 +76,7 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
    an app's request or send, a gesture), keeping the words said while it reconnects, and every 15 minutes
    to look in (what is due, such as a standing instruction, comes then; a look-in rests again after 15 s).
    A local Jarvis link stays open.
-6. The badge may send `state` at any time. Its fields are merged into the session state, e.g. `{"battery": 87}`; the `status_get` tool reads it. A `caps` list in `state` replaces the capabilities.
+6. The badge may send `state` at any time. Its fields are merged into the session state, e.g. `{"battery": 87}`; the `status_get` tool reads it.
 
 The handshake keeps the key off the network and stops impersonation in both directions. It does
 not encrypt the connection: audio and text after `welcome` are plain WebSocket, readable by a device

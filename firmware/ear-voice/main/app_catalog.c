@@ -823,7 +823,6 @@ char *app_catalog_op(const char *op, int i, int value, const char *name, const c
     if (!strcmp(op, "name")) return catalog_string(names[i]);
     if (!strcmp(op, "tag")) return catalog_string(tags[i]);
     if (!strcmp(op, "kept")) return json_bool(kept[i]);
-    if (!strcmp(op, "source")) return catalog_string(generated[i] ? "jarvis" : "usb");
     if (!strcmp(op,"update")) return json_bool(app_catalog_generated(i) && updates[i]);
     if (!strcmp(op, "paused")) return json_bool(generated[i] && !strcmp(digests[i], host.paused()));
     if (!strcmp(op, "preview")) return json_bool(app_preview_show(code) != 0);

@@ -12,11 +12,8 @@
 Commands that return data print JSON on stdout (progress goes to stderr). inspect and flash need
 esptool (.venv-flash, made by 7-badge-inspect.command), the others pyserial (.venv-usb, made by
 27-usb-badge.command, or .venv-flash): run from another Python, this re-runs itself under that venv.
-The older tools (badge_debug.py, update_badge_ui.py, send_app_to_inbox.py) still work as before.
 
-Flashing writes nothing without a typed confirmation. A badge running the multi-app launcher needs a
-second, explicit confirmation, because writing a full firmware replaces the launcher and its
-partition table (the apps it installed stop being reachable; their data partition is untouched).
+Flashing writes nothing without a typed confirmation.
 Backups are private (they can hold Wi-Fi credentials): logs/backups/, never commit them.
 """
 import argparse
@@ -35,6 +32,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not __package__:                 # run as scripts/badge.py: import the tools as the scripts package
+    sys.path[0], __package__ = ROOT, "scripts"
 FIRMWARE = "ear-voice"           # firmware/<this>/dist
 BACKUPS = os.path.join(ROOT, "logs", "backups")
 CHIP = "esp32s3"
@@ -98,12 +97,6 @@ def app_name(header):
     return header[80:112].split(b"\0")[0].decode("ascii", "replace")
 
 
-def is_launcher(parts, factory_name):
-    labels = {p["label"] for p in parts}
-    otas = {p["subtype"] for p in parts if p["type"] == "app" and p["subtype"].startswith("ota_")}
-    return factory_name == "SDGOODS_LAUNCHER" or "pt_guard" in labels or len(otas) >= 16
-
-
 def read_flash_args(path):
     """IDF's flash_args file -> (options, [(offset, file)])."""
     lines = open(path).read().split("\n")
@@ -116,12 +109,12 @@ def read_flash_args(path):
     return opts, files
 
 
-def plan(parts_dev, parts_new, launcher, app_off):
+def plan(parts_dev, parts_new, app_off):
     """'app' when the layout matches and the app slot is where we expect, else 'full'."""
     same = [(p["label"], p["type"], p["subtype"], p["offset"], p["size"]) for p in parts_dev] == \
            [(p["label"], p["type"], p["subtype"], p["offset"], p["size"]) for p in parts_new]
     factory = [p for p in parts_dev if p["type"] == "app" and p["subtype"] == "factory"]
-    if same and not launcher and factory and factory[0]["offset"] == app_off:
+    if same and factory and factory[0]["offset"] == app_off:
         return "app"
     return "full"
 
@@ -175,16 +168,12 @@ def inspect(port):
     parts = parse_partitions(read(port, 0x8000, 0xC00))
     factory = next((p for p in parts if p["type"] == "app" and p["subtype"] == "factory"), None)
     name = app_name(read(port, factory["offset"], 0x100)) if factory else None
-    launcher = is_launcher(parts, name)
     print(f"\nChip: {chip}\nMAC: {mac}\nFlash: {size}")
     print("Partitions:")
     for p in parts:
         print(f"  {p['label']:<12} {p['type']:<5} {p['subtype']:<10} 0x{p['offset']:07x}  {p['size'] // 1024} KiB")
     print(f"Factory app: {name or 'none / unreadable'}")
-    if launcher:
-        n = len([p for p in parts if p['type'] == 'app' and p['subtype'].startswith('ota_')])
-        print(f"This badge runs the multi-app launcher ({n} app slots in the table).")
-    return {"mac": mac, "chip": chip, "size": size, "parts": parts, "app": name, "launcher": launcher}
+    return {"mac": mac, "chip": chip, "size": size, "parts": parts, "app": name}
 
 
 def backup(port, dev):
@@ -231,31 +220,22 @@ def flash(port, skip_backup):
     dev = inspect(port)
     if "esp32-s3" not in dev["chip"].lower() or dev["size"] not in ("32MB", "unknown"):
         sys.exit(f"This does not look like the Sugarat badge (chip {dev['chip']}, flash {dev['size']}). Stopping.")
-    how = plan(dev["parts"], new_parts, dev["launcher"], app_off)
+    how = plan(dev["parts"], new_parts, app_off)
     if how == "app":
         writes = [(off, f) for off, f in files if off == app_off]
         print(f"\nPlan: write only the app at 0x{app_off:x} (the partition layout already matches).")
     else:
         writes = files
         print("\nPlan: write the full firmware: bootloader, partition table, app, boot selection.")
-        print("  The partition table changes, so the current app" + (" and the launcher" if dev["launcher"] else "")
-              + " will be replaced. The app data partition is not written.")
+        print("  The partition table changes, so the current app will be replaced. The app data partition is not written.")
     for off, f in writes:
         print(f"  0x{off:07x}  {os.path.relpath(f, ROOT)}  ({os.path.getsize(f)} bytes)")
-    if dev["launcher"]:
-        print("\nThis badge runs the multi-app launcher. Writing this firmware REPLACES the launcher;"
-              "\nthe apps it installed will no longer start until the launcher is reinstalled.")
-        if input('Type "replace launcher" to accept that: ').strip().lower() != "replace launcher":
-            sys.exit("Nothing written.")
     print("This flash trusts the current Mac account for USB debugging and updates.")
     if input("Type \"yes\" to enroll this Mac and write: ").strip().lower() != "yes":
         sys.exit("Nothing written.")
     if not skip_backup:
         backup(port, dev)
-    if __package__:
-        from .usb_identity import keychain, personalize
-    else:
-        from usb_identity import keychain, personalize
+    from .usb_identity import keychain, personalize
     with tempfile.TemporaryDirectory() as private:
         flat=[]
         for off,f in writes:
@@ -273,10 +253,7 @@ def flash(port, skip_backup):
 @contextlib.contextmanager
 def port_released(port):
     """esptool needs the port itself: the on-demand USB owner lets go until this ends."""
-    if __package__:
-        from .usb_debug_transport import DebugConnection
-    else:
-        from usb_debug_transport import DebugConnection
+    from .usb_debug_transport import DebugConnection
     try:
         owner = DebugConnection(port)
     except OSError:
@@ -295,8 +272,8 @@ def port_released(port):
 
 # ---------------------------------------------------------------- the command line
 def _module(name):
-    """A sibling script's module, whether this runs as scripts/badge.py or python -m scripts.badge."""
-    return importlib.import_module(f"{__package__}.{name}" if __package__ else name)
+    """A sibling script's module (imported on first use: each needs its own venv's packages)."""
+    return importlib.import_module(f"scripts.{name}")
 
 
 # The Python each command needs: esptool lives in .venv-flash (7-badge-inspect.command makes it),
@@ -378,11 +355,11 @@ def run(args, ap):
         inbox = _module("send_app_to_inbox")
         inbox.check(args, ap.error)
         with usb.connection(args.badge) as device:
-            return inbox.send(device, args, say=lambda _: None)
+            return inbox.send(device, args)
     tools = _module("badge_debug")
     tools.check(args, ap.error)
     with usb.connection(args.badge) as device:
-        return tools.run(args, usb.Client(device), say=lambda _: None, note=print)
+        return tools.run(args, usb.Client(device))
 
 
 def main(argv=None):

@@ -51,8 +51,6 @@ def header(spec):
     out += ["", "/* names: KABI_<LIST> is an initializer {\"a\", \"b\", ...}, KABI_<LIST>_COUNT its length */"]
     for k, v in names.items():
         out += [f"#define KABI_{_id(k)} {_strings(v)}", f"#define KABI_{_id(k)}_COUNT {len(v)}"]
-    out += ["", "/* each gesture on its own (the firmware sends them by name) */"]
-    out += [f'#define KABI_GESTURE_{_id(g)} "{g}"' for g in names["gestures"]]
     out += ["", "/* limits */"]
     out += [f"#define KABI_LIMIT_{_id(k)} {int(v)}" for k, v in limits.items()]
     return "\n".join(out) + "\n"

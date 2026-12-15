@@ -81,10 +81,7 @@ def tls_context(pair):
 
 def personalize(image, pair):
     """Patch only the reserved identity in an unsigned IDF app image. Never embed the Mac key."""
-    if __package__:
-        from .badge import image_ok, image_layout
-    else:
-        from badge import image_ok, image_layout
+    from .badge import image_ok, image_layout
     from cryptography.hazmat.primitives import serialization as enc
     blank = MARKER + bytes(SPACE-len(MARKER))
     if not image_ok(image) or image.count(blank)!=1:

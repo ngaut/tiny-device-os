@@ -5,10 +5,7 @@ from pathlib import Path
 import secrets
 import time
 
-if __package__:
-    from .badge_screen import decode_screen, png
-else:
-    from badge_screen import decode_screen, png
+from .badge_screen import decode_screen, png
 
 FINGER_RADIUS_PX = 22  # Display estimate in badge pixels. USB supplies x/y.
 

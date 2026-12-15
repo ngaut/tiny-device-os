@@ -476,7 +476,7 @@ static int send_turn(jv_client_t *c, const char *action)
 static int pump_mic(jv_client_t *c)
 {
     uint8_t frame[1 + FRAME * 2];
-    frame[0] = 0x01;
+    frame[0] = KABI_BIN_AUDIO_UP;
     for (int sent = 0; sent < UPLINK_BURST; sent++) {
         size_t n;
         jv_lock(c->mu);
@@ -793,7 +793,7 @@ static int handle_text(jv_client_t *c, const char *text)
 
 static void handle_audio(jv_client_t *c, const uint8_t *d, size_t len)
 {
-    if (len < 3 || d[0] != 0x02 || !c->c.on_audio) return;
+    if (len < 3 || d[0] != KABI_BIN_AUDIO_DOWN || !c->c.on_audio) return;
     int16_t pcm[FRAME * 2];
     size_t n = (len - 1) / 2, off = 0;
     while (off < n) {
@@ -931,7 +931,6 @@ static session_end_t handshake(jv_client_t *c)
     cJSON_AddItemToObject(h, "caps", caps ? caps : cJSON_CreateArray());
     cJSON_AddStringToObject(h, "device", c->device);
     cJSON_AddStringToObject(h, "cnonce", cnonce);
-    cJSON_AddStringToObject(h, "codec", "pcm16");
     if (c->c.on_script) {                          /* a node that runs scripts names the one it keeps */
         jv_lock(c->mu);
         cJSON_AddStringToObject(h, "script", c->script_hash);

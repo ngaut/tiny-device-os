@@ -1,12 +1,11 @@
 """Real answers for the check's fetch (badge_scripts/lib/check.lua, badge_scripts/DESIGN.md "The check").
 
-The check answered every fetch with {}, so an app was judged only on its empty screen: a weather app
-passed with every reading on its data screen cut short, and a crash planted there passed too. Now
-Jarvis keeps, per badge, what the last few URLs answered. While it tries on an app that fetches, the
-badge has them as the library `samples` (url -> the value an app's fx.fetch gets, false for none), and
-the check stops at a URL it lacks with "ux-sample: <url>"; try_on fetches it (no model call, the app's
-own request) and tries again. The last round adds "*" = false (the rest answer {}), and the library
-goes when the install ends: an install from Kept on the badge, or an older Jarvis, answers {} as before."""
+So an app is judged on its data screen, not only its empty one, Jarvis keeps, per badge, what the last
+few URLs answered. While it tries on an app that fetches, the badge has them as the library `samples`
+(url -> the value an app's fx.fetch gets, false for none), and the check stops at a URL it lacks with
+"ux-sample: <url>"; try_on fetches it (no model call, the app's own request) and tries again. The last
+round adds "*" = false (the rest answer {}), and the library goes when the install ends: an install
+from Kept on the badge answers {}."""
 import logging
 import math
 import re

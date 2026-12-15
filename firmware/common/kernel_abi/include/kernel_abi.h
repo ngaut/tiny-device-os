@@ -2,7 +2,7 @@
    change abi/kernel.toml and run python3 scripts/gen_abi.py. */
 #pragma once
 
-#define KABI_VERSION 11
+#define KABI_VERSION 12
 
 /* the wire: audio, binary frame kinds */
 #define KABI_AUDIO_RATE 16000
@@ -74,10 +74,6 @@
 #define KABI_PHASES_COUNT 4
 #define KABI_LINKS {"finding", "pairing", "connecting", "online", "offline"}
 #define KABI_LINKS_COUNT 5
-#define KABI_TEXT_KINDS {"transcript", "reply"}
-#define KABI_TEXT_KINDS_COUNT 2
-#define KABI_TOUCH_KINDS {"tap", "double_tap"}
-#define KABI_TOUCH_KINDS_COUNT 2
 #define KABI_GESTURES {"shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down"}
 #define KABI_GESTURES_COUNT 6
 #define KABI_OFFLINE_REASONS {"no_wifi", "cloud_timeout", "tls_failed", "ws_refused", "unreachable", "pair_send_failed", "pair_timeout", "pair_disconnected", "pair_bad_reply", "key_storage", "pair_queue_full", "pair_declined", "pair_refused", "unregistered", "proof_rejected", "impostor", "no_answer", "replaced", "connection_lost", "not_found"}
@@ -90,14 +86,6 @@
 #define KABI_SYSTEM_UI_COUNT 24
 #define KABI_APP_UI {"ui", "facekit", "sfx"}
 #define KABI_APP_UI_COUNT 3
-
-/* each gesture on its own (the firmware sends them by name) */
-#define KABI_GESTURE_SHAKE "shake"
-#define KABI_GESTURE_TILT_LEFT "tilt_left"
-#define KABI_GESTURE_TILT_RIGHT "tilt_right"
-#define KABI_GESTURE_TIP_FORWARD "tip_forward"
-#define KABI_GESTURE_TIP_BACK "tip_back"
-#define KABI_GESTURE_FACE_DOWN "face_down"
 
 /* limits */
 #define KABI_LIMIT_APP_EVENT_STEPS 20000000

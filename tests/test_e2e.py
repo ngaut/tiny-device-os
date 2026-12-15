@@ -322,15 +322,9 @@ async def e2e():
         own = copy.deepcopy(config.DEFAULTS)
         own["llm"]["api_key"] = "in-file"
         config.apply_key(own, {"JARVIS_LLM_API_KEY": "from-env"})
-        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
-            f.write('[llm]\nprovider = "local"\nprewarm = true\nlate_system = "user"\nmodel = "m"\n'
-                    '[jarvis]\nprompt = "compact"\n')
-        old = config.load(f.name)
-        Path(f.name).unlink()
-        check("the key comes from the environment unless config.toml has one; settings of the old local model "
-              "server still load",
+        check("the key comes from the environment unless config.toml has one",
               c["llm"]["api_key"] == "from-env" and own["llm"]["api_key"] == "in-file"
-              and c["llm"]["url"].startswith("https://") and old["llm"]["model"] == "m", (c["llm"]["url"], old["llm"]))
+              and c["llm"]["url"].startswith("https://"), c["llm"]["url"])
 
         print("one badge: a newer connection replaces the older")
         h1, rd1 = await raw_badge(s)

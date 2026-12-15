@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from scripts import badge, badge_debug, send_app_to_inbox, update_badge_ui
+from scripts import badge, send_app_to_inbox, update_badge_ui
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = badge._module                     # the real loader, for every module but badge_usb
@@ -81,13 +81,6 @@ class Commands(unittest.TestCase):
         done = subprocess.run(["python3", str(ROOT / "scripts/badge.py"), "wifi", "join", "--help"],
                               capture_output=True, text=True, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
-
-    def test_old_tools_still_parse(self):
-        for script in ("badge_debug.py", "update_badge_ui.py", "send_app_to_inbox.py"):
-            with self.subTest(script=script):
-                done = subprocess.run([sys.executable, str(ROOT / "scripts" / script), "--help"],
-                                      capture_output=True, text=True)
-                self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_options_before_or_after_the_command(self):
         ap, _ = commands()
@@ -190,13 +183,6 @@ class Results(unittest.TestCase):
             out, _, _ = self.run_cli("ui-install", "--badge", "a1b2")
         self.assertEqual(json.loads(out), {"installed": True, "sha256": "cd" * 32})
         update.assert_called_once_with("a1b2", False)
-
-    def test_the_old_tool_prints_as_before(self):
-        ap = __import__("argparse").ArgumentParser()
-        badge_debug.add_commands(ap.add_subparsers(dest="command", required=True))
-        lines = []
-        badge_debug.run(ap.parse_args(["tap", "10", "20"]), FakeClient(), say=lines.append)
-        self.assertEqual(lines, ["Gesture released. Verify the resulting screen or status."])
 
 
 if __name__ == "__main__":

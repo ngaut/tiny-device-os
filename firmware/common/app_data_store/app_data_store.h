@@ -2,7 +2,7 @@
  * The badge's files: in its directory of the "appdata" FAT partition (/appdata/<project name>).
  *
  * app_data_store_open(): mount appdata (idempotent) and make the directory; writes nothing. false:
- *   partition absent or mount failed. Only absent partitions allow NVS fallback.
+ *   partition absent or mount failed (then the badge keeps no files).
  * app_data_store_save(name, data, len): replace the file atomically: written to "<name>.new" with a
  *   header (magic, length, CRC-32) and fsync'd, then renamed over "<name>", inside the HAL's flash
  *   window. len 0 removes it. POSIX I/O, so no 4 KB stdio buffer in internal RAM.
@@ -22,8 +22,6 @@ extern "C" {
 #endif
 
 bool app_data_store_open(void);
-/* A partition exists but could not be mounted. Its contents are unknown. */
-bool app_data_store_unavailable(void);
 /* True only when both the live and recovery paths are definitely absent. */
 bool app_data_store_missing(const char *name);
 bool app_data_store_delete(const char *name);
