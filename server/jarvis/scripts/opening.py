@@ -120,3 +120,32 @@ async def state_by_title(hv, title):
     if not answer.get("ok") or not isinstance(answer.get("data"), dict):
         return None, {"ok": False, "error": answer.get("error") or "Could not read that app's data."}
     return screens.state_of(app, answer["data"]), tile["title"]
+
+
+async def readable_data_apps(hv):
+    """[(title, app, data)] for each Kept data app the wearer let Jarvis read (grants.readable), its
+    definition and what it saved: for what Jarvis notices on its own (notice.py). [] while no badge that
+    runs apps is online."""
+    from .. import grants, usage
+    from . import screens, writer
+    sess = getattr(hv, "sess", None)
+    if sess is None or getattr(sess, "script_hash", None) is None:
+        return []
+    directory = await install.revision_request(sess, hv.ctx, "tiles")
+    tiles = [a for a in directory.get("apps") or [] if isinstance(a, dict) and isinstance(a.get("title"), str)
+             and isinstance(a.get("id"), str)
+             and grants.readable(hv.ctx, usage._key(hv.ctx, getattr(sess, "device", None), a["id"]))]
+    if not tiles:
+        return []
+    catalog = await install.revision_request(sess, hv.ctx, "catalog")
+    revisions = {a.get("title"): a.get("revision") for a in catalog.get("apps") or [] if isinstance(a, dict)}
+    out = []
+    for tile in tiles:
+        revision = revisions.get(tile["title"])
+        app = screens.definition_of(await writer._source(sess, hv.ctx, revision)) if revision else None
+        if app is None:
+            continue
+        answer = await install.revision_request(sess, hv.ctx, "data", tile["id"])
+        if answer.get("ok") and isinstance(answer.get("data"), dict):
+            out.append((tile["title"], app, answer["data"]))
+    return out

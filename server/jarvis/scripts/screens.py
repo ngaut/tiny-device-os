@@ -370,6 +370,62 @@ def state_of(app, data, today=None):
     return st
 
 
+def _decoded(v, first=None):
+    if v in ("true", "false"):
+        return v == "true"
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return first
+    return int(n) if n.is_integer() else n
+
+
+def runs(app, data, today=None):
+    """How each habit has gone, for Jarvis to notice (notice.py): for each dots row of days ({dots:
+    "minutes >= goal"}), on the days before today back to the first day kept, on how many it held and
+    for how many days in a row it held or not up to yesterday, and whether it holds today so far. A
+    day the app was not opened is a day its daily names stayed at their start. [{when, held, run,
+    days, held_days, today}]."""
+    today = today or time.strftime("%Y-%m-%d")
+    history, state = app.get("history") or {}, app.get("state") or {}
+    whens = [r["dots"] for r in app.get("rows") or () if isinstance(r, dict) and isinstance(r.get("dots"), str)]
+    if not history or not whens:
+        return []
+    names, kept = sorted(history), {}
+    for line in str(data.get(".h") or "").split("\n"):
+        parts = line.split()
+        if parts and re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[0]):
+            kept[parts[0]] = {n: _decoded(v, state.get(n)) for n, v in zip(names, parts[1:])}
+    now = state_of(app, data, today)
+    if data.get(".day") and data[".day"] != today:           # (the saved day ended: it is a day kept)
+        kept[data[".day"]] = {n: _decoded(data.get(n), state.get(n)) for n in names}
+    if not kept:
+        return []
+    first, daily = min(kept), set(app.get("daily") or ())
+    days, day = [], time.strptime(today, "%Y-%m-%d")
+    t = time.mktime(day) - 43200                             # (noon the day before: safe across clock changes)
+    while len(days) < max(history.values()):
+        d = time.strftime("%Y-%m-%d", time.localtime(t))
+        if d < first:
+            break
+        days.append(d)
+        t -= 86400
+    out = []
+    for when in whens:
+        held = []
+        for d in days:                                       # (yesterday first)
+            values = kept.get(d) or {n: state[n] for n in names if n in daily and n in state}
+            v = evaluate(when, {**now, **values})
+            held.append(v is not False and v is not None)
+        if not held:
+            continue
+        run = next((i for i, h in enumerate(held) if h != held[0]), len(held))
+        v = evaluate(when, now) if data.get(".day") == today else None
+        out.append({"when": when, "held": held[0], "run": run, "days": len(held), "held_days": sum(held),
+                    "today": None if v is None else (v is not False)})
+    return out
+
+
 def log_entries(app, data, most=6):
     """A data app's logs, for the status note: {"key (newest)": "12-14 09:29 coffee; ..."}, the newest
     `most` entries of each, oldest first (from the badge's data@: "YYYY-MM-DD HH:MM text" a line)."""

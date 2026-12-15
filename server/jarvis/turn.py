@@ -9,7 +9,7 @@ import time
 
 from . import protocol as P
 from .badge import Badge
-from . import conversation, events, grants, home, memory, scripts, standing, tools
+from . import conversation, events, grants, home, memory, notice, scripts, standing, tools
 from .scripts import dataapps
 
 log = logging.getLogger("jarvis.turn")
@@ -476,6 +476,10 @@ def live_status(hv, caps):
         if grants.origin.get()[0] in ("wearer", "standing"):   # (a program's or an event's turn, whose words an
                                                               # app may have chosen, never hears the user's facts)
             line = memory.summary(hv.ctx)
+            if line:
+                bits.append(line)
+        if grants.origin.get()[0] == "wearer":            # (what Jarvis noticed in their habits: notice.py)
+            line = notice.status_line(hv)
             if line:
                 bits.append(line)
     return "Live status (mention it only when asked): " + "; ".join(bits) + "."

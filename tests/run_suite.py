@@ -83,6 +83,7 @@ JOBS = [
     ("data_apps", "quick", f"{PY} -m unittest tests.test_data_apps"),
     ("turn_eval", "quick", f"{PY} -m unittest tests.test_turn_eval"),
     ("home", "quick", f"{PY} -m unittest tests.test_home"),
+    ("notice", "quick", f"{PY} -m unittest tests.test_notice"),
     ("writer_api", "quick", f"{PY} -m unittest tests.test_writer_api"),
     ("writer_replay", "quick", f"{PY} -m unittest tests.test_writer_tape && {PY} scripts/writer_replay.py --seed"),
     ("app_data_store", "quick", "bash firmware/ear-voice/tests/host/run_app_data_store.sh"),

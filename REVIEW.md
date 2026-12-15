@@ -1268,6 +1268,18 @@ at once ("? text" until stamped), in time order, the newest within LOG_MOST and 
 screens.py counts into the store's budget; the wearer's words from badge_app do are never read as
 {expressions}.
 
+### gen-35
+- paths: `server/jarvis/notice.py`, `server/jarvis/scripts/opening.py`, `server/jarvis/turn.py`, `server/jarvis/standing.py`
+- tests: `tests/test_notice.py`
+
+Jarvis notices on its own without a model call or a wake: once a day, while the badge is online, it
+reads only the data apps the wearer let it read and works out each habit's run (screens.runs: a day
+not opened is a day at its start); the facts wait in the status note of the wearer's own turns, never
+a program's or a standing instruction's, and the model decides whether to bring one up. Reading the
+apps runs in its own task (the standing loop never waits on the badge) and a failed read waits before
+trying again. Speaking first, waking the screen or a daily model call is a change to the power
+design, not a tweak here.
+
 ## check: the app check
 
 ### check-1

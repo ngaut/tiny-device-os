@@ -485,8 +485,9 @@ async def loop(ctx):
         try:
             for space in list(ctx["workspaces"].values()) if "workspaces" in ctx else [ctx]:
                 await tick(space)
-                from . import home
+                from . import home, notice
                 await home.tick(space, badge(space))
+                await notice.tick(space, badge(space))
         except Exception:                                   # noqa: BLE001  (never let the loop die)
             log.exception("standing instructions: tick failed")
         await asyncio.sleep(TICK)
