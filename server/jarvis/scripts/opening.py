@@ -59,18 +59,21 @@ async def remove_by_title(hv, title):
     return {"ok": True, "moved_to_trash": tile["title"], "undo": "restore it from Trash on the badge"}
 
 
-async def data_by_title(hv, title, stop=False, allowed=False, asked_by_owner=False):
+async def data_by_title(hv, title, stop=False, allowed=False, asked_by_owner=False, let_read=False):
     """app_data: what the Kept app named title keeps on the badge (its store: {key: value}), so Jarvis
     answers from the wearer's own records ("did I drink water today?" from the habits app). Only with
     the wearer's consent for that app (grants.readable): the first time the result tells Jarvis to ask;
     when the model judges that the wearer agreed it calls again with allowed (grants.allow_read holds
     it to having asked, and to the wearer's reply). stop: they take it back. The local admin API
-    (asked_by_owner) reads without asking, as it may do everything."""
+    (asked_by_owner) reads without asking, as it may do everything, and with let_read lets Jarvis read
+    it from now on (a standing instruction may then watch it)."""
     from .. import grants, usage
     sess, tile, said = await _one(hv, title)
     if said:
         return said
     key = usage._key(hv.ctx, getattr(sess, "device", None), tile["id"])
+    if asked_by_owner and let_read:
+        grants.let_read(hv.ctx, key, tile["title"])
     if stop:
         was = grants.stop_read(hv.ctx, key)
         return {"ok": True, "app": tile["title"], "reading": "stopped" if was else "was not allowed"}
@@ -91,3 +94,29 @@ async def data_by_title(hv, title, stop=False, allowed=False, asked_by_owner=Fal
         return {"ok": False, "error": answer.get("error") or "Could not read that app's data."}
     return {"ok": True, "app": tile["title"], "data": data or "nothing saved yet",
             "note": "the app's own saved values; their meaning is the app's (read its keys)"}
+
+
+async def state_by_title(hv, title):
+    """(state, title) of the Kept data app named title, as its expressions read it (screens.state_of),
+    or (None, the result to give). Only an app the wearer let Jarvis read (grants.readable, as app_data):
+    a standing instruction watches it with the wearer's consent."""
+    from .. import grants, usage
+    from . import screens, writer
+    sess, tile, said = await _one(hv, title)
+    if said:
+        return None, said
+    if not grants.readable(hv.ctx, usage._key(hv.ctx, getattr(sess, "device", None), tile["id"])):
+        return None, {"ok": False, "needs_consent": True, "app": tile["title"],
+                      "say": f"Ask the user whether you may read what {tile['title']} saved; if they agree, call "
+                             "app_data with allowed = true, then this again."}
+    catalog = await install.revision_request(sess, hv.ctx, "catalog")
+    revision = next((a.get("revision") for a in catalog.get("apps") or []
+                     if isinstance(a, dict) and a.get("title") == tile["title"]), None)
+    app = screens.definition_of(await writer._source(sess, hv.ctx, revision)) if revision else None
+    if app is None:
+        return None, {"ok": False, "error": f"{tile['title']} is not a data app (badge_app makes one): an instruction "
+                      "can watch only a data app's values"}
+    answer = await install.revision_request(sess, hv.ctx, "data", tile["id"])
+    if not answer.get("ok") or not isinstance(answer.get("data"), dict):
+        return None, {"ok": False, "error": answer.get("error") or "Could not read that app's data."}
+    return screens.state_of(app, answer["data"]), tile["title"]

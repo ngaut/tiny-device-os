@@ -20,6 +20,11 @@ instruction carried out is published back as a "standing" event (never a trigger
 Kept in server.standing_file (local data, like devices.json). The tools standing_add,
 standing_list and standing_remove are how Jarvis manages them; /api/standing lists them.
 
+Watching a data app: an instruction may name one (app) whose values the wearer let Jarvis read. An if
+(an expression of its names, screens.py's) must hold when it is due, else nothing happens; "Say: ..."
+words show its values as {expressions}; any other instruction gets the values with it. All worked out
+here, so a reminder that is not needed, or only says words, costs no model turn.
+
 Limits: a time trigger that comes while the user or Jarvis is talking waits for the turn to end;
 one that finds the badge offline (or in the quiet hours) runs when it can, within GRACE seconds,
 else it is skipped (a missed reminder an hour late helps nobody). An event trigger runs at most
@@ -174,6 +179,8 @@ def store(ctx):
 
 def _view(it):
     out = {"id": it["id"], "instruction": it["text"], "when": describe(it["trigger"])}
+    if it.get("app"):
+        out["app"] = it["app"] + (f", if {it['if']}" if it.get("if") else "")
     if it.get("due"):
         out["next"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(it["due"]))
     return out
@@ -223,7 +230,10 @@ SPECS = {
         "cap": None, "local": True,
         "description": "Save an instruction to carry out later or repeatedly (reminders, routines, briefings): "
                        "use exactly one of in_minutes, at, daily (+ weekdays), every_minutes or on. When it is "
-                       "due you get it as a request and can use all your tools.",
+                       "due you get it as a request and can use all your tools. With app (a data app the user "
+                       "let you read) it watches that app's saved values: if must hold when it is due, else "
+                       "nothing happens; 'Say: ...' may show them as {expressions}, e.g. app 'Water', if "
+                       "'glasses < goal', 'Say: {glasses} of {goal} glasses so far today'.",
         "parameters": {"type": "object", "properties": {
             "instruction": {"type": "string", "description": "what to do, as a request to Jarvis"},
             "in_minutes": {"type": "number"},
@@ -232,7 +242,10 @@ SPECS = {
             "weekdays": {"type": "array", "items": {"type": "string", "enum": DAYS}},
             "every_minutes": {"type": "number", "description": f"at least {MIN_EVERY}"},
             "on": {"type": "string", "description": "an event: " + ", ".join(EVENTS)
-                   + " (gestures of the badge in the hand), or badge:<name> (the badge's script sends it)"}},
+                   + " (gestures of the badge in the hand), or badge:<name> (the badge's script sends it)"},
+            "app": {"type": "string", "description": "a Kept data app whose saved values it uses"},
+            "if": {"type": "string", "description": "app: an expression of its names that must hold, as "
+                   "'glasses < goal' or 'chores_done < chores_total'"}},
             "required": ["instruction"]},
     },
     "standing_list": {
@@ -270,6 +283,13 @@ def tool(hv, name, args):
         st.save()
         log.info("standing #%d removed (%s)", iid, it["text"][:60])
         return {"ok": True, "removed": _view(it)}
+    if args.get("app"):
+        return _add_watching(hv, st, args)              # (it reads the app on the badge first)
+    return _add(st, args)
+
+
+def _add(st, args, extra=None):
+    """standing_add's own work: the instruction kept with its trigger (and extra: app, if)."""
     text = str(args.get("instruction") or "").strip()[:1000]
     if not text:
         return {"ok": False, "error": "instruction is empty"}
@@ -283,13 +303,55 @@ def tool(hv, name, args):
     same = next((x for x in st.items if x["trigger"] == trig and x["text"].strip().lower() == text.lower()), None)
     if same is not None:                                 # the same again: keep the one there is
         return {"ok": True, "already": _view(same)}
-    it = {"id": st.next_id, "text": text, "trigger": trig,
+    it = {"id": st.next_id, "text": text, "trigger": trig, **(extra or {}),
           "due": next_due(trig, now), "created": time.strftime("%Y-%m-%d %H:%M"), "runs": 0, "last": None}
     st.next_id += 1
     st.items.append(it)
     st.save()
     log.info("standing #%d added: %s: %s", it["id"], describe(trig), text[:80])
     return {"ok": True, "added": _view(it)}
+
+
+async def _add_watching(hv, st, args):
+    """standing_add with app: the app must be a data app the wearer let Jarvis read, and if and the
+    words to say read only its names."""
+    from .scripts import opening, screens
+    state, title = await opening.state_by_title(hv, args["app"])
+    if state is None:
+        return title
+    extra = {"app": title}
+    try:
+        if args.get("if"):
+            extra["if"] = _known(screens, args["if"], state, "if")
+        m = _SAY.fullmatch(str(args.get("instruction") or ""))
+        for src in re.findall(r"\{(.*?)\}", m.group(1)) if m else ():
+            _known(screens, src, state, "the words")
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    return _add(st, args, extra)
+
+
+def _known(screens, src, state, what):
+    unknown = sorted(screens.expr_names(src, what) - set(state))
+    if unknown:
+        raise ValueError(f"{what}: {', '.join(unknown)} is not one of the app's names ({', '.join(sorted(state))})")
+    return str(src).strip()
+
+
+def watched(it, state):
+    """What a due instruction watching an app (it["app"]) does with that app's state: None when its if
+    does not hold (nothing happens), else the instruction's words, a "Say:" one filled from the state,
+    another with the state after it (so the turn need not read the app)."""
+    from .scripts import screens
+    if it.get("if"):
+        v = screens.evaluate(it["if"], state)
+        if v is False or v is None:
+            return None
+    m = _SAY.fullmatch(it["text"])
+    if m:
+        return "Say: " + screens.fill(m.group(1), state)
+    shown = ", ".join(f"{k} {screens.text_of(v)}" for k, v in sorted(state.items()))
+    return f"{it['text']} ({it['app']} now: {shown})"
 
 
 def status_line(hv):
@@ -321,11 +383,25 @@ def _hour_ok(ctx):
 
 
 async def _run(ctx, it, why):
-    """Start the turn for `it`. True when it started."""
+    """Start the turn for `it`. True when it started, or when it watches an app and has nothing to do
+    (its if does not hold, or the app cannot be read: logged, and it waits for its next time)."""
     sess = badge(ctx)
     if sess is None or _busy(sess) or not _hour_ok(ctx):
         return False
     from .gateway import start_turn
+    text = it["text"]
+    if it.get("app"):
+        from .badge import Badge
+        from .scripts import opening
+        state, said = await opening.state_by_title(Badge(ctx, sess), it["app"])
+        if state is None:
+            log.info("standing #%d: %s unreadable: %s", it["id"], it["app"], said.get("error") or said.get("say"))
+            return True
+        text = watched(it, state)
+        if text is None:
+            log.info("standing #%d (%s): %s does not hold: nothing to do", it["id"], why, it.get("if"))
+            it["last"] = _now()
+            return True
     ctx["standing_runs"].append(_now())
     it["runs"] = it.get("runs", 0) + 1
     it["last"] = _now()
@@ -333,13 +409,13 @@ async def _run(ctx, it, why):
     ctx.setdefault("standing_events", collections.deque(maxlen=50)).appendleft(
         {"id": it["id"], "why": why, "t": time.strftime("%H:%M:%S"), "session": sess.id})
     events.publish(ctx, "standing", {"id": it["id"], "why": why})
-    m = _SAY.fullmatch(it["text"])
+    m = _SAY.fullmatch(text)
     if m:                                                # only words to say: say them, at once
         from .scripts import speak
         await sess.cancel_turn()
         sess.turn_task = asyncio.create_task(speak(sess, ctx, m.group(1)))
         return True
-    await start_turn(sess, ctx, text=PREFIX + it["text"], origin="standing")
+    await start_turn(sess, ctx, text=PREFIX + text, origin="standing")
     return True
 
 

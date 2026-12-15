@@ -184,6 +184,14 @@ def ask_read(ctx, key, title):
     ctx["pending_read"] = {"key": key, "title": title, "t": time.time(), "turn": ctx.get("wearer_turns", 0)}
 
 
+def let_read(ctx, key, title):
+    """The owner lets Jarvis read app `key`'s data (the local admin API, which may do everything)."""
+    g = _load(ctx)
+    g.setdefault("readable", {})[key] = {"title": title, "t": time.time(), "by": "owner"}
+    _save(ctx)
+    log.info("the owner let Jarvis read what %s saved", title)
+
+
 def stop_read(ctx, key):
     """The wearer takes it back. True if it was allowed."""
     g = _load(ctx)

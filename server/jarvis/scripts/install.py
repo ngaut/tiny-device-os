@@ -558,11 +558,13 @@ def setup(app, ctx_key):
         return web.json_response(result, status=200 if result.get("ok") else 422)
 
     async def api_app_data(request):
-        """POST {title}: what that Kept app keeps (the app_data tool without a model)."""
+        """POST {title, let_read}: what that Kept app keeps (the app_data tool without a model); let_read:
+        the owner lets Jarvis read it from now on, as the wearer's yes would."""
         from . import opening
+        let = (await body_of(request)).get("let_read") is True
 
         async def owner(hv, title):                      # (the local admin: the owner, as for permissions)
-            return await opening.data_by_title(hv, title, asked_by_owner=True)
+            return await opening.data_by_title(hv, title, asked_by_owner=True, let_read=let)
         return await by_title(request, owner)
 
     async def api_app_remove(request):

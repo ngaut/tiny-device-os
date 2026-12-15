@@ -97,6 +97,23 @@ class Library(unittest.TestCase):
         self.assertEqual(run.stdout.split(), ["ok"] * len(good) + ["err"] * len(bad))
 
 
+    def test_jarvis_and_the_badge_evaluate_and_write_the_same(self):
+        state = {"a": 3, "b": True, "c": 0, "d": 2.5, "f": False}
+        exprs = ["a + 1", "a / 2", "a / 0", "7 % 3", "-a", "d * 2", "d", "a > 2", "a == 3", "b == 1", "b", "not b",
+                 "not c", "c and a", "f and a", "f or a", "c or a", "min(a, d) + max(1, a)", "round(d)", "floor(d)",
+                 "abs(0 - d)", "missing + 1", "a % 0", "(a + c) * d - 1", "b and not f", "a >= 3 and d < 3",
+                 "1 / 3", "2 / 3 * 3", "a != 3"]
+        lines = "".join(f"print(S.text(S.eval({lua_string(e)}, st)))\n" for e in exprs)
+        lines += f"print(S.fmt({lua_string('{a} of {a + c} ({d}%) {b}')}, st))\n"
+        run = lua("local root = arg[1]\nlocal ui = {}\nfunction use() return ui end\n"
+                  "local f = assert(io.open(root .. '/badge_scripts/lib/screen.lua'))\n"
+                  "local S = assert(load(f:read('a')))() f:close()\n"
+                  "local st = {a = 3, b = true, c = 0, d = 2.5, f = false}\n" + lines)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        want = [S.text_of(S.evaluate(e, state)) for e in exprs] + [S.fill("{a} of {a + c} ({d}%) {b}", state)]
+        self.assertEqual(run.stdout.splitlines(), want)
+
+
 def lua_string(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -294,6 +311,71 @@ class Tool(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(grants.tool_ok("badge_app", set(grants.PERMS)))
         self.assertIn("badge_app", tools.SPECS)
         self.assertNotIn("badge_app", tools.FREE | tools.WEARER)
+
+
+class Watching(unittest.IsolatedAsyncioTestCase):
+    """Standing instructions that watch a data app: its state read as its expressions read it, an if
+    that must hold, and words filled from the state, all without a model."""
+
+    def test_state_as_the_app_reads_it(self):
+        app = {"state": {"glasses": 0, "goal": 8, "on": False, "pace": 1.5},
+               "rows": [{"checks": ["Bed", "Cat", "Plants"], "key": "chores"}]}
+        st = S.state_of(app, {"glasses": "3", "on": "true", "pace": "2.25", "chores": "Cat\nPlants\nGone"})
+        self.assertEqual(st, {"glasses": 3, "goal": 8, "on": True, "pace": 2.25, "chores_done": 2, "chores_total": 3})
+
+    def test_what_a_due_instruction_does(self):
+        from jarvis import standing
+        state = {"glasses": 3, "goal": 8}
+        it = {"text": "Say: {glasses} of {goal} glasses, {goal - glasses} to go", "app": "Water", "if": "glasses < goal"}
+        self.assertEqual(standing.watched(it, state), "Say: 3 of 8 glasses, 5 to go")
+        self.assertIsNone(standing.watched(it, {"glasses": 8, "goal": 8}))           # (nothing happens)
+        turn = standing.watched({"text": "Encourage me.", "app": "Water"}, state)
+        self.assertEqual(turn, "Encourage me. (Water now: glasses 3, goal 8)")
+
+    async def test_adding_one_checks_the_app_and_its_names(self):
+        from jarvis import standing
+        from jarvis.scripts import opening
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = {"cfg": {"server": {"standing_file": str(Path(tmp) / "standing.json")}}}
+            hv = SimpleNamespace(ctx=ctx, sess=None)
+            add = {"instruction": "Say: {glasses} of {goal}", "daily": "21:00", "app": "water", "if": "glasses < goal"}
+            with patch.object(opening, "state_by_title", new=AsyncMock(return_value=({"glasses": 1, "goal": 8}, "Water"))):
+                ok = await standing.tool(hv, "standing_add", add)
+                bad = await standing.tool(hv, "standing_add", dict(add, **{"if": "cups < 3"}))
+                worse = await standing.tool(hv, "standing_add", dict(add, instruction="Say: {cups}"))
+            self.assertTrue(ok["ok"], ok)
+            self.assertEqual(ok["added"]["app"], "Water, if glasses < goal")
+            kept = standing.store(ctx).items[0]
+            self.assertEqual((kept["app"], kept["if"]), ("Water", "glasses < goal"))
+            self.assertIn("cups is not one of the app's names", bad["error"])
+            self.assertIn("cups is not one of the app's names", worse["error"])
+            asked = {"ok": False, "needs_consent": True, "app": "Water", "say": "Ask the user"}
+            with patch.object(opening, "state_by_title", new=AsyncMock(return_value=(None, asked))):
+                self.assertEqual(await standing.tool(hv, "standing_add", add), asked)
+            self.assertEqual(len(standing.store(ctx).items), 1)
+
+    async def test_a_due_instruction_says_the_filled_words_or_nothing(self):
+        """_run: the if holds, so the filled words are said with no model turn; it does not, so nothing."""
+        from jarvis import scripts, standing
+        from jarvis.scripts import opening
+        sess = SimpleNamespace(listening=False, turn_task=None, cancel_turn=AsyncMock(), id=1)
+        said = []
+
+        async def speak(_sess, _ctx, text):
+            said.append(text)
+        ctx = {"cfg": {"server": {}}, "sessions": {}}
+        it = {"id": 7, "text": "Say: {glasses} of {goal} so far", "app": "Water", "if": "glasses < goal", "trigger": {"daily": "21:00"}}
+        for glasses, want in ((3, ["3 of 8 so far"]), (8, [])):
+            said.clear()
+            with patch.object(standing, "badge", return_value=sess), \
+                 patch.object(opening, "state_by_title", new=AsyncMock(return_value=({"glasses": glasses, "goal": 8}, "Water"))), \
+                 patch.object(scripts, "speak", new=speak), patch("jarvis.gateway.start_turn", new=AsyncMock()) as turn:
+                self.assertTrue(await standing._run(ctx, it, "time"))
+                if sess.turn_task:
+                    await sess.turn_task
+                    sess.turn_task = None
+            self.assertEqual(said, want, glasses)
+            turn.assert_not_awaited()                                       # (no model turn either way)
 
 
 if __name__ == "__main__":

@@ -1673,3 +1673,12 @@ origin, not the model's judgement.
 A subscriber that raises never ends the badge's connection. Change the memory file only through a
 temporary file and a rename, keeping the old one until the new one is written and never writing over
 a file that could not be read; test an interrupted migration and a full disk.
+
+### mem-3
+- paths: `server/jarvis/standing.py`, `server/jarvis/scripts/opening.py`, `server/jarvis/scripts/screens.py`
+- tests: `tests/test_data_apps.py`, `tests/test_standing.py`
+
+A standing instruction watches a data app only while the wearer lets Jarvis read it (`grants.readable`,
+checked when it is added and each time it is due). Its if and its "Say:" words are worked out on the
+Mac as screen.lua would (the test compares both on the same expressions), so one whose if does not
+hold, or that only says words, costs no model turn.
