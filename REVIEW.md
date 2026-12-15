@@ -240,6 +240,17 @@ reports.
 The link reads fast while bytes flow, relay or not. Time a 1 KB request (`voice.test` chunks) while
 the badge rests, not only right after a boot: about 40 ms.
 
+### usb-24
+- paths: `firmware/ear-voice/main/usb_link.c`, `firmware/ear-voice/main/kernel.c`, `scripts/log_check.py`
+- tests: `tests/test_log_check.py`
+
+Nothing but framed bytes reaches the USB link. The ESP32-S3 ROM's printf writes to it by two ways, its
+second channel and its character writer while `g_usb_print` is set (ESP-IDF's UART printf setup sets
+it): usb_link_start turns off both. A print from an interrupt (the task watchdog's) otherwise lands
+inside a frame and the Mac drops the session. What such prints said reaches the logs another way: the
+kernel logs a task watchdog through the framed log, with the tasks that held the cores ("task_wdt"),
+and log_check names a watchdog print it finds in a corrupt-packet dump.
+
 ### net-1
 - paths: `firmware/ear-voice/main/wifi.c`, `firmware/ear-voice/main/wifi_retry.h`, `badge_scripts/lib/wifi.lua`
 - tests: `firmware/ear-voice/tests/host/test_wifi_retry.c`

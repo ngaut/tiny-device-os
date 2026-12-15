@@ -649,8 +649,14 @@ void usb_link_start(void)
     /* The ROM's printf writes to UART0 and, by its second channel, to this USB port: ESP-IDF leaves that
        channel on with a UART console. A print from an interrupt (the task watchdog's, early logs) went
        raw into the middle of a link packet, and the Mac dropped the session (a corrupt packet, a TLS
-       record failure). Only framed bytes go out here; ROM prints stay on UART0. */
+       record failure). Only framed bytes go out here; ROM prints stay on UART0. Clearing channel 2 is not
+       enough on the S3: the ROM's character writer (channel 1, ets_write_char_uart) also writes to this
+       port while its g_usb_print flag is set, which ESP-IDF's UART printf setup does
+       (esp_rom_install_uart_printf). The watchdog's lines still came here with channel 2 cleared
+       (logs/usb_corrupt, 2026-12-15). The kernel logs a watchdog through the framed log instead. */
     esp_rom_install_channel_putc(2, NULL);
+    extern bool g_usb_print;                     /* (a ROM variable: esp32s3.rom.ld) */
+    g_usb_print = false;
     usb_debug_start(send_for);
     s_logs=xQueueCreateWithCaps(48,sizeof(usb_log_line_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     s_ring=heap_caps_calloc(RING,RING_TEXT,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);

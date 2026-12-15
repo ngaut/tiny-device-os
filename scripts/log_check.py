@@ -209,11 +209,24 @@ def turns(lines, out):
 
 
 def dumps(folder, marks, peek, out):
+    """New corrupt-packet dumps. A packet in one that is plain text is a print that went raw onto the
+    link: the badge's task watchdog, so far (its ROM print, from an interrupt), which is named."""
     seen = set(marks.get("usb_corrupt", []))
     files = sorted(p.name for p in folder.glob("*.txt")) if folder.is_dir() else []
     for name in files:
         if name not in seen:
             out.add(HIGH, "New corrupt-packet dump (what was on the link)", str(folder / name), name[:15])
+            text = (folder / name).read_text(errors="replace")
+            for raw in re.findall(r"raw bytes\n([0-9a-f]+)", text):
+                try:
+                    plain = bytes.fromhex(raw).decode("ascii")
+                except ValueError:
+                    continue                                 # (encrypted: not a print)
+                if "task_wdt" in plain:
+                    running = re.findall(r"CPU (\d): (\S+)", plain)
+                    out.add(HIGH, "Badge watchdog fired: a core was starved for 5 s (taps and audio stall)",
+                            "its print corrupted the USB link" + (": running " + ", ".join(
+                                f"CPU {c} {t}" for c, t in running) if running else ""), name[:15])
     if not peek:
         marks["usb_corrupt"] = files
 

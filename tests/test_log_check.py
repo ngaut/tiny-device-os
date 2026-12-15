@@ -47,11 +47,14 @@ class LogCheck(unittest.TestCase):
         (self.logs / "jarvis.log").write_text(JARVIS)
         (self.logs / "turns.jsonl").write_text(json.dumps(TURN) + "\n")
         (self.logs / "usb_corrupt").mkdir()
-        (self.logs / "usb_corrupt" / "20261214-185643.txt").write_text("packet")
+        wdt = b"E (52530960) task_wdt: Task watchdog got triggered.\r\nE (52530960) task_wdt: CPU 0: script\r\n"
+        (self.logs / "usb_corrupt" / "20261214-185643.txt").write_text(
+            f"packet -1: {len(wdt)} raw bytes\n{wdt.hex()}\npacket -0: 4 raw bytes\n4a45c3a8\n")
 
     def test_each_kind_of_trouble_is_named(self):
         found = kinds(log_check.check(self.logs, tape=self.logs / "none.jsonl"))
-        self.assertEqual(found["Badge watchdog fired: a core was starved for 5 s (taps and audio stall)"], 1)  # (not the replay)
+        # (the log's line, not its replay; and the dump's print on the link)
+        self.assertEqual(found["Badge watchdog fired: a core was starved for 5 s (taps and audio stall)"], 2)
         self.assertIn("Wake word lost audio (a \"Jarvis\" can be missed)", found)
         self.assertIn("Badge restarted (a flash, a crash or the power key)", found)
         self.assertIn("USB link corrupted: bytes outside a packet (a raw print on the link?)", found)

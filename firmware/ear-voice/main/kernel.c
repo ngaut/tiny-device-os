@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "badge_hal.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -393,6 +394,29 @@ static void wake_from_isr(void)
 
 static void wake(void) { xTaskNotifyGive(s_task); }
 
+/* The task watchdog (a core's idle task starved for 5 s): its own lines are ROM prints, kept off the
+   USB link (usb_link.c), so they never reach the logs. Its hook notes which tasks held the cores; the
+   kernel loop logs that through the framed log ("task_wdt", which log_check reports). */
+static volatile uint32_t s_wdt_fired;
+static const char *volatile s_wdt_running[2];
+void IRAM_ATTR esp_task_wdt_isr_user_handler(void)
+{
+    s_wdt_running[0] = pcTaskGetName(xTaskGetCurrentTaskHandleForCore(0));
+    s_wdt_running[1] = pcTaskGetName(xTaskGetCurrentTaskHandleForCore(1));
+    s_wdt_fired++;
+}
+
+static void watchdog_report(void)
+{
+    static uint32_t told;
+    uint32_t fired = s_wdt_fired;
+    if (fired == told) return;
+    ESP_LOGE(TAG, "task_wdt: the task watchdog fired%s: a core's idle task was starved for 5 s; running "
+             "then: CPU 0 %s, CPU 1 %s", fired - told > 1 ? " more than once" : "",
+             s_wdt_running[0] ? s_wdt_running[0] : "?", s_wdt_running[1] ? s_wdt_running[1] : "?");
+    told = fired;
+}
+
 /* Every 30 s: how busy each CPU was and the busiest tasks (FreeRTOS's run-time stats), in the log. */
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static void cpu_report(void)
@@ -495,6 +519,7 @@ void kernel_run(void)
             next_touch = now + (retry_touch ? TICK_US : TOUCH_CHECK_US);
         }
         if (s_debug_queue) debug_input(now);
+        watchdog_report();
         key(now);
         if (!s_finger.down) hal_input_rearm();
         script_input_now(s_finger.down, s_key.down);
