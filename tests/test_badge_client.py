@@ -572,15 +572,15 @@ ui.app{{
         out["note"] = live_status(Badge(ctx, sess), sess.caps)
         out["events"] = {e["name"]: e["data"] for e in list(ctx["script_events"])[:30][::-1]}
         hv = Badge(ctx, sess)
-        out["zh"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "饕餮"}, ensure_ascii=False))
-        out["unsupported"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "\U0010ffff"}, ensure_ascii=False))
-        out["zh_ok"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "专注时间到了", "text": "OK"}))
-        out["bad"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown"}))
+        out["zh"] = await execute(hv, "badge_show", json.dumps({"title": "饕餮", "rows": [{"big": "饕餮"}]}, ensure_ascii=False))
+        out["unsupported"] = await execute(hv, "badge_show", json.dumps({"title": "\U0010ffff", "rows": [{"text": "x"}]}, ensure_ascii=False))
+        out["zh_ok"] = await execute(hv, "badge_show", json.dumps({"title": "专注时间到了", "rows": [{"text": "OK"}]}))
+        out["bad"] = await execute(hv, "badge_show", json.dumps({"rows": [{"countdown": 0}]}))
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
                              json={"data": {"mine": True}}):
             pass
         await asyncio.sleep(0.3)
-        out["card"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "Hello", "text": "under the program"}))
+        out["card"] = await execute(hv, "badge_show", json.dumps({"title": "Hello", "rows": [{"text": "under the program"}]}))
         await asyncio.sleep(0.3)
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
                              json={"data": {"release": True}}):
@@ -609,7 +609,7 @@ ui.app{{
           and (hr.get("events", {}).get("call:say") or {}).get("args", {}).get("text") == "Tea is ready"
           and (hr.get("events", {}).get("widget_done") or {}).get("title") == "Tea",
           (tc.get("tools"), msgs[:3], [l for l in south if l.startswith("SOUND")], hr.get("events", {}).get("widget_done")))
-    check("Jarvis's status note says what the badge shows", "the badge shows a finished countdown 'Tea'" in hr.get("note", ""),
+    check("Jarvis's status note says what the badge shows", "the badge shows a screen 'Tea' (countdown), its countdown finished" in hr.get("note", ""),
           hr.get("note"))
     import re as _re
     def font_cps(p):
@@ -622,8 +622,8 @@ ui.app{{
     check("badge_show accepts formerly missing text and reports genuinely unsupported glyphs",
           hr.get("zh_ok", {}).get("ok") and hr.get("zh", {}).get("ok")
           and not hr.get("unsupported", {}).get("ok")
-          and "additional font coverage" in hr.get("unsupported", {}).get("error", "")
-          and "needs seconds" in str(hr.get("bad")), (hr.get("zh_ok"), hr.get("zh"), hr.get("bad")))
+          and "cannot draw" in hr.get("unsupported", {}).get("error", "")
+          and "seconds is a number" in str(hr.get("bad")), (hr.get("zh_ok"), hr.get("zh"), hr.get("bad")))
     screens = [l.split()[1] for l in south if l.startswith("SCREEN")]
     held = screens[screens.index("app+shell"):] if "app+shell" in screens else []
     check("a program taking the screen takes it from an answer shown before (a line over it); a card "
@@ -773,8 +773,8 @@ ui.app{{
         async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"code": "local ui = use 'ui' ui.app{view = function() return ui.page{ui.title 'Home'} end}\n", "allow": []}) as r:
             out["home_push"] = r.status
         ctx["script_events"].clear()
-        out["show"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown", "seconds": 1,
-                                                                  "say_at_end": "Tea is ready"}))
+        out["show"] = await execute(hv, "badge_show", json.dumps({"rows": [{"countdown": 1,
+                                                                            "say_at_end": "Tea is ready"}]}))
         await asyncio.sleep(2.5)
         out["show_denied"] = denied()
         await asyncio.sleep(1.0)

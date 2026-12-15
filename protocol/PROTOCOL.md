@@ -145,7 +145,8 @@ connect, since the badge starts the Jarvis app that ran last by itself:
 - Apps that register a `finger` handler get shell-routed contact events. Down, move, up and cancel use the app canvas coordinates. System edge gestures stay with the shell.
 - `script_msg {data}` (Jarvis → badge): any JSON value for the app's `on("message")`.
 - `shell_msg {data}` (Jarvis → badge): for the system shell's `on("message")`: the widgets of
-  `badge_show` and `badge_ask` (`{"widget": {...}}`), and what Jarvis is doing while it writes an
+  `badge_show` and `badge_ask` (`{"widget": {...}}`: `kind` screen, with `rows` or `picture`; ask;
+  clear), and what Jarvis is doing while it writes an
   app (`{"caption": "Writing your app…"}`, `""` ends it). The shell answers with `script_event`s
   (`widget_closed`, `widget_done`, `ask_answer`, `shell_started`,
   `shell_error`), and its own `script_call`s have ids from 1048576 up (trusted: no permissions).

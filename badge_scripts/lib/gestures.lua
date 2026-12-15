@@ -260,6 +260,22 @@ end
 -- password check, a forget, the phone hotspot: wifi.busy), never an open panel by itself.
 function G.lively(t) return t.talking or t.phase ~= 'idle' or t.wifi_busy end
 
+-- Offering Wi-Fi when the badge stays offline (the shell asks every few seconds). Only time the wearer
+-- sees counts: a resting screen resets it, since the link rests with the badge (the Mac's USB relay
+-- sleeps), and the offer never wakes the screen. Once per offline spell, not over a panel or a library
+-- job, and not while Wi-Fi is connected or joining. t: link, resting, since (when this offline spell
+-- began, or nil), offered, busy, wifi (sys('wifi').status, or nil), at (now). Returns {since, offered,
+-- offer}: offer is true when the panel opens now.
+G.OFFER_MS = 60000
+function G.wifi_offer(t)
+  if t.link == 'online' or t.link == 'pairing' then return {offered = false} end
+  if t.resting then return {offered = t.offered} end
+  local since = t.since or t.at
+  local offer = not t.offered and not t.busy and t.at - since >= G.OFFER_MS
+    and type(t.wifi) == 'string' and t.wifi ~= 'connected' and t.wifi ~= 'joining'
+  return {since = since, offered = t.offered or offer, offer = offer}
+end
+
 function G.wifi_stage(net)
   if net.waiting_ip then return 'Getting IP address' end
   if net.status == 'joining' then return 'Joining Wi-Fi' end

@@ -1,0 +1,300 @@
+"""Screens and data apps (server/jarvis/scripts/screens.py, dataapps.py; badge_scripts/lib/screen.lua):
+every field is checked and says what to change, the Lua library and Jarvis agree on what an expression
+is, example apps pass the writer's lint and the badge's own check (which taps every control), an app's
+data reads back from its code, and badge_app creates, changes, reads and keeps apps. No model, no badge."""
+import asyncio
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "server"), str(ROOT / "tests")]
+from jarvis import grants, tools  # noqa: E402
+from jarvis.scripts import dataapps, install, screens as S, writer  # noqa: E402
+from scripts.checkout_tmp import TMP  # noqa: E402
+from test_shell_policy import lua_host  # noqa: E402
+
+CHECK = TMP / "check_app"
+LIBS = writer.program_libraries({"cfg": {"server": {"scripts_dir": str(ROOT / "badge_scripts")}}})
+LIBRARY = (ROOT / "badge_scripts/lib/screen.lua").read_text(encoding="utf-8")
+
+APPS = {
+    "Water": {"title": "Water", "state": {"glasses": 0, "goal": 8}, "daily": ["glasses"], "rows": [
+        {"ring": "glasses / goal", "text": "{glasses}/{goal}", "color": "cyan"},
+        {"note": "Goal reached!", "if": "glasses >= goal"},
+        {"buttons": [{"label": "-1", "do": [{"add": "glasses", "by": -1, "min": 0}]},
+                     {"label": "+1", "main": True, "do": [{"add": "glasses"}, {"sound": "tick"}]}]}]},
+    "Chores": {"title": "Morning", "daily": ["chores"], "rows": [
+        {"checks": ["Make the bed", "Water the plants", "Feed the cat", "Take vitamins", "Pack the bag"], "key": "chores"},
+        {"note": "{chores_done} of {chores_total} done"},
+        {"buttons": [{"label": "Start over", "do": [{"reset": ["chores"]}]}]}]},
+    "Tip": {"title": "Tip", "state": {"bill": 50, "pct": 15}, "rows": [
+        {"stat": "Bill", "value": "{bill}"},
+        {"buttons": [{"label": "-5", "do": [{"add": "bill", "by": -5, "min": 0}]},
+                     {"label": "+5", "main": True, "do": [{"add": "bill", "by": 5}]}]},
+        {"choices": ["15%", "20%"], "set": "pct", "values": [15, 20]},
+        {"stat": "Tip", "value": "{round(bill * pct) / 100}"},
+        {"stat": "Total", "value": "{bill + round(bill * pct) / 100}"}]},
+    "计数": {"title": "喝茶", "state": {"cups": 0, "on": True}, "rows": [
+        {"big": "{cups} 杯"},
+        {"text": "今天喝得刚好", "if": "cups >= 2 and cups <= 4"},
+        {"buttons": [{"label": "加一杯", "main": True, "do": [{"add": "cups"}]},
+                     {"label": "清零", "do": [{"set": "cups", "to": 0}, {"toggle": "on"}]}]}]},
+    "Star": {"title": "Star", "bg": "#0b1a2e", "picture": [
+        {"type": "poly", "points": [180, 60, 215, 150, 300, 150, 230, 200, 255, 290, 180, 235, 105, 290, 130, 200,
+                                    60, 150, 145, 150], "color": "yellow"},
+        {"type": "label", "x": 180, "y": 300, "text": "Star", "size": 28, "align": "center"}]},
+    "Joke": {"title": "A joke", "rows": [{"text": "Why do programmers prefer dark mode? Because light attracts "
+                                                  "bugs, and nobody wants more of those on a Monday morning."}]},
+}
+
+
+def lua(script):
+    with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False, encoding="utf-8") as f:
+        f.write(script)
+    try:
+        return subprocess.run([str(lua_host()), f.name, str(ROOT)], capture_output=True, text=True, timeout=30)
+    finally:
+        os.unlink(f.name)
+
+
+def badge_check(code):
+    with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False, encoding="utf-8") as f:
+        f.write(code)
+    try:
+        return subprocess.run([str(CHECK), f.name], capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0")).stdout.strip()
+    finally:
+        os.unlink(f.name)
+
+
+class Library(unittest.TestCase):
+    def test_screen_lua(self):
+        run = subprocess.run([str(lua_host()), str(ROOT / "tests/screen_lib.lua"), str(ROOT)],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(run.stdout, r"^ok \d{2,}")
+
+    def test_jarvis_and_the_badge_read_the_same_expressions(self):
+        good = ["a", "1 + 2 * a", "(a + 1) / 2", "-a", "not b", "a >= 2 and b", "a != 3 or not b",
+                "min(a, 2) + max(1, 2, a)", "floor(a / 3) + round(a) + abs(0 - a)", "3.5 * a % 2", "true", "a == 0"]
+        bad = ["a +", "a b", "(a", "min(a", "a = 1", "a ! b", "and", "a ** 2", "", "1 +* 2", "a.b", "'x'"]
+        for src in good:
+            self.assertEqual(S.expr_names(src, "x") - {"a", "b"}, set(), src)
+        for src in bad:
+            with self.subTest(src=src), self.assertRaises(ValueError):
+                S.expr_names(src, "x") or (_ for _ in ()).throw(ValueError("empty"))
+        cases = "".join(f"print(pcall(S.eval, {lua_string(s)}, st) and 'ok' or 'err')\n" for s in good + bad)
+        run = lua("local root = arg[1]\nlocal ui = {}\nfunction use() return ui end\n"
+                  "local f = assert(io.open(root .. '/badge_scripts/lib/screen.lua'))\n"
+                  "local S = assert(load(f:read('a')))() f:close()\nlocal st = {a = 3, b = true}\n" + cases)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.split(), ["ok"] * len(good) + ["err"] * len(bad))
+
+
+def lua_string(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+class Screens(unittest.TestCase):
+    """badge_show's screens: every field is checked, colours become numbers, and a screen too big for the
+    badge is refused saying what to change."""
+
+    def test_shapes_are_checked_and_named(self):
+        bad = [None, [], [{"type": "star"}], [{"type": "circle", "x": 1, "y": 2}],
+               [{"type": "circle", "x": 1, "y": 2, "r": 999}], [{"type": "circle", "x": 1, "y": 2, "r": 3, "color": "teal"}],
+               [{"type": "poly", "points": [1, 2, 3, 4]}], [{"type": "poly", "points": [1, 2, 3, "4", 5, 6]}],
+               [{"type": "label", "x": 1, "y": 2}], [{"type": "label", "x": 1, "y": 2, "text": "😀"}],
+               [{"type": "label", "x": 1, "y": 2, "text": "a", "align": "middle"}],
+               [{"type": "circle", "x": 1, "y": 2, "r": 3}] * 81,
+               [{"type": "path", "points": [1, 2] * 128}] * 5]
+        for shapes in bad:
+            with self.subTest(shapes=str(shapes)[:60]), self.assertRaises(ValueError):
+                S.shapes_of(shapes)
+        with self.assertRaisesRegex(ValueError, "shape 2 \\(circle\\): r"):
+            S.shapes_of([{"type": "rect", "x": 0, "y": 0, "w": 9, "h": 9}, {"type": "circle", "x": 1, "y": 2, "r": 0}])
+        with self.assertRaisesRegex(ValueError, "shape 1 \\(circle\\) does not take size: it takes"):
+            S.shapes_of([{"type": "circle", "x": 1, "y": 2, "r": 3, "size": 9}])
+        got = S.shapes_of([{"type": "circle", "x": 1.4, "y": 2, "r": 3, "color": "Red", "fill": True}])
+        self.assertEqual(got, [{"type": "circle", "x": 1, "y": 2, "r": 3, "color": 0xff3b30, "fill": True}])
+        self.assertEqual(S.color_of("#0A84FF", "c"), 0x0a84ff)
+
+    def test_rows_are_checked_and_say_what_to_change(self):
+        bad = {"rows is a list": {"rows": []}, "too long": {"rows": [{"text": "x" * 201}]},
+               "has one of": {"rows": [{"text": "a", "big": "b"}]}, "from 0 to 1": {"rows": [{"ring": 2}]},
+               "it has rows .a page. or picture": {"title": "Nothing"},
+               "one countdown": {"rows": [{"countdown": 5}, {"countdown": 6}]},
+               "too much for one screen": {"rows": [{"text": "x" * 150}, {"text": "y" * 150}]},
+               "does not take size: it takes color": {"rows": [{"text": "a", "size": 30}]},
+               "does not take color: it takes nothing more": {"rows": [{"list": ["a"], "color": "red"}]},
+               "a picture does not take rows": {"picture": [{"type": "rect", "x": 0, "y": 0, "w": 1, "h": 1}],
+                                                "rows": [{"text": "a"}]},
+               "a page of rows does not take bg": {"rows": [{"text": "a"}], "bg": "red"},
+               "title is too long": {"title": "x" * 30, "rows": [{"text": "a"}]},
+               "cannot draw": {"rows": [{"big": "😀"}]}, "labels": {"rows": [{"chart": [1, 2], "labels": ["a"]}]},
+               "true or false": {"rows": [{"dots": [1, 0]}]},
+               "has one of text": {"rows": [{"buttons": [{"label": "x", "do": []}]}]}}   # (a screen has no taps)
+        for words, screen in bad.items():
+            with self.subTest(words), self.assertRaisesRegex(ValueError, words):
+                S.screen_of(screen)
+        s = S.screen_of({"title": "Tea", "rows": [{"text": "Brew\nthen rest"},
+                                                 {"countdown": 60, "say_at_end": "Tea is ready", "color": "red"}]})
+        self.assertEqual(s["rows"][0], {"k": "text", "text": "Brew\nthen rest", "lines": 3})
+        self.assertEqual(s["rows"][1], {"k": "countdown", "color": 0xff3b30, "seconds": 60, "say": "Tea is ready"})
+        self.assertEqual(S.describe(s), "a screen 'Tea' (text, countdown)")
+        self.assertEqual(S.screen_of({"rows": [{"ring": 0.5, "text": "50%"}]})["rows"][0],
+                         {"k": "ring", "fraction": 0.5, "text": "50%"})
+        plain = S.screen_of({"rows": ["Sunny {x}", {"note": "all day", "color": "gray"}]})
+        self.assertEqual(plain["rows"][0]["text"], "Sunny {x}")                # (a screen's braces are text)
+        self.assertEqual(plain["rows"][1]["color"], 0x8e8e93)
+        self.assertEqual(S.describe(plain), "a screen (text, note)")         # (a row's own words stay out)
+        self.assertEqual(S.screen_of({"rows": [{"text": "x" * 180}]})["rows"][0]["lines"], 10)
+
+
+class Apps(unittest.TestCase):
+    def test_apps_are_checked_and_say_what_to_change(self):
+        ok = {"state": {"n": 0, "on": False}, "rows": [{"big": "{n}"}]}
+        bad = {
+            "not one of this app's names": {"state": {"n": 0}, "rows": [{"big": "{m}"}]},
+            "ends too soon": {"state": {"n": 0}, "rows": [{"big": "{n +}"}]},
+            "add names a number": {**ok, "rows": [{"buttons": [{"label": "x", "do": [{"add": "on"}]}]}]},
+            "toggle names a true/false": {**ok, "rows": [{"buttons": [{"label": "x", "do": [{"toggle": "n"}]}]}]},
+            "set needs to": {**ok, "rows": [{"buttons": [{"label": "x", "do": [{"set": "n"}]}]}]},
+            "reset is a list": {**ok, "rows": [{"buttons": [{"label": "x", "do": [{"reset": ["zz"]}]}]}]},
+            "sound is one of": {**ok, "rows": [{"buttons": [{"label": "x", "do": [{"sound": "boom"}]}]}]},
+            "does not take by": {**ok, "rows": [{"buttons": [{"label": "x", "do": [{"toggle": "on", "by": 2}]}]}]},
+            "1 to 3 buttons": {**ok, "rows": [{"buttons": [{"label": str(i), "do": [{"add": "n"}]} for i in range(4)]}]},
+            "is not a name": {"state": {"Count": 0}, "rows": [{"big": "x"}]},
+            "starts as a number": {"state": {"n": "zero"}, "rows": [{"big": "x"}]},
+            "key names this checklist": {"state": {"n": 0}, "rows": [{"checks": ["a"], "key": "n"}]},
+            "checklist's own name": {"state": {"list_done": 0}, "rows": [{"checks": ["a"], "key": "list"}]},
+            "each item once": {"rows": [{"checks": ["a", "a"], "key": "l"}]},
+            "set names the number": {**ok, "rows": [{"choices": ["a", "b"], "set": "on"}]},
+            "one number for each label": {**ok, "rows": [{"choices": ["a", "b"], "set": "n", "values": [1]}]},
+            "daily is a list": {**ok, "daily": ["zz"]},
+            "too much for one screen": {**ok, "rows": [{"ring": "n"}, {"big": "{n}"}, {"big": "{n}"},
+                                                        {"buttons": [{"label": "+", "do": [{"add": "n"}]}]}]},
+            "countdown is shown with badge_show": {"rows": [{"countdown": 60}]},
+            "does not take if": None,        # (a screen, below)
+        }
+        for words, app in bad.items():
+            if app is None:
+                continue
+            with self.subTest(words), self.assertRaisesRegex(ValueError, words):
+                S.app_of(app)
+        with self.assertRaisesRegex(ValueError, "does not take if"):
+            S.screen_of({"rows": [{"text": "a", "if": "1"}]})
+        a = S.app_of(APPS["Water"])
+        self.assertEqual(a["rows"][0], {"k": "ring", "color": 0x64d2ff, "fraction": "glasses / goal", "text": "{glasses}/{goal}"})
+        self.assertEqual(a["rows"][2]["items"][1]["do"], [{"add": "glasses", "by": 1}, {"sound": "tick"}])
+
+    @unittest.skipUnless(CHECK.exists(), "build the simulator first: firmware/ear-voice/tests/host/build.sh")
+    def test_each_app_passes_lint_and_the_badges_check(self):
+        for name, app in APPS.items():
+            with self.subTest(app=name):
+                code = S.app_code(app, name, "a" * 32, LIBRARY)
+                self.assertTrue(code.startswith("-- jarvis-app " + "a" * 32 + " " + name + "\n"))
+                self.assertIsNone(writer.lint(code, set(), LIBS))
+                self.assertEqual(badge_check(code), "ok")
+                self.assertEqual(S.definition_of(code), app)                 # (the model's own words)
+
+    def test_data_reads_back_only_from_a_data_app(self):
+        code = S.app_code(APPS["Tip"], "Tip", "b" * 32, LIBRARY)
+        self.assertEqual(S.definition_of(code), APPS["Tip"])
+        self.assertIsNone(S.definition_of(code.replace("Screen.app(", "Screen.app2(")))   # (its code changed)
+        self.assertIsNone(S.definition_of("-- jarvis-app x y\nlocal ui = use 'ui'\n"))
+        self.assertIsNone(S.definition_of(None))
+        self.assertRaisesRegex(ValueError, "timer template", S.app_code, {"rows": [{"countdown": 9}]},
+                               "T", "c" * 32, LIBRARY)
+
+    def test_text_never_becomes_code(self):
+        sneaky = 'x" .. os.exit() .. "'
+        for app in ({"rows": [{"text": sneaky}]}, {"picture": [{"type": "label", "x": 1, "y": 2, "text": sneaky}]},
+                    {"state": {"n": 0}, "rows": [{"checks": [sneaky], "key": "l"}]}):
+            code = S.app_code(app, "Safe", "d" * 32, LIBRARY)
+            self.assertNotIn('" .. os.exit', code.split("\n", 2)[2])           # (the data line is a comment)
+
+    def test_kept_screens_use_the_theme_background(self):
+        code = S.app_code({"picture": [{"type": "circle", "x": 1, "y": 2, "r": 3}]}, "Dot", "e" * 32, LIBRARY)
+        self.assertNotIn("bg =", code.rsplit("Screen.app(", 1)[1])          # (screen.lua draws ui.colors.bg)
+
+
+def aim(current="", live=False, stage=False):
+    header = install.APP_HEADER.match(current)
+    return writer.Aim(ctx={"cfg": {"server": {"scripts_dir": str(ROOT / "badge_scripts")}}}, sess=None,
+                      target=("h" * 64, "generated"), live=live, stage=stage, creating=not current,
+                      editing=bool(current), current=current, header=header,
+                      app_id=header[1] if header else "f" * 32, command="new@")
+
+
+class Tool(unittest.IsolatedAsyncioTestCase):
+    async def run_tool(self, args, current="", ctx=None, stage=False):
+        a = aim(current, live=bool(current) and not stage, stage=stage)
+        hv = SimpleNamespace(ctx=ctx if ctx is not None else a.ctx, sess=None)
+        with patch.object(writer, "aim", new=AsyncMock(return_value=a)), \
+             patch.object(writer, "place", new=AsyncMock(return_value=None)) as place, \
+             patch("jarvis.vault.remember_ask") as remember:
+            result = await tools.run(hv, "badge_app", args)
+        code = place.await_args.args[1] if place.await_count else None
+        return result, code, remember
+
+    async def test_create_change_get_and_keep(self):
+        result, code, remember = await self.run_tool({"action": "create", "title": "Water", "request": "a water log",
+                                                      "app": APPS["Water"]})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(S.definition_of(code), APPS["Water"])
+        self.assertEqual(remember.call_args.args[2:4], ("create", "a water log"))
+        # a change: the whole app again; it keeps its name and id
+        changed = dict(APPS["Water"], state={"glasses": 0, "goal": 10})
+        result, new, remember = await self.run_tool({"action": "change", "request": "goal 10", "app": changed}, current=code)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(new.split("\n")[0], code.split("\n")[0])
+        self.assertEqual(S.definition_of(new)["state"]["goal"], 10)
+        self.assertIn('fresh = {"goal"}', new.rsplit("\nScreen.app(", 1)[1])        # (the goal starts at 10 once)
+        self.assertIn("fresh = {}", code.rsplit("\nScreen.app(", 1)[1])
+        self.assertEqual(remember.call_args.args[2], "edit")
+        result, again, _ = await self.run_tool({"action": "change", "app": changed}, current=new)
+        self.assertIn("nothing changed", result["done"])
+        self.assertIsNone(again)
+        result, _, _ = await self.run_tool({"action": "change", "app": dict(changed, state={"glasses": 0, "goal": 12})},
+                                           current=new, stage=True)
+        self.assertIn("Tap its tile in Kept", result["done"])
+        # get: the app's data; an app whose code was written is badge_program's
+        result, _, _ = await self.run_tool({"action": "get"}, current=new)
+        self.assertEqual(result["app"]["state"]["goal"], 10)
+        written = "-- jarvis-app " + "9" * 32 + " Game\nlocal ui = use 'ui'\nui.app{}\n"
+        for action in ("get", "change"):
+            result, placed, _ = await self.run_tool({"action": action, "app": APPS["Water"]}, current=written)
+            self.assertFalse(result["ok"])
+            self.assertIn("badge_program", result["error"])
+            self.assertIsNone(placed)
+        # keep: the screen badge_show showed, after it was tapped away
+        ctx = {"cfg": {"server": {"scripts_dir": str(ROOT / "badge_scripts")}}}
+        result, _, _ = await self.run_tool({"action": "keep", "title": "Star"}, ctx=ctx)
+        self.assertIn("no screen was shown", result["error"])
+        sess = SimpleNamespace(send=AsyncMock(), widget=None, shell_up=asyncio.Event())
+        sess.shell_up.set()
+        shown = await tools.run(SimpleNamespace(sess=sess, ctx=ctx, caps={"script"}), "badge_show",
+                                {"bg": "black", "picture": APPS["Star"]["picture"]})
+        self.assertTrue(shown["ok"], shown)
+        result, kept, _ = await self.run_tool({"action": "keep", "title": "Star"}, ctx=ctx)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(S.definition_of(kept)["bg"], "black")
+        # bad data says what to change, and nothing is installed
+        result, placed, _ = await self.run_tool({"action": "create", "title": "X", "app": {"rows": [{"big": "{nope}"}]}})
+        self.assertIn("not one of this app's names", result["error"])
+        self.assertIsNone(placed)
+
+    def test_only_the_wearers_and_standing_turns(self):
+        self.assertFalse(grants.tool_ok("badge_app", set(grants.PERMS)))
+        self.assertIn("badge_app", tools.SPECS)
+        self.assertNotIn("badge_app", tools.FREE | tools.WEARER)
+
+
+if __name__ == "__main__":
+    unittest.main()

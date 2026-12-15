@@ -22,8 +22,8 @@ class Repair(unittest.IsolatedAsyncioTestCase):
         async def program(hv, request, action="create", **kw):
             self.programs.append((request, action, hv.app_at_request))
             return {"ok": True}
-        async def show(hv, args):
-            self.cards.append(args)
+        async def show(hv, args, keep=True):
+            self.cards.append(dict(args, keep=keep))
             return {"ok": True}
         saved = widgets.ask, writer.program, widgets.show, install.revision_source
         widgets.ask, writer.program, widgets.show = ask, program, show
@@ -46,7 +46,8 @@ class Repair(unittest.IsolatedAsyncioTestCase):
         request, action, at = self.programs[0]
         self.assertEqual((action, at), ("edit", ("h1", "generated")))
         self.assertIn("attempt to index a nil value", request)
-        self.assertEqual(self.cards[-1]["text"], "修好了")
+        self.assertEqual(self.cards[-1]["rows"], [{"text": "修好了"}])
+        self.assertFalse(self.cards[-1]["keep"])            # (Jarvis's own note: never what "keep it" keeps)
 
     async def test_one_offer_a_revision_and_none_while_busy(self):
         self.pick = "以后再说"

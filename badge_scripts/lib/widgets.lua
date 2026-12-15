@@ -1,7 +1,8 @@
--- Jarvis's widgets (badge_show) and questions (badge_ask). Timers update state only; the shell
--- decides when they show. A widget is a ui page, as an app's screen is.
+-- Jarvis's screens (badge_show) and questions (badge_ask). Timers update state only; the shell
+-- decides when they show. A screen is data Jarvis checked (server/jarvis/scripts/screens.py), drawn by
+-- screen.lua as a data app draws it: rows into a ui page, or shapes on the whole round screen.
 local _, rt = ...
-local C,sfx,ui=use 'chrome',use 'sfx',use 'ui'
+local C,sfx,ui,layout,Screen=use 'chrome',use 'sfx',use 'ui',use 'layout',use 'screen'
 local W={}
 
 -- "m:ss" (or "h:mm:ss") for ms
@@ -11,13 +12,12 @@ function W.clock(ms)
   return ('%d:%02d'):format(s//60,s%60)
 end
 
--- One line for a widget while an app holds the screen (lasting status: a timer, a count).
+-- One line for a screen while an app holds the screen (lasting status: a countdown).
 function W.line(t)
   local title=t.title and t.title~='' and t.title or nil
-  if t.kind=='countdown' then return (title and title..' ' or '')..W.clock(t.left or 0) end
-  if t.kind=='counter' then return (title and title..': ' or '')..tostring(t.value or 0) end
-  if t.kind=='progress' then return (title and title..' ' or '')..tostring(t.value or 0)..'/'..tostring(t.max or 100) end
-  return title or t.text or ''
+  if t.left then return (title and title..' ' or '')..W.clock(t.left) end
+  local first=t.rows and t.rows[1]
+  return title or first and (first.text or first.label) or ''
 end
 local w,question,timer,timeout,stay,done_until
 local function stop()
@@ -52,13 +52,26 @@ function W.open(d,idle)
     d.checked,d.lines,d.failed,d.answered={},nil,nil,nil
     return
   end
-  if not ({card=true,countdown=true,list=true,counter=true,progress=true})[d.kind] then return end
+  if d.kind~='screen' then return end
   stop()
   w=d
-  if w.kind=='countdown' then
+  if d.seconds then
     w.total=(d.total or d.seconds or 0)*1000
     w.left=(d.seconds or 0)*1000
     w.ends=now()+w.left
+  end
+  -- Built and laid out once here, protected: a screen that cannot be shown closes, saying why, and
+  -- never stops the shell's frames (they build it again each time, as an app's view).
+  local ok,err=pcall(function()
+    if d.picture then d.group=Screen.picture(d) end
+    layout.place(d.group or W.page(),360,{})
+  end)
+  if not ok then
+    rt.send('widget_closed',{id=d.id,why='error',error=tostring(err)})
+    w=nil
+    return
+  end
+  if d.seconds then
     timer=rt.every(1000,function()
       w.left=math.max(0,w.ends-now())
       if w.left==0 then
@@ -77,9 +90,9 @@ end
 function W.alert() return done_until and now()<done_until end
 function W.asking() return question end
 function W.current() return w end
--- An answer (a card or a list) covers an app until it is tapped or times out: a line at the top has no
--- room for its words. Lasting status (a countdown, counter or progress) stays a line.
-function W.covers() return w~=nil and (w.kind=='card' or w.kind=='list') and not w.under end
+-- An answer covers an app until it is tapped or times out: a line at the top has no room for its
+-- words. Lasting status (a countdown) stays a line.
+function W.covers() return w~=nil and not w.seconds and not w.under end
 function W.under() if w then w.under=true end end
 
 local function ask()
@@ -113,29 +126,24 @@ local function ask()
   end
   C.footer('cancel',q.multi and 0 or 62,208,116,38,'Cancel',nil,q.multi and 8 or 12,q.multi and 2 or 12)
 end
-local LIST=6                        -- items a list shows; the rest are counted
-local function page()
-  local title=w.title and w.title~='' and ui.title(w.title,{color=w.color or C.accent}) or nil
-  if w.kind=='card' then return ui.page{title,ui.text(w.text or '',{lines=title and 6 or 7})} end
-  if w.kind=='list' then
-    local out,items={title},w.items or {}
-    for i=1,math.min(#items,LIST) do out[#out+1]=ui.text('• '..tostring(items[i]),{lines=1}) end
-    if #items>LIST then out[#out+1]=ui.note('+'..(#items-LIST)..' more') end
-    return ui.page(out)
-  end
-  if w.kind=='countdown' then
+-- The page of the screen shown (screen.lua's rows; a countdown is this shell's ring).
+function W.page()
+  return (Screen.page(w, nil, function(r)
     local frac=w.total>0 and math.max(0,math.min(1,w.left/w.total)) or 0
-    return ui.page{title,ui.ring(frac,w.left>0 and W.clock(w.left) or (w.done or '0:00'),{color=w.color})}
-  end
-  if w.kind=='counter' then return ui.page{title,ui.big(tostring(w.value or 0),{color=C.ink})} end
-  local max=w.max and w.max>0 and w.max or 100
-  local v=math.max(0,math.min(max,w.value or 0))
-  return ui.page{title,ui.big(('%s / %s'):format(v,max),{color=C.ink}),ui.bar(v/max,{color=w.color})}
+    return ui.ring(frac,w.left>0 and W.clock(w.left) or (w.done or '0:00'),{color=r.color})
+  end))
+end
+local function picture()
+  C.wide(true)
+  w.group.x,w.group.y=0,0
+  C.add(w.group)
+  C.wide(false)
 end
 local function widget()
   C.target(0,0,240,240,'dismiss')
-  C.page(page())
-  C.ring(nil,w.kind=='countdown' and w.left>0 and 'Tap center to stop' or 'Tap center to close')
+  if w.picture then picture() else C.page(W.page()) end
+  -- (a picture is the wearer's to look at whole: no hint across its bottom)
+  C.ring(nil,not w.picture and (w.left and w.left>0 and 'Tap center to stop' or 'Tap center to close') or nil)
 end
 -- What the question or widget shows now (chrome's nodes), or nil.
 function W.view()

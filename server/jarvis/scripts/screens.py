@@ -1,0 +1,613 @@
+"""Jarvis's screens (badge_show) and data apps (badge_app): what the model wants on the badge, as data
+in ui.lua's own words, never code. A screen is a page of rows (a title, text, a big value, stats, a
+list, a ring, a bar, a chart, dots, a countdown) or a picture (shapes on the whole round screen). A data
+app is a screen with state: {expressions} in its texts, buttons, checklists and choices that change the
+state, rows shown only if an expression holds, and names back to their start each day. Every field is
+checked here; badge_scripts/lib/screen.lua draws them, in the shell for a screen and inside each data
+app (app_code writes the library into the app), so the model changes an app by changing its data.
+"""
+import hashlib
+import json
+import math
+import re
+from pathlib import Path
+
+# The characters the badge's font draws: generated from the actual font cmap/bitmaps, never a list of
+# application labels. Keep this manifest paired with the kernel interface.
+BADGE_GLYPHS = frozenset((Path(__file__).parent.with_name("data") / "badge_builtin16.txt")
+                         .read_text(encoding="utf-8").rstrip("\n"))
+
+
+def undrawable(text):
+    return sorted({c for c in text if not (" " <= c <= "~") and c not in BADGE_GLYPHS})
+
+
+def units(s):
+    """How wide text is on the badge: a letter 1 (8 px), a Chinese character 2 (16 px)."""
+    return sum(1 if ord(c) < 128 else 2 for c in s)
+
+# ---------------------------------------------------------------- colours
+# The kernel's named colours (badge_script.c, COLORS): a screen's colours go to the badge as numbers.
+RGB = {"white": 0xffffff, "red": 0xff3b30, "green": 0x34c759, "blue": 0x0a84ff, "yellow": 0xffd60a,
+       "orange": 0xff9f0a, "cyan": 0x64d2ff, "magenta": 0xff2d92, "purple": 0xbf5af2, "pink": 0xff6b9a,
+       "gray": 0x8e8e93, "black": 0x000000}
+
+
+def color_of(v, what):
+    """A colour the badge draws: a kernel name or "#rrggbb", as 0xrrggbb (raises ValueError)."""
+    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 0xffffff:
+        return v                    # (already a number: a screen shown before, kept)
+    if isinstance(v, str):
+        v = v.strip().lower()
+        if v in RGB:
+            return RGB[v]
+        if re.fullmatch(r"#[0-9a-f]{6}", v):
+            return int(v[1:], 16)
+    raise ValueError(f"{what}: a colour is {', '.join(RGB)} or \"#rrggbb\"")
+
+
+def clip(text, most):
+    """text shortened to at most `most` units, ending "..." when cut (for Jarvis's own words, never the model's)."""
+    text = " ".join(str(text).split())
+    if units(text) <= most:
+        return text
+    while text and units(text) > most - 3:
+        text = text[:-1]
+    return text.rstrip() + "..."
+
+
+def _num(v, what, lo, hi):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi or v != v:
+        raise ValueError(f"{what} is a number from {lo} to {hi}")
+    return v
+
+
+def _text(v, what, most, lines=False):
+    """Text the badge can draw, at most `most` units (a letter 1, a Chinese character 2); lines: its
+    line breaks are kept (a text or a note)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        v = f"{v:g}"
+    if not isinstance(v, str) or not v.strip():
+        raise ValueError(f"{what} needs text")
+    v = "\n".join(" ".join(line.split()) for line in v.strip().splitlines()) if lines else " ".join(v.split())
+    if units(v) > most:
+        raise ValueError(f"{what} is too long ({units(v)} of {most}; a Chinese character counts 2): shorten it: {v[:40]!r}")
+    bad = undrawable(v.replace("\n", ""))
+    if bad:
+        raise ValueError(f"{what}: the badge's font cannot draw {''.join(bad[:12])}: say it with other words")
+    return v
+
+
+# ---------------------------------------------------------------- pictures: shapes on the round screen
+SHAPES = 80                         # shapes in a picture
+POINTS = 1200                       # numbers in all its polys and paths together
+SHAPE_FIELDS = {                    # type: {field: (lo, hi)}; color, fill, text and align are checked apart
+    "circle": {"x": (-40, 400), "y": (-40, 400), "r": (1, 200), "width": (1, 40)},
+    "rect": {"x": (-40, 400), "y": (-40, 400), "w": (1, 440), "h": (1, 440), "radius": (0, 220)},
+    "line": {"x1": (-40, 400), "y1": (-40, 400), "x2": (-40, 400), "y2": (-40, 400), "width": (1, 40)},
+    "arc": {"x": (-40, 400), "y": (-40, 400), "r": (1, 200), "from": (-720, 720), "to": (-720, 720), "width": (1, 40)},
+    "poly": {}, "path": {"width": (1, 40)},
+    "label": {"x": (-40, 400), "y": (-40, 400), "size": (8, 160)},
+}
+NEEDED = {"circle": ("x", "y", "r"), "rect": ("x", "y", "w", "h"), "line": ("x1", "y1", "x2", "y2"),
+          "arc": ("x", "y", "r"), "poly": (), "path": (), "label": ("x", "y")}
+
+
+def shapes_of(shapes):
+    """A picture's shapes, checked and normalized for the badge (raises ValueError naming the shape)."""
+    if not isinstance(shapes, list) or not 1 <= len(shapes) <= SHAPES:
+        raise ValueError(f"a picture is a list of 1 to {SHAPES} shapes")
+    out, points = [], 0
+    for i, s in enumerate(shapes, 1):
+        kind = s.get("type") if isinstance(s, dict) else None
+        if kind not in SHAPE_FIELDS:
+            raise ValueError(f"shape {i}: type is one of {', '.join(SHAPE_FIELDS)}")
+        d = {"type": kind}
+        takes = {"type", "color", *SHAPE_FIELDS[kind], *NEEDED[kind]} | (
+            {"points"} if kind in ("poly", "path") else {"text", "align"} if kind == "label" else
+            {"fill"} if kind == "circle" else set())
+        extra = sorted(set(s) - takes)
+        if extra:
+            raise ValueError(f"shape {i} ({kind}) does not take {', '.join(extra)}: it takes {', '.join(sorted(takes))}")
+        for key in NEEDED[kind]:
+            if s.get(key) is None:
+                raise ValueError(f"shape {i} ({kind}) needs {', '.join(NEEDED[kind])}")
+        for key, (lo, hi) in SHAPE_FIELDS[kind].items():
+            if s.get(key) is not None:
+                d[key] = round(_num(s[key], f"shape {i} ({kind}): {key}", lo, hi))
+        if kind in ("poly", "path"):
+            p = s.get("points")
+            least = 6 if kind == "poly" else 4
+            if (not isinstance(p, list) or len(p) % 2 or not least <= len(p) <= 256
+                    or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -40 <= x <= 400 for x in p)):
+                raise ValueError(f"shape {i} ({kind}): points is [x1, y1, x2, y2, ...], {least // 2} to 128 points "
+                                 "from -40 to 400")
+            d["points"] = [round(x) for x in p]
+            points += len(p)
+        if kind == "label":
+            d["text"] = _text(s.get("text"), f"shape {i} (label)", 40)
+            if s.get("align") is not None:
+                if s["align"] not in ("left", "center", "right"):
+                    raise ValueError(f"shape {i}: align is left, center or right")
+                d["align"] = s["align"]
+        if s.get("color") is not None:
+            d["color"] = color_of(s["color"], f"shape {i}")
+        if kind == "circle" and s.get("fill") is not None:
+            d["fill"] = s["fill"] in (True, "true")
+        out.append(d)
+    if points > POINTS:
+        raise ValueError(f"a picture's polys and paths have at most {POINTS // 2} points together")
+    return out
+
+
+# ---------------------------------------------------------------- expressions
+# What screen.lua evaluates, the same grammar: numbers and true/false, + - * / %, == != < <= > >=, and
+# or not, ( ), min max floor round abs, and the app's names.
+_TOKEN = re.compile(r"\s*(?:(\d+\.?\d*)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%<>(),]))")
+FUNCS = {"min", "max", "floor", "round", "abs"}
+WORDS = {"and", "or", "not", "true", "false"}
+
+
+def expr_names(src, what):
+    """The names an expression reads (raises ValueError when screen.lua could not read it)."""
+    toks, i = [], 0
+    src = str(src)
+    while i < len(src):
+        if src[i:].strip() == "":
+            break
+        m = _TOKEN.match(src, i)
+        if not m or m.end() == i:
+            raise ValueError(f"{what}: cannot read {src!r} (numbers, names, + - * / %, comparisons, and or not, ( ))")
+        toks.append(m.group(1) or m.group(2) or m.group(3))
+        i = m.end()
+    names, p = set(), [0]
+
+    def peek():
+        return toks[p[0]] if p[0] < len(toks) else None
+
+    def take(t):
+        if peek() == t:
+            p[0] += 1
+            return True
+        return False
+
+    def atom():
+        t = peek()
+        if t is None:
+            raise ValueError(f"{what}: {src!r} ends too soon")
+        p[0] += 1
+        if re.fullmatch(r"\d+\.?\d*", t) or t in ("true", "false"):
+            return
+        if t == "(":
+            expr()
+            if not take(")"):
+                raise ValueError(f"{what}: a ( in {src!r} is not closed")
+            return
+        if t in FUNCS and take("("):
+            expr()
+            while take(","):
+                expr()
+            if not take(")"):
+                raise ValueError(f"{what}: {t}( in {src!r} is not closed")
+            return
+        if not re.fullmatch(r"[A-Za-z_]\w*", t) or t in WORDS:
+            raise ValueError(f"{what}: unexpected {t!r} in {src!r}")
+        names.add(t)
+
+    def unary():
+        if take("-") or take("not"):
+            return unary()
+        return atom()
+
+    def level(inner, ops):
+        def f():
+            inner()
+            while peek() in ops:
+                p[0] += 1
+                inner()
+        return f
+
+    prod = level(unary, {"*", "/", "%"})
+    total = level(prod, {"+", "-"})
+
+    def cmp():
+        total()
+        if peek() in ("==", "!=", "<", "<=", ">", ">="):
+            p[0] += 1
+            total()
+
+    conj = level(cmp, {"and"})
+    expr = level(conj, {"or"})
+    expr()
+    if p[0] < len(toks):
+        raise ValueError(f"{what}: unexpected {toks[p[0]]!r} in {src!r}")
+    return names
+
+
+# ---------------------------------------------------------------- pages: rows of ui.lua
+ROWS = 8                            # rows on a screen
+APP_ROWS = 14                       # rows in a data app (some shown only if their expression holds)
+ROOM = 224                          # px a page has for its rows (ui.zones: the page box in the square)
+GAP = 8                             # between rows (layout.lua)
+LINE = 20                           # units of text a line holds (196 px at 18 px; a Chinese character 2)
+LIST = 8                            # items in a list row
+TEXT = 180                          # units in a text row: 9 lines, and one to spare (the most it shows is 10)
+SHOWN = "0000"                      # what an {expression} is counted as, when a text's room is reckoned
+# Each row kind and the fields it takes besides its own. A screen's rows; then a data app's own.
+TAKES = {"text": {"color"}, "note": {"color"}, "big": {"color"}, "stat": {"value"}, "list": set(),
+         "ring": {"text", "color"}, "bar": {"color"}, "chart": {"labels", "line"}, "dots": set(),
+         "countdown": {"say_at_end", "color"}}
+APP_TAKES = {"buttons": set(), "checks": {"key"}, "choices": {"set", "values"}}
+KINDS = (*TAKES, *APP_TAKES)
+SOUNDS = ("tick", "ok", "win", "chime", "beep", "error", "lose", "alarm")
+NAME = re.compile(r"[a-z][a-z0-9_]{0,23}")
+
+
+class _Rules:
+    """What rows may hold: a screen's (no state), or a data app's (its names: what its expressions read)."""
+
+    def __init__(self, app=False, numbers=(), flags=(), lists=()):
+        self.app, self.numbers, self.flags, self.lists = app, set(numbers), set(flags), set(lists)
+
+    @property
+    def names(self):
+        return self.numbers | self.flags | {f"{k}_done" for k in self.lists} | {f"{k}_total" for k in self.lists}
+
+    def expr(self, src, what):
+        if isinstance(src, bool) or isinstance(src, (int, float)):
+            return src
+        if not isinstance(src, str) or not src.strip():
+            raise ValueError(f"{what}: a number or an expression")
+        unknown = sorted(expr_names(src, what) - self.names)
+        if unknown:
+            raise ValueError(f"{what}: {', '.join(unknown)} is not one of this app's names "
+                             f"({', '.join(sorted(self.names)) or 'it has none'})")
+        return src.strip()
+
+    def live(self, v, what, most, lines=False):
+        """A text that may show {expressions} (a data app's only), at most `most` units shown."""
+        v = _text(v, what, 4 * most + 200, lines)
+        shown = v
+        if self.app:
+            for src in re.findall(r"\{(.*?)\}", v):
+                self.expr(src, what)
+            shown = re.sub(r"\{.*?\}", SHOWN, v)
+        if units(shown) > most:
+            raise ValueError(f"{what} is too long ({units(shown)} of {most}; a Chinese character counts 2, an "
+                             f"expression {len(SHOWN)}): shorten it: {v[:40]!r}")
+        return v
+
+
+def _lines(text, per):
+    return sum(max(1, math.ceil(units(line) / per)) for line in text.split("\n"))
+
+
+def _ops(ops, what, rules):
+    """A button's actions: add (by, min, max), set (to), toggle, reset, sound."""
+    if not isinstance(ops, list) or not 1 <= len(ops) <= 8:
+        raise ValueError(f"{what}: do is a list of 1 to 8 actions")
+    out = []
+    for j, op in enumerate(ops, 1):
+        w = f"{what} action {j}"
+        verbs = [k for k in ("add", "set", "toggle", "reset", "sound") if isinstance(op, dict) and k in op]
+        if len(verbs) != 1:
+            raise ValueError(f"{w} is one of {{add, by, min, max}}, {{set, to}}, {{toggle}}, {{reset: [names]}}, {{sound}}")
+        verb = verbs[0]
+        extra = sorted(set(op) - {verb} - ({"by", "min", "max"} if verb == "add" else {"to"} if verb == "set" else set()))
+        if extra:
+            raise ValueError(f"{w} ({verb}) does not take {', '.join(extra)}")
+        v, d = op[verb], {verb: op[verb]}
+        if verb == "add":
+            if v not in rules.numbers:
+                raise ValueError(f"{w}: add names a number in state ({', '.join(sorted(rules.numbers)) or 'none'})")
+            d["by"] = rules.expr(op.get("by", 1), w)
+            for k in ("min", "max"):
+                if op.get(k) is not None:
+                    d[k] = _num(op[k], f"{w} {k}", -1e9, 1e9)
+        elif verb == "set":
+            if v not in rules.numbers | rules.flags:
+                raise ValueError(f"{w}: set names a name in state ({', '.join(sorted(rules.numbers | rules.flags)) or 'none'})")
+            if "to" not in op:
+                raise ValueError(f"{w}: set needs to")
+            d["to"] = rules.expr(op["to"], w)
+        elif verb == "toggle":
+            if v not in rules.flags:
+                raise ValueError(f"{w}: toggle names a true/false in state ({', '.join(sorted(rules.flags)) or 'none'})")
+        elif verb == "reset":
+            v = [v] if isinstance(v, str) else v
+            if not isinstance(v, list) or not v or any(x not in rules.numbers | rules.flags | rules.lists for x in v):
+                raise ValueError(f"{w}: reset is a list of state names or checklist keys")
+            d["reset"] = v
+        elif v not in SOUNDS:
+            raise ValueError(f"{w}: sound is one of {', '.join(SOUNDS)}")
+        out.append(d)
+    return out
+
+
+def row_of(r, i, rules):
+    """One row: {"k": kind, ...} for the badge and its height in px (raises ValueError naming the row)."""
+    if isinstance(r, str):
+        r = {"text": r}             # (a row given as plain text)
+    if not isinstance(r, dict):
+        raise ValueError(f"row {i} is an object like {{\"text\": \"...\"}}")
+    kinds = [k for k in (KINDS if rules.app else TAKES) if k in r]
+    if "ring" in kinds and "text" in kinds:
+        kinds.remove("text")        # (a ring's text is what it shows inside)
+    if len(kinds) != 1:
+        raise ValueError(f"row {i} has one of {', '.join(KINDS if rules.app else TAKES)}")
+    k, v, what = kinds[0], r[kinds[0]], f"row {i} ({kinds[0]})"
+    takes = (TAKES[k] if k in TAKES else APP_TAKES[k]) | ({"if"} if rules.app else set())
+    extra = sorted(set(r) - {k} - takes)
+    if extra:
+        raise ValueError(f"{what} does not take {', '.join(extra)}: it takes {', '.join(sorted(takes)) or 'nothing more'}")
+    out = {"k": k}
+    if "if" in r:
+        out["if"] = rules.expr(r["if"], f"{what} if")
+    if r.get("color") is not None:
+        out["color"] = color_of(r["color"], what)
+    if k in ("text", "note"):
+        out["text"] = rules.live(v, what, TEXT if k == "text" else 72, lines=True)
+        n = _lines(re.sub(r"\{.*?\}", SHOWN, out["text"]), LINE if k == "text" else 24) + 1   # (a line to spare)
+        out["lines"] = min(n, 10)
+        return out, (n - 1) * (22 if k == "text" else 20) - 4
+    if k == "big":
+        out["text"] = rules.live(v, what, 14)
+        return out, 56
+    if k == "stat":
+        out["label"] = rules.live(v, what, 16)
+        out["value"] = rules.live(r.get("value"), f"{what} value", 12)
+        shown = units(re.sub(r"\{.*?\}", SHOWN, out["label"] + out["value"]))
+        if shown > 22:
+            raise ValueError(f"{what}: the label and value together are at most 22 letters (11 Chinese)")
+        return out, 22
+    if k == "list":
+        if not isinstance(v, list) or not 1 <= len(v) <= LIST:
+            raise ValueError(f"{what} is a list of 1 to {LIST} items")
+        out["items"] = [rules.live(x, f"{what} item {j}", 22) for j, x in enumerate(v, 1)]
+        return out, len(v) * 22 - 4
+    if k in ("ring", "bar"):
+        f = rules.expr(v, what) if rules.app else v
+        out["fraction"] = f if isinstance(f, str) else _num(f, f"{what}: how full, from 0 to 1,", 0, 1)
+        if k == "ring" and r.get("text") is not None:
+            out["text"] = rules.live(r["text"], f"{what} text", 10)
+        return out, 84 if k == "ring" else 10
+    if k == "chart":
+        if not isinstance(v, list) or not 2 <= len(v) <= 31:
+            raise ValueError(f"{what} is a list of 2 to 31 numbers")
+        out["values"] = [_num(x, f"{what}: each value", -1e9, 1e9) for x in v]
+        labels = r.get("labels")
+        if labels is not None:
+            if not isinstance(labels, list) or len(labels) != len(v):
+                raise ValueError(f"{what}: labels has one short label for each value")
+            out["labels"] = [_text(x, f"{what} label", 6) for x in labels]
+        if r.get("line") is True:
+            out["kind"] = "line"
+        return out, 70
+    if k == "dots":
+        if not isinstance(v, list) or not 1 <= len(v) <= 14 or any(not isinstance(x, bool) for x in v):
+            raise ValueError(f"{what} is a list of 1 to 14 true or false (done or not)")
+        out["marks"] = v
+        return out, 20
+    if k == "countdown":
+        if rules.app:
+            raise ValueError(f"{what}: a countdown is shown with badge_show, or kept as the timer template")
+        out["seconds"] = round(_num(v, f"{what}: seconds", 1, 86400))
+        if r.get("say_at_end") is not None:
+            out["say"] = _text(r["say_at_end"], f"{what} say_at_end", 200)
+        return out, 84
+    if k == "buttons":
+        if not isinstance(v, list) or not 1 <= len(v) <= 3:
+            raise ValueError(f"{what} is a list of 1 to 3 buttons")
+        items = []
+        for j, b in enumerate(v, 1):
+            w = f"{what} button {j}"
+            if not isinstance(b, dict) or set(b) - {"label", "do", "main"} or "label" not in b or "do" not in b:
+                raise ValueError(f"{w} is {{label, do: [actions], main: true for the main one}}")
+            item = {"label": rules.live(b["label"], f"{w} label", 12 if len(v) < 3 else 8), "do": _ops(b["do"], w, rules)}
+            if b.get("main") is True:
+                item["main"] = True
+            items.append(item)
+        out["items"] = items
+        return out, 44
+    if k == "checks":
+        if not isinstance(v, list) or not 1 <= len(v) <= 20:
+            raise ValueError(f"{what} is a list of 1 to 20 items")
+        out["items"] = [_text(x, f"{what} item {j}", 28) for j, x in enumerate(v, 1)]
+        if len(set(out["items"])) != len(out["items"]):
+            raise ValueError(f"{what}: each item once")
+        out["key"] = r.get("key")
+        return out, min(3, len(v)) * 44
+    # choices: set (a number in state) to the value of the one tapped
+    if not isinstance(v, list) or not 2 <= len(v) <= 8:
+        raise ValueError(f"{what} is a list of 2 to 8 labels")
+    out["items"] = [_text(x, f"{what} label {j}", 14) for j, x in enumerate(v, 1)]
+    if r.get("set") not in rules.numbers:
+        raise ValueError(f"{what}: set names the number in state the choice sets ({', '.join(sorted(rules.numbers)) or 'none'})")
+    out["set"] = r["set"]
+    values = r.get("values", list(range(1, len(v) + 1)))
+    if not isinstance(values, list) or len(values) != len(v):
+        raise ValueError(f"{what}: values has one number for each label")
+    out["values"] = [_num(x, f"{what} value", -1e9, 1e9) for x in values]
+    return out, 44 * math.ceil(len(v) / 2)
+
+
+def screen_of(args):
+    """The screen badge_show's arguments describe, checked and normalized (raises ValueError)."""
+    if not isinstance(args, dict):
+        raise ValueError("badge_show takes an object")
+    s = _head(args, {"for_seconds", "clear"})
+    if args.get("for_seconds") is not None:
+        s["for_seconds"] = round(_num(args["for_seconds"], "for_seconds", 1, 86400))
+    if "picture" in s:
+        return s
+    rows = args["rows"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= ROWS:
+        raise ValueError(f"rows is a list of 1 to {ROWS} rows")
+    rules, out, used = _Rules(), [], (22 + GAP if "title" in s else 0)
+    for i, r in enumerate(rows, 1):
+        row, h = row_of(r, i, rules)
+        out.append(row)
+        used += h + (GAP if i > 1 else 0)
+    if sum(1 for r in out if r["k"] == "countdown") > 1:
+        raise ValueError("a screen has one countdown")
+    if used > ROOM:
+        raise ValueError(f"too much for one screen (about {used} px of {ROOM}): shorten the texts or leave rows "
+                         "out, or say the rest")
+    s["rows"] = out
+    return s
+
+
+def _head(args, more):
+    """What a screen and a data app share: title, color, and rows or a picture (with bg)."""
+    picture, rows = args.get("picture"), args.get("rows")
+    takes = {"title"} | more | ({"picture", "bg"} if picture is not None else {"rows", "color"})
+    extra = sorted(set(args) - takes)
+    if extra:
+        raise ValueError(f"a {'picture' if picture is not None else 'page of rows'} does not take "
+                         f"{', '.join(extra)}: it takes {', '.join(sorted(takes - {'clear'}))}")
+    if (picture is None) == (rows is None):
+        raise ValueError("it has rows (a page) or picture (a drawing on the whole screen), not both")
+    s = {}
+    if args.get("title") is not None:
+        s["title"] = _text(args["title"], "title", 22)
+    if args.get("color") is not None:
+        s["color"] = color_of(args["color"], "color")
+    if picture is not None:
+        s["picture"] = shapes_of(picture)
+        if args.get("bg") is not None:
+            s["bg"] = color_of(args["bg"], "bg")
+    return s
+
+
+def app_of(args):
+    """A data app's definition, checked and normalized (raises ValueError saying what to change)."""
+    if not isinstance(args, dict):
+        raise ValueError("an app is an object: {title, state, daily, rows} or {title, picture}")
+    a = _head(args, {"state", "daily"})
+    state = args.get("state") or {}
+    if not isinstance(state, dict) or len(state) > 16:
+        raise ValueError("state is an object of up to 16 names, each a number or true/false: {\"count\": 0}")
+    for name, v in state.items():
+        if not NAME.fullmatch(name) or name in WORDS | FUNCS:
+            raise ValueError(f"state: {name!r} is not a name (a-z, 0-9 and _, starting with a letter)")
+        if not isinstance(v, (bool, int, float)) or v != v or (not isinstance(v, bool) and abs(v) > 1e9):
+            raise ValueError(f"state: {name} starts as a number or true/false")
+    rows = args.get("rows") if "picture" not in a else []
+    if "picture" not in a and (not isinstance(rows, list) or not 1 <= len(rows) <= APP_ROWS):
+        raise ValueError(f"rows is a list of 1 to {APP_ROWS} rows")
+    lists = []
+    for i, r in enumerate(rows, 1):
+        if isinstance(r, dict) and "checks" in r:
+            key = r.get("key")
+            if not isinstance(key, str) or not NAME.fullmatch(key) or key in state or key in lists:
+                raise ValueError(f"row {i} (checks): key names this checklist (a-z, 0-9 and _), apart from state "
+                                 "names; the app reads key_done and key_total")
+            lists.append(key)
+    rules = _Rules(True, [n for n, v in state.items() if not isinstance(v, bool)],
+                   [n for n, v in state.items() if isinstance(v, bool)], lists)
+    clash = ({f"{k}_done" for k in lists} | {f"{k}_total" for k in lists}) & set(state)
+    if clash:
+        raise ValueError(f"state: {', '.join(sorted(clash))} is a checklist's own name")
+    if "title" in a:
+        a["title"] = rules.live(args["title"], "title", 22)
+    if state:
+        a["state"] = dict(state)
+    daily = args.get("daily") or []
+    if not isinstance(daily, list) or any(d not in set(state) | set(lists) for d in daily):
+        raise ValueError("daily is a list of state names and checklist keys to start again each day")
+    if daily:
+        a["daily"] = list(daily)
+    if "picture" in a:
+        return a
+    # Its height: every row always shown, and the tallest of those shown only when their expression holds
+    # (they stand in for each other). One screen, unless a checklist pages it (a long list pages itself).
+    out, used, alternative = [], (22 + GAP if "title" in a else 0), 0
+    for i, r in enumerate(rows, 1):
+        row, h = row_of(r, i, rules)
+        out.append(row)
+        if "if" in row:
+            alternative = max(alternative, h + GAP)
+        else:
+            used += h + GAP
+    used += alternative - GAP
+    room = 3 * ROOM if lists else ROOM
+    if used > room:
+        raise ValueError(f"too much for one screen (about {used} px of {room}): leave rows out or make them "
+                         "shorter (a ring takes 84 px, a big value 56, buttons or two choices 44, a text line 22)")
+    kept = sum(len(n) + 12 for n in state) + sum(sum(len(x.encode()) + 1 for x in r["items"]) + len(r["key"]) + 3
+                                                 for r in out if r["k"] == "checks")
+    if kept > 3500:
+        raise ValueError(f"its state is too big to keep on the badge ({kept} of 3500 bytes): fewer or shorter items")
+    a["rows"] = out
+    return a
+
+
+def countdown(s):
+    """The screen's countdown row, or None."""
+    return next((r for r in s.get("rows") or () if r["k"] == "countdown"), None)
+
+
+def describe(s):
+    """A few words for the status note: what the screen shows (its title and kinds of rows, never their words)."""
+    if "picture" in s:
+        return "a picture" + (f" '{s['title']}'" if s.get("title") else "")
+    return ("a screen" + (f" '{s['title']}'" if s.get("title") else "")
+            + f" ({', '.join(r['k'] for r in s['rows'])})")
+
+
+# ---------------------------------------------------------------- data apps: their code
+LUA_WORDS = {"and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
+             "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"}
+
+
+def lua(v):
+    """A JSON-like value as a Lua literal (strings escaped, so a parameter cannot become code); the
+    templates' parameters use it too."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return '"' + "".join(c if c.isprintable() and c not in '"\\' else f"\\{ord(c):03d}" if ord(c) < 256
+                             else c for c in v) + '"'
+    if isinstance(v, list):
+        return "{" + ", ".join(lua(x) for x in v) + "}"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k} = {lua(x)}" if re.fullmatch(r"[A-Za-z_]\w*", k) and k not in LUA_WORDS
+                               else f"[{lua(k)}] = {lua(x)}" for k, x in v.items()) + "}"
+    raise ValueError(f"cannot write {type(v).__name__} as Lua")
+
+
+MARK = "-- data-app "               # the line that carries a data app's definition, as JSON
+
+
+def app_code(app, title, app_id, library, before=None):
+    """The Lua of a data app titled `title`, from the app as the model wrote it (checked here: ValueError
+    says what to change): its data line keeps the model's own words, for it to read and change; the badge
+    runs app_of's form of it with library (screen.lua's source). before: the app it changes, whose names
+    with a new first value start afresh once (what else it saved stays)."""
+    if isinstance(app, dict) and any(isinstance(r, dict) and "countdown" in r for r in app.get("rows") or ()):
+        raise ValueError("a countdown is kept as a timer app: use the timer template")
+    defn = app_of(app)
+    data = json.dumps(app, ensure_ascii=False, separators=(",", ":"))
+    old = (before or {}).get("state") or {} if isinstance(before, dict) else {}
+    fresh = sorted(n for n, v in (defn.get("state") or {}).items() if before is not None and old.get(n) != v)
+    since = {"version": hashlib.sha256(data.encode()).hexdigest()[:12], "fresh": fresh}
+    return (f"-- jarvis-app {app_id} {title}\n{MARK}{data}\n"
+            f"-- {title}: a data app (badge_app changes its data; screen.lua below draws it and keeps its state)\n"
+            f"local Screen = (function(...)\n{library.rstrip()}\nend)()\n"
+            f"Screen.app({lua(defn)}, {lua(since)})\n")
+
+
+def definition_of(code):
+    """A data app as the model wrote it, read back from its code, or None (not a data app, or no longer
+    one: its code was changed apart from its data)."""
+    line = next((ln for ln in (code or "").split("\n")[:3] if ln.startswith(MARK)), None)
+    if not line:
+        return None
+    try:
+        app = json.loads(line[len(MARK):])
+        tail = code.rsplit("\nScreen.app(", 1)[1]
+        return app if tail.startswith(lua(app_of(app)) + ", ") and tail.endswith(")\n") else None
+    except (ValueError, IndexError):
+        return None

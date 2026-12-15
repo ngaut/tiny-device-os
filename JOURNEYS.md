@@ -94,7 +94,7 @@ Each ID works with `--only`. Select the associated option for nonstandard cases.
 | `batch-pages` | `--isolated` | Select Inbox entries 1 and 7 across pages. Cancel once, confirm Remove, then use To Inbox. Check every folder and all eight source files. |
 | `tile-offline` | `--isolated` | Cancel removal of the running app, resume by tapping its tile, switch to another app and start a fresh session while offline. Verify taps and state after reconnection. |
 | `invalid-name` | `--isolated` | Submit an empty name, correct it in the same editor, reopen to check it and verify the running app retained its score. |
-| `widget-readability` | `--isolated` | Match native pixels for Chinese card text, a ten-digit counter, a progress value, an hour-long timer and a list overflow count. |
+| `widget-readability` | `--isolated` | Match native pixels for screens: Chinese text with a line break, a ten-digit value, a progress value, an hour-long countdown and a list with a note. |
 | `popup-replaced` | `--isolated` | Deliver the next question between press and release on the same choice. Require a fresh tap before Answer sent and ensure no tap reached the app. |
 | `update-recovery` | `--isolated` | Try a busy panel, truncated package, failing shell and failed storage write. Verify rollback, live app input and a successful update. |
 | `wifi-handoff` | `--handoff` | Authenticate directly over Wi-Fi, complete speech, then return to USB Cloud. |

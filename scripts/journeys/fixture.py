@@ -456,22 +456,24 @@ def widget_readability(r):
     with r.boot():
         r.commit(Change("home", active=0))
 
-        def show(kind, **fields):
+        def show(name, **fields):              # a screen as Jarvis sends it (scripts/screens.py's rows)
             r.c.command(
                 "message "
-                + json.dumps({"widget": dict(kind=kind, id=kind, **fields)}, ensure_ascii=False)
+                + json.dumps({"widget": dict(kind="screen", id=name, **fields)}, ensure_ascii=False)
             )
 
-        show("card", title="Today", text="Listen first\n再试一次")
+        # A screen the shell cannot lay out closes by itself, and the next one shows.
+        show("broken", rows=[{"k": "chart", "values": "not numbers"}])
+        show("card", title="Today", rows=[{"k": "text", "text": "Listen first\n再试一次", "lines": 3}])
         r.expect("Today", 20, "accent")
         r.expect("Listen first", 18)
         r.expect("再试一次", 18)
-        show("counter", title="Total", value="1234567890")
+        show("counter", title="Total", rows=[{"k": "big", "text": "1234567890"}])
         r.expect("Total", 20, "accent")
-        r.expect(Value("1234567890"), tuple(range(56, 15, -1)))          # (a value: tabular digits)
-        show("progress", title="Reading", value=19, max=30)
-        r.expect(Value("19 / 30"), tuple(range(56, 15, -1)))
-        show("countdown", title="Break", seconds=3665, total=4200)
+        r.expect(Value("1234567890"), tuple(range(56, 15, -1)), "accent")   # (a value: tabular digits)
+        show("progress", title="Reading", rows=[{"k": "big", "text": "19 / 30"}, {"k": "bar", "fraction": 19 / 30}])
+        r.expect(Value("19 / 30"), tuple(range(56, 15, -1)), "accent")
+        show("countdown", title="Break", rows=[{"k": "countdown"}], seconds=3665, total=4200)
         r.expect("Break", 20, "accent")
         require(
             any(
@@ -481,9 +483,10 @@ def widget_readability(r):
             ),
             "Missing full timer value",
         )
-        show("list", title="Plan", items=[f"Item {i}" for i in range(1, 8)])
-        r.expect("• Item 6", 18)
-        r.expect("+1 more", 16, "dim")
+        show("list", title="Plan", rows=[{"k": "list", "items": [f"Item {i}" for i in range(1, 8)]},
+                                         {"k": "note", "text": "and one more", "lines": 2}])
+        r.expect("• Item 7", 18)
+        r.expect("and one more", 16, "dim")
         r.status()
 
 

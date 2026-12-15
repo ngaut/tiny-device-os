@@ -9,7 +9,7 @@ without workspaces memory.json in the app directory (scripts.install.app_dir: be
 
 Namespaces:
     user    facts about the wearer that Jarvis keeps: the tools memory_remember / memory_recall /
-            memory_forget, offered only in turns the wearer started (grants.WEARER_TOOLS), never in
+            memory_forget, offered only in turns the wearer started (who "wearer": tools.WEARER), never in
             one a program or a standing instruction started. Jarvis's live status carries a short
             summary of them (summary(): at most SUMMARY_CHARS), except in a program's turn. The
             badge's apps never read them.
@@ -232,7 +232,7 @@ def summary(ctx, limit=SUMMARY_CHARS):
 # ---------------------------------------------------------------- tools
 SPECS = {
     "memory_remember": {
-        "cap": None, "local": True,
+        "cap": None, "local": True, "who": "wearer",
         "description": "Keep a lasting fact about the user for later conversations, when they tell you "
                        "something about themselves to remember (name, preferences, people, places, "
                        "routines). The same key replaces its fact. Never passwords, codes or card numbers.",
@@ -242,7 +242,7 @@ SPECS = {
             "required": ["key", "fact"]},
     },
     "memory_recall": {
-        "cap": None, "local": True,
+        "cap": None, "local": True, "who": "wearer",
         "description": "Look up what you keep about the user (namespace user, the default), or what the "
                        "badge's apps remembered (namespace apps). Without a query, everything.",
         "parameters": {"type": "object", "properties": {
@@ -250,14 +250,13 @@ SPECS = {
             "namespace": {"type": "string", "enum": ["user", "apps"]}}},
     },
     "memory_forget": {
-        "cap": None, "local": True,
+        "cap": None, "local": True, "who": "wearer",
         "description": "Forget a fact about the user by its key, or everything (all) when they ask.",
         "parameters": {"type": "object", "properties": {
             "key": {"type": "string"},
             "all": {"type": "boolean"}}},
     },
 }
-assert set(SPECS) <= grants.WEARER_TOOLS          # (the apps' data and use are the wearer's too)
 
 
 def _matches(query, *texts):

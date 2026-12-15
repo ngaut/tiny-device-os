@@ -495,13 +495,13 @@ sensors(not resting)
 -- ------------------------------------------------------------------ offline without Wi-Fi: its screen
 local offline_since, offered
 rt.every(5000, function()
-  if link == 'online' or link == 'pairing' then offline_since, offered = nil, false return end
-  offline_since = offline_since or now()
-  if system_view(surface()) or (library.active() or 0)>0 or offered or wifi.active() or now() - offline_since < 60000 then return end
-  local s = rt.sys('wifi')
-  if type(s) == 'table' and s.status ~= 'connected' and s.status ~= 'joining' then
-    offered = true
-    used()
+  local s = link ~= 'online' and link ~= 'pairing' and not resting and rt.sys('wifi')
+  local o = G.wifi_offer{link = link, resting = resting, since = offline_since, offered = offered, at = now(),
+    busy = system_view(surface()) or (library.active() or 0)>0 or wifi.active(),
+    wifi = type(s) == 'table' and s.status or nil}
+  offline_since, offered = o.since, o.offered
+  if o.offer then
+    used()                                           -- (the screen is on: it stays lit for the panel)
     wifi.open()
   end
 end)

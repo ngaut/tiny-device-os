@@ -45,13 +45,10 @@ log = logging.getLogger("jarvis.grants")
 
 PERMS = ("internet", "speak", "converse", "commands")
 PERM_TOOLS = {}                       # (tools a permission opens to a script's own turns: none now)
-FREE_TOOLS = {"status_get", "time_now", "badge_show", "badge_ask", "standing_list"}
-# Never in a turn a program started: they change what runs, or what may.
-ADMIN_TOOLS = {"badge_program", "badge_template", "app_restore", "badge_permissions", "standing_add", "standing_remove",
-               "app_remove"}
-# Only in a turn the wearer started (not a program's, not a standing instruction's): what Jarvis
-# keeps of the user (memory.py), so nothing but the wearer's own words reads or changes it.
-WEARER_TOOLS = {"memory_remember", "memory_recall", "memory_forget", "app_data", "apps_list"}
+# Which turns may use which tool is each tool's own "who" (tools.py): tools.FREE also in a turn a
+# program started; tools.WEARER only in a turn the wearer started (what Jarvis keeps of the user, and the
+# user's apps), so nothing but the wearer's own words reads or changes it; the rest in the wearer's and
+# standing instructions' turns, never a program's: they change what runs, or what may.
 KEEP_PROGRAMS = 64
 
 # Who started the turn (or the program call) running now: ("wearer" | "standing" | "program", allowed).
@@ -221,10 +218,11 @@ def revoke(ctx, code, perms):
 
 def tools_for(allowed):
     """The tools a turn a program started may use (its commands aside: tool_ok)."""
-    out = set(FREE_TOOLS)
+    from . import tools
+    out = set(tools.FREE)
     for p in allowed:
         out |= PERM_TOOLS.get(p, set())
-    return out - ADMIN_TOOLS - WEARER_TOOLS
+    return out - tools.WEARER
 
 
 def tool_ok(name, allowed):

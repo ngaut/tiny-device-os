@@ -508,6 +508,8 @@ def handle(sess, ctx, m):
             if (ev["name"] == "widget_closed" and sess.asking and d.get("id") == sess.asking.widget_id
                     and d.get("why") in ("cancel", "offline")):
                 sess.asking.came.put_nowait(None)
+            if ev["name"] == "widget_closed" and d.get("why") == "error":
+                log.warning("badge: shell error: a badge_show screen could not be built: %s", str(d.get("error"))[:200])
             if sess.widget and d.get("id") == sess.widget.get("id"):     # the shell: the widget's end
                 if ev["name"] == "widget_closed":
                     sess.widget = None
@@ -637,7 +639,27 @@ def setup(app, ctx_key):
         result = await opening.open_by_title(Badge(ctx, sessions[0]), str(b.get("title") or ""))
         return web.json_response(result, status=200 if result.get("ok") else 422)
 
+    async def api_tool(request):
+        """Run Jarvis's tool {name} on the online badge with the body as its arguments, checked as the
+        model's are (badge_show, badge_app, badge_template...): for tools and tests, with no model."""
+        from .. import tools
+        from ..badge import Badge
+        ctx, name = request["badge_ctx"], request.match_info["name"]
+        if name not in tools.SPECS:
+            return web.json_response({"ok": False, "error": f"no such tool: {name}"}, status=404)
+        b = await body_of(request)
+        sessions = list(_sessions(ctx))
+        if not sessions:
+            return web.json_response({"ok": False, "error": "the badge is not online"}, status=409)
+        try:
+            args = tools._check(name, b)
+        except (ValueError, TypeError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        result = await tools.run(Badge(ctx, sessions[0]), name, args)
+        return web.json_response(result, status=200 if result.get("ok") else 422)
+
     app.router.add_post("/api/open", api_open)
+    app.router.add_post("/api/tool/{name}", api_tool)
     app.router.add_get("/api/apps", api_apps)
     app.router.add_post("/api/app-data", api_app_data)
     app.router.add_post("/api/app-remove", api_app_remove)

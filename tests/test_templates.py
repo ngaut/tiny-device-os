@@ -1,7 +1,6 @@
 """App templates (server/jarvis/scripts/templates.py, badge_scripts/templates/): every template, in each
 of its shapes, passes the writer's lint and the badge's check; parameters are checked and can never
 become code; badge_template installs a new Kept app at once and keeps its intent. No model, no badge."""
-import asyncio
 import os
 import subprocess
 import sys
@@ -22,9 +21,6 @@ CHECK = TMP / "check_app"
 LIBS = writer.program_libraries({"cfg": {"server": {"scripts_dir": str(ROOT / "badge_scripts")}}})
 SHAPES = {
     "timer": [("Tea", {"presets": [3]}), ("番茄钟", {"presets": [25, 5, 15, 50], "language": "zh"})],
-    "checklist": [("Morning", {"items": ["Brush teeth"]}), ("早上", {"items": [f"事情 {i}" for i in range(20)], "language": "zh"})],
-    "counter": [("Water", {"counters": ["Water"]}), ("喝水", {"counters": ["水", "茶", "咖啡", "果汁"], "goal": 8, "language": "zh"}),
-                ("Push-ups", {"counters": ["Push-ups"], "goal": 50, "daily": True})],
     "flashcards": [("Hiragana", {"cards": [["あ", "a"]]}), ("首都", {"cards": [[f"国家 {i}", f"城市 {i}"] for i in range(50)], "language": "zh"})],
 }
 
@@ -58,25 +54,24 @@ class Templates(unittest.TestCase):
 
     def test_parameters_are_checked(self):
         bad = [("timer", {"presets": []}), ("timer", {"presets": [0]}), ("timer", {"presets": [1, 2, 3, 4, 5]}),
-               ("timer", {"presets": ["5"]}), ("checklist", {"items": [""]}), ("checklist", {"items": ["x" * 61]}),
-               ("counter", {"counters": ["a"], "goal": 0}), ("counter", {"counters": ["a"], "goal": True}),
-               ("counter", {"counters": ["a"], "daily": "yes"}),
-               ("flashcards", {"cards": [["only a front"]]}), ("nope", {}), ("checklist", None)]
+               ("timer", {"presets": ["5"]}), ("flashcards", {"cards": [["", "x"]]}),
+               ("flashcards", {"cards": [["x" * 121, "y"]]}), ("flashcards", {"cards": [["only a front"]]}),
+               ("nope", {}), ("timer", None), ("counter", {})]
         for name, params in bad:
             with self.subTest(name=name, params=params), self.assertRaises(ValueError):
                 T.check(name, params)
-        self.assertEqual(T.check("counter", {"counters": ["  Water  glasses "]}), {"language": "en", "counters": ["Water glasses"]})
+        self.assertEqual(T.check("flashcards", {"cards": [["  a  b ", "c"]]}), {"language": "en", "cards": [["a b", "c"]]})
         self.assertEqual(T.check("timer", {"presets": [5], "language": "fr"})["language"], "en")
         with self.assertRaises(ValueError):
             T.render(FOLDER, "timer", "", {"presets": [5]})
 
     def test_a_parameter_never_becomes_code(self):
         sneaky = 'x" .. os.exit() .. "\\\n]]--'
-        code = T.render(FOLDER, "checklist", "Safe", {"items": [sneaky]})
+        code = T.render(FOLDER, "flashcards", "Safe", {"cards": [[sneaky, "back"]]})
         line = next(l for l in code.splitlines() if l.startswith("local P = "))
         self.assertNotIn('" .. os.exit', line)          # the quote is escaped, so the call stays text
         self.assertIn("\\034", line)                     # a quote, as Lua's decimal escape
-        self.assertEqual(code.count("\n"), (FOLDER / "checklist.lua").read_text().count("\n") + 1)
+        self.assertEqual(code.count("\n"), (FOLDER / "flashcards.lua").read_text().count("\n") + 1)
 
 
 class Install(unittest.IsolatedAsyncioTestCase):
@@ -103,8 +98,8 @@ class Install(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(try_on.await_count, 1)                                  # a bad one is never sent
 
     def test_programs_may_not_install_apps(self):
-        self.assertIn("badge_template", grants.ADMIN_TOOLS)
         self.assertFalse(grants.tool_ok("badge_template", set(grants.PERMS)))
+        self.assertFalse(grants.tool_ok("badge_app", set(grants.PERMS)))
 
 
 if __name__ == "__main__":

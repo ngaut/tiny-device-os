@@ -1,101 +1,20 @@
-"""badge_show and badge_ask: Jarvis's own cards, timers, lists and questions on the badge."""
+"""badge_show and badge_ask: Jarvis's own screens and questions on the badge (the screens' rows and
+pictures are checked in screens.py)."""
 import asyncio
 import contextlib
 import json
 import logging
 import re
 import time
-from pathlib import Path
-
 
 from .. import protocol as P
+from .screens import undrawable, units as _units, screen_of, countdown, describe  # noqa: F401 (re-exported)
 
 log = logging.getLogger("jarvis.scripts")
-
-# ---------------------------------------------------------------- badge_show: widgets on the badge
-# Jarvis puts something on the badge at once, without writing a program: the system shell draws it
-# (shell.lua, with ui.lua).
-WIDGETS = ("card", "countdown", "counter", "list", "progress", "clear")
-COLORS = ("white", "red", "green", "blue", "yellow", "orange", "cyan", "magenta", "purple", "pink", "gray")
-# Generated from the actual font cmap/bitmaps, never a list of application labels.
-# Keep this manifest paired with the kernel interface required above.
-BADGE_GLYPHS = frozenset((Path(__file__).parent.with_name("data") / "badge_builtin16.txt").read_text(encoding="utf-8").rstrip("\n"))
 _widget_ids = __import__("itertools").count(1)
-
-
-def undrawable(text):
-    return sorted({c for c in text if not (" " <= c <= "~") and c not in BADGE_GLYPHS})
-
-
-def _num(args, key, lo, hi, default=None):
-    v = args.get(key, default)
-    if v is None:
-        return None
-    try:
-        v = float(v)
-    except (TypeError, ValueError):
-        raise ValueError(f"{key} must be a number")
-    if not lo <= v <= hi:
-        raise ValueError(f"{key} must be {lo}..{hi}")
-    return int(v) if v == int(v) else v
-
-
-def widget_of(args):
-    """The widget badge_show's arguments describe (raises ValueError)."""
-    kind = args.get("kind")
-    if kind not in WIDGETS:
-        raise ValueError(f"kind is one of {', '.join(WIDGETS)}")
-    w = {"kind": kind}
-    if kind == "clear":
-        return w
-    title = str(args.get("title") or "").strip()[:40]
-    text = str(args.get("text") or "").strip()[:300]
-    items = args.get("items") or []
-    if isinstance(items, str):
-        items = [i for i in re.split(r"[\n;]+", items) if i.strip()]
-    items = [str(i).strip()[:40] for i in items][:8]
-    bad = undrawable(title + text + "".join(items))
-    if bad:
-        raise ValueError(f"the badge's installed font cannot draw {''.join(bad[:12])}; "
-                         "those characters need additional font coverage")
-    for k, v in (("title", title), ("text", text)):
-        if v:
-            w[k] = v
-    if items:
-        w["items"] = items
-    color = args.get("color")
-    if color:
-        if color not in COLORS:
-            raise ValueError(f"color is one of {', '.join(COLORS)}")
-        w["color"] = color
-    if kind == "countdown":
-        w["seconds"] = _num(args, "seconds", 1, 86400)
-        if w["seconds"] is None:
-            raise ValueError("a countdown needs seconds")
-        say = str(args.get("say_at_end") or "").strip()[:200]
-        if say:
-            w["say"] = say
-    if kind in ("counter", "progress"):
-        w["value"] = _num(args, "value", -1e9, 1e9, 0)
-    if kind == "progress":
-        w["max"] = _num(args, "max", 1e-9, 1e9, 100)
-    if kind == "card" and not (title or text):
-        raise ValueError("a card needs a title or text")
-    if kind == "list" and not items:
-        raise ValueError("a list needs items")
-    secs = _num(args, "for_seconds", 1, 86400)
-    if secs:
-        w["for_seconds"] = secs
-    return w
-
 
 # ---------------------------------------------------------------- badge_ask: ask, wait for the answers
 ASK_WAIT = 180                      # seconds for all the answers
-
-
-def _units(s):
-    """How wide text is on the badge: a letter 1 (8 px), a Chinese character 2 (16 px)."""
-    return sum(1 if ord(c) < 128 else 2 for c in s)
 
 
 def questions_of(args):
@@ -213,21 +132,34 @@ async def _shell_ready(sess):
         await asyncio.wait_for(sess.shell_up.wait(), SHELL_WAIT)
 
 
-async def show(hv, args):
-    """badge_show: put a widget on the badge's screen (the system shell shows it), or clear it."""
+async def show(hv, args, keep=True):
+    """badge_show: put a screen on the badge (the system shell shows it), or clear it. keep: it is the
+    screen "keep it" keeps (False for Jarvis's own notes, as repair's)."""
     sess = _home_node(hv)
     if sess is None:
         return {"ok": False, "error": "the badge is not connected"}
-    try:
-        w = widget_of(args if isinstance(args, dict) else {})
-    except ValueError as e:
-        return {"ok": False, "error": str(e)}
+    args = args if isinstance(args, dict) else {}
+    if args.get("clear") is True:
+        w = {"kind": "clear"}
+    else:
+        try:
+            w = {"kind": "screen", **screen_of(args)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        c = countdown(w)
+        if c:                          # (the shell's timer counts it: widgets.lua)
+            w["seconds"] = c["seconds"]
+            if c.get("say"):
+                w["say"] = c["say"]
     w["id"] = next(_widget_ids)
     await _shell_ready(sess)
     await sess.send(P.SHELL_MSG, data={"widget": w})
     sess.widget = None if w["kind"] == "clear" else dict(w, shown_at=time.time())
+    if keep and w["kind"] == "screen" and getattr(hv, "ctx", None) is not None:
+        # What "keep it" keeps (badge_template screen), after it is tapped away or the badge reconnects.
+        hv.ctx["screen"] = {k: v for k, v in args.items() if k != "for_seconds"}     # (checked again then)
     log.info("badge: badge_show %s", json.dumps(w, ensure_ascii=False)[:200])
-    return {"ok": True, "shown": w["kind"]}
+    return {"ok": True, "shown": "cleared" if w["kind"] == "clear" else describe(w)}
 
 
 def widget_status(sess):
@@ -235,15 +167,13 @@ def widget_status(sess):
     w = sess.widget
     if not w or w["kind"] == "ask":                # (asked in the turn going on)
         return ""
-    what = f"{w['kind']}" + (f" '{w['title']}'" if w.get("title") else "")
-    if w["kind"] == "countdown":
+    what = describe(w)
+    if "seconds" in w:
         left = w["seconds"] - (time.time() - w["shown_at"])
         if w.get("done") or left <= 0:
-            return f"the badge shows a finished {what}"
-        return f"the badge shows a {what}, {int(left) // 60}:{int(left) % 60:02d} left"
-    if w["kind"] in ("counter", "progress"):
-        return f"the badge shows a {what} at {w['value']}" + (f" of {w['max']}" if w["kind"] == "progress" else "")
-    return f"the badge shows a {what}"
+            return f"the badge shows {what}, its countdown finished"
+        return f"the badge shows {what}, {int(left) // 60}:{int(left) % 60:02d} left"
+    return f"the badge shows {what}"
 
 
 def reshow(sess):
@@ -252,12 +182,12 @@ def reshow(sess):
     if not w:
         return
     again = {k: v for k, v in w.items() if k not in ("shown_at", "done")}
-    if w["kind"] == "countdown":
+    if "seconds" in w:
         left = w["seconds"] - (time.time() - w["shown_at"])
         if left < 1 or w.get("done"):
             sess.widget = None
             return
-        again.update(seconds=round(left), total=w["seconds"])
+        again.update(seconds=round(left), total=w.get("total", w["seconds"]))
     task = asyncio.create_task(sess.send(P.SHELL_MSG, data={"widget": again}))
     sess.__dict__.setdefault("bg_tasks", set()).add(task)
     task.add_done_callback(sess.bg_tasks.discard)

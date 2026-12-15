@@ -30,7 +30,8 @@ Each library has one job and uses only those listed before it:
 | `check` | the check (section 5), run by `appkit` while Jarvis tries an app on |
 
 An app may `use` only `ui`, `facekit` and `sfx` of these (`abi/kernel.toml` `app_ui`), plus the
-libraries Jarvis syncs. The shell's own libraries (`chrome`, `library`, `apps`, `prefs`, `settings`,
+libraries Jarvis syncs. `screen` draws Jarvis's screens and data apps from data (on `ui`): the shell
+uses it, and Jarvis writes it into each data app, since an app may not `use` it. The shell's own libraries (`chrome`, `library`, `apps`, `prefs`, `settings`,
 `wifi`, ...) build on `ui`. `prefs` keeps the wearer's settings (volume, brightness, voice replies) in
 the shell's own `store`; the kernel holds only their live values. An app's `brightness()` reaches the
 shell as `app_light`, and `prefs` decides between it and the wearer's level. The kernel reports why the link is offline and why Wi-Fi failed as codes

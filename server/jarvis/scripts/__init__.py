@@ -137,16 +137,13 @@ from .runtime import (  # noqa: F401
     picture,
     speak,
 )
-from . import widgets  # noqa: F401
+from . import screens, widgets  # noqa: F401
+from .screens import BADGE_GLYPHS, undrawable  # noqa: F401
 from .widgets import (  # noqa: F401
     ASK_WAIT,
     Asking,
-    BADGE_GLYPHS,
-    COLORS,
     SHELL_WAIT,
-    WIDGETS,
     _home_node,
-    _num,
     _shell_ready,
     _units,
     _widget_ids,
@@ -154,7 +151,5 @@ from .widgets import (  # noqa: F401
     questions_of,
     reshow,
     show,
-    undrawable,
-    widget_of,
     widget_status,
 )

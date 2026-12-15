@@ -273,7 +273,19 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
         await progress(_target(hv), "")
 
 
-async def _program(hv, request, reset, allow, action, interaction, app_title):
+class Aim:
+    """Where an app's new code goes (aim): the connection, the revision it replaces or stands beside
+    (target), and how: in place on screen (live), waiting in Kept (stage), or a new app (command new@)."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+async def aim(hv, action, app_title=None, reset=False):
+    """Aim `action` (create, edit, rebuild, undo) at the app on screen, or at Kept app `app_title`: an
+    Aim, or {"ok": False, "error"} when it cannot go there. An edit of the app on screen replaces it in
+    place (tried on, retried, rolled back by the badge on failure); an edit of another Kept app, or of
+    one switched away from meanwhile, waits in Kept; Jarvis edits in place only an app it wrote."""
     ctx = hv.ctx
     sess = _target(hv)
     if sess is None:
@@ -293,8 +305,6 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
             return {"ok": False, "error": why + " Open the intended preview in Kept and say “edit this app”."}
         snapshot = (matches[0].get("revision"), "generated")
     running = (sess.script_hash, getattr(sess, "script_note", None))
-    # An edit of the app on screen replaces it in place (tried on, retried, rolled back by the badge
-    # on failure). An edit of another Kept app, or one switched away from meanwhile, waits in Kept.
     live = editing and not reset and snapshot == running and running[1] == "generated" and bool(running[0])
     stage = editing and not reset and snapshot[1] == "generated" and not live
     creating = action == "create" and not reset
@@ -306,6 +316,54 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         target = snapshot
     elif (editing or action == "undo" or reset) and target != snapshot:
         return {"ok": False, "error": APP_CHANGED, "retryable": False}
+    current = header = None
+    if editing:
+        current = await _source(sess, ctx, target[0]) if stage or live else install.revision_source(ctx, sess, target[0])
+        if not current:
+            return {"ok": False, "error": "The source for the requested revision is unavailable. The badge has kept its copy.",
+                    "retryable": False}
+        header = APP_HEADER.match(current or "")
+        if stage and not header:
+            return {"ok": False, "error": "Missing identity for the requested revision."}
+    in_place = editing and target[1] == "generated" and bool(header)
+    return Aim(ctx=ctx, sess=sess, target=target, live=live, stage=stage, creating=creating, editing=editing,
+               current=current or "", header=header, app_id=header[1] if in_place or stage else secrets.token_hex(16),
+               command=("edit@" if in_place else "new@") + target[0])
+
+
+async def place(a, code, allowed=(), title=None):
+    """Put `code` (already checked) where aim `a` points: tried on the badge, or staged in Kept. None, or
+    why not. Jarvis keeps the version (vault) and its permissions once the badge accepts it."""
+    ctx, sess = a.ctx, a.sess
+    blocked = None if a.stage else program_blocked(sess, a.creating)
+    if blocked:
+        return blocked
+    if not a.stage and a.target != (sess.script_hash, getattr(sess, "script_note", None)):
+        return APP_CHANGED
+    if a.stage:
+        reply = await install.revision_request(sess, ctx, "stage", a.target[0], code)
+        if not reply.get("ok") or reply.get("staged") != install.sha(code):
+            return reply.get("error") or "The badge did not confirm this update."
+    install.remember_revision(ctx, code, keep=False)
+    grants.set_program(ctx, code, set(allowed), "badge")
+    if not a.stage:
+        err = await install.try_on(sess, ctx, code, target=a.target, command=a.command)
+        if err:
+            return err
+    vault.keep(ctx, code)
+    if a.live:
+        install.remember_undo(ctx, a.app_id, a.current)
+    return None
+
+
+async def _program(hv, request, reset, allow, action, interaction, app_title):
+    if action not in ("create", "edit", "rebuild", "undo") and not reset:
+        return {"ok": False, "error": "Choose create, edit, undo or rebuild."}
+    a = await aim(hv, action, app_title, reset)
+    if isinstance(a, dict):
+        return a
+    ctx, sess, target, live, stage, creating = a.ctx, a.sess, a.target, a.live, a.stage, a.creating
+    current, header, app_id, command = a.current, a.header, a.app_id, a.command
     if reset:
         err = await install.try_on(sess, ctx, "", target=target, command="reset@" + target[0])
         if err:
@@ -313,22 +371,6 @@ async def _program(hv, request, reset, allow, action, interaction, app_title):
         return {"ok": True, "done": "the badge is back to its normal behaviour"}
     if action == "undo":
         return await _undo(sess, ctx, target)
-    if action not in ("create", "edit", "rebuild"):
-        return {"ok": False, "error": "Choose create, edit, undo or rebuild."}
-    current = ""
-    if editing:
-        current = await _source(sess, ctx, target[0]) if stage or live else install.revision_source(ctx, sess, target[0])
-    if editing and not current:
-        return {"ok": False, "error": "The source for the requested revision is unavailable. The badge has kept its copy.",
-                "retryable": False}
-    header = APP_HEADER.match(current or "")
-    if stage and not header:
-        return {"ok": False, "error": "Missing identity for the requested revision."}
-    # Jarvis edits in place only an app it wrote (its header names it); a change to any other app
-    # becomes a new Jarvis app beside it.
-    in_place = editing and target[1] == "generated" and bool(header)
-    app_id = header[1] if in_place or stage else secrets.token_hex(16)
-    command = ("edit@" if in_place else "new@") + target[0]
     asked = set(grants.clean(allow))
     if asked and not grants.wearer_turn():
         log.warning("badge: badge_program asked for %s outside a user's turn: not granted", ", ".join(sorted(asked)))

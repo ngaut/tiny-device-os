@@ -86,8 +86,8 @@
 #define KABI_WIFI_PROBLEMS_COUNT 12
 #define KABI_MOODS {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"}
 #define KABI_MOODS_COUNT 8
-#define KABI_SYSTEM_UI {"theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit", "chrome", "keyboard", "library", "apps", "prefs", "settings", "widgets", "wifi", "gestures", "halo", "captions", "shell"}
-#define KABI_SYSTEM_UI_COUNT 23
+#define KABI_SYSTEM_UI {"theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit", "chrome", "keyboard", "library", "apps", "prefs", "settings", "screen", "widgets", "wifi", "gestures", "halo", "captions", "shell"}
+#define KABI_SYSTEM_UI_COUNT 24
 #define KABI_APP_UI {"ui", "facekit", "sfx"}
 #define KABI_APP_UI_COUNT 3
 

@@ -102,7 +102,7 @@ async def chat(request):
         res = json.loads(last["content"])
         await say(f"On the badge: {res.get('shown')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
     elif last["role"] == "user" and "badge_show" in tools and "show a countdown" in last["content"]:
-        args = json.dumps({"kind": "countdown", "seconds": 2, "title": "Tea", "say_at_end": "Tea is ready"})
+        args = json.dumps({"title": "Tea", "rows": [{"countdown": 2, "say_at_end": "Tea is ready"}]})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "type": "function",
                                                                    "function": {"name": "badge_show", "arguments": args}}]}}]}))
     elif last["role"] == "tool" and "badge_program" in called:
@@ -124,7 +124,7 @@ async def chat(request):
         if not request.app.get("silent_tools"):
             await say("Smiling now." if "happy" in last["content"] else "好的，马上换成开心的表情。")
         # "坏" (broken): arguments the tool refuses, so the reply has to explain the failure
-        args = '{"kind": "nonsense"}' if "坏" in last["content"] else '{"kind": "card", "title": "Happy", "text": ":)"}'
+        args = '{"rows": "nonsense"}' if "坏" in last["content"] else '{"title": "Happy", "rows": [{"text": ":)"}]}'
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [
             {"index": 0, "id": "call_a", "type": "function", "function": {"name": "badge_show", "arguments": ""}}]}}]}))
         for i in range(0, len(args), 4):

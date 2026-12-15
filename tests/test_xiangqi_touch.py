@@ -516,8 +516,8 @@ class StatusOverApps(unittest.TestCase):
         self.run_app(360, steps)
 
     def test_timer_line_stays_off_the_app(self):
-        timer = json.dumps({"widget": {"kind": "countdown", "id": "t", "title": "Tea", "seconds": 240,
-                                       "total": 240}})
+        timer = json.dumps({"widget": {"kind": "screen", "id": "t", "title": "Tea", "rows": [{"k": "countdown"}],
+                                       "seconds": 240, "total": 240}})
         # A full-screen app: the timer is the status pill. A square app: a backed line above the square.
         for canvas, look in ((360, (14, "bg", "accent", self.PILL)), (240, (16, "accent", "bg", self.ABOVE_SQUARE))):
             with self.subTest(canvas=canvas):

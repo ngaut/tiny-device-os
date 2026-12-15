@@ -49,7 +49,7 @@ def crashed(sess, ctx, error):
 
 async def offer(sess, ctx, digest, error):
     from ..badge import Badge
-    from . import install, widgets, writer
+    from . import install, screens, widgets, writer
     title = _title(ctx, sess, digest)
     question, options = _question(title)
     hv = Badge(ctx, sess)
@@ -66,5 +66,6 @@ async def offer(sess, ctx, digest, error):
     ok = bool(result.get("ok"))
     text = (("修好了" if zh else "Fixed") if ok else
             (("没能修好：" if zh else "Could not fix it: ") + str(result.get("error") or "")[:200]))
-    await widgets.show(hv, {"kind": "card", "title": title[:40] or ("应用" if zh else "App"), "text": text})
+    await widgets.show(hv, {"title": screens.clip(title or ("应用" if zh else "App"), 22),
+                            "rows": [{"text": screens.clip(text, screens.TEXT)}]}, keep=False)
     return {"fixed": ok, "result": result}

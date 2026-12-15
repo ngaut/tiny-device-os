@@ -1,18 +1,93 @@
 """Tools Jarvis can call. Only tools whose capability (cap) the badge reported are offered (script:
 it runs Lua scripts). The badge checks what it is sent again; this validation is only the first line."""
 import datetime
+import inspect
 import json
 import math
 
 from . import grants, memory, standing
 from .scripts import templates
-from . import protocol as P
 
 PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
 
+
+# ---------------------------------------------------------------- what each tool runs
+# (the modules they call import tools' users: imported in the call, not at the top)
+async def _program(s, a):
+    from . import scripts
+    return await scripts.program(s, str(a["request"]), reset=bool(a.get("reset")), allow=a.get("allow") or (),
+                                 action=a["action"], interaction=a.get("interaction", "static"),
+                                 app_title=a.get("app_title"))
+
+
+async def _template(s, a):
+    params = {k: a[k] for k in ("presets", "cards", "language") if k in a}
+    return await templates.install(s, str(a["request"]), a["template"], str(a["title"]), params)
+
+
+async def _app(s, a):
+    from .scripts import dataapps
+    return await dataapps.tool(s, a)
+
+
+async def _restore(s, a):
+    from . import vault
+    return await vault.restore(s, a.get("title") or "")
+
+
+async def _open(s, a):
+    from .scripts import opening
+    return await opening.open_by_title(s, a.get("title") or "")
+
+
+async def _apps(s, a):
+    from . import usage
+    return await usage.apps_list(s)
+
+
+async def _remove(s, a):
+    from .scripts import opening
+    return await opening.remove_by_title(s, a.get("title") or "")
+
+
+async def _data(s, a):
+    from .scripts import opening
+    return await opening.data_by_title(s, a.get("title") or "", stop=a.get("stop") is True,
+                                       allowed=a.get("allowed") is True)
+
+
+async def _permissions(s, a):
+    from . import badge_tools
+    return await badge_tools.permissions_tool(s, a)
+
+
+async def _show(s, a):
+    from . import scripts
+    return await scripts.show(s, a)
+
+
+async def _ask(s, a):
+    from . import scripts
+    return await scripts.ask(s, a)
+
+
+async def _status(s, a):
+    return {"ok": True, **s.state, "parts_online": sorted(s.caps)}
+
+
+async def _time(s, a):
+    from .turn import zone
+    return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A"), "zone": zone()}
+
+
+# ---------------------------------------------------------------- the tools
+# Each tool in one place: what the model reads (description, parameters), what it needs of the badge
+# (cap; local: it runs without a badge workspace), who may use it (who: "free" also in a turn a program
+# started; "wearer" only in a turn the wearer started; otherwise the wearer's and standing instructions'
+# turns), fast (its own words suffice: no second model round when it succeeds), and run(session, args).
 SPECS = {
     "badge_program": {
-        "cap": "script",
+        "cap": "script", "run": _program,
         "description": "Create or update a badge app for drawings, animations, games, clocks or reactions "
                        "to touch, tilt or shaking. Takes 10 to 30 seconds. Use reset to return to the normal face.",
         "parameters": {"type": "object", "properties": {
@@ -38,27 +113,48 @@ SPECS = {
             "required": ["request", "action"]},
     },
     "badge_template": {
-        "cap": "script",
+        "cap": "script", "run": _template,
         "description": "Put a ready-made app on the badge at once (about a second, nothing written): "
-                       + templates.describe() + " Use it when one of these does everything the user asks for in a "
-                       "lasting app (anything more, even one feature, is badge_program); badge_show is for a "
-                       "card shown now; badge_program writes anything else.",
+                       + templates.describe() + " Use it when one of these does everything the user asks for "
+                       "(anything more, even one feature, is badge_app or badge_program).",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "the user's words for the app"},
             "template": {"type": "string", "enum": list(templates.TEMPLATES)},
             "title": {"type": "string", "description": "its short title, in the user's language"},
             "language": {"type": "string", "enum": ["en", "zh"], "description": "its buttons' language: the user's"},
             "presets": {"type": "array", "items": {"type": "number"}, "description": "timer: minutes, 1 to 4"},
-            "items": {"type": "array", "items": {"type": "string"}, "description": "checklist: up to 20"},
-            "counters": {"type": "array", "items": {"type": "string"}, "description": "counter: 1 to 4 names"},
-            "goal": {"type": "number", "description": "counter: an optional goal"},
-            "daily": {"type": "boolean", "description": "counter: back to zero each day"},
             "cards": {"type": "array", "items": {"type": "array", "items": {"type": "string"}},
                       "description": "flashcards: [front, back] pairs, up to 50"}},
             "required": ["request", "template", "title"]},
     },
+    "badge_app": {
+        "cap": "script", "run": _app,
+        "description": "Make or change an app at once (about a second, no code written), as data: a page of "
+                       "rows with state that taps change, kept on the badge. For apps that count, track, tick "
+                       "off, choose or work something out: a counter, a checklist, a water or habit log, a "
+                       "score keeper, a tip calculator. change sends the whole app again, keeping its name and "
+                       "what it saved (get reads an app that is not on screen); keep makes the screen badge_show "
+                       "showed an app. Games, animation and motion are badge_program.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["create", "change", "get", "keep"]},
+            "request": {"type": "string", "description": "the user's words for it"},
+            "title": {"type": "string", "description": "create, keep: its short name in Kept, in the user's language"},
+            "app_title": {"type": "string", "description": "change, get: a Kept app's name; omit for the app on screen"},
+            "app": {"type": "object", "description":
+                    "create, change: {title, state, daily, rows} or {title, picture, bg}. state: names and their "
+                    "first values, numbers or true/false ({\"glasses\": 0, \"goal\": 8}); daily: names and "
+                    "checklist keys that start again each day. rows: as badge_show's (no countdown), plus "
+                    "{buttons: [{label, do: [actions], main: true}]} (1 to 3), {checks: [items], key} (a "
+                    "checklist; key_done and key_total count it), {choices: [labels], set: name, values: "
+                    "[numbers]}; any row takes if: an expression, shown only when it holds; texts show "
+                    "{expressions}, as \"{glasses} of {goal}\". ring and bar take an expression. Actions: "
+                    "{add: name, by, min, max}, {set: name, to}, {toggle: name}, {reset: [names]}, {sound: "
+                    "tick|ok|win|chime}. Expressions: numbers, names, + - * / %, == != < <= > >=, and or not, "
+                    "min max floor round abs."}},
+            "required": ["action"]},
+    },
     "app_restore": {
-        "cap": "script",
+        "cap": "script", "run": _restore,
         "description": "Bring back an app Jarvis made that is no longer on the badge (deleted, or emptied from "
                        "Trash): it returns to Kept and opens. Without a title, list the apps Jarvis keeps copies "
                        "of, removed ones with the date, so you can tell the user what can come back.",
@@ -67,7 +163,7 @@ SPECS = {
                                                        "it, e.g. 'medicine reminder' or '吃药提醒'. Omit to list."}}},
     },
     "app_open": {
-        "cap": "script",
+        "cap": "script", "run": _open,
         "description": "Open an app the user already has in Kept, by its name (or words of it), e.g. 'open my "
                        "habits' or '打开喝水记录'. If several or none match, the result lists the apps: ask which.",
         "parameters": {"type": "object", "properties": {
@@ -75,14 +171,14 @@ SPECS = {
             "required": ["title"]},
     },
     "apps_list": {
-        "cap": "script",
+        "cap": "script", "who": "wearer", "run": _apps,
         "description": "The apps in Kept, most used first: how often and how recently the user opened each and "
                        "for how many minutes (counted while the badge is online). For 'what apps do I have', "
                        "'which do I use', or to suggest removing ones never or long not opened.",
         "parameters": {"type": "object", "properties": {}},
     },
     "app_remove": {
-        "cap": "script",
+        "cap": "script", "who": "wearer", "run": _remove,
         "description": "Move an app in Kept to Trash, by its name. Only when the user asked to remove it, or "
                        "agreed when you offered (apps_list shows apps never or long not opened): ask first. "
                        "It stays in Trash, with its data, until restored there or Trash is emptied.",
@@ -91,7 +187,7 @@ SPECS = {
             "required": ["title"]},
     },
     "app_data": {
-        "cap": "script",
+        "cap": "script", "who": "wearer", "run": _data,
         "description": "What an app in Kept has saved on the badge (its own store, key: value), by its name. "
                        "Use it to answer from the user's own records, e.g. 'did I drink water today?' from the "
                        "habits app, 'what was my best score?' from a game. The first time for an app the user "
@@ -105,7 +201,7 @@ SPECS = {
             "required": ["title"]},
     },
     "badge_permissions": {
-        "cap": "script",
+        "cap": "script", "run": _permissions,
         "description": "List, grant or revoke what the badge's script may do through Jarvis. A grant waits "
                        "for the user's spoken yes.",
         "parameters": {"type": "object", "properties": {
@@ -114,26 +210,39 @@ SPECS = {
             "required": ["action"]},
     },
     "badge_show": {
-        "cap": "script",
-        "description": "Show a card, countdown timer, counter, list or progress bar on the badge's screen at "
-                       "once (clear removes it). Use it for a quick note, fact, joke or timer. Short text, "
-                       "English or common Chinese.",
+        "cap": "script", "who": "free", "fast": True, "run": _show,
+        "description": "Put a screen on the badge at once (no app is written); it stays until tapped. Compose "
+                       "it for the answer: a page of rows, top to bottom, or a picture drawn on the whole "
+                       "round screen (a drawing, a logo, big words, a face). clear: true removes it. Short "
+                       "text, English or common Chinese; a refusal says what to shorten. A colour is white, "
+                       "red, green, blue, yellow, orange, cyan, magenta, purple, pink, gray, black or #rrggbb.",
         "parameters": {"type": "object", "properties": {
-            "kind": {"type": "string", "enum": ["card", "countdown", "counter", "list", "progress", "clear"]},
-            "title": {"type": "string"},
-            "text": {"type": "string", "description": "card"},
-            "items": {"type": "array", "items": {"type": "string"}, "description": "list: up to 6"},
-            "seconds": {"type": "number", "description": "countdown"},
-            "say_at_end": {"type": "string", "description": "countdown: what Jarvis says when it ends"},
-            "value": {"type": "number", "description": "counter, progress"},
-            "max": {"type": "number", "description": "progress (100)"},
-            "color": {"type": "string", "enum": ["white", "red", "green", "blue", "yellow", "orange", "cyan",
-                                                 "magenta", "purple", "pink", "gray"]},
-            "for_seconds": {"type": "number", "description": "close it after this long"}},
-            "required": ["kind"]},
+            "title": {"type": "string", "description": "at most 22 letters or 11 Chinese characters"},
+            "rows": {"type": "array", "description":
+                     "a page, up to 8 rows, each one of: {text} (up to 200 letters), {note} (small, dim), "
+                     "{big} (a large value, up to 14 letters), {stat, value} (a label and its value), "
+                     "{list: [items]} (up to 8, 22 letters each), {ring: 0..1, text} (a progress ring), "
+                     "{bar: 0..1}, {chart: [numbers], labels, line: true}, {dots: [true, false, ...]} "
+                     "(done or not), {countdown: seconds, say_at_end} (the badge counts down and chimes, "
+                     "then you say say_at_end). text, note, big, ring, bar and countdown take color.",
+                     "items": {"type": "object"}},
+            "picture": {"type": "array", "description":
+                        "instead of rows: up to 80 shapes drawn in order on the round 360 x 360 screen, "
+                        "centre 180,180; keep them within 160 of the centre. Types and fields: circle {x, y, "
+                        "r, fill, width}, rect {x, y, w, h, radius}, line {x1, y1, x2, y2, width}, arc {x, y, "
+                        "r, from, to (degrees clockwise from 12), width}, poly {points: [x1, y1, x2, y2, ...] "
+                        "filled}, path {points, width}, label {x, y (its top), text, size (8 to 160 px), "
+                        "align: left, center or right}; each takes color.",
+                        "items": {"type": "object", "properties": {
+                            "type": {"type": "string", "enum": ["circle", "rect", "line", "arc", "poly", "path", "label"]}},
+                            "required": ["type"]}},
+            "bg": {"type": "string", "description": "picture: the screen's colour behind it"},
+            "color": {"type": "string", "description": "rows: the title's colour"},
+            "for_seconds": {"type": "number", "description": "close it after this long"},
+            "clear": {"type": "boolean", "description": "true: take the screen away"}}},
     },
     "badge_ask": {
-        "cap": "script",
+        "cap": "script", "who": "free", "run": _ask,
         "description": "Ask the user 1 to 4 multiple-choice questions on the badge's screen and wait for the "
                        "answers (tapped or said). Say a short line like 'Have a look at the badge' first. Not "
                        "for permissions.",
@@ -147,18 +256,23 @@ SPECS = {
             "required": ["questions"]},
     },
     "status_get": {
-        "cap": None, "local": True,
+        "cap": None, "local": True, "who": "free", "run": _status,
         "description": "Read the badge's status: battery and what it can do.",
         "parameters": {"type": "object", "properties": {}},
     },
     "time_now": {
-        "cap": None, "local": True,
+        "cap": None, "local": True, "who": "free", "run": _time,
         "description": "Read the current date and time.",
         "parameters": {"type": "object", "properties": {}},
     },
-    **standing.SPECS,               # standing_add / standing_list / standing_remove (standing.py)
-    **memory.SPECS,                 # memory_remember / memory_recall / memory_forget (memory.py)
+    # standing_add / standing_list / standing_remove (standing.py) and memory_remember / memory_recall /
+    # memory_forget (memory.py): their modules hold their specs and run them by name.
+    **{n: dict(spec, run=lambda s, a, n=n: standing.tool(s, n, a)) for n, spec in standing.SPECS.items()},
+    **{n: dict(spec, run=lambda s, a, n=n: memory.tool(s, n, a)) for n, spec in memory.SPECS.items()},
 }
+FREE = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "free")     # also a program's own turns
+WEARER = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "wearer")  # only the wearer's turns
+FAST = frozenset(n for n, spec in SPECS.items() if spec.get("fast"))
 
 
 def schemas(caps):
@@ -216,51 +330,6 @@ def _parse(arguments):
     return args
 
 
-async def _jarvis_side(session, name, args):
-    """The tools Jarvis carries out itself (on the Mac), or None for one the badge does."""
-    from . import badge_tools, scripts             # (they import tools' users: imported here, not at the top)
-    if name in standing.SPECS:
-        return standing.tool(session, name, args)
-    if name in memory.SPECS:
-        return memory.tool(session, name, args)
-    if name == "badge_show":
-        return await scripts.show(session, args)
-    if name == "badge_ask":
-        return await scripts.ask(session, args)
-    if name == "badge_permissions":
-        return await badge_tools.permissions_tool(session, args)
-    if name == "app_restore":
-        from . import vault
-        return await vault.restore(session, args.get("title") or "")
-    if name in ("apps_list", "app_data", "app_remove") and not grants.wearer_turn():
-        return {"ok": False, "error": "only in a turn the wearer started"}   # (the tool list leaves them out too)
-    if name == "apps_list":
-        from . import usage
-        return await usage.apps_list(session)
-    if name in ("app_remove", "app_data"):
-        from .scripts import opening
-        if name == "app_remove":
-            return await opening.remove_by_title(session, args.get("title") or "")
-        return await opening.data_by_title(session, args.get("title") or "", stop=args.get("stop") is True,
-                                           allowed=args.get("allowed") is True)
-    if name == "app_open":
-        from .scripts import opening
-        return await opening.open_by_title(session, args.get("title") or "")
-    if name == "badge_template":
-        params = {k: args[k] for k in ("presets", "items", "counters", "goal", "daily", "cards", "language") if k in args}
-        return await templates.install(session, str(args["request"]), args["template"], str(args["title"]), params)
-    if name == "badge_program":
-        return await scripts.program(session, str(args["request"]), reset=bool(args.get("reset")),
-                                    allow=args.get("allow") or (), action=args["action"],
-                                    interaction=args.get("interaction", "static"), app_title=args.get("app_title"))
-    return None
-
-
-JARVIS_SIDE = {"badge_show", "badge_ask", "badge_permissions", "badge_program", "badge_template", "app_restore", "app_open", "apps_list",
-               "app_remove", "app_data",
-               *standing.SPECS, *memory.SPECS}
-
-
 async def execute(session, name, arguments):
     """Return the result handed back to the LLM (a dict). Errors are dicts too, so Jarvis can say them."""
     who, allowed = grants.origin.get()
@@ -282,13 +351,15 @@ async def execute(session, name, arguments):
         args = _check(name, _parse(arguments))
     except (ValueError, TypeError, json.JSONDecodeError) as e:
         return {"ok": False, "error": str(e)}
-    if name == "status_get":
-        return {"ok": True, **session.state, "parts_online": sorted(session.caps)}
-    if name == "time_now":
-        from .turn import zone
-        return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A"), "zone": zone()}
-    if name in JARVIS_SIDE:
-        if not hasattr(session, "ctx"):
-            return {"ok": False, "error": "not available here"}
-        return await _jarvis_side(session, name, args)
-    return {"ok": False, "error": f"no such tool: {name}"}
+    return await run(session, name, args)
+
+
+async def run(session, name, args):
+    """Carry out tool `name` with checked `args` (execute's last step; the admin API's routes call it)."""
+    spec = SPECS[name]
+    if not spec.get("local") and not hasattr(session, "ctx"):
+        return {"ok": False, "error": "not available here"}
+    if spec.get("who") == "wearer" and not grants.wearer_turn():
+        return {"ok": False, "error": "only in a turn the wearer started"}   # (the tool list leaves them out too)
+    result = spec["run"](session, args)
+    return await result if inspect.isawaitable(result) else result

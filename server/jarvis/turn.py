@@ -10,15 +10,19 @@ import time
 from . import protocol as P
 from .badge import Badge
 from . import conversation, events, grants, memory, scripts, standing, tools
+from .scripts import dataapps
 
 log = logging.getLogger("jarvis.turn")
 
 SYSTEM_PROMPT = """You are {name}, a calm voice assistant on a round touchscreen badge with no camera.
 Speak naturally in the user's language (English by default). Keep it brief and use plain spoken words.
-Answer questions directly. For something to look at now (a note, a countdown, a list), use badge_show.
-For a lasting app that a ready-made one fits (a timer, a checklist, a counter, flashcards), use
-badge_template: it is there at once. To create any other app or to update one, use badge_program at
-once, without saying anything first: the badge shows that it is writing, and you speak once, with the
+Answer in the moment: say it, or show it at once with badge_show, a screen you compose for the answer
+(a value, a list, a chart, a countdown, or a picture you draw: a logo, big words, a face). Make an app
+only for something to use again, or when the user asks for one. An app that counts, tracks, ticks off,
+chooses or works something out is badge_app: data you write, there at once, changed the same way
+("keep it", for a screen you showed, is badge_app keep). A timer or flashcards: badge_template. Only
+games, animation, motion and other behaviour need badge_program, which writes code: use it at once,
+without saying anything first: the badge shows that it is writing, and you speak once, with the
 result. Skip technical phrases such as 'writing a Lua script'. To open an app the user already has
 ("open my habits"), use app_open, not badge_program. Which apps the user has or uses: apps_list. To remove one, ask first, then app_remove. To answer from what an app recorded (a habit, a score), app_data.
 When you need more information, briefly say what you need, then use badge_ask and wait for the answer.
@@ -30,7 +34,6 @@ If something failed, explain why in plain language. If permission is pending, as
 Mention battery or time only when asked. Use the spoken time from the status note.
 When the user asks you to remember something about them, keep it with memory_remember."""
 
-FAST_ACTIONS = {"badge_show"}           # with words of its own, no second model round
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 
@@ -245,7 +248,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             tool_list = [t for t in tool_list
                          if t["function"]["name"] not in standing.CHANGES]
         if origin != "wearer":                         # what Jarvis keeps of the user: the wearer's turns only
-            tool_list = [t for t in tool_list if t["function"]["name"] not in grants.WEARER_TOOLS]
+            tool_list = [t for t in tool_list if t["function"]["name"] not in tools.WEARER]
         m["tools"] = []
         program_failed = False        # badge_program failed this turn: it is not tried again
         program_announced = False
@@ -294,7 +297,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                                    "ms": round((time.monotonic() - t1) * 1000)})
                 new.append({"role": "tool", "tool_call_id": c["id"],
                             "content": json.dumps(result, ensure_ascii=False)})
-            if all(c["name"] in FAST_ACTIONS for c in calls) and all(r.get("ok") for r in results):
+            if all(c["name"] in tools.FAST for c in calls) and all(r.get("ok") for r in results):
                 if (content or "").strip():
                     m["fast_path"] = "llm"
                     break
@@ -406,6 +409,9 @@ def on_screen(hv):
     header = scripts.APP_HEADER.match(source or "")
     title = header[2] if header else (scripts._what(source) if source else "")
     named = f"the app \u201c{title}\u201d" if title else "an app"
+    data = dataapps.status(source)
+    if data:
+        return f"on screen: {named}; {data}; an app for something else is a new app (its own tile; this one stays)"
     return (f"on screen: {named}; a change to this app (its look or behaviour) is a badge_program edit of it; "
             "an app for something else is a badge_program create (its own tile; this one stays)")
 

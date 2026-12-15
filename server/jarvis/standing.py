@@ -236,7 +236,7 @@ SPECS = {
             "required": ["instruction"]},
     },
     "standing_list": {
-        "cap": None, "local": True,
+        "cap": None, "local": True, "who": "free",
         "description": "List the standing instructions with their ids.",
         "parameters": {"type": "object", "properties": {}},
     },

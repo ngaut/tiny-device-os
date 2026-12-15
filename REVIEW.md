@@ -616,6 +616,15 @@ replay the vault (`scripts/writer_replay.py --vault`) so kept apps keep working.
 A chart says how much, not only how things compare: its peak's value stands above it, small, with
 room kept for it (`peak = false` leaves it out); try it with negative, decimal and large values.
 
+### ui-19
+- paths: `server/jarvis/scripts/screens.py`, `server/jarvis/scripts/widgets.py`, `badge_scripts/lib/widgets.lua`, `badge_scripts/lib/screen.lua`, `server/jarvis/tools.py`
+- tests: `tests/test_data_apps.py`, `tests/test_native_journeys.py`
+
+A badge_show screen is data, never code: Jarvis checks every row and shape field, refuses a screen
+too big for the badge or a field it does not take, saying what to change, and the shell builds and
+lays it out once in a protected call. A row kind lives in screens.py and screen.lua together; show
+it with `POST /api/tool/badge_show` and look with `badge.py screen`.
+
 ## gfx: drawing, previews and status rings
 
 ### gfx-1
@@ -829,6 +838,15 @@ Check the CPU retention allocation at boot before assessing sleep power.
 Only use keeps the screen lit: a panel left open rests after 30 s like Home (`G.rests`), and only
 work the wearer waits on counts as use (`G.lively`: talking, a voice turn, a Wi-Fi join or the
 hotspot). In the badge log, `frames: ... panel 1` must not last past the rest delay with no input.
+
+### sleep-7
+- paths: `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`
+- tests: `tests/shell_policy.lua`
+
+A link that rests with the badge (the Mac's USB relay sleeps) is not offline to the wearer: the
+offline Wi-Fi offer (`G.wifi_offer`) counts only time the screen is on and never wakes it. On the
+badge over USB, let it rest for three minutes: the log shows no `standby: screen on` without a touch,
+the key or the wake word.
 
 ## motion
 
@@ -1154,6 +1172,24 @@ the badge: open apps by name, go Home, read `/api/apps`.
 `app_data` (`data@<id>`) reads an app only after the wearer agreed in a later turn
 (`grants.allow_read`), and both run only in the wearer's turns. Test with `POST /api/app-data` and
 `/api/app-remove` on an app that saves.
+
+### gen-29
+- paths: `server/jarvis/scripts/screens.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`
+- tests: `tests/test_data_apps.py`, `tests/screen_lib.lua`
+
+A data app is data the model writes, never code: Jarvis checks every field and expression as
+screen.lua reads them (the test runs both on the same expressions), and the badge's check taps every
+control of each example. A change is the whole app again, keeping its id, title and store, and its
+data reads back only while its code is unchanged. Try one on the badge with `POST
+/api/tool/badge_app`: create it, tap it, change it, and read its store with `/api/app-data`.
+
+### gen-30
+- paths: `server/jarvis/tools.py`, `server/jarvis/grants.py`, `server/jarvis/turn.py`
+- tests: `tests/test_grants.py`, `tests/test_memory_events.py`
+
+Each tool is one entry in `tools.SPECS`: what the model reads, who may use it (`who`), whether its own
+words suffice (`fast`) and what it runs (`run`); grants and turns read these, never a list of names
+kept elsewhere. Any tool runs without a model through `POST /api/tool/<name>`.
 
 ## check: the app check
 

@@ -253,4 +253,30 @@ check(G.lively{phase = 'listening'} and G.lively{talking = true, phase = 'idle'}
 check(G.lively{phase = 'idle', wifi_busy = true}, 'Wi-Fi work the wearer waits on is use')
 check(not G.lively{phase = 'idle'}, 'an open panel by itself is not use')
 
+-- ---------------------------------------------------------------- offering Wi-Fi when offline
+local function offer(extra)
+  local t = {link = 'offline', resting = false, offered = false, busy = false, wifi = 'searching', at = 100000}
+  for k, v in pairs(extra or {}) do t[k] = v end
+  return G.wifi_offer(t)
+end
+local o = offer()
+check(o.since == 100000 and not o.offer, 'offline: the spell starts, nothing offered yet')
+check(offer{since = 100000 - G.OFFER_MS}.offer, 'a minute offline, screen on: Wi-Fi is offered')
+check(not offer{since = 100000 - G.OFFER_MS + 1}.offer, 'not before a minute')
+o = offer{resting = true, since = 0}
+check(not o.offer and o.since == nil, 'a resting screen is never woken, and resting time never counts')
+check(not offer{since = 0, offered = true}.offer, 'once per offline spell')
+check(offer{resting = true, offered = true}.offered, 'resting keeps the spell offered')
+check(not offer{since = 0, busy = true}.offer, 'not over a panel or a library job')
+check(not offer{since = 0, wifi = 'connected'}.offer and not offer{since = 0, wifi = 'joining'}.offer
+  and not offer{since = 0, wifi = false}.offer, 'not while Wi-Fi is connected, joining or unknown')
+o = offer{link = 'online', since = 0, offered = true}
+check(o.since == nil and o.offered == false and not o.offer, 'online ends the spell')
+check(not offer{link = 'pairing', since = 0}.offer, 'pairing is not offline')
+-- The USB relay sleeps when the screen rests: woken a minute later, the badge is offline for a moment
+-- only, while it reconnects.
+o = offer{resting = true, since = 0}
+o = offer{since = o.since, at = 100000 + 2000}
+check(not o.offer and o.since == 100000 + 2000, 'woken after a rest, the minute starts again')
+
 print('ok ' .. count)

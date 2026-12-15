@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "server"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from test_e2e import check, results       # noqa: E402
-from jarvis import grants                 # noqa: E402
+from jarvis import grants, tools          # noqa: E402
 
 
 def setup():
@@ -78,7 +78,7 @@ def main():
           all(grants.tool_ok(t, set()) for t in ("badge_show", "time_now"))
           and not grants.tool_ok("cmd_ping", {"speak", "internet"})
           and grants.tool_ok("cmd_ping", {"commands"})
-          and not any(grants.tool_ok(t, set(grants.PERMS)) for t in grants.ADMIN_TOOLS))
+          and not any(grants.tool_ok(t, set(grants.PERMS)) for t in set(tools.SPECS) - tools.FREE))
 
     # a grants file that cannot be read: nobody gets anything, and it is not overwritten
     d2, ctx2 = setup()

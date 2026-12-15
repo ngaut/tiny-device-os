@@ -167,7 +167,7 @@ async def e2e():
     m = h.metrics[-1]
     tr = [e["text"] for e in h.events if e["type"] == "transcript"]
     check("ASR language prefix stripped", tr == ["做个开心的表情"], tr)
-    check("badge_show called: a card on the screen", h.shown == [{"kind": "card", "title": "Happy", "text": ":)"}], h.shown)
+    check("badge_show called: a screen with its text", h.shown == [{"kind": "screen", "title": "Happy", "rows": [{"k": "text", "text": ":)", "lines": 2}]}], h.shown)
     check("successful action with an acknowledgement: no second LLM call (fast path)",
           m.get("fast_path") == "llm" and m["tools"][0]["ok"] and "开心" in m["reply"]
           and len(fake["llm_requests"]) - n0 == 1, m)
@@ -180,13 +180,13 @@ async def e2e():
     fake["silent_tools"] = False
     m = h.metrics[-1]
     check("silent action tool: the model words the reply in a second round (no canned sentence)",
-          not m.get("fast_path") and len(fake["llm_requests"]) - n0 == 2 and m["reply"] == "On the badge: card.", m)
+          not m.get("fast_path") and len(fake["llm_requests"]) - n0 == 2 and m["reply"] == "On the badge: a screen 'Happy' (text).", m)
 
     print("English input")
     h = await badge("--text", "make a happy face").run()
     m = h.metrics[-1]
     check("an English request is acknowledged in English",
-          h.shown == [{"kind": "card", "title": "Happy", "text": ":)"}] and m["reply"] == "Smiling now.", (h.shown, m.get("reply")))
+          h.shown == [{"kind": "screen", "title": "Happy", "rows": [{"k": "text", "text": ":)", "lines": 2}]}] and m["reply"] == "Smiling now.", (h.shown, m.get("reply")))
     req = fake["llm_requests"][-1]
     check("system prompt makes English the default", "English by default" in req["messages"][0]["content"])
 
@@ -196,8 +196,9 @@ async def e2e():
         caps = {"script"}
     r = await tools_execute(S(), "badge_show", "[0]")
     check("non-object arguments return an error instead of crashing", r["ok"] is False, r)
-    r = await tools_execute(S(), "badge_show", '{"kind": "fireworks"}')
-    check("a value that is not offered is rejected", r["ok"] is False and "not one of" in r["error"], r)
+    r = await tools_execute(S(), "badge_show", '{"rows": "fireworks"}')
+    check("arguments of the wrong shape are rejected before the tool runs",
+          r["ok"] is False and "rows must be a list" in r["error"], r)
     r = await tools_execute(S(), "badge_face", '{"mood": "happy"}')
     check("there is no mood tool: a face is an app", r["ok"] is False and "no such tool" in r["error"], r)
     r = await tools_execute(S(), "laser_on", '{"on": true}')

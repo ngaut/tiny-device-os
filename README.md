@@ -83,8 +83,8 @@ The badge runs one sandboxed Lua 5.4 script that can draw on the screen, play so
 to the badge being tilted or shaken, to Jarvis's phases and replies, run timers and talk to Jarvis.
 Ask Jarvis for a game or a clock to add an app to Kept. A follow-up edit modifies the verified revision of the open app. Each signed app lives in writable storage across restarts, and the one that ran last starts again at boot. `POST /api/script` (local admin) installs code as a Jarvis app the same way. Libraries in `badge_scripts/lib/` are kept on the badge too (sent
 when they change; `motion` reads the badge's pose for games), the system shell among them, which runs
-beside the script: Jarvis's `badge_show` tool puts a card, a countdown, a counter, a list or a
-progress bar on the badge at once, with no script. What a script may do through Jarvis (speak, start a
+beside the script: Jarvis's `badge_show` tool puts a screen it composes for the answer (rows of
+`ui` widgets, or a picture of shapes) on the badge at once, with no script. What a script may do through Jarvis (speak, start a
 conversation, the internet, new voice commands) is granted by the user (`server/jarvis/grants.py`).
 API and limits: `badge_scripts/README.md`.
 

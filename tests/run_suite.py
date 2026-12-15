@@ -78,8 +78,10 @@ JOBS = [
       if (ROOT / ".venv-flash").exists() else []),      # (the flash tool's own environment, when made)
     ("firmware_units", "quick", f"{PY} -m unittest tests.test_ws_send tests.test_physical_key tests.test_halo_mask"),
     ("badge_script", "quick", "bash firmware/common/badge_script/tests/run.sh"),
-    ("app_corpus", "quick", f"{PY} -m unittest tests.test_app_corpus"),     # badge_scripts/UX.md
+    ("app_corpus", "quick", f"{PY} -m unittest tests.test_app_corpus"),
+    ("log_check", "quick", f"{PY} -m unittest tests.test_log_check"),     # badge_scripts/UX.md
     ("templates", "quick", f"{PY} -m unittest tests.test_templates"),
+    ("data_apps", "quick", f"{PY} -m unittest tests.test_data_apps"),
     ("writer_api", "quick", f"{PY} -m unittest tests.test_writer_api"),
     ("writer_replay", "quick", f"{PY} -m unittest tests.test_writer_tape && {PY} scripts/writer_replay.py --seed"),
     ("app_data_store", "quick", "bash firmware/ear-voice/tests/host/run_app_data_store.sh"),
@@ -155,6 +157,8 @@ CHANGED = [
     ("tests/run_suite.py", ("suite_map", "review_rules")),
     ("tests/run_all.sh", ("suite_map",)),
     ("tests/apps/*.lua", ("app_corpus",)),
+    ("scripts/log_check.py", ("log_check",)),
+    ("tests/test_log_check.py", ("log_check",)),
     ("tests/fixtures/touches/*.json", ("recorded_touches",)),
     ("tests/fixtures/xiangqi_full.lua", ("xiangqi_touch", "recorded_touches")),
     ("tests/fixtures/xiangqi.lua", ("chess_app",)),
@@ -164,6 +168,7 @@ CHANGED = [
     ("tests/appkit_drag.lua", ("appkit_drag",)),
     ("tests/writer_tape/*.jsonl", ("writer_replay",)),
     ("badge_scripts/templates/*.lua", ("templates", "release_inputs", "cloud")),
+    ("tests/screen_lib.lua", ("data_apps",)),
     ("tests/check_usb_owner.py", ()),                  # run by hand against a real badge
     ("tests/studio_browser_smoke.py", ()),             # run by hand with Chrome
     # the badge tools (scripts/badge.py and the modules it runs)

@@ -32,12 +32,18 @@ successful launch enables startup again). Reconnecting can restore a missing lib
 
 What Jarvis puts on the screen climbs a ladder, the cheapest step that fits first:
 
-1. **A card** shown now (`badge_show`: a note, a countdown, a counter, a list, progress): the shell
-   draws it, nothing is installed.
-2. **A ready-made app** (`badge_template`): a finished app in `templates/` (timer, checklist, counter,
-   flashcards) whose parameters the model chooses. It is a Kept app at once, about a second, with no
-   code written and no permission; later edits go through `badge_program` like any app's.
-3. **A program the model writes** (`badge_program`), for everything else (below).
+1. **A screen** shown now (`badge_show`): data Jarvis composes for the answer, a page of `ui` rows
+   (text, a big value, stats, a list, a ring, a bar, a chart, dots, a countdown) or a picture of
+   shapes on the whole round screen. The shell draws it with `lib/screen.lua`; nothing is installed.
+2. **A data app** (`badge_app`): a screen with state the model writes as data: `{expressions}` in its
+   texts, buttons, checklists and choices that change the state, rows shown only when an expression
+   holds, names that start again each day. Jarvis writes it into an ordinary Kept app that carries
+   `screen.lua` and keeps its state in its store, in about a second with no code written; a change
+   is the app's data again (it keeps its name and what it saved), and "keep it" makes a shown screen
+   one. Counters, checklists, water and habit logs, score keepers and calculators are data apps.
+3. **A ready-made app** (`badge_template`): a timer or flashcards, whose parameters the model chooses.
+4. **A program the model writes** (`badge_program`), for games, animation, motion and anything else
+   with behaviour of its own (below).
 
 Ask Jarvis for a badge behaviour ("a ball I roll by tilting the badge", "让徽章在你说话
 的时候显示爱心"). It calls its `badge_program` tool: Jarvis's LLM (`[llm]` in `config.toml`)
@@ -206,11 +212,11 @@ Other libraries still sync through Jarvis using a serialized storage worker. Fil
 
 ### Widgets, text and motion
 
-"Show a 25-minute countdown" needs no program at all: Jarvis's `badge_show` tool sends the widget to
-the shell (`shell_msg`) and it shows at once (a tap closes one; a countdown rings, can have Jarvis say
-something, and tells Jarvis `widget_done`; while an app holds the screen, an answer (a card or a list)
-covers it until tapped or timed out, and lasting status (a countdown, counter or progress) is one line
-over it, moved below the breathing glow while Jarvis is active). While Jarvis is active the glow tells
+"Show a 25-minute countdown" needs no program at all: Jarvis's `badge_show` tool sends the screen to
+the shell (`shell_msg`), checked field by field (`server/jarvis/scripts/screens.py`), and it shows at
+once (a tap closes one; a countdown rings, can have Jarvis say something, and tells Jarvis
+`widget_done`; while an app holds the screen, an answer covers it until tapped or timed out, and a
+countdown is one line over it, moved below the breathing glow while Jarvis is active). While Jarvis is active the glow tells
 its state apart (listening cyan and calm, thinking violet and quick, speaking warm), and the shell
 captions what was heard and what Jarvis says, over apps too, so a turn reads with the sound off. A program written for the badge only needs to do what the widgets cannot.
 
