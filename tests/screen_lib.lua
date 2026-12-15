@@ -204,6 +204,37 @@ eq(again.left_running, false, 'a timer waits while its app is closed')
 local one = S.load({state = {}, rows = {{k = 'cards', key = 'deck', items = {{'A', 'a'}}, show = 'S', known = 'K', again = 'A'}}})
 eq(one.deck_at .. '/' .. one.deck_total .. ' ' .. tostring(one.deck_done), '1/1 false', 'the cards changed: dealt afresh')
 
+-- ---------------------------------------------------------------- days kept (history)
+kept = {}
+local hdef = {state = {glasses = 0, goal = 2}, daily = {'glasses'}, history = {glasses = 3},
+              rows = {{k = 'chart', history = 'glasses'}, {k = 'dots', when = 'glasses >= goal'},
+                      {k = 'buttons', items = {{label = '+', ['do'] = {{add = 'glasses'}}}}}}}
+S.app(hdef)
+s = app.init()
+local today
+local function day(d) today = d app.update(s, {type = 'day', ok = true, value = {year = 2026, month = 12, day = d}}, fx) end
+-- (on the badge each tap asks the day and the answer comes at once: the same day, after each tap)
+local function plus(n) for _ = 1, n do tapdef(hdef, '+', s) day(today) end end
+day(10) plus(2)              -- the 10th: 2
+day(11) plus(1)              -- the 11th: 1
+day(12) plus(3)              -- the 12th: 3
+day(13)                      -- the 13th: nothing yet
+eq(kept['.h'], '2026-12-10 2\n2026-12-11 1\n2026-12-12 3', 'each day that ended is kept, before the reset')
+eq(s.glasses, 0, 'and the new day starts afresh')
+eq(s.glasses_yesterday, 3, 'name_yesterday: the last day kept')
+plus(1)
+day(14)                      -- three days kept at most: the 10th goes
+eq(kept['.h'], '2026-12-11 1\n2026-12-12 3\n2026-12-13 1', 'only as many days as history keeps')
+plus(2)
+local p = app.view(s)
+local chart = p.rows[1][1]
+eq(table.concat(chart.values, ','), '1,3,1,2', 'the chart: the days kept, and today last')
+eq(table.concat(chart.labels, ','), '11,12,13,14', 'labelled by the day of the month')
+local marks = {}
+for i, m in ipairs(p.rows[2][1]) do marks[i] = tostring(m) end
+eq(table.concat(marks, ','), 'false,true,false,true', 'dots: on each day kept, and today, did it hold?')
+eq(#S.load(hdef)['.h'], 3, 'the days kept come back from the store')
+
 -- ---------------------------------------------------------------- a screen and a picture
 local tree, taps = S.page({title = 'Hi', rows = {{k = 'text', text = 'Hello {x}'}, {k = 'ring', fraction = 0.5, text = '50%'}}})
 eq(tree.rows[2][1], 'Hello {x}', 'a screen has no state')

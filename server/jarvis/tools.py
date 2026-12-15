@@ -141,6 +141,10 @@ SPECS = {
                                   "number or true/false; a timer is one of these (its seconds)"},
                         "daily": {"type": "array", "items": {"type": "string"}, "description": "names (and checklist or "
                                   "deck keys) that start again each day"},
+                        "history": {"type": "object", "description": "{name: days}: names in state kept day by day "
+                                    "(1 to 31 days), for a habit or a week: a row {\"dots\": \"minutes >= goal\"} shows "
+                                    "on which days an expression held, {\"chart\": \"minutes\"} the days' values, today "
+                                    "last; name_yesterday reads the last day"},
                         "timers": {"type": "object", "description": "{name: {then: [actions]}}: a number in state that "
                                    "counts its seconds down while it runs; {start: name}, {pause: name} run it; it is "
                                    "name_running while it runs, and does then at 0"},

@@ -335,6 +335,14 @@ def state_of(app, data):
                        r["key"] + "_done": at > total})
     for t in app.get("timers") or {}:
         st[t + "_running"] = False                  # (a timer waits while its app is closed)
+    names = sorted(app.get("history") or {})
+    last = (str(data.get(".h") or "").strip().split("\n") or [""])[-1].split()[1:]
+    for i, h in enumerate(names):                    # (screen.lua's .h: "YYYY-MM-DD v1 v2 ...", sorted names)
+        v = last[i] if i < len(last) else None
+        st[h + "_yesterday"] = (v == "true" if v in ("true", "false") else
+                                (float(v) if v and re.fullmatch(r"-?\d+(\.\d+)?", v) else (app.get("state") or {}).get(h)))
+        if isinstance(st[h + "_yesterday"], float) and st[h + "_yesterday"].is_integer():
+            st[h + "_yesterday"] = int(st[h + "_yesterday"])
     return st
 
 
@@ -358,23 +366,23 @@ SOUNDS = ("tick", "ok", "win", "chime", "beep", "error", "lose", "alarm")
 NAME = re.compile(r"[a-z][a-z0-9_]{0,23}")
 
 
-def derived(lists=(), decks=(), timers=()):
+def derived(lists=(), decks=(), timers=(), histories=()):
     """The names an app's expressions read beside its state (screen.lua's derive)."""
     return ({f"{k}_{x}" for k in lists for x in ("done", "total")}
             | {f"{k}_{x}" for k in decks for x in ("at", "total", "known", "done")}
-            | {f"{t}_running" for t in timers})
+            | {f"{t}_running" for t in timers} | {f"{h}_yesterday" for h in histories})
 
 
 class _Rules:
     """What rows may hold: a screen's (no state), or a data app's (its names: what its expressions read)."""
 
-    def __init__(self, app=False, numbers=(), flags=(), lists=(), decks=(), timers=()):
+    def __init__(self, app=False, numbers=(), flags=(), lists=(), decks=(), timers=(), histories=()):
         self.app, self.numbers, self.flags, self.lists = app, set(numbers), set(flags), set(lists)
-        self.decks, self.timers = set(decks), set(timers)
+        self.decks, self.timers, self.histories = set(decks), set(timers), set(histories)
 
     @property
     def names(self):
-        return self.numbers | self.flags | derived(self.lists, self.decks, self.timers)
+        return self.numbers | self.flags | derived(self.lists, self.decks, self.timers, self.histories)
 
     def expr(self, src, what):
         if isinstance(src, bool) or isinstance(src, (int, float)):
@@ -499,6 +507,21 @@ def row_of(r, i, rules):
         if k == "ring" and r.get("text") is not None:
             out["text"] = rules.live(r["text"], f"{what} text", 10)
         return out, 84 if k == "ring" else 10
+    if k == "chart" and isinstance(v, str) and rules.app:           # the days a name keeps (history), today last
+        if v not in rules.histories:
+            raise ValueError(f"{what}: a chart of days names a name the app keeps in history "
+                             f"({', '.join(sorted(rules.histories)) or 'it keeps none'})")
+        if r.get("labels") is not None:
+            raise ValueError(f"{what}: a chart of days labels itself (the day of the month)")
+        out["history"] = v
+        if r.get("line") is True:
+            out["kind"] = "line"
+        return out, 70
+    if k == "dots" and isinstance(v, str) and rules.app:            # each day kept, and today: does it hold?
+        if not rules.histories:
+            raise ValueError(f"{what}: dots of days need history (the names the app keeps day by day)")
+        out["when"] = rules.expr(v, what)
+        return out, 20
     if k == "chart":
         if not isinstance(v, list) or not 2 <= len(v) <= 31:
             raise ValueError(f"{what} is a list of 2 to 31 numbers")
@@ -626,7 +649,7 @@ def app_of(args):
     """A data app's definition, checked and normalized (raises ValueError saying what to change)."""
     if not isinstance(args, dict):
         raise ValueError("an app is an object: {title, state, daily, rows} or {title, picture}")
-    a = _head(args, {"state", "daily", "timers"})
+    a = _head(args, {"state", "daily", "timers", "history"})
     state = args.get("state") or {}
     if not isinstance(state, dict) or len(state) > 16:
         raise ValueError("state is an object of up to 16 names, each a number or true/false: {\"count\": 0}")
@@ -653,10 +676,17 @@ def app_of(args):
     if not isinstance(timers, dict) or any(t not in numbers for t in timers):
         raise ValueError("timers: {name: {then: [actions]}}, each name a number in state (its seconds), which "
                          "counts down while it runs; {start: name} and {pause: name} run it; clock(name) shows it")
-    rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], lists, decks, timers)
-    clash = derived(lists, decks, timers) & set(state)
+    history = args.get("history") or {}
+    if (not isinstance(history, dict) or any(h not in state for h in history)
+            or any(isinstance(d, bool) or not isinstance(d, int) or not 1 <= d <= 31 for d in history.values())):
+        raise ValueError("history: {name: days}: names in state to keep day by day, 1 to 31 days each (a chart or "
+                         "dots row then shows them; name_yesterday reads the last day)")
+    rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], lists, decks, timers, history)
+    clash = derived(lists, decks, timers, history) & set(state)
     if clash:
         raise ValueError(f"state: {', '.join(sorted(clash))} is a checklist's, deck's or timer's own name")
+    if history:
+        a["history"] = dict(history)
     if timers:
         a["timers"] = {}
         for t, spec in timers.items():
@@ -692,7 +722,8 @@ def app_of(args):
         raise ValueError(f"too much for one screen (about {used} px of {room}): leave rows out or make them "
                          "shorter (a ring takes 84 px, a big value 56, buttons or two choices 44, a text line 22)")
     kept = sum(len(n) + 12 for n in state) + sum(sum(len(x.encode()) + 1 for x in r["items"]) + len(r["key"]) + 3
-                                                 for r in out if r["k"] == "checks")
+                                                 for r in out if r["k"] == "checks") \
+        + max(history.values(), default=0) * (11 + 12 * len(history))
     if kept > 3500:
         raise ValueError(f"its state is too big to keep on the badge ({kept} of 3500 bytes): fewer or shorter items")
     a["rows"] = out

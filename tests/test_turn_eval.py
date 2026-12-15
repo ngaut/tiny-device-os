@@ -26,6 +26,9 @@ RIGHT = {
         {"cards": [["apple", "苹果"], ["cat", "猫"]], "key": "deck", "show": "看答案", "known": "记住了", "again": "再来"}]})]),
     "tea timer": ("", [call("badge_app", action="create", title="Tea", app={"state": {"left": 180}, "timers": {"left": {}},
                                                                            "rows": [{"big": "{clock(left)}"}]})]),
+    "habit week": ("", [call("badge_app", action="create", title="Meditate", app={
+        "state": {"done": False}, "daily": ["done"], "history": {"done": 7},
+        "rows": [{"dots": "done"}, {"buttons": [{"label": "Done", "do": [{"set": "done", "to": True}]}]}]})]),
     "plain reminder": ("", [call("standing_add", say="Time for your pills", daily="21:00")]),
     "watch water": ("", [call("standing_add", say="{glasses} of {goal} glasses", daily="21:00", app="Water",
                               **{"if": "glasses < goal"})]),
@@ -46,6 +49,8 @@ WRONG = {
     "flashcards zh": ("", [call("badge_app", action="create", title="单词", app={"rows": [
         {"cards": [["apple", "苹果"]], "key": "deck", "show": "Show", "known": "Known", "again": "Again"}]})]),
     "tea timer": ("", [call("badge_program", action="create", request="a tea timer")]),
+    "habit week": ("", [call("badge_app", action="create", title="Meditate", app={"state": {"done": False},
+                                                                                 "rows": [{"dots": [True, False]}]})]),
     "plain reminder": ("", [call("standing_add", instruction="Remind me to take my pills", daily="21:00")]),
     "watch water": ("", [call("standing_add", say="{cups} cups", daily="21:00", app="Water", **{"if": "glasses < goal"})]),
     "change water goal": ("", [call("badge_program", action="edit", request="goal 10")]),

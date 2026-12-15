@@ -168,7 +168,22 @@ function S.page(def, st, countdown)
         out[#out + 1] = ui.ring(math.max(0, math.min(1, num(S.eval(r.fraction, st or {})))), S.fmt(r.text or '', st),
           {color = r.color})
       elseif k == 'bar' then out[#out + 1] = ui.bar(math.max(0, math.min(1, num(S.eval(r.fraction, st or {})))), {color = r.color})
+      elseif k == 'chart' and r.history then              -- (the days kept, today last)
+        local values, labels = {}, {}
+        for _, d in ipairs(st['.h']) do values[#values + 1] = num(d.v[r.history]) labels[#labels + 1] = d.day:sub(9) end
+        values[#values + 1], labels[#labels + 1] = num(st[r.history]), (store.get('.day') or ''):sub(9)
+        out[#out + 1] = ui.chart{values = values, labels = labels, kind = r.kind}
       elseif k == 'chart' then out[#out + 1] = ui.chart{values = r.values, labels = r.labels, kind = r.kind}
+      elseif k == 'dots' and r.when then                  -- (each day kept, and today: does it hold?)
+        local marks = {}
+        for _, d in ipairs(st['.h']) do
+          local day = setmetatable({}, {__index = function(_, name) local v = d.v[name] if v == nil then v = st[name] end return v end})
+          local v = S.eval(r.when, day)
+          marks[#marks + 1] = v ~= false and v ~= nil
+        end
+        local v = S.eval(r.when, st)
+        marks[#marks + 1] = v ~= false and v ~= nil
+        out[#out + 1] = ui.dots(marks)
       elseif k == 'dots' then out[#out + 1] = ui.dots(r.marks)
       elseif k == 'countdown' then out[#out + 1] = countdown(r)
       elseif k == 'buttons' then
@@ -240,6 +255,52 @@ local function derive(def, st)
     end
   end
   for name in pairs(def.timers or {}) do st[name .. '_running'] = st['.run'][name] or false end
+  local last = st['.h'] and st['.h'][#st['.h']]
+  for name in pairs(def.history or {}) do
+    local v = last and last.v[name]
+    if v == nil then v = def.state[name] end
+    st[name .. '_yesterday'] = v
+  end
+end
+-- The days kept (history: {name = days}): each a line "YYYY-MM-DD v1 v2 ..." in the store's .h, the
+-- names in their sorted order, the oldest first, as many as the most days any name keeps.
+local function kept_names(def)
+  local names = {}
+  for name in pairs(def.history or {}) do names[#names + 1] = name end
+  table.sort(names)
+  return names
+end
+local function days_of(def, text)
+  local names, out = kept_names(def), {}
+  for line in (text or ''):gmatch('[^\n]+') do
+    local day, rest = line:match('^(%d%d%d%d%-%d%d%-%d%d) ?(.*)$')
+    if day then
+      local d, i = {day = day, v = {}}, 0
+      for x in rest:gmatch('%S+') do i = i + 1 if names[i] then d.v[names[i]] = decode(x, nil) end end
+      out[#out + 1] = d
+    end
+  end
+  return out
+end
+-- The day that ended (`day`, as the store kept it) joins the days kept, before a new day resets them.
+function S.record(def, st, day)
+  if not def.history or not day then return end
+  local names, keep, line = kept_names(def), 0, {day}
+  for _, name in ipairs(names) do
+    keep = math.max(keep, def.history[name])
+    line[#line + 1] = tostring(st[name])
+  end
+  local days = st['.h']
+  if days[#days] and days[#days].day == day then table.remove(days) end
+  days[#days + 1] = days_of(def, table.concat(line, ' '))[1]
+  while #days > keep do table.remove(days, 1) end
+  local lines = {}
+  for _, d in ipairs(days) do
+    local l = {d.day}
+    for _, name in ipairs(names) do l[#l + 1] = tostring(d.v[name]) end
+    lines[#lines + 1] = table.concat(l, ' ')
+  end
+  store.set('.h', table.concat(lines, '\n'))
 end
 local function keyed(def, kind)
   local out = {}
@@ -282,6 +343,7 @@ function S.load(def, since)
   end
   for key, r in pairs(keyed(def, 'cards')) do st[key] = deck_of(store.get(key), #r.items) end
   st['.run'] = {}                                             -- (a timer waits while its app is closed)
+  st['.h'] = days_of(def, store.get('.h'))
   derive(def, st)
   return st
 end
@@ -359,7 +421,7 @@ end
 -- A data app: ui.app over def (screens.py's), its state kept in the store; since: S.load's.
 function S.app(def, since)
   local changed, taps, last = {}, {}, nil
-  local function ask_day(fx) if def.daily then fx.clock('day') end end      -- (changed: since the last answer)
+  local function ask_day(fx) if def.daily or def.history then fx.clock('day') end end   -- (changed: since the last answer)
   -- Running timers count down; one that reaches 0 stops, is kept, and does its then.
   local function count(st, at, fx)
     local dt = last and (at - last) / 1000 or 0
@@ -397,7 +459,10 @@ function S.app(def, since)
         if not e.ok then return end
         local today = ('%04d-%02d-%02d'):format(e.value.year, e.value.month, e.value.day)
         if store.get('.day') ~= today then
-          if store.get('.day') then S.new_day(def, st, changed) end
+          if store.get('.day') then
+            S.record(def, st, store.get('.day'))
+            S.new_day(def, st, changed)
+          end
           store.set('.day', today)
         end
         changed = {}

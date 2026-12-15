@@ -41,7 +41,8 @@ What Jarvis puts on the screen climbs a ladder, the cheapest step that fits firs
    `screen.lua` and keeps its state in its store, in about a second with no code written; a change
    is the app's data again (it keeps its name and what it saved), and "keep it" makes a shown screen
    one. Counters, checklists, timers (a state number counting down), flashcards (a `cards` row with the
-   model's own button words), water and habit logs, score keepers and calculators are data apps.
+   model's own button words), water and habit logs (`history` keeps a name day by day: a `dots` row shows on
+   which days an expression held, a `chart` row the days' values), score keepers and calculators are data apps.
 3. **A program the model writes** (`badge_program`), for games, animation, motion and anything else
    with behaviour of its own (below).
 

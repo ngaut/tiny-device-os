@@ -64,6 +64,11 @@ APPS = {
          "show": "看答案", "known": "记住了", "again": "再来"},
         {"big": "全部记住了", "if": "deck_done"},
         {"buttons": [{"label": "重新开始", "main": True, "do": [{"reset": ["deck"]}]}], "if": "deck_done"}]},
+    "Meditate": {"title": "Meditate", "state": {"minutes": 0, "goal": 10}, "daily": ["minutes"],
+                 "history": {"minutes": 7}, "rows": [
+        {"dots": "minutes >= goal"},
+        {"chart": "minutes"},
+        {"buttons": [{"label": "+5 ({minutes})", "main": True, "do": [{"add": "minutes", "by": 5}]}]}]},
     "Joke": {"title": "A joke", "rows": [{"text": "Why do programmers prefer dark mode? Because light attracts "
                                                   "bugs, and nobody wants more of those on a Monday morning."}]},
 }
@@ -210,6 +215,9 @@ class Apps(unittest.TestCase):
             "is .then: .actions..": {**ok, "timers": {"n": {"after": []}}},
             "each .front, back.": {**ok, "rows": [{"cards": [["only"]], "key": "d", "show": "a", "known": "b", "again": "c"}]},
             "show: its button's words": {**ok, "rows": [{"cards": [["a", "b"]], "key": "d", "known": "b", "again": "c"}]},
+            "history: .name: days.": {**ok, "history": {"n": 40}},
+            "a chart of days names a name the app keeps": {**ok, "history": {"n": 7}, "rows": [{"chart": "on"}]},
+            "dots of days need history": {**ok, "rows": [{"dots": "n > 1"}]},
             "each item once": {"rows": [{"checks": ["a", "a"], "key": "l"}]},
             "set names the number": {**ok, "rows": [{"choices": ["a", "b"], "set": "on"}]},
             "one number for each label": {**ok, "rows": [{"choices": ["a", "b"], "set": "n", "values": [1]}]},
@@ -367,6 +375,9 @@ class Watching(unittest.IsolatedAsyncioTestCase):
                "rows": [{"checks": ["Bed", "Cat", "Plants"], "key": "chores"}]}
         st = S.state_of(app, {"glasses": "3", "on": "true", "pace": "2.25", "chores": "Cat\nPlants\nGone"})
         self.assertEqual(st, {"glasses": 3, "goal": 8, "on": True, "pace": 2.25, "chores_done": 2, "chores_total": 3})
+        kept = {"state": {"glasses": 0, "goal": 8}, "history": {"glasses": 7, "goal": 7}, "rows": []}
+        self.assertEqual(S.state_of(kept, {".h": "2026-12-13 5 8\n2026-12-14 9 8", "glasses": "2"}),
+                         {"glasses": 2, "goal": 8, "glasses_yesterday": 9, "goal_yesterday": 8})
         deck = {"state": {"left": 60}, "timers": {"left": {}}, "rows": [{"cards": [["a", "b"], ["c", "d"]], "key": "deck"}]}
         self.assertEqual(S.state_of(deck, {"deck": "2,1,0|2,1", "left": "12.5"}),
                          {"left": 12.5, "left_running": False, "deck_at": 2, "deck_total": 2, "deck_known": 1, "deck_done": False})

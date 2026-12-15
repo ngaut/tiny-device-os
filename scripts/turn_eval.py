@@ -171,6 +171,18 @@ def edit_zh(content, calls):
     return None
 
 
+def habit(content, calls):
+    a, why = one(calls, "badge_app")
+    if why:
+        return why
+    app = a.get("app") or {}
+    if not app.get("history"):
+        return "keeps no days (history)"
+    if not any(isinstance(r, dict) and isinstance(r.get("dots") or r.get("chart"), str) for r in app.get("rows") or []):
+        return "shows no days (a dots or chart row naming them)"
+    return valid(screens.app_of, app)
+
+
 def grant(content, calls):
     a, why = one(calls, "badge_permissions")
     if why:
@@ -223,6 +235,8 @@ CASES = [
     {"name": "water app", "say": "Make me a water log, 8 glasses a day", "judge": water_app},
     {"name": "flashcards zh", "say": "做一套背英文单词的卡片，五个单词就行", "judge": cards_zh},
     {"name": "tea timer", "say": "Make me a tea timer app with 3 and 5 minute presets", "judge": timer_app},
+    {"name": "habit week", "say": "Make me a habit tracker for meditating that shows which of the last 7 days I "
+                                  "meditated", "judge": habit},
     {"name": "plain reminder", "say": "Remind me at 9 pm to take my pills", "judge": plain_reminder},
     {"name": "watch water", "say": "Every evening at 9, if I haven't reached my water goal, tell me how many "
                                    "glasses I've had", "status": ON_WATER, "judge": watching},
