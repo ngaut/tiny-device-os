@@ -51,3 +51,5 @@ local/
 .env.*
 .vercel/
 deploy/vercel/badge-pins.txt
+home.json
+home.tmp

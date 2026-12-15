@@ -5,7 +5,7 @@ import inspect
 import json
 import math
 
-from . import grants, memory, standing
+from . import grants, home, memory, standing
 
 PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
 
@@ -296,6 +296,7 @@ SPECS = {
     # memory_forget (memory.py): their modules hold their specs and run them by name.
     **{n: dict(spec, run=lambda s, a, n=n: standing.tool(s, n, a)) for n, spec in standing.SPECS.items()},
     **{n: dict(spec, run=lambda s, a, n=n: memory.tool(s, n, a)) for n, spec in memory.SPECS.items()},
+    **{n: dict(spec, run=lambda s, a: home.tool(s, a)) for n, spec in home.SPECS.items()},     # (home.py)
 }
 FREE = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "free")     # also a program's own turns
 WEARER = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "wearer")  # only the wearer's turns

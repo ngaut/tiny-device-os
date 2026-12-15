@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from pathlib import Path
 
 # The characters the badge's font draws: generated from the actual font cmap/bitmaps, never a list of
@@ -309,9 +310,20 @@ def fill(text, state):
     return re.sub(r"\{(.*?)\}", lambda m: text_of(evaluate(m.group(1), state)), text)
 
 
-def state_of(app, data):
+def state_of(app, data, today=None):
     """A data app's state as its expressions read it, from what it saved (the badge's data@: {key: text},
-    decoded as screen.lua decodes it): its names, and key_done / key_total for each checklist."""
+    decoded as screen.lua decodes it): its names, and key_done / key_total for each checklist. Saved on
+    an earlier day than today ("YYYY-MM-DD", the Mac's by default) and not opened since, its daily names
+    are read as they start, and the saved day as the last day kept: as screen.lua will on opening."""
+    today = today or time.strftime("%Y-%m-%d")
+    if data.get(".day") and data[".day"] != today and app.get("daily"):
+        data = dict(data)
+        kept = sorted(app.get("history") or {})
+        if kept:                                     # (S.record: the day that ended joins the days kept)
+            line = " ".join([data[".day"]] + [str(data.get(h, (app.get("state") or {}).get(h))).lower() for h in kept])
+            data[".h"] = (str(data.get(".h") or "").strip() + "\n" + line).strip()
+        for name in app["daily"]:
+            data.pop(name, None)
     st = {}
     for name, first in (app.get("state") or {}).items():
         v = data.get(name)

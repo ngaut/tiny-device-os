@@ -392,6 +392,8 @@ def activity(sess, ctx, state):
     sess.script_status = sess.script_error = None
     if note == "parked":
         _events(ctx).appendleft({"name": "home", "data": None, "t": time.strftime("%H:%M:%S")})
+        from .. import home
+        home.later(ctx, sess, "home")                    # (back Home: what an app line reads may have changed)
     elif h and note in ("", "generated"):
         code = revision_source(ctx, sess) or ""
         if sha(code) == h:
@@ -499,6 +501,8 @@ def handle(sess, ctx, m):
             sess.shell_up.set()
             log.info("badge: shell running")
             widgets.reshow(sess)
+            from .. import home
+            home.later(ctx, sess, "shell")
         else:
             log.info("badge: script event %s %s", ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])

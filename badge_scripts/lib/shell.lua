@@ -180,7 +180,19 @@ local function surface()
   return 'face'
 end
 
+-- Home's lines (badge_home): kept in the shell's store, drawn above the face. A new one never wakes
+-- the screen: it shows the next time Home does.
+local home_lines = G.home_of(store.get('home')) or {}
 rt.on('message',function(d)
+  if type(d)=='table' and d.home~=nil and next(d)=='home' and next(d,'home')==nil then
+    local lines = G.home(d.home)
+    if lines then
+      home_lines = lines
+      store.set('home', lines[1] and G.home_saved(lines) or nil)
+      redraw()
+    end
+    return
+  end
   used(true)
   if type(d)=='table' and type(d.caption)=='string' then   -- Jarvis at work (writing an app): "" ends it
     if d.caption=='' then captions.drop() else captions.say(d.caption,CYAN,60000) end
@@ -517,6 +529,7 @@ local function face_frame(dt,m)
   st.mood, st.phase, st.level, st.t, st.dt = m, phase, voice_level(), now(), dt or 33
   frames = frames + 1
   C.add(ui.canvas{x = 60, y = 60, w = 240, h = 240, rev = frames, draw = function() face.draw(st, st.dt) end})
+  for i, l in ipairs(home_lines) do C.label(120, 14 + (i - 1) * 24, l.text, l.rgb, i == 1 and 20 or 16, 220) end
   captions.face(stage)
 end
 

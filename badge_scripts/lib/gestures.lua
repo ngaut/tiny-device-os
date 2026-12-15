@@ -339,4 +339,35 @@ function G.status(t)
   return {}
 end
 
+
+-- Home's lines: what Jarvis put there (badge_home), filled on the Mac. G.home(d) keeps the good ones of
+-- a message's {home = {{text, rgb}}}: at most 2, each a short text and a colour; nil when d is not a
+-- list. G.home_saved / G.home_of: the shell's store form ("rrggbb text" a line), so they show offline.
+G.HOME_LINES, G.HOME_BYTES = 2, 96
+function G.home(d)
+  if type(d) ~= 'table' then return nil end
+  local out = {}
+  for _, l in ipairs(d) do
+    if #out < G.HOME_LINES and type(l) == 'table' and type(l.text) == 'string' and l.text ~= ''
+       and #l.text <= G.HOME_BYTES and not l.text:find('[\r\n]') then
+      local rgb = math.tointeger(l.rgb)
+      out[#out + 1] = {text = l.text, rgb = rgb and rgb >= 0 and rgb <= 0xffffff and rgb or 0xffffff}
+    end
+  end
+  return out
+end
+function G.home_saved(lines)
+  local out = {}
+  for _, l in ipairs(lines) do out[#out + 1] = ('%06x %s'):format(l.rgb, l.text) end
+  return table.concat(out, '\n')
+end
+function G.home_of(text)
+  local out = {}
+  for line in (text or ''):gmatch('[^\n]+') do
+    local rgb, t = line:match('^(%x%x%x%x%x%x) (.+)$')
+    if rgb then out[#out + 1] = {text = t, rgb = tonumber(rgb, 16)} end
+  end
+  return G.home(out)
+end
+
 return G

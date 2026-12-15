@@ -279,4 +279,17 @@ o = offer{resting = true, since = 0}
 o = offer{since = o.since, at = 100000 + 2000}
 check(not o.offer and o.since == 100000 + 2000, 'woken after a rest, the minute starts again')
 
+
+-- ---------------------------------------------------------------- Home's lines (badge_home)
+local lines = G.home({{text = 'Water 3/8', rgb = 0x00ffff}, {text = 'Pills at 9 pm'}, {text = 'a third'}})
+check(#lines == 2, 'two lines at most')
+check(lines[1].rgb == 0x00ffff and lines[2].rgb == 0xffffff, 'a colour, or white')
+check(#G.home({{text = 'two\nlines'}, {text = ''}, {text = ('x'):rep(G.HOME_BYTES + 1)}, 'junk'}) == 0, 'bad lines are left out')
+check(G.home('junk') == nil, 'not a list: not lines')
+check(#G.home({}) == 0, 'an empty list clears Home')
+local saved = G.home_saved(lines)
+check(saved == '00ffff Water 3/8\nffffff Pills at 9 pm', 'kept in the store as text')
+local back = G.home_of(saved)
+check(#back == 2 and back[1].text == 'Water 3/8' and back[2].rgb == 0xffffff, 'and read back after a restart')
+check(#G.home_of(nil) == 0, 'nothing kept: no lines')
 print('ok ' .. count)

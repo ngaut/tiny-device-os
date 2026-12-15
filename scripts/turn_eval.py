@@ -160,6 +160,30 @@ def drank(content, calls):
     return valid(screens.voice_ops, WATER, a["do"])
 
 
+def on_home(content, calls):
+    a, why = one(calls, "badge_home")
+    if why:
+        return why
+    lines = a.get("lines") or []
+    live = [x for x in lines if isinstance(x, dict) and "water" in str(x.get("app") or "").lower()]
+    if not live or not 1 <= len(lines) <= 2:
+        return f"no line from Water: {lines}"
+    names = set(WATER["state"])
+    for x in live:
+        srcs = re.findall(r"\{(.*?)\}", str(x.get("text") or ""))
+        if not srcs:
+            return f"a line from Water that reads nothing: {x}"
+        for src in srcs:
+            unknown = screens.expr_names(src, "text") - names
+            if unknown:
+                return f"reads {unknown}, not Water's"
+        rules = screens._Rules(True, sorted(names))
+        why = valid(rules.live, x.get("text"), "text", 22)
+        if why:
+            return why
+    return None
+
+
 def keep(content, calls):
     a, why = one(calls, "badge_app")
     return why or (None if a.get("action") == "keep" and a.get("title") else f"{a}")
@@ -255,6 +279,7 @@ CASES = [
                                    "glasses I've had", "status": ON_WATER, "judge": watching},
     {"name": "change water goal", "say": "Make the goal 10", "status": ON_WATER, "judge": change_goal},
     {"name": "drank two", "say": "I just drank two glasses", "status": ON_WATER, "judge": drank},
+    {"name": "water on home", "say": "Show my water on Home", "status": ON_WATER, "judge": on_home},
     {"name": "keep a screen", "say": "Keep it", "history": SHOWN, "judge": keep},
     {"name": "write a game", "say": "Make a game where I tilt the badge to dodge falling stars", "judge": game},
     {"name": "edit game zh", "say": "这个游戏太难了，改简单一点", "status": ON_GAME, "judge": edit_zh},

@@ -1224,6 +1224,17 @@ past the commands permission (runtime._own_change). It never becomes a tool the 
 (screens.voice_ops), and the values it returns reach the model only when the wearer lets Jarvis read
 that app. An exception wider than that one name lets any app hand the model tools unasked.
 
+### gen-33
+- paths: `server/jarvis/home.py`, `server/jarvis/scripts/install.py`, `badge_scripts/lib/shell.lua`, `badge_scripts/lib/gestures.lua`
+- tests: `tests/test_home.py`, `tests/shell_policy.lua`
+
+Home's lines are the model's (badge_home), filled on the Mac with no model turn, and only from a data
+app the wearer let Jarvis read (opening.state_by_title); a line it cannot read now is left out, never
+shown stale or guessed. They are filled again only when what they read may have changed: back Home
+(the kernel's "parked" activity, not a script status: it sends none on Home), the shell starting again,
+the day's change. The shell keeps them in its own store, and a message carrying only them never wakes
+the screen.
+
 ## check: the app check
 
 ### check-1

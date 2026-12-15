@@ -45,6 +45,9 @@ What Jarvis puts on the screen climbs a ladder, the cheapest step that fits firs
    which days an expression held, a `chart` row the days' values), score keepers and calculators are data apps.
    What the wearer says they did ("I drank two glasses", "stretching done") runs in the app as their taps
    would (`badge_app do`, through the app's own `change` command), opening it first if it is not on screen.
+   Home shows up to two lines above the face that Jarvis composes (`badge_home`): plain, or filled on the
+   Mac from a data app the wearer let it read, again on coming back Home and at the day's change; the
+   shell keeps them, so they show offline, and receiving them never wakes the screen.
 3. **A program the model writes** (`badge_program`), for games, animation, motion and anything else
    with behaviour of its own (below).
 
