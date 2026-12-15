@@ -15,5 +15,6 @@ void wake_word_feed(const int16_t *pcm, size_t count);
 void wake_word_cancel(void);
 void wake_word_report(void);
 /* Tuning over USB (badge.py wake-tune): the gain on WakeNet's input (x256), its threshold (x1000;
-   0: the model's), the gate on or off. Negative leaves one as it is. Returns the settings now. */
-void wake_word_tune(int gain_q8, int threshold_milli, int gate, int out[3]);
+   0: the model's), the gate (0 off, 1 the VAD and the room's floor, 2 the VAD alone) and its margin
+   over the room (x10; 0: WAKE_GATE_ABOVE). Negative leaves one as it is. Returns the settings now. */
+void wake_word_tune(int gain_q8, int threshold_milli, int gate, int above_x10, int out[4]);

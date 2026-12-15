@@ -1,4 +1,5 @@
 #include "wake_word.h"
+#include <math.h>
 #include "wake_session.h"
 #include "wake_gate.h"
 #include "wake_gain.h"
@@ -25,9 +26,12 @@ static const char *TAG = "wake_word";
 extern const uint8_t wake_model_start[] asm("_binary_wake_model_bin_start");
 static int16_t *ring;
 static atomic_uint wr, rd, dropped, frames, detections, elapsed_us, worst_us, mic_peak, chunks, skipped;
+static atomic_uint vad_chunks, loud_chunks, room_floor;      /* (the gate's two halves, for the log) */
 static atomic_bool ready, cancel_requested, follow_requested, follow_ended;
 static bool listening_test(void);
+/* gate_on: 1 the VAD and the room's floor (wake_gate_loud), 2 the VAD alone (as before), 0 no gate. */
 static atomic_int gain_q8 = 0, threshold_milli = 0, gate_on = 1, threshold_set = -1;   /* gain 0: automatic */
+static atomic_int above_x10 = 0;      /* the gate's margin over the room, in tenths (0: WAKE_GATE_ABOVE) */
 static TaskHandle_t task;
 static wake_allowed_fn allowed;
 static wake_trigger_fn trigger;
@@ -182,13 +186,21 @@ static void worker(void *arg)
         chunks++;
         if (!can || cancelled) {
             kept_n=0;
-            gate=(wake_gate_t){.shut=true};
+            gate=(wake_gate_t){.shut=true,.floor=gate.floor};       /* (the room stays learnt) */
         } else {
             bool heard=false;
+            int64_t sum=0;
             for (int i=0;i<n;i++) {
+                sum+=(int32_t)pcm[i]*pcm[i];
                 gate_pcm[gate_n++]=pcm[i];
                 if (gate_n==480) { gate_n=0; heard|=vad_process(gate_vad,gate_pcm,16000,30)==VAD_SPEECH; }
             }
+            gate.above=(float)above_x10/10.0f;
+            bool loud=wake_gate_loud(&gate,(float)sum/(float)n,(unsigned)(n/16));
+            room_floor=(unsigned)gate.floor;
+            if (heard) vad_chunks++;
+            if (loud) loud_chunks++;
+            if (gate_on==1) heard=heard && loud;
             int step=gate_on ? wake_gate_step(&gate,heard,(unsigned)(n/16)) : WAKE_GATE_RUN;
             if (step==WAKE_GATE_OPENED)
                 for (int k=0;k<kept_n;k++) feed[runs++]=kept+(size_t)((kept_at-kept_n+k+WAKE_GATE_KEEP)%WAKE_GATE_KEEP)*n;
@@ -233,12 +245,13 @@ bool wake_word_start(wake_allowed_fn a, wake_trigger_fn t)
     return true;
 }
 
-void wake_word_tune(int g, int t, int on, int out[3])
+void wake_word_tune(int g, int t, int on, int above, int out[4])
 {
     if (g == 0 || (g >= 64 && g <= 64 * 256)) gain_q8 = g;
     if (t >= 0 && t <= 999) threshold_milli = t;
-    if (on == 0 || on == 1) gate_on = on;
-    out[0] = gain_q8, out[1] = threshold_milli, out[2] = gate_on;
+    if (on >= 0 && on <= 2) gate_on = on;
+    if (above >= 0 && above <= 100) above_x10 = above;
+    out[0] = gain_q8, out[1] = threshold_milli, out[2] = gate_on, out[3] = above_x10;
 }
 
 #include "debug_voice.h"
@@ -248,7 +261,12 @@ void wake_word_report(void)
 {
     unsigned f=atomic_exchange(&frames,0), us=atomic_exchange(&elapsed_us,0);
     unsigned c=atomic_exchange(&chunks,0), quiet=atomic_exchange(&skipped,0);
-    ESP_LOGI(TAG,"ready=%d detections=%u dropped_samples=%u mean_us=%u max_us=%u mic_peak=%u resting=%u%%",
+    unsigned v=atomic_exchange(&vad_chunks,0), l=atomic_exchange(&loud_chunks,0), fl=room_floor;
+    /* resting: chunks WakeNet skipped; vad, loud: chunks each half of the gate heard sound in; floor: the
+       room's level, its RMS in dBFS */
+    ESP_LOGI(TAG,"ready=%d detections=%u dropped_samples=%u mean_us=%u max_us=%u mic_peak=%u resting=%u%% "
+             "vad=%u%% loud=%u%% floor=%ddBFS gate=%d",
              (int)ready,(unsigned)detections,(unsigned)dropped,f?us/f:0,
-             atomic_exchange(&worst_us,0),atomic_exchange(&mic_peak,0),c?quiet*100/c:0);
+             atomic_exchange(&worst_us,0),atomic_exchange(&mic_peak,0),c?quiet*100/c:0,
+             c?v*100/c:0,c?l*100/c:0,fl?(int)(10.0f*log10f((float)fl/(32768.0f*32768.0f))):-99,(int)gate_on);
 }

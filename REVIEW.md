@@ -987,10 +987,14 @@ record conversation text.
 - paths: `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_gate.h`, `firmware/ear-voice/main/wake_gain.h`, `firmware/ear-voice/main/debug_voice.c`, `scripts/wake_check.py`
 - tests: `tests/test_wake_word.py`, `firmware/ear-voice/tests/host/test_wake_gate.c`, `firmware/ear-voice/tests/host/test_wake_gain.c`
 
-WakeNet runs only while the gate's VAD hears sound, hearing first the 768 ms kept before it; the
-audio ring holds 4 s and the input gain is at most 4x. Check with `badge.py wake-check` and a
-`badge.py ui-install`: `dropped_samples` stays 0 and the 30 s `wake_word:` line shows `resting` near
-100% in quiet.
+WakeNet runs only while the gate's VAD hears sound that is also louder than the room (wake_gate_loud:
+the room's mean level, learnt from the chunks that are not loud), hearing first the 768 ms kept before
+it; the audio ring holds 4 s and the input gain is at most 4x. The VAD alone opened on a quiet room's
+noise a third to half of the time, each opening about 11% of a core. A change to the gate or its
+margin is checked with `badge.py wake-check --settings "gate vad" auto-gain` (soft and normal
+"Jarvis" heard as often as before, look-alikes no more) and on the badge's 30 s `wake_word:` line:
+`resting` near 100% in quiet, with `vad`, `loud` and `floor` saying which half shut it, and
+`dropped_samples` 0 after a `badge.py ui-install`.
 
 ### voice-14
 - paths: `firmware/ear-voice/main/wake_follow.h`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/voice.c`, `badge_scripts/lib/shell.lua`, `abi/kernel.toml`

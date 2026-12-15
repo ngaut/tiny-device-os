@@ -269,11 +269,12 @@ static void execute(uint8_t cid,cJSON *o)
             error(cid,"name: shake, tilt_left, tilt_right, tip_forward, tip_back or face_down");
         else reply(cid,"json","{}",2);
     } else if (!strcmp(op->valuestring,"wake.tune")) {        /* the wake detector's gain, threshold, gate */
-        int g=-1,t=-1,on=-1,now[3];
-        integer(o,"gain_q8",&g); integer(o,"threshold_milli",&t); integer(o,"gate",&on);
-        wake_word_tune(g,t,on,now);
-        char body[96];
-        int n=snprintf(body,sizeof body,"{\"gain_q8\":%d,\"threshold_milli\":%d,\"gate\":%d}",now[0],now[1],now[2]);
+        int g=-1,t=-1,on=-1,above=-1,now[4];
+        integer(o,"gain_q8",&g); integer(o,"threshold_milli",&t); integer(o,"gate",&on); integer(o,"above_x10",&above);
+        wake_word_tune(g,t,on,above,now);
+        char body[128];
+        int n=snprintf(body,sizeof body,"{\"gain_q8\":%d,\"threshold_milli\":%d,\"gate\":%d,\"above_x10\":%d}",
+                       now[0],now[1],now[2],now[3]);
         reply(cid,"json",body,n);
     } else if (!strcmp(op->valuestring,"mic.level")) {        /* a made-up microphone level for ms */
         int level,ms;

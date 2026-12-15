@@ -27,10 +27,15 @@ NEGATIVE = ["Travis, could you pass the salt?", "The service was nervous and jar
             "Is it raining in Paris?"]
 GAP_MS, LEAD_MS, NOISE_RMS = 2600, 1800, 180
 SETTINGS = {                                    # name: wake.tune fields (gain_q8 0: automatic)
-    "before": dict(gain_q8=256, threshold_milli=0),
-    "auto-gain": dict(gain_q8=0, threshold_milli=0),
-    "auto-gain 0.58": dict(gain_q8=0, threshold_milli=580),
-    "auto-gain 0.55": dict(gain_q8=0, threshold_milli=550),
+    "before": dict(gain_q8=256, threshold_milli=0, gate=2),
+    "auto-gain": dict(gain_q8=0, threshold_milli=0, gate=1, above_x10=0),     # (the firmware's default)
+    "auto-gain 0.58": dict(gain_q8=0, threshold_milli=580, gate=1, above_x10=0),
+    "auto-gain 0.55": dict(gain_q8=0, threshold_milli=550, gate=1, above_x10=0),
+    # the gate (wake_gate.h): the VAD alone, as before 2026-12-15, or with the room's floor at a margin
+    "gate vad": dict(gain_q8=0, threshold_milli=0, gate=2),
+    "gate room x1.5": dict(gain_q8=0, threshold_milli=0, gate=1, above_x10=15),
+    "gate room x2": dict(gain_q8=0, threshold_milli=0, gate=1, above_x10=20),
+    "gate room x3": dict(gain_q8=0, threshold_milli=0, gate=1, above_x10=30),
 }
 
 
