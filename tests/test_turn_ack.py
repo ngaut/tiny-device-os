@@ -81,7 +81,7 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
 
     async def run_case(self, *, preamble='', request='a clock', reset=False,
                        fail=False, repeat=False, tts_error=False, cancel=False, answers=None,
-                       origin='wearer', text='Make a clock', tool_name='badge_program'):
+                       origin='wearer', text='Make a clock', tool_name='badge_program', llm_error=False):
         events, metrics, prompts = [], [], []
         sess = SimpleNamespace(history=[], caps={'script'}, state={}, script_hash='', _play_until=0)
 
@@ -104,6 +104,8 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
         async def stream(messages, schemas, on_text, stats):
             nonlocal rounds
             prompts.append(copy.deepcopy(messages))
+            if llm_error:
+                raise RuntimeError('model unavailable')
             rounds += 1
             if rounds == 1:
                 if preamble:
@@ -203,6 +205,14 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs('jarvis.turn', level='ERROR'):
             _, metrics, _, _ = await self.run_case(tts_error=True)
         self.assertEqual(metrics['error'], 'TTS unavailable')
+
+    async def test_a_failed_turn_says_so_in_the_wearers_language(self):
+        for text, said in (('做一个时钟', '抱歉，我这边出了点问题。'), ('Make a clock', 'Sorry, something went wrong on my end.')):
+            with self.subTest(text=text), self.assertLogs('jarvis.turn', level='ERROR'):
+                events, metrics, _, _ = await self.run_case(text=text, llm_error=True)
+                self.assertEqual(metrics['error'], 'model unavailable')
+                self.assertIn(('synth', said), events)
+                self.assertEqual(metrics['status'], 'status')             # (kept for a draft check case)
 
     async def test_interruption_after_a_popup_preserves_its_answer(self):
         choice = {"question": "Which unit?", "picked": ["Kelvin"]}

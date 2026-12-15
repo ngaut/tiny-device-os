@@ -75,6 +75,17 @@ Before handing off, state the root cause, the change, the evidence that it works
 yet installed or verified. Documentation-only edits need link and diff checks, not a firmware
 rebuild.
 
+### proc-9
+- paths: `server/jarvis/turn.py`, `scripts/log_check.py`, `scripts/turn_eval.py`
+- tests: `tests/test_log_check.py`, `tests/test_turn_eval.py`, `tests/test_turn_ack.py`
+
+A real failed turn is the best check case: each turn records the status note and the dialogue the
+model saw, and log_check keeps each failed one as a draft in logs/turn_eval/drafts.jsonl (private,
+never committed; --peek writes none). When it reports one, find whether the model or Jarvis was
+wrong; a model mistake becomes a case in turn_eval.py with a judge, its right and wrong move in
+test_turn_eval.py, rewritten without the wearer's private words where they are not the point. A
+failed turn's spoken apology is in the language the wearer last spoke (turn.failure_phrase).
+
 ## usb: the USB link, its owner and its tools
 
 ### usb-1

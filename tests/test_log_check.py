@@ -103,6 +103,28 @@ class LogCheck(unittest.TestCase):
         again = log_check.check(self.logs, tape=self.logs / "none.jsonl")
         self.assertEqual(log_check.show(again), "Nothing went wrong in the logs since the last check.")
 
+    def test_a_failed_turn_becomes_a_draft_check_case(self):
+        drafts = self.logs / "turn_eval" / "drafts.jsonl"
+        log_check.check(self.logs, tape=self.logs / "none.jsonl")
+        self.assertFalse(drafts.exists())                                # (an old turn: no status note to replay)
+        turn = dict(TURN, time="2026-12-15 20:00:00", transcript="把喝水目标改成十杯", status="Live status: on screen: Water",
+                    before=[{"role": "user", "content": "hi"}], reply="抱歉，没能改好。",
+                    tools=[{"name": "badge_app", "args": {"action": "change"}, "ok": False}])
+        with open(self.logs / "turns.jsonl", "a") as f:
+            f.write(json.dumps(turn, ensure_ascii=False) + "\n")
+        found = log_check.check(self.logs, peek=True, tape=self.logs / "none.jsonl")
+        self.assertIn("draft check case", " ".join(kinds(found)))
+        self.assertFalse(drafts.exists())                                # (--peek writes nothing)
+        log_check.check(self.logs, tape=self.logs / "none.jsonl")
+        log_check.keep_drafts(drafts, [log_check.draft(turn, ["again"])], log_check.Findings(), False)   # (once each)
+        kept = [json.loads(line) for line in drafts.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual({k: kept[0][k] for k in ("say", "status", "history", "why")},
+                         {"say": "把喝水目标改成十杯", "status": "Live status: on screen: Water",
+                          "history": [{"role": "user", "content": "hi"}],
+                          "why": ["badge_app failed", "the reply says something failed"]})
+        self.assertEqual(kept[0]["did"], [{"name": "badge_app", "args": '{"action": "change"}', "ok": False}])
+
     def test_nothing_says_so(self):
         log_check.check(self.logs, tape=self.logs / "none.jsonl")
         self.assertIn("Nothing went wrong", log_check.show(log_check.check(self.logs, tape=self.logs / "none.jsonl")))

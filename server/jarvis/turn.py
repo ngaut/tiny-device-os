@@ -121,6 +121,13 @@ def system_prompt(cfg, caps):
     return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"])
 
 
+def failure_phrase(cfg, zh):
+    """What the wearer hears when a turn fails (the model gave no answer to say it in their words): in
+    the language they last spoke, Chinese when their words were."""
+    j = cfg["jarvis"]
+    return (j.get("error_phrase_zh") or "抱歉，我这边出了点问题。") if zh else j["error_phrase"]
+
+
 async def _speak(queue, tts, sess, delivered, mark):
     # Buffer up to two seconds of PCM so synthesis can start the next sentence
     # while the transport paces the previous one. Only the sender acknowledges a sentence.
@@ -200,6 +207,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         if not text:
             return
         m["transcript"] = text
+        sess.spoken_zh = bool(_CJK.search(text))        # (the failure phrase, below, in their language)
 
         speaker = asyncio.create_task(_speak(queue, tts, sess, delivered, mark))
         splitter = Splitter()
@@ -243,6 +251,11 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         new = [status, {"role": "user", "content": text}]
         hv.turn_messages = new
         m["history_turns"] = sum(msg["role"] == "user" for msg in sess.history)
+        # What the model saw, so a failed turn can become a draft check case (log_check, turn_eval --drafts).
+        m["status"] = status["content"]
+        m["before"] = [{"role": msg["role"], "content": msg["content"][:400]} for msg in sess.history
+                       if msg.get("role") in ("user", "assistant") and isinstance(msg.get("content"), str)
+                       and msg["content"].strip()][-4:]
         tool_list = offered(hv, caps, origin, allowed)
         m["tools"] = []
         program_failed = False        # badge_program failed this turn: it is not tried again
@@ -327,7 +340,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             speaker.cancel()
             await asyncio.gather(speaker, return_exceptions=True)
         try:                                       # let the wearer hear that something went wrong
-            async for chunk in tts.synth(cfg["jarvis"]["error_phrase"]):
+            async for chunk in tts.synth(failure_phrase(cfg, getattr(sess, "spoken_zh", False))):
                 await sess.send_audio(chunk)
             await sess.send(P.AUDIO_END)
         except Exception:

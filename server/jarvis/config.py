@@ -73,6 +73,7 @@ DEFAULTS = {
         "name": "Jarvis",
         "system_prompt": "",        # empty = built-in prompt
         "error_phrase": "Sorry, something went wrong on my end.",   # spoken to the user when a turn fails
+        "error_phrase_zh": "抱歉，我这边出了点问题。",            # ... when they last spoke Chinese
     },
 }
 

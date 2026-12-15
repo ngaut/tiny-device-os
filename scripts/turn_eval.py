@@ -9,6 +9,15 @@ printed and kept with the results in logs/turn_eval/ (private, like every log).
     .venv/bin/python scripts/turn_eval.py            # the cases, and what a run would send (no call)
     .venv/bin/python scripts/turn_eval.py --yes      # run them all (billed)
     .venv/bin/python scripts/turn_eval.py --yes water timer   # only cases whose name has these words
+
+Real failures become cases: scripts/log_check.py keeps each failed turn, with the status note and
+dialogue the model saw, as a draft in logs/turn_eval/drafts.jsonl. --drafts lists them; with --yes
+it sends each to the model again and shows what it does now (a draft has no judge). Once the right
+move is clear, write the case into CASES with a judge, and its right and wrong move in
+tests/test_turn_eval.py.
+
+    .venv/bin/python scripts/turn_eval.py --drafts             # the failed turns kept (no call)
+    .venv/bin/python scripts/turn_eval.py --drafts --yes 喝水   # replay those whose words match (billed)
 """
 import argparse
 import asyncio
@@ -358,8 +367,34 @@ CASES = [
 
 
 # ---------------------------------------------------------------- running them
+DRAFTS = ROOT / "logs" / "turn_eval" / "drafts.jsonl"
+
+
+def drafts():
+    """The failed turns log_check kept, as cases without a judge: what the wearer said, the status note
+    the model saw (note) and the dialogue before it."""
+    try:
+        lines = DRAFTS.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("say") and d.get("status"):
+            out.append({"name": d.get("name") or d["say"], "say": d["say"], "note": d["status"],
+                        "history": d.get("history") or [], "did": d.get("did") or [], "why": d.get("why") or []})
+    return out
+
+
 def messages_for(cfg, case):
-    """What a turn sends the model for this case: system prompt, what came before, the status note."""
+    """What a turn sends the model for this case: system prompt, what came before, the status note
+    (a draft's: the one the model saw)."""
+    if case.get("note"):
+        return [{"role": "system", "content": turn.system_prompt(cfg, CAPS)}, *case.get("history", []),
+                {"role": "system", "content": case["note"]}, {"role": "user", "content": case["say"]}]
     status = ("Live status (mention it only when asked): local time 20:00 (8:00 pm; 晚上八点整) UTC+08:00, "
               "Tuesday 15 December 2026; " + case.get("status", "on screen: Home, the built-in face") + "."
               + case.get("waiting", ""))
@@ -381,7 +416,7 @@ async def run(cases, cfg):
             st, t0 = {}, time.monotonic()
             try:
                 content, calls = await llm.stream(messages_for(cfg, case), tool_list(), lambda s: None, st)
-                why = case["judge"](content, calls)
+                why = case["judge"](content, calls) if "judge" in case else "a draft: judge what it does now"
             except Exception as e:                                   # noqa: BLE001 (a case, not the run)
                 content, calls, why = "", [], f"the call failed: {e}"
             out.append({"name": case["name"], "ok": why is None, "why": why, "said": content[:200],
@@ -389,6 +424,11 @@ async def run(cases, cfg):
                         "ms": round((time.monotonic() - t0) * 1000),
                         **{k: st.get(k, 0) for k in ("prompt", "cached", "out")}})
             r = out[-1]
+            if "judge" not in case:                                    # (a draft: what it does now)
+                r["ok"] = None
+                print(f"DRAFT {r['name']}\n      before: {case['did'] or 'no tool'}; {'; '.join(case['why'])}"
+                      f"\n      now: {r['calls'] or 'no tool'} {r['said'][:120]!r}", flush=True)
+                continue
             print(f"{'PASS' if r['ok'] else 'FAIL'}  {r['name']:<20} {r['ms']:>6} ms  "
                   f"{r['prompt']:>6} in ({r['cached']} cached) {r['out']:>5} out"
                   + ("" if r["ok"] else f"\n      {why}"), flush=True)
@@ -399,27 +439,30 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("only", nargs="*", help="run only cases whose name has one of these words")
     p.add_argument("--yes", action="store_true", help="call the billed model (one call per case)")
+    p.add_argument("--drafts", action="store_true", help="the failed turns log_check kept, not the cases")
     p.add_argument("--config", default=str(ROOT / "config.toml"))
     a = p.parse_args()
-    cases = [c for c in CASES if not a.only or any(w in c["name"] for w in a.only)]
+    cases = [c for c in (drafts() if a.drafts else CASES)
+             if not a.only or any(w in c["name"] or w in c["say"] for w in a.only)]
     cfg = config.load(a.config)
     if not a.yes:
         size = len(json.dumps(tool_list())) + len(turn.system_prompt(cfg, CAPS))
         print(f"{len(cases)} cases, one call each to {cfg['llm']['model']} (about {size // 4:,} prompt tokens a call "
               "before the cache). Run with --yes to call it:")
         for c in cases:
-            print(f"  {c['name']:<20} {c['say']}")
+            print(f"  {c['name']:<20} {c['say']}" + (f"\n      {'; '.join(c['why'])}" if c.get("why") else ""))
         return 0
     out = asyncio.run(run(cases, cfg))
-    passed = sum(r["ok"] for r in out)
+    judged = [r for r in out if r["ok"] is not None]
+    passed = sum(r["ok"] for r in judged)
     tokens = {k: sum(r[k] for r in out) for k in ("prompt", "cached", "out")}
-    print(f"\n{passed}/{len(out)} passed; {tokens['prompt']:,} prompt tokens ({tokens['cached']:,} cached), "
+    print(f"\n{passed}/{len(judged)} passed; {tokens['prompt']:,} prompt tokens ({tokens['cached']:,} cached), "
           f"{tokens['out']:,} out")
     folder = ROOT / "logs" / "turn_eval"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / time.strftime("%Y%m%d-%H%M%S.json")).write_text(
         json.dumps({"model": cfg["llm"]["model"], "results": out, "tokens": tokens}, ensure_ascii=False, indent=1))
-    return 0 if passed == len(out) else 1
+    return 0 if passed == len(judged) else 1
 
 
 if __name__ == "__main__":

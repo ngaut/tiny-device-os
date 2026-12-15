@@ -8,7 +8,8 @@ file is read from its start) and prints what went wrong, grouped and counted, mo
     badge        logs/badge_usb.log    watchdog, crash, restart, memory, storage, dropped audio, errors
     USB          logs/usb_broker.log   dropped sessions, corrupt packets, Jarvis not running
     Jarvis       logs/jarvis.log       apps refused or crashing, shell errors, exceptions, refused devices
-    turns        logs/turns.jsonl      failed tools, apologies, slow answers
+    turns        logs/turns.jsonl      failed tools, apologies, slow answers; each failed turn is kept
+                 as a draft check case in logs/turn_eval/drafts.jsonl (scripts/turn_eval.py --drafts)
     dumps        logs/usb_corrupt/     new corrupt-packet dumps
     writer       badge_scripts/.evals/writer.jsonl   new app-writing attempts: every recorded answer is
                  replayed through today's platform (scripts/writer_replay.py: no model, no bill), and
@@ -19,7 +20,7 @@ file is read from its start) and prints what went wrong, grouped and counted, mo
     python3 scripts/log_check.py --json     for tools
 
 Restarts and dropped sessions also follow flashing and installing: compare their times with your
-own work before blaming the badge. Reads only; writes nothing but its mark.
+own work before blaming the badge. Reads only; writes nothing but its mark and the draft cases.
 """
 import argparse
 import json
@@ -178,7 +179,18 @@ def jarvis(lines, out):
 SORRY = re.compile(r"\b(sorry|couldn.?t|could not|can.?t|unable|failed)\b|抱歉|无法|没能|失败", re.I)
 
 
-def turns(lines, out):
+def draft(t, why):
+    """A failed turn as a draft check case: what the wearer said, what the model saw (the status note and
+    the dialogue before), what it did and why the turn counts as failed. turn_eval.py --drafts replays it."""
+    return {"name": f"{t.get('time', '')} {str(t.get('transcript', ''))[:40]}", "time": t.get("time"),
+            "say": t.get("transcript"), "status": t.get("status"), "history": t.get("before") or [],
+            "did": [{"name": x.get("name"), "args": json.dumps(x.get("args"), ensure_ascii=False)[:600],
+                     "ok": x.get("ok")} for x in t.get("tools") or []],
+            "reply": str(t.get("reply") or "")[:300], "why": why}
+
+
+def turns(lines, out, drafts=None):
+    """drafts: a list that gets each failed turn the model saw, as a draft check case (draft)."""
     for line in lines:
         try:
             t = json.loads(line)
@@ -187,12 +199,19 @@ def turns(lines, out):
         when = str(t.get("time") or "")
         said = f"\u201c{t.get('transcript', '')}\u201d -> {t.get('reply', '')}"
         tools = t.get("tools") or []
+        why = []
         for tool in tools:
             if tool.get("ok") is False:
                 out.add(MEDIUM, f"A tool failed in a turn ({tool.get('name')})", f"{said} | {tool.get('error', '')}", when)
+                why.append(f"{tool.get('name')} failed")
         writing = any(tool.get("name") == "badge_program" for tool in tools)
         if SORRY.search(str(t.get("reply") or "")):
             out.add(MEDIUM, "Jarvis told the wearer something failed", said, when)
+            why.append("the reply says something failed")
+        if t.get("error"):
+            why.append(f"the turn failed: {t['error']}"[:200])
+        if why and drafts is not None and t.get("status") and str(t.get("transcript") or "").strip():
+            drafts.append(draft(t, why))
         total, first = t.get("total_ms") or 0, t.get("first_audio_ms") or 0
         if not writing and total > SLOW_TURN_MS:
             out.add(MEDIUM, f"Slow turn (over {SLOW_TURN_MS // 1000} s)", f"{total} ms: {said}", when)
@@ -257,6 +276,28 @@ def writer(tape, marks, peek, out, replay=True):
             f"{len(new)} new attempts since the last check")
 
 
+DRAFTS_MOST = 200                # draft cases kept (the oldest go)
+
+
+def keep_drafts(path, new, out, peek):
+    """Add the new failed turns to the draft check cases (private, in logs/), once each, and say so."""
+    try:
+        kept = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        kept = []
+    seen = {(d.get("time"), d.get("say")) for d in kept}
+    new = [d for d in new if (d["time"], d["say"]) not in seen]
+    for d in new:
+        out.add(MEDIUM, "A failed turn, kept as a draft check case: write it a judge in scripts/turn_eval.py "
+                "(turn_eval.py --drafts lists them)", f"\u201c{d['say']}\u201d: {'; '.join(d['why'])}", d["time"] or "")
+    if new and not peek:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(d, ensure_ascii=False) + "\n" for d in (kept + new)[-DRAFTS_MOST:]),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+
+
 def check(logs=ROOT / "logs", peek=False, tape=TAPE, replay=True):
     mark_file = logs / ".log_check.json"
     try:
@@ -267,7 +308,9 @@ def check(logs=ROOT / "logs", peek=False, tape=TAPE, replay=True):
     badge(read_new(logs / "badge_usb.log", marks, peek), out)
     broker(read_new(logs / "usb_broker.log", marks, peek), out)
     jarvis(read_new(logs / "jarvis.log", marks, peek), out)
-    turns(read_new(logs / "turns.jsonl", marks, peek), out)
+    drafts = []
+    turns(read_new(logs / "turns.jsonl", marks, peek), out, drafts)
+    keep_drafts(logs / "turn_eval" / "drafts.jsonl", drafts, out, peek)
     dumps(logs / "usb_corrupt", marks, peek, out)
     writer(tape, marks, peek, out, replay)
     if not peek:

@@ -100,6 +100,25 @@ class Judges(unittest.TestCase):
         self.assertEqual(m[1:-2], case["history"])
         self.assertTrue(all(t["function"]["name"] not in ("status_get", "time_now") for t in E.tool_list()))
 
+    def test_a_failed_turn_replays_as_the_model_saw_it(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "drafts.jsonl"
+            path.write_text(json.dumps({"name": "t 加一杯", "say": "加一杯", "status": "Live status: on screen: Water",
+                                        "history": [{"role": "user", "content": "hi"}], "why": ["badge_app failed"]},
+                                       ensure_ascii=False) + "\nnot json\n" + json.dumps({"say": "no status"}) + "\n",
+                            encoding="utf-8")
+            saved, E.DRAFTS = E.DRAFTS, path
+            try:
+                cases = E.drafts()
+            finally:
+                E.DRAFTS = saved
+        self.assertEqual([c["say"] for c in cases], ["加一杯"])           # (only what can be replayed)
+        m = E.messages_for({"jarvis": {"system_prompt": "", "name": "Jarvis"}}, cases[0])
+        self.assertEqual(m[1:], [{"role": "user", "content": "hi"}, {"role": "system", "content": "Live status: on screen: Water"},
+                                 {"role": "user", "content": "加一杯"}])
+        self.assertNotIn("judge", cases[0])
+
     def test_without_yes_nothing_is_called(self):
         run = subprocess.run([sys.executable, str(ROOT / "scripts/turn_eval.py")], capture_output=True, text=True,
                              timeout=60, cwd=ROOT)
