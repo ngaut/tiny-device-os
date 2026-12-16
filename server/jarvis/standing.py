@@ -304,6 +304,9 @@ def tool(hv, name, args):
             return {"ok": False, "error": "a check-in of your own is set only in a turn the user started"}
         if not (args.get("in_minutes") or args.get("at")):
             return {"ok": False, "error": "a check-in of your own happens once: give in_minutes or at"}
+        if args.get("say") or not args.get("instruction"):
+            return {"ok": False, "error": "a check-in of your own is an instruction to you (you follow it up then, "
+                                          "in your own words), never say: words said as they are"}
         if sum(1 for x in st.items if x.get("own")) >= OWN_MOST:
             return {"ok": False, "error": f"{OWN_MOST} check-ins of your own are pending already: no more"}
     extra = {"own": True} if args.get("own") is True else None

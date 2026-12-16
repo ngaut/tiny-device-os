@@ -63,11 +63,19 @@ NON_BMP_RE = re.compile(r"[\U00010000-\U0010FFFF]")       # emoji etc.
 
 
 DASH_RE = re.compile(r"\s*(?:—+|–|--+|…+|\.\.\.)\s*")       # read as odd pauses or not at all
-LISTEN_RE = re.compile(r"\[\s*listen\s*\]", re.I)    # the model: this reply waits for an answer (never spoken)
+
 MOODS = tuple(m for m in P.ABI["names"]["moods"] if m not in ("neutral", "thinking"))   # (the face's own, those two)
-MOOD_RE = re.compile(r"\[\s*(%s)\s*\]" % "|".join(MOODS), re.I)   # the model: its face while it speaks
-WAIT_RE = re.compile(r"\[\s*wait\s*\]", re.I)      # the model: the wearer has not finished (never spoken)
-QUIET_RE = re.compile(r"\[\s*quiet\s*\]", re.I)    # the model, at a moment: nothing worth saying (never spoken)
+# The model's tags, for Jarvis, never spoken: [listen] (the reply waits for an answer), [wait] (the wearer
+# has not finished), [quiet] (a moment with nothing worth saying), and a mood ([happy] ...: its face while
+# it speaks).
+SIGNALS = ("listen", "wait", "quiet")
+TAG_RE = re.compile(r"\[\s*(%s)\s*\]" % "|".join(SIGNALS + MOODS), re.I)
+
+
+def tags(text):
+    """(text without its tags, the tags in order, lower case)."""
+    found = [m.group(1).lower() for m in TAG_RE.finditer(text or "")]
+    return TAG_RE.sub("", text or ""), found
 
 
 def _pause(m):
@@ -85,30 +93,25 @@ def speakable(s):
 class Splitter:
     """Cut streamed text into sentences. The first sentence may also be cut at a comma once it is
     long enough, so Jarvis starts speaking sooner (thresholds in characters: CJK text packs more
-    speech per character than English). listen: the model tagged the reply [listen]; wait: [wait] (the
-    wearer has not finished); quiet: [quiet] (a moment with nothing worth saying); mood: the first mood
-    it tagged ([happy] ...). Tags are never spoken."""
+    speech per character than English). seen: the signals the model tagged (SIGNALS: listen, wait,
+    quiet); mood: the first mood it tagged. Tags are never spoken."""
 
     def __init__(self, first_soft_cjk=8, first_soft_latin=24):
         self.buf = ""
         self.first = True
-        self.listen = False
-        self.wait = False
-        self.quiet = False
+        self.seen = set()
         self.mood = None
         self.first_soft_cjk, self.first_soft_latin = first_soft_cjk, first_soft_latin
 
+    listen = property(lambda self: "listen" in self.seen)
+    wait = property(lambda self: "wait" in self.seen)
+    quiet = property(lambda self: "quiet" in self.seen)
+
     def _spoken(self):
-        text, tags = LISTEN_RE.subn("", self.buf)
-        self.listen = self.listen or tags > 0
-        text, tags = WAIT_RE.subn("", text)
-        self.wait = self.wait or tags > 0
-        text, tags = QUIET_RE.subn("", text)
-        self.quiet = self.quiet or tags > 0
-        found = MOOD_RE.search(text)
-        if found and not self.mood:
-            self.mood = found.group(1).lower()
-        return speakable(MOOD_RE.sub("", text))
+        text, found = tags(self.buf)
+        self.seen |= {t for t in found if t in SIGNALS}
+        self.mood = self.mood or next((t for t in found if t not in SIGNALS), None)
+        return speakable(text)
 
     def _soft_ok(self):
         cjk = sum(1 for ch in self.buf if "\u3000" <= ch <= "\u9fff")

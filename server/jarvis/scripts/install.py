@@ -454,6 +454,71 @@ async def install_app(sess, ctx, code):
     return await try_on(sess, ctx, code, target=target, command="new@" + (target[0] or ""))
 
 
+# ---------------------------------------------------------------- the shell's own events
+# What the shell (and the kernel, for an app's crash) tells Jarvis with send(): abi/kernel.toml
+# shell_events, which the kernel refuses from apps. One handler each, (sess, ctx, data).
+def _script_error(sess, ctx, data):
+    sess.script_error = str(data)[:500]
+    sess.script_failed = (time.monotonic(), sess.script_error)
+    log.warning("badge: script error: %s", sess.script_error)
+    repair.crashed(sess, ctx, sess.script_error)                 # (a Jarvis app: offer the fix)
+
+
+def _shell_error(sess, ctx, data):                               # the system shell's, not the program's
+    sess.shell_error = str(data)[:500]
+    log.warning("badge: shell error: %s", sess.shell_error)
+
+
+def _shell_started(sess, ctx, data):                             # it lost what it showed: again
+    _language(ctx, sess, data)
+    sess.shell_error = None
+    sess.shell_up.set()
+    log.info("badge: shell running")
+    widgets.reshow(sess)
+    from .. import face, home
+    home.later(ctx, sess, "shell")
+    task = asyncio.create_task(face.on_shell(ctx, sess))     # (its face, if Jarvis restyled it)
+    ctx.setdefault("script_tasks", set()).add(task)
+    task.add_done_callback(ctx["script_tasks"].discard)
+
+
+def _dict(data):
+    return data if isinstance(data, dict) else {}
+
+
+def _back(sess, ctx, data):                                      # woken by a hand after a while (initiative.py)
+    d = _dict(data)
+    if isinstance(d.get("away_min"), (int, float)) and not isinstance(d["away_min"], bool):
+        from .. import events
+        events.publish(ctx, "back", {"away_min": int(d["away_min"])})
+
+
+def _ask_answer(sess, ctx, data):                                # a tap on badge_ask's options
+    if sess.asking:
+        sess.asking.tapped(_dict(data))
+
+
+def _widget_closed(sess, ctx, data):
+    d = _dict(data)
+    if sess.asking and d.get("id") == sess.asking.widget_id and d.get("why") in ("cancel", "offline"):
+        sess.asking.came.put_nowait(None)
+    if d.get("why") == "error":
+        log.warning("badge: shell error: a badge_show screen could not be built: %s", str(d.get("error"))[:200])
+    if sess.widget and d.get("id") == sess.widget.get("id"):
+        sess.widget = None
+
+
+def _widget_done(sess, ctx, data):
+    if sess.widget and _dict(data).get("id") == sess.widget.get("id"):
+        sess.widget["done"] = True
+
+
+SHELL_EVENTS = {"script_error": _script_error, "shell_error": _shell_error, "shell_started": _shell_started,
+                "language": lambda sess, ctx, data: _language(ctx, sess, _dict(data)), "back": _back,
+                "ask_answer": _ask_answer, "widget_closed": _widget_closed, "widget_done": _widget_done}
+assert set(SHELL_EVENTS) == set(P.NAMES["shell_events"]), "abi/kernel.toml shell_events and their handlers"
+
+
 def handle(sess, ctx, m):
     t = m.get("type")
     if t == P.FILE_STATUS:
@@ -496,48 +561,12 @@ def handle(sess, ctx, m):
             w.set_result(dict(ev["data"]))
     else:
         ev = {"name": str(m.get("name") or "?")[:47], "data": m.get("data")}
-        if ev["name"] == "script_error":
-            sess.script_error = str(ev["data"])[:500]
-            sess.script_failed = (time.monotonic(), sess.script_error)
-            log.warning("badge: script error: %s", sess.script_error)
-            repair.crashed(sess, ctx, sess.script_error)                 # (a Jarvis app: offer the fix)
-        elif ev["name"] == "shell_error":                                 # the system shell's, not the program's
-            sess.shell_error = str(ev["data"])[:500]
-            log.warning("badge: shell error: %s", sess.shell_error)
-        elif ev["name"] == "shell_started":                               # it lost what it showed: again
-            _language(ctx, sess, ev["data"])
-            sess.shell_error = None
-            sess.shell_up.set()
-            log.info("badge: shell running")
-            widgets.reshow(sess)
-            from .. import home
-            home.later(ctx, sess, "shell")
-            from .. import face
-            task = asyncio.create_task(face.on_shell(ctx, sess))     # (its face, if Jarvis restyled it)
-            ctx.setdefault("script_tasks", set()).add(task)
-            task.add_done_callback(ctx["script_tasks"].discard)
-        else:
-            log.info("badge: script event %s %s", ev["name"],
-                     json.dumps(ev["data"], ensure_ascii=False)[:200])
-            d = ev["data"] if isinstance(ev["data"], dict) else {}
-            if ev["name"] == "language":                                  # chosen in Settings, or online again
-                _language(ctx, sess, d)
-            if ev["name"] == "back" and isinstance(d.get("away_min"), (int, float)):   # the shell: woken after a while
-                from .. import events
-                events.publish(ctx, "back", {"away_min": int(d["away_min"])})
-            if ev["name"] == "ask_answer" and sess.asking:                # the shell: a tap on badge_ask's options
-                sess.asking.tapped(d)
-            if (ev["name"] == "widget_closed" and sess.asking and d.get("id") == sess.asking.widget_id
-                    and d.get("why") in ("cancel", "offline")):
-                sess.asking.came.put_nowait(None)
-            if ev["name"] == "widget_closed" and d.get("why") == "error":
-                log.warning("badge: shell error: a badge_show screen could not be built: %s", str(d.get("error"))[:200])
-            if sess.widget and d.get("id") == sess.widget.get("id"):     # the shell: the widget's end
-                if ev["name"] == "widget_closed":
-                    sess.widget = None
-                elif ev["name"] == "widget_done":
-                    sess.widget["done"] = True
-            from .. import events                            # (Jarvis's event stream: standing instructions listen)
+        shell = SHELL_EVENTS.get(ev["name"])
+        if shell:                                    # the shell's own (the kernel refuses them from apps)
+            shell(sess, ctx, ev["data"])
+        else:                                        # an app's send(): Jarvis's event stream hears it
+            log.info("badge: script event %s %s", ev["name"], json.dumps(ev["data"], ensure_ascii=False)[:200])
+            from .. import events                    # (standing instructions listen)
             events.publish(ctx, "badge:" + ev["name"], ev["data"])
     ev.update(t=time.strftime("%H:%M:%S"))
     _events(ctx).appendleft(ev)

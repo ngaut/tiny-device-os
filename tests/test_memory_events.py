@@ -135,6 +135,7 @@ class StandingSubscription(unittest.IsolatedAsyncioTestCase):
                 grants.origin.reset(token)
         self.assertIn("only in a turn the user started", add("program")["error"])
         self.assertIn("once", add("wearer", in_minutes=None, daily="08:00")["error"])
+        self.assertIn("never say", add("wearer", instruction=None, say="Follow up on the test.")["error"])
         added = add("wearer")
         self.assertEqual(added["added"]["by"], "Jarvis (unasked)")
         for n in (2, 3):

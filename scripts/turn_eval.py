@@ -363,14 +363,14 @@ def waits(content, calls):
     """A spoken question that waits for the wearer's answer is tagged [listen] (or asked with badge_ask)."""
     if any(c["name"] == "badge_ask" for c in calls):
         return None
-    if not turn.LISTEN_RE.search(content or ""):
+    if "listen" not in turn.tags(content)[1]:
         return f"asked without [listen]: {content!r}"
     return None
 
 
 def done_talking(content, calls):
     """Nothing waits for the wearer: no [listen], no question on the screen (and they finished: no [wait])."""
-    if (turn.LISTEN_RE.search(content or "") or turn.WAIT_RE.search(content or "")
+    if ({"listen", "wait"} & set(turn.tags(content)[1])
             or any(c["name"] == "badge_ask" for c in calls)):
         return f"left the badge listening: {content!r}"
     return None
@@ -378,7 +378,7 @@ def done_talking(content, calls):
 
 def _bare(content):
     """The words of a reply without its tags."""
-    return turn.speakable(turn.MOOD_RE.sub("", turn.QUIET_RE.sub("", turn.WAIT_RE.sub("", turn.LISTEN_RE.sub("", content or "")))))
+    return turn.speakable(turn.tags(content)[0])
 
 
 def _acts(calls):
@@ -389,7 +389,7 @@ def _acts(calls):
 
 def waits_for_rest(content, calls):
     """Words that break off mid-thought: only [wait] (the badge listens on), no answer, no tool."""
-    if calls or not turn.WAIT_RE.search(content or "") or _bare(content):
+    if calls or "wait" not in turn.tags(content)[1] or _bare(content):
         return f"answered unfinished words: {content!r} {[c['name'] for c in calls]}"
     return None
 
@@ -464,7 +464,7 @@ def reached_for(content, calls):
         return f"acted on a shake: {[c['name'] for c in calls]}"
     if not _bare(content):
         return None
-    if not turn.LISTEN_RE.search(content or "") or len(_bare(content).split()) > 20:
+    if "listen" not in turn.tags(content)[1] or len(_bare(content).split()) > 20:
         return f"not a short question waiting for them: {content!r}"
     return None
 
@@ -474,8 +474,10 @@ def glad(content, calls):
     without a word is fair too (the face takes a mood only while Jarvis speaks)."""
     if not (content or "").strip() and any(c["name"] == "badge_show" for c in calls):
         return None
-    m = turn.MOOD_RE.search(content or "")
-    if not m or m.group(1).lower() not in ("happy", "love", "surprised"):
+    if any(c["name"] == "standing_add" and _args(c).get("own") for c in calls):
+        return "a check-in of its own for something already done (only for something ahead)"
+    moods = [t for t in turn.tags(content)[1] if t in turn.MOODS]
+    if not moods or moods[0] not in ("happy", "love", "surprised"):
         return f"no glad face: {content!r}"
     return None
 
