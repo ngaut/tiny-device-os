@@ -199,6 +199,14 @@ rt.on('message',function(d)
     return
   end
   if type(d)=='table' and type(d.mood)=='string' then said, said_until = d.mood, nil return end
+  if type(d)=='table' and type(d.words)=='table' then   -- the system's words in the wearer's language
+    local took = T.take(d.words)
+    if took ~= 'part' then
+      print(('words: %s %s'):format(tostring(d.words.lang), took and 'kept' or 'refused (not the language in use)'))
+    end
+    if took == true then redraw() end
+    return
+  end
   used(true)
   if type(d)=='table' and type(d.caption)=='string' then   -- Jarvis at work (writing an app): "" ends it
     if d.caption=='' then captions.drop() else captions.say(d.caption,CYAN,60000) end
@@ -245,7 +253,7 @@ rt.on('link', function(state, why)
   else
     captions.say(T(stage),state=='offline' and RED or AMBER,nil,true)
   end
-  if state == 'online' then rt.send('language', {lang = T.code()}) end   -- (a Jarvis started since learns it)
+  if state == 'online' then rt.send('language', {lang = T.code(), words = T.have()}) end   -- (a Jarvis started since learns it)
   if state ~= 'online' then phase='idle' talk(false) end
 end)
 
@@ -622,4 +630,4 @@ do                                               -- a hotspot left on by the she
   if type(s) == 'table' and s.setup then wifi.phone() end
 end
 
-rt.send('shell_started', {lang = T.code()})          -- Jarvis puts back the widget it showed; speaks the language
+rt.send('shell_started', {lang = T.code(), words = T.have()})          -- Jarvis puts back the widget it showed; speaks the language

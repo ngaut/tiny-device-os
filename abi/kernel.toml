@@ -225,5 +225,6 @@ ui_files = 32                   # libraries in it
 file_name = 24                  # a library's name: a-z, 0-9, _
 commands = 8                    # command() at most
 app_store = 4096                # bytes in one app's store: each entry is its key, its value and 3 bytes
+shell_store = 24576             # bytes in the shell's store (its settings, its language's words); a value is at most app_store
 app_store_key = 32              # bytes in a store key: A-Z, a-z, 0-9, _ . -
 shell_call_base = 1048576       # the system shell's requests to Jarvis: ids from here (trusted)

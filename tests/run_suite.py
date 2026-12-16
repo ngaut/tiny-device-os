@@ -145,6 +145,7 @@ CHANGED = [
     ("USB_DEBUG.md", ()),
     ("badge_scripts/DESIGN.md", ()),
     ("badge_scripts/UX.md", ()),
+    ("badge_scripts/words.txt", ("lang",)),          # the English words the model translates
     ("protocol/*.md", ()),
     ("deploy/**/*.md", ()),
     ("firmware/**/*.md", ()),

@@ -517,14 +517,15 @@ its latest value per tick and retried when the queue is full, so it cannot crowd
 touches.
 
 ### shell-11
-- paths: `badge_scripts/lib/lang.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/settings.lua`, `badge_scripts/lib/apps.lua`, `badge_scripts/lib/wifi.lua`, `badge_scripts/lib/keyboard.lua`, `badge_scripts/lib/captions.lua`, `badge_scripts/lib/shell.lua`
+- paths: `badge_scripts/lib/lang.lua`, `badge_scripts/lib/chrome.lua`, `badge_scripts/lib/settings.lua`, `badge_scripts/lib/apps.lua`, `badge_scripts/lib/wifi.lua`, `badge_scripts/lib/keyboard.lua`, `badge_scripts/lib/captions.lua`, `badge_scripts/lib/shell.lua`, `badge_scripts/words.txt`, `server/jarvis/words.py`
 - tests: `tests/test_lang.py`
 
 The system UI's words are English in the code and said in the wearer's language where they are
 drawn: chrome's titles, rows and buttons translate themselves, a plain label of system words calls
-lang (never one of the wearer's data: a network's or an app's name), and a new word gets its entry in
-every language table (lang.lua), whose characters the badge's font must draw; check Settings in each
-language on the badge.
+lang (never one of the wearer's data: a network's or an app's name), and a new word goes in
+`badge_scripts/words.txt`. The words of other languages are the model's (words.py), never a table in
+the code: code only guards what the shell cannot use (its %s and %t, the font, one line), which stays
+English; check a language's Settings on the badge after its words arrive.
 
 ## ui: the shared UI libraries
 

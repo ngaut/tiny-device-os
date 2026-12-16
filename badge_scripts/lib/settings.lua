@@ -151,14 +151,14 @@ local function menu()
       C.row(row[1],(i-1)*h-2,row[2],i==#menus[screen],h)
     end
     back()
-  elseif screen=='language' then                   -- each language named in itself
-    C.ring('Language','Swipe up to close')
+  elseif screen=='language' then                   -- each language named in itself, two to a row
+    C.ring('Language',T.ready() and 'Swipe up to close' or 'Words come from Jarvis')
     for i,c in ipairs(T.CODES) do                  -- choices: a tick on the one in use, no chevron
-      local y=(i-1)*49-2
-      C.target(0,y,240,49,'lang_'..c,{left=8,right=8})
-      C.label(16,y+13,T.NAMES[c],c==T.code() and CYAN or WHITE,22,180,'left')
-      if c==T.code() then C.tick(220,y+24,CYAN) end
-      if i<#T.CODES then C.rect(20,y+48,200,1,C.edge) end
+      local x,y=(i-1)%2*120,(i-1)//2*39-2
+      C.target(x,y,120,39,'lang_'..c,{left=4,right=4})
+      C.label(x+10,y+9,T.NAMES[c],c==T.code() and CYAN or WHITE,20,c==T.code() and 84 or 104,'left')
+      if c==T.code() then C.tick(x+106,y+19,CYAN) end
+      if i<#T.CODES-1 then C.rect(x+10,y+38,100,1,C.edge) end
     end
     back()
   elseif screen=='sound' then speaker()
@@ -208,7 +208,7 @@ function S.view()
 end
 function S.tap(id)
   if id:match('^lang_') then
-    if T.set(id:sub(6)) then rt.send('language',{lang=T.code()}) end   -- (Jarvis speaks it too)
+    if T.set(id:sub(6)) then rt.send('language',{lang=T.code(),words=T.have()}) end   -- (Jarvis speaks it too)
   elseif id:match('^light') then
     prefs.set_light(presets[tonumber(id:sub(6))])
   elseif id=='mute' or id=='quieter' or id=='louder' then

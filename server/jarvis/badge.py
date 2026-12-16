@@ -4,7 +4,9 @@ The context and connection belong to the badge receiving the tool call."""
 
 
 # The languages the badge's system UI speaks (badge_scripts/lib/lang.lua's codes), as the model is told.
-LANGUAGES = {"en": "English", "zh": "Chinese (简体中文)"}
+LANGUAGES = {"en": "English", "zh": "Simplified Chinese (简体中文)", "zh_tw": "Traditional Chinese (繁體中文)",
+             "ja": "Japanese (日本語)", "ko": "Korean (한국어)", "es": "Spanish (Español)", "fr": "French (Français)",
+             "de": "German (Deutsch)", "pt": "Portuguese (Português)", "it": "Italian (Italiano)"}
 
 
 def set_language(ctx, sess, code):

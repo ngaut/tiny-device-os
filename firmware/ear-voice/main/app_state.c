@@ -8,7 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CAP KABI_LIMIT_APP_STORE
+#define CAP KABI_LIMIT_APP_STORE          /* an app's store, and any one value */
+#define SHELL_CAP KABI_LIMIT_SHELL_STORE  /* the shell's store (its language's words too) */
 #define GAP_MS 1000          /* at most one write a second for an app that keeps saving */
 #define RETRY_MS 5000
 
@@ -34,7 +35,7 @@ static void key_of(int slot, char key[16]) { snprintf(key, 16, ".state-%02u", (u
 
 
 /* Each entry: key length, value length (little endian), key, value. */
-static bool valid(const char *b, size_t n)
+static bool valid(const char *b, size_t n, size_t cap)
 {
     size_t at = 0;
     while (at < n) {
@@ -43,7 +44,7 @@ static bool valid(const char *b, size_t n)
         if (!k || k > KABI_LIMIT_APP_STORE_KEY || n - at - 3 < k + v) return false;
         at += 3 + k + v;
     }
-    return n <= CAP;
+    return n <= cap;
 }
 
 /* The entry's offset, or -1. */
@@ -73,7 +74,7 @@ int app_state_copy(int slot, char *dst)
         size_t len = 0;
         key_of(slot, key);
         if (jv_file_load(key, &data, &len)) {
-            if (valid(data, len)) memcpy(dst, data, len), n = (int)len;
+            if (valid(data, len, CAP)) memcpy(dst, data, len), n = (int)len;
         } else if (jv_file_missing(key)) n = 0;          /* nothing kept yet */
         free(data);
     }
@@ -95,15 +96,15 @@ void app_state_init(void (*notify)(void))
 {
     if (mu) return;
     kick = notify;
-    cur = jv_alloc_big(CAP), nxt = jv_alloc_big(CAP), out = jv_alloc_big(CAP), wbuf = jv_alloc_big(CAP);
-    sh = jv_alloc_big(CAP);
+    cur = jv_alloc_big(CAP), nxt = jv_alloc_big(CAP), out = jv_alloc_big(CAP), wbuf = jv_alloc_big(SHELL_CAP);
+    sh = jv_alloc_big(SHELL_CAP);
     if (!cur || !nxt || !out || !wbuf || !sh) {
         jv_log("app store: no memory");
         return;
     }
     char *data = NULL;
     size_t n = 0;
-    if (jv_file_load(SHELL_FILE, &data, &n)) sh_ok = valid(data, n);
+    if (jv_file_load(SHELL_FILE, &data, &n)) sh_ok = valid(data, n, SHELL_CAP);
     else sh_ok = jv_file_missing(SHELL_FILE);         /* there but unreadable: never overwrite it */
     if (sh_ok && data) memcpy(sh, data, n), sh_len = n;
     if (!sh_ok) jv_log("shell store: unreadable; the shell runs without it");
@@ -171,7 +172,7 @@ void app_state_prepare(int slot)
     if (slot > 0 && !keep && !dirty_next) {
         char key[16];
         key_of(slot, key);
-        if (jv_file_load(key, &data, &n)) ok = valid(data, n);
+        if (jv_file_load(key, &data, &n)) ok = valid(data, n, CAP);
         else ok = jv_file_missing(key);    /* there but unreadable: never overwrite it */
         if (!ok) jv_log("app store: %d unreadable; the app runs without it", slot);
         if (!ok || !data) n = 0;
@@ -319,14 +320,14 @@ static int kv_get(const char *b, size_t len, const char *key, char *dst, size_t 
 }
 
 /* mu held. 0: done (gen counts a change), 1: full. */
-static int kv_set(char *b, size_t *len, unsigned *gen, const char *key, const char *value, size_t vlen)
+static int kv_set(char *b, size_t cap, size_t *len, unsigned *gen, const char *key, const char *value, size_t vlen)
 {
     size_t klen = strlen(key), size = 0;
     long at = find(b, *len, key, &size);
     if (at >= 0 && value && size == 3 + klen + vlen && !memcmp(b + at + 3 + klen, value, vlen))
         return 0;                          /* unchanged: no write */
     size_t rest = *len - (at >= 0 ? size : 0);
-    if (value && (vlen > CAP || rest + 3 + klen + vlen > CAP)) return 1;
+    if (value && (vlen > CAP || rest + 3 + klen + vlen > cap)) return 1;
     if (at < 0 && !value) return 0;
     if (at >= 0) memmove(b + at, b + at + size, *len - (size_t)at - size);
     *len = rest;
@@ -356,7 +357,7 @@ int app_state_set(const char *key, const char *value, size_t len)
     if (!mu || !klen || klen > KABI_LIMIT_APP_STORE_KEY) return 2;
     jv_lock(mu);
     unsigned before = cur_gen;
-    int r = cur_ok ? kv_set(cur, &cur_len, &cur_gen, key, value, len) : 2;
+    int r = cur_ok ? kv_set(cur, CAP, &cur_len, &cur_gen, key, value, len) : 2;
     bool changed = cur_gen != before;
     jv_unlock(mu);
     if (changed && kick) kick();
@@ -378,7 +379,7 @@ int app_state_shell_set(const char *key, const char *value, size_t len)
     if (!mu || !klen || klen > KABI_LIMIT_APP_STORE_KEY) return 2;
     jv_lock(mu);
     unsigned before = sh_gen;
-    int r = sh_ok ? kv_set(sh, &sh_len, &sh_gen, key, value, len) : 2;
+    int r = sh_ok ? kv_set(sh, SHELL_CAP, &sh_len, &sh_gen, key, value, len) : 2;
     bool changed = sh_gen != before;
     jv_unlock(mu);
     if (changed && kick) kick();

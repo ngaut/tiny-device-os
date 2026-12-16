@@ -1,0 +1,302 @@
+# The system UI's words, in English: what the shell's libraries draw through lang.lua (T'...', and
+# chrome's titles, rows and buttons). Jarvis's model translates them for the wearer's language
+# (server/jarvis/words.py); %s keeps a value as it is, %t says it in the language too. One per line.
+# the link and Wi-Fi status (gestures.lua, settings.lua)
+Finding Jarvis
+Looking for the Mac
+Connecting to %t
+Connecting
+Offline
+Jarvis
+Cloud
+Mac on Wi-Fi
+Cloud via USB
+Mac via USB
+USB
+Wi-Fi
+No Wi-Fi
+Cloud timed out
+TLS connection failed
+WebSocket refused
+Cannot reach Jarvis
+Pair request failed
+Pairing timed out
+Pairing disconnected
+Invalid key reply
+Key storage failed
+Pairing queue full
+Pairing declined
+Pairing refused
+Badge not registered
+Badge proof rejected
+Server key mismatch
+No answer from Jarvis
+Session replaced
+Connection lost
+No Mac Jarvis on Wi-Fi
+Network out of range
+Wi-Fi security mismatch
+Wi-Fi sign-in failed
+Wi-Fi join failed
+Wi-Fi signal lost
+Wi-Fi dropped
+Wi-Fi start failed
+Wi-Fi scan failed
+Wi-Fi address lost
+No IP address
+Wi-Fi join timed out
+No saved network nearby
+Getting IP address
+Joining Wi-Fi
+Finding Wi-Fi
+connected
+joining
+not here
+off
+searching
+unknown
+# the status pill and captions (gestures.lua, shell.lua, captions.lua)
+Mic on
+Thinking
+Speaking
+Check link
+Timer done
+Home
+%t connected
+Listening
+Go on
+Ask again
+Link lost
+Swipe down for controls
+# Settings (settings.lua)
+Request %s / %s
+Retrying / %s
+Connected / %s
+Waiting / %s
+Saved key rejected
+No saved networks
+Next scan in %ss
+Next try in %ss
+Wi-Fi retry in %ss
+%t connection
+Swipe up to close
+Wi-Fi %t
+Local discovery
+Pair again
+Verify your server
+before pairing again.
+Previous attempt
+Apps work offline
+Choose a Wi-Fi network
+Check Jarvis admin
+Previous error
+Say "Jarvis"
+Jarvis connected
+Retry now
+Back
+Close
+Low
+Mid
+High
+Jarvis online
+Networks
+Quick controls
+Battery %s%
+Battery --
+Speaker
+Muted
+Brightness
+Settings
+Unmute
+Mute
+Wi-Fi & Jarvis
+Sound & voice
+Apps
+Controls & Help
+Language
+Nearby Wi-Fi
+Saved networks
+Voice replies
+Unmute speaker
+Mute speaker
+On
+Off
+1 click   Screen off
+1 click   Sleep
+2 clicks   Home
+3 clicks   Power off
+Hold button to talk
+Or hold the button
+Swipe up for Kept
+Down for controls
+Talk to Jarvis on
+This Mac
+%t online
+Connection
+Advanced
+Jarvis pairing
+For connection issues,
+try Retry now first.
+Reset pairing
+Reset pairing?
+Erases the saved key.
+Pair with Jarvis again.
+Cancel
+Erase key
+Retry requested
+Busy. Try again.
+Switching to this Mac
+Switching to Cloud
+Could not switch
+# Kept, Inbox and Trash (apps.lua, chrome.lua)
+Inbox
+Kept
+Trash
+App %s
+%s selected
+Tap to run
+Done
+Edit
+Tap to select
+Inbox empty
+No kept apps
+Trash is empty
+Open Inbox
+Choose another folder
+Undo move
+Move to Trash
+Trash selection
+Opened
+Applied
+Discarded
+Renamed
+Deleted
+Trashed
+Moved to Inbox
+Restored
+Apps updated
+Update discarded
+Name saved
+Moved to Trash
+Update ready
+Running
+Startup paused
+Keep
+Restore
+Apply & open
+Resume
+Retry
+Run
+Discard update
+More
+To Inbox
+Remove
+Preview
+Move to Inbox
+Rename
+App info
+Review remaining apps
+Complete
+Review apps
+View Trash
+Action failed
+Empty Trash?
+Cannot restore on badge
+Badge copies only
+Stop this app?
+Move to Trash?
+Restore later from Trash
+Remove %t?
+%s apps
+%s app
+%t to delete
+Running app will stop
+Empty
+To Trash
+Opening app
+Saving
+Loading apps
+Enter a name
+%s of %s
+No visual preview
+Empty Trash
+Clear
+# Wi-Fi (wifi.lua)
+On %s
+Joining %s
+Not connected
+Connected
+Joining
+Scanning
+Saved
+Nearby
+Not seen
+Check network name
+Forgot %s. %t
+Network forgotten
+Forgot %s networks
+List changed
+Busy
+Timed out
+Password updated
+Join failed. Not saved.
+Could not save
+Check connection
+Wi-Fi: %s
+Could not join. Retry?
+Wi-Fi setup ended
+No Wi-Fi on this badge
+Next
+Scan
+Phone
+Wi-Fi   %s/%s
+Scanning...
+Tap a network
+Open
+No networks
+Scan again or use Phone
+Tap for details
+Select networks
+Manage
+Review %s
+Review
+Forget network?
+Forget %s networks?
+Page %s of %s
+Password will be erased
+Passwords will be erased
+Wi-Fi will disconnect
+Forget
+Saved network
+Not seen in last scan
+Try anyway
+Connect
+Change password
+Forgetting
+Verifying
+Phone setup
+On your phone, join
+password
+then pick a network
+Starting...
+Badge busy. Try again.
+In use. Open details.
+List changed. Tap again.
+Use at least 8 characters
+Busy. Check network.
+# the keyboard (keyboard.lua) and Jarvis's screens (widgets.lua)
+Password
+App name
+Pick a character
+Tap a letter group
+< Saved network
+< Networks
+< Cancel
+Hide
+Show
+Del
+Join
+Save
+Character limit reached
+Tap center to stop
+Tap center to close
