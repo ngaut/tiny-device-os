@@ -19,7 +19,6 @@ L.NAMES = {en = 'English', zh = '简体中文', zh_tw = '繁體中文', ja = '�
 local PART = 4000                             -- bytes in one stored part (a store value is at most 4096)
 local code                                    -- the chosen language (nil: not read yet)
 local held                                    -- the words kept: {lang, id, words} (nil: not read yet)
-local coming                                  -- a table arriving in parts: {lang, id, n, got, parts}
 local patterns                                -- their keys with %s or %t, as patterns
 
 function L.code()
@@ -55,22 +54,13 @@ local function kept()
   return held
 end
 
--- Words Jarvis sent for the language in use, in parts ({lang, id, part, parts, text}: whole lines each).
--- Once all are here they are kept (in memory alone when the store is full) and drawn from the next
--- frame: true. 'part': one part, more to come. false: not for the language in use.
+-- Words Jarvis sent ({lang, id, text}) for the language in use: kept (in memory alone when the store is
+-- full), and drawn from the next frame.
 function L.take(w)
   if type(w) ~= 'table' or w.lang ~= L.code() or type(w.id) ~= 'string' or type(w.text) ~= 'string' then
     return false
   end
-  local i, count = math.tointeger(w.part) or 1, math.tointeger(w.parts) or 1
-  if not coming or coming.id ~= w.id or coming.lang ~= w.lang or coming.n ~= count then
-    coming = {lang = w.lang, id = w.id, n = count, got = 0, parts = {}}
-  end
-  if i < 1 or i > count then return false end
-  if not coming.parts[i] then coming.parts[i], coming.got = w.text, coming.got + 1 end
-  if coming.got < coming.n then return 'part' end
-  local text = table.concat(coming.parts)
-  coming = nil
+  local text = w.text
   local n, old = (#text + PART - 1) // PART, tonumber((store.get('words') or ''):match('(%d+)$') or 0)
   local ok = store.set('words', nil)
   for i = 1, math.max(n, old) do

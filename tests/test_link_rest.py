@@ -32,6 +32,7 @@ class Jarvis:
         self.requests = []             # (path, query) of every request, refused or not
         self.turn_started = asyncio.Event()
         self.turn_ended = asyncio.Event()
+        self.on_open = None            # (ws): what this Jarvis sends once the badge is welcome
 
     async def badge(self, request):
         self.requests.append((request.path, dict(request.query)))
@@ -47,6 +48,8 @@ class Jarvis:
             if not await auth.handshake(ws, hello, self.store):
                 return ws
             await ws.send_json({'type': 'welcome'})
+            if self.on_open:
+                await self.on_open(ws)
             async for message in ws:
                 if message.type == WSMsgType.TEXT:
                     m = json.loads(message.data)
@@ -68,7 +71,8 @@ class Jarvis:
 
 
 class LinkRest(unittest.IsolatedAsyncioTestCase):
-    async def run_badge(self, seconds, env, register=True, refuse_unknown=False, until=None, speech_s=0):
+    async def run_badge(self, seconds, env, register=True, refuse_unknown=False, until=None, speech_s=0,
+                        on_open=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = root / 'files'
@@ -86,6 +90,7 @@ class LinkRest(unittest.IsolatedAsyncioTestCase):
                 device = 'a1b2c3d4e5f6'
             (root / 'key').write_text(f'{device}:{key}')
             jarvis = Jarvis(store, refuse_unknown)
+            jarvis.on_open = on_open
             app = web.Application()
             app.router.add_get('/badge', jarvis.badge)
             runner = web.AppRunner(app)
@@ -154,6 +159,22 @@ class LinkRest(unittest.IsolatedAsyncioTestCase):
                          f'waking a resting link must not announce a new connection: {links}')
         print(f"\n  {len(conns)} connections; rested after {first['closed'] - first['opened']:.1f} s; "
               f"speech kept {talked[0]['speech']} of 16000 samples", flush=True)
+
+    async def test_a_large_message_reaches_the_shell_whole(self):
+        # a table of words is 8 to 20 KB: the badge copies it in PSRAM (lua_runtime.c message_to)
+        text = ''.join(f'Word number {i}\t第{i}个词\n' for i in range(900))
+        async def send(ws):
+            await asyncio.sleep(1.0)                               # (the shell is running)
+            await ws.send_str(json.dumps({'type': 'shell_msg', 'data': {'probe': len(text), 'text': text}},
+                                         ensure_ascii=False))
+        jarvis, lines, _ = await self.run_badge(
+            8, {'JV_IDLE_CLOSE_MS': '600000'}, on_open=send,
+            until=lambda j, lines: any(l.startswith('SHELL message') for l in lines))
+        got = [l for l in lines if l.startswith('SHELL message')]
+        self.assertTrue(got, '\n'.join(lines[-30:]))
+        data = json.loads(got[0][len('SHELL message '):])[0]
+        self.assertEqual(data['text'], text, 'the message arrived cut or changed')
+        self.assertGreater(len(text.encode('utf-8')), 20000)
 
     async def test_resting_link_looks_in_on_a_timer_and_rests_again(self):
         def done(j, lines):

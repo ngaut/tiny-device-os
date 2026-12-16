@@ -201,10 +201,8 @@ rt.on('message',function(d)
   if type(d)=='table' and type(d.mood)=='string' then said, said_until = d.mood, nil return end
   if type(d)=='table' and type(d.words)=='table' then   -- the system's words in the wearer's language
     local took = T.take(d.words)
-    if took ~= 'part' then
-      print(('words: %s %s'):format(tostring(d.words.lang), took and 'kept' or 'refused (not the language in use)'))
-    end
-    if took == true then redraw() end
+    print(('words: %s %s'):format(tostring(d.words.lang), took and 'kept' or 'refused (not the language in use)'))
+    if took then redraw() end
     return
   end
   used(true)

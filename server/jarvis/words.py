@@ -2,8 +2,8 @@
 
 The English words are badge_scripts/words.txt. For a language chosen in the badge's Settings, the model
 translates them once; the guard here keeps only what the shell can draw and fill (its %s and %t), and
-the rest stays English. The table goes to the shell in parts of whole lines ({words: {lang, id, part,
-parts, text}}), which it puts together and keeps in its store. Jarvis keeps it too, in <app_dir>/.words/<lang>.json, and writes it again only when the English
+the rest stays English. The table goes to the shell ({words: {lang, id, text}}), which keeps it in its
+store. Jarvis keeps it too, in <app_dir>/.words/<lang>.json, and writes it again only when the English
 words change. The shell says which table it has (the id), so a table is sent once."""
 import asyncio
 import hashlib
@@ -24,7 +24,6 @@ screen is small (a button, a row, a status line). Keep %s and %t exactly as they
 a value kept as it is (a name, a number), %t a word that is translated too. Keep names as they are:
 Jarvis, Wi-Fi, USB, Mac, TLS, WebSocket, IP. Use the words phones use for their settings in {language}."""
 SLOTS = re.compile(r"%[st]")
-PART = 3000                     # bytes of words in one message to the shell (it puts the parts together)
 
 
 def english(ctx):
@@ -132,23 +131,9 @@ def offer(ctx, sess, code, have):
         writing[code] = asyncio.get_running_loop().create_task(_write(ctx, sess, code))
 
 
-def parts(text, most=PART):
-    """The table in parts of whole lines, each at most `most` bytes: a message the link carries easily."""
-    out, cur = [], ""
-    for line in text.splitlines(keepends=True):
-        if cur and len((cur + line).encode("utf-8")) > most:
-            out.append(cur)
-            cur = ""
-        cur += line
-    return out + [cur] if cur else out
-
-
 async def _send(sess, code, t):
     try:
-        pieces = parts(t["text"])
-        for i, piece in enumerate(pieces, 1):
-            await sess.send(P.SHELL_MSG, data={"words": {"lang": code, "id": t["id"], "part": i,
-                                                         "parts": len(pieces), "text": piece}})
+        await sess.send(P.SHELL_MSG, data={"words": {"lang": code, **t}})
         log.info("words: %s sent (%s, %d bytes)", code, t["id"], len(t["text"].encode("utf-8")))
     except Exception as e:                                     # noqa: BLE001 (it goes again next time)
         log.warning("words: %s not sent: %s", code, e)

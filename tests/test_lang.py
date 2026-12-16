@@ -43,16 +43,7 @@ class Link:
         self.sent.append((type_, kw))
 
     def words(self):
-        """The tables sent, each put together from its parts as the shell does."""
-        out = []
-        for t, kw in self.sent:
-            w = kw.get("data", {}).get("words") if t == P.SHELL_MSG else None
-            if w:
-                if w["part"] == 1:
-                    out.append(dict(w, text=""))
-                out[-1]["text"] += w["text"]
-                assert len(w["text"].encode("utf-8")) <= words.PART and w["text"].endswith("\n")
-        return out
+        return [kw["data"]["words"] for t, kw in self.sent if t == P.SHELL_MSG and "words" in kw.get("data", {})]
 
 
 class Model:
@@ -139,7 +130,6 @@ class Offer(unittest.TestCase):
             self.assertEqual(len(lines), len(words.english(ctx)))
             self.assertEqual(lines[0].split("\t")[0], words.english(ctx)[0])
             self.assertEqual(words.table(ctx, "ja"), {"id": sent[0]["id"], "text": sent[0]["text"]})
-            self.assertGreater(sum("words" in kw.get("data", {}) for _, kw in link.sent), 1, "in parts")
 
             install.handle(link, ctx, {"type": "script_event", "name": "shell_started",
                                        "data": {"lang": "ja", "words": sent[0]["id"]}})

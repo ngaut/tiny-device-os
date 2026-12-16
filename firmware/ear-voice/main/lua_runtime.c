@@ -1511,11 +1511,17 @@ void script_on_invoke(int id, const char *name, const char *args_json, void *use
     free(s);
 }
 
+/* A message for a script ([data]). It can be as large as Jarvis sends (a table of words, a page): its
+   copy is in PSRAM, as cJSON's are, never in the internal RAM a large block often cannot be found in. */
 static void message_to(int vm, const char *data_json)
 {
     size_t n = strlen(data_json) + 3;
-    char *a = malloc(n);
-    if (!a) return;
+    char *a = jv_alloc_big(n);
+    if (!a) {
+        jv_log("script: a message for the %s dropped: no memory for %u bytes", vm == SHELL ? "shell" : "app",
+               (unsigned)n);
+        return;
+    }
     snprintf(a, n, "[%s]", data_json);
     if (vm == SHELL) to_shell(KABI_EVENT_MESSAGE, a);
     else if (s_vm[vm].bs) post_event(s_vm[vm].bs, KABI_EVENT_MESSAGE, a);

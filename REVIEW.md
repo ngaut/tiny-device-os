@@ -1752,7 +1752,9 @@ Jarvis Cloud builds only when a container input changed since the last deploymen
 - paths: `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/*.c`
 
 Put large firmware buffers in PSRAM, made on first use, not in static arrays that take the internal
-RAM the voice task needs; after flashing, read the boot log for `ESP_ERR_NO_MEM`.
+RAM the voice task needs; after flashing, read the boot log for `ESP_ERR_NO_MEM`. A copy of what Jarvis
+sends (a message, an event's data) is made with `jv_alloc_big`, never `malloc` or `strdup`: internal RAM
+often has no single block of that size, and a copy that fails logs what it dropped.
 
 ## journey: scripted journeys
 

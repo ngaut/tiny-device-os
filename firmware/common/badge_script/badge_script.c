@@ -2259,7 +2259,9 @@ bool badge_script_event(badge_script_t *s, const char *name, const char *args_js
         e->args = args_json ? ev_dup(s, args_json) : NULL;
         if (!args_json || e->args) { s->q_len++; accepted=true; }
     }
+    bool full = s->q_len >= MAX_EVENTS && !accepted;
     if (s->h.unlock) s->h.unlock(s->h.user);
+    if (!accepted) logf_(s, "event %s dropped: %s", name, full ? "its queue is full" : "no memory for its data");
     return accepted;
 }
 
