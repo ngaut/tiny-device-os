@@ -360,6 +360,10 @@ def main():
         print(f"\n---- {name} (log: {log_dir / name}.log)", *tail, sep="\n")
     print(f"\n{len(results) - len(failed)}/{len(results)} jobs passed in {time.monotonic() - began:.0f} s"
           + (f"; failed: {', '.join(failed)}" if failed else ""))
+    # What the model is told, against the last live check (scripts/turn_eval.py: billed, so only said here).
+    stale = subprocess.run([PY, str(ROOT / "scripts/turn_eval.py"), "--stale"], capture_output=True, text=True)
+    if stale.returncode == 0 and "up to date" not in stale.stdout:
+        print(stale.stdout.strip())
     return 1 if failed else 0
 
 

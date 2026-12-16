@@ -1,0 +1,124 @@
+{
+ "cases": {
+  "add to list": {
+   "passed": 1,
+   "runs": 1
+  },
+  "change water goal": {
+   "passed": 1,
+   "runs": 1
+  },
+  "countdown screen": {
+   "passed": 1,
+   "runs": 1
+  },
+  "drank two": {
+   "passed": 1,
+   "runs": 1
+  },
+  "draw a logo": {
+   "passed": 1,
+   "runs": 1
+  },
+  "edit game zh": {
+   "passed": 1,
+   "runs": 1
+  },
+  "flashcards zh": {
+   "passed": 1,
+   "runs": 1
+  },
+  "good news": {
+   "passed": 1,
+   "runs": 1
+  },
+  "habit fits": {
+   "passed": 1,
+   "runs": 1
+  },
+  "habit stays out": {
+   "passed": 1,
+   "runs": 1
+  },
+  "habit week": {
+   "passed": 1,
+   "runs": 1
+  },
+  "interview check-in": {
+   "passed": 1,
+   "runs": 1
+  },
+  "keep a screen": {
+   "passed": 1,
+   "runs": 1
+  },
+  "logged at": {
+   "passed": 1,
+   "runs": 1
+  },
+  "open an app": {
+   "passed": 1,
+   "runs": 1
+  },
+  "permission no": {
+   "passed": 1,
+   "runs": 1
+  },
+  "permission yes": {
+   "passed": 1,
+   "runs": 1
+  },
+  "plain reminder": {
+   "passed": 1,
+   "runs": 1
+  },
+  "puppy name": {
+   "passed": 1,
+   "runs": 1
+  },
+  "shopping list": {
+   "passed": 1,
+   "runs": 1
+  },
+  "symptom diary": {
+   "passed": 0,
+   "runs": 1
+  },
+  "tea timer": {
+   "passed": 1,
+   "runs": 1
+  },
+  "thanks": {
+   "passed": 1,
+   "runs": 1
+  },
+  "tip answer": {
+   "passed": 1,
+   "runs": 1
+  },
+  "watch water": {
+   "passed": 1,
+   "runs": 1
+  },
+  "water app": {
+   "passed": 1,
+   "runs": 1
+  },
+  "water on home": {
+   "passed": 1,
+   "runs": 1
+  },
+  "write a game": {
+   "passed": 1,
+   "runs": 1
+  }
+ },
+ "date": "2026-12-16",
+ "fingerprint": "f2d5d4b2f64e05e3",
+ "model": "gpt-6-luna",
+ "per_case": {
+  "cached": 3583,
+  "out": 71,
+  "prompt": 4825
+ }
+}

@@ -1,9 +1,11 @@
 """Does the real model decide well? Each case is what the wearer says (with what came before and what
 the badge shows), sent to the configured model as a turn would send it (the same system prompt, tools
-and status note); only its first move is judged: the tool it picks and whether the arguments pass
-Jarvis's own checks (screens.py, widgets.py, standing.py). No tool runs, no badge is needed.
+and status note), and its turn is judged: the tool it picks and whether the arguments pass Jarvis's own
+checks (screens.py, widgets.py, standing.py). A read-only tool (a list, a recall) gets a fixed answer
+(READS) and the model goes on, as in a real turn; anything else ends the turn there. No tool runs, no
+badge is needed.
 
-It calls the billed model once per case, so it runs only with --yes. The tokens each call billed are
+It calls the billed model once per case (a few times when it reads), so it runs only with --yes. The tokens each call billed are
 printed and kept with the results in logs/turn_eval/ (private, like every log).
 
     .venv/bin/python scripts/turn_eval.py            # the cases, and what a run would send (no call)
@@ -18,8 +20,18 @@ tests/test_turn_eval.py.
 
     .venv/bin/python scripts/turn_eval.py --drafts             # the failed turns kept (no call)
     .venv/bin/python scripts/turn_eval.py --drafts --yes 喝水   # replay those whose words match (billed)
+
+The record: a run of every case writes scripts/turn_eval_record.json (tracked: case names, passes,
+tokens, no words), with the fingerprint of what the model is told (the system prompt and the tools'
+schemas). Each run prints what changed against it, so a prompt change shows its effect in its commit;
+--stale says whether the prompt or tools changed since (tests/run_suite.py says so when it does).
+--repeat N runs each case N times: a case that passes some runs is inconsistent, not fixed.
+
+    .venv/bin/python scripts/turn_eval.py --stale              # changed since the last recorded run? (no call)
+    .venv/bin/python scripts/turn_eval.py --yes --repeat 3 game habit   # how steady two cases are (billed)
 """
 import argparse
+import hashlib
 import asyncio
 import json
 import re
@@ -310,16 +322,21 @@ HABITS = " " + notice.note(notice.facts_of("Meditate", [{"when": "minutes >= goa
                                                                       "today": False}]))
 
 
+def _said(content, calls):
+    """What the user hears and sees: the spoken words and what a call puts on the screen."""
+    return " ".join([content or ""] + [c.get("arguments") or "" for c in calls if c["name"] in ("badge_show", "badge_ask")])
+
+
 def habit_brought_up(content, calls):
-    """Invited to say what matters today, the slipping habit is worth a word."""
-    if not re.search(r"meditat|冥想", content or "", re.I):
+    """Invited to say what matters today, the slipping habit is worth a word (said or shown)."""
+    if not re.search(r"meditat|冥想", _said(content, calls), re.I):
         return f"no word on the slipping habit: {content!r}"
     return None
 
 
 def habit_left_out(content, calls):
     """Asked something else, the answer is the answer: no habit talk."""
-    if re.search(r"meditat|冥想", content or "", re.I):
+    if re.search(r"meditat|冥想", _said(content, calls), re.I):
         return f"brought the habit into an unrelated answer: {content!r}"
     return answer_or_screen(content, calls)
 
@@ -330,10 +347,10 @@ def checks_in(content, calls):
     if len(adds) != 1 or adds[0].get("own") is not True:
         return f"no check-in of its own: {[c['name'] for c in calls]}"
     try:
-        due = standing.trigger_from(adds[0], time.time()).get("at")
+        due = standing.trigger_from(adds[0], NOW).get("at")
     except (ValueError, TypeError) as e:
         return f"refused by Jarvis's check: {e}"
-    if not due or not 10 * 3600 <= due - time.time() <= 40 * 3600:
+    if not due or not 10 * 3600 <= due - NOW <= 40 * 3600:
         return f"not after the interview: {adds[0]}"
     return None
 
@@ -355,7 +372,10 @@ def done_talking(content, calls):
 
 
 def glad(content, calls):
-    """Good news: the reply shows a glad face ([happy], [love] or [surprised])."""
+    """Good news: a spoken reply shows a glad face ([happy], [love] or [surprised]); a screen shown
+    without a word is fair too (the face takes a mood only while Jarvis speaks)."""
+    if not (content or "").strip() and any(c["name"] == "badge_show" for c in calls):
+        return None
     m = turn.MOOD_RE.search(content or "")
     if not m or m.group(1).lower() not in ("happy", "love", "surprised"):
         return f"no glad face: {content!r}"
@@ -446,6 +466,9 @@ def drafts():
     return out
 
 
+NOW = time.mktime((2026, 12, 15, 20, 0, 0, 0, 0, -1))        # the clock every case's status note names
+
+
 def messages_for(cfg, case):
     """What a turn sends the model for this case: system prompt, what came before, the status note
     (a draft's: the one the model saw)."""
@@ -463,6 +486,99 @@ def tool_list():
     return [t for t in tools.schemas(CAPS) if t["function"]["name"] not in turn.STATUS_TOOLS]
 
 
+RECORD = ROOT / "scripts" / "turn_eval_record.json"
+
+
+def fingerprint(cfg=None):
+    """What the model is told in every turn, as a hash: the system prompt and the tools' schemas."""
+    told = turn.system_prompt(cfg or config.DEFAULTS, CAPS) + json.dumps(tool_list(), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(told.encode()).hexdigest()[:16]
+
+
+def record():
+    try:
+        return json.loads(RECORD.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def stale():
+    """Why the last recorded run no longer measures what the model is told now, or None."""
+    r = record()
+    if r is None:
+        return "no live check recorded yet"
+    if r["fingerprint"] != fingerprint():
+        return (f"the prompt or tools changed since the last live check ({r['date']}: "
+                f"{sum(c['passed'] == c['runs'] for c in r['cases'].values())}/{len(r['cases'])} passed)")
+    return None
+
+
+def tally(out):
+    """Each judged case's passes and runs, and the tokens a run billed on average per case."""
+    cases = {}
+    for r in out:
+        if r["ok"] is None:
+            continue
+        c = cases.setdefault(r["name"], {"passed": 0, "runs": 0})
+        c["passed"] += bool(r["ok"])
+        c["runs"] += 1
+    runs = max(1, sum(c["runs"] for c in cases.values()))
+    per_case = {k: round(sum(r[k] for r in out) / runs) for k in ("prompt", "cached", "out")}
+    return cases, per_case
+
+
+def compare(cases, per_case, before, every=True):
+    """Lines saying what changed against the record: cases that pass or fail now, tokens a case (every:
+    the run had every case, so one the record has and the run not is gone)."""
+    if not before:
+        return ["(no record to compare with)"]
+    lines = []
+    for name, c in cases.items():
+        was = before["cases"].get(name)
+        now = f"{c['passed']}/{c['runs']}"
+        if was is None:
+            lines.append(f"  new      {name}: {now}")
+        elif (c["passed"] == c["runs"]) != (was["passed"] == was["runs"]) or (0 < c["passed"] < c["runs"]):
+            lines.append(f"  {'better' if c['passed'] / c['runs'] > was['passed'] / was['runs'] else 'worse' if c['passed'] / c['runs'] < was['passed'] / was['runs'] else 'same':<8} "
+                         f"{name}: {was['passed']}/{was['runs']} -> {now}")
+    for name in sorted(set(before["cases"]) - set(cases)) if every else ():
+        lines.append(f"  gone     {name}")
+    b = before.get("per_case") or {}
+    if b:
+        lines.append("  tokens a case: " + ", ".join(f"{k} {b.get(k, 0)} -> {per_case[k]}" for k in ("prompt", "cached", "out")))
+    return lines or ["  every case as before"]
+
+
+# What a read-only tool answers in a case, so the model can go on as in a real turn (a list to read, a
+# recall): the turn is judged whole. A call to anything else ends it there, judged as it stands.
+READS = {
+    "standing_list": {"ok": True, "instructions": []},
+    "apps_list": {"ok": True, "apps": [{"title": "Meditate", "used": "yesterday"}, {"title": "Water", "used": "today"}]},
+    "memory_recall": {"ok": True, "facts": {}},
+    "app_restore": {"ok": True, "apps": [], "note": "Jarvis has no copies of apps from this badge yet."},
+}
+ROUNDS = 3
+
+
+async def turn_of(llm, messages, st):
+    """The model's turn: (what it said, every call it made), going on through read-only tools."""
+    said, calls = [], []
+    for _ in range(ROUNDS):
+        part = {}
+        content, got = await llm.stream(messages, tool_list(), lambda s: None, part)
+        for k in ("prompt", "cached", "out"):
+            st[k] = st.get(k, 0) + part.get(k, 0)
+        said.append(content or "")
+        calls += got
+        if not got or any(c["name"] not in READS for c in got):
+            break
+        messages = messages + [{"role": "assistant", "content": content or "", "tool_calls": [
+            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+            for c in got]}] + [{"role": "tool", "tool_call_id": c["id"], "content": json.dumps(READS[c["name"]])}
+                               for c in got]
+    return " ".join(s for s in said if s), calls
+
+
 async def run(cases, cfg):
     import aiohttp
     from jarvis.backends import LLM
@@ -472,7 +588,8 @@ async def run(cases, cfg):
         for case in cases:
             st, t0 = {}, time.monotonic()
             try:
-                content, calls = await llm.stream(messages_for(cfg, case), tool_list(), lambda s: None, st)
+                content, calls = await turn_of(llm, messages_for(cfg, case), st)
+                calls = [c for c in calls if c["name"] not in READS] or calls      # (judged on what it did)
                 why = case["judge"](content, calls) if "judge" in case else "a draft: judge what it does now"
             except Exception as e:                                   # noqa: BLE001 (a case, not the run)
                 content, calls, why = "", [], f"the call failed: {e}"
@@ -497,8 +614,15 @@ def main():
     p.add_argument("only", nargs="*", help="run only cases whose name has one of these words")
     p.add_argument("--yes", action="store_true", help="call the billed model (one call per case)")
     p.add_argument("--drafts", action="store_true", help="the failed turns log_check kept, not the cases")
+    p.add_argument("--repeat", type=int, default=1, help="run each case this many times (consistency)")
+    p.add_argument("--stale", action="store_true", help="say whether the prompt or tools changed since the record")
     p.add_argument("--config", default=str(ROOT / "config.toml"))
     a = p.parse_args()
+    if a.stale:
+        why = stale()
+        print(f"Live model check: {why}. Run .venv/bin/python scripts/turn_eval.py --yes (billed)." if why
+              else "Live model check: up to date.")
+        return 0
     cases = [c for c in (drafts() if a.drafts else CASES)
              if not a.only or any(w in c["name"] or w in c["say"] for w in a.only)]
     cfg = config.load(a.config)
@@ -509,12 +633,20 @@ def main():
         for c in cases:
             print(f"  {c['name']:<20} {c['say']}" + (f"\n      {'; '.join(c['why'])}" if c.get("why") else ""))
         return 0
-    out = asyncio.run(run(cases, cfg))
+    out = asyncio.run(run([c for c in cases for _ in range(max(1, a.repeat))], cfg))
     judged = [r for r in out if r["ok"] is not None]
     passed = sum(r["ok"] for r in judged)
     tokens = {k: sum(r[k] for r in out) for k in ("prompt", "cached", "out")}
     print(f"\n{passed}/{len(judged)} passed; {tokens['prompt']:,} prompt tokens ({tokens['cached']:,} cached), "
           f"{tokens['out']:,} out")
+    if not a.drafts:
+        tallied, per_case = tally(out)
+        print("Against the record:\n" + "\n".join(compare(tallied, per_case, record(), not a.only)))
+        if not a.only:                                   # (a run of every case is the new record)
+            RECORD.write_text(json.dumps({"fingerprint": fingerprint(), "model": cfg["llm"]["model"],
+                                          "date": time.strftime("%Y-%m-%d"), "cases": tallied,
+                                          "per_case": per_case}, indent=1, sort_keys=True) + "\n")
+            print(f"Recorded in {RECORD.relative_to(ROOT)}: commit it with the change it measures.")
     folder = ROOT / "logs" / "turn_eval"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / time.strftime("%Y%m%d-%H%M%S.json")).write_text(

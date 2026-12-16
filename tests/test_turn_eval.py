@@ -89,7 +89,7 @@ WRONG = {
     "good news": ("[sad] Congratulations.", []),
     "interview check-in": ("Good luck!", [call("standing_add", instruction="Ask how it went.", in_minutes=30,
                                                 own=True)]),
-    "habit fits": ("Morning! Nothing special today.", []),
+    "habit fits": ("Morning! Nothing special today.", [call("badge_show", title="Today", rows=[{"text": "Be kind"}])]),
     "habit stays out": ("It's $11.52. Also, your meditation has slipped lately.", []),
 }
 
@@ -139,6 +139,55 @@ class Judges(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("Run with --yes to call it", run.stdout)
 
+
+class Record(unittest.TestCase):
+    def test_the_fingerprint_follows_what_the_model_is_told(self):
+        from unittest.mock import patch
+        before = E.fingerprint()
+        self.assertEqual(E.fingerprint(), before, "the same prompt and tools: the same fingerprint")
+        with patch.object(E.turn, "SYSTEM_PROMPT", E.turn.SYSTEM_PROMPT + " One more rule."):
+            self.assertNotEqual(E.fingerprint(), before)
+
+    def test_tally_and_compare(self):
+        out = [{"name": "a", "ok": True, "prompt": 100, "cached": 90, "out": 10},
+               {"name": "a", "ok": False, "prompt": 100, "cached": 90, "out": 10},
+               {"name": "b", "ok": True, "prompt": 100, "cached": 0, "out": 20},
+               {"name": "draft", "ok": None, "prompt": 100, "cached": 0, "out": 5}]
+        cases, per_case = E.tally(out)
+        self.assertEqual(cases, {"a": {"passed": 1, "runs": 2}, "b": {"passed": 1, "runs": 1}})
+        self.assertEqual(per_case["prompt"], 133)
+        before = {"cases": {"a": {"passed": 1, "runs": 1}, "c": {"passed": 1, "runs": 1}},
+                  "per_case": {"prompt": 120, "cached": 60, "out": 12}}
+        lines = "\n".join(E.compare(cases, per_case, before))
+        self.assertIn("worse    a: 1/1 -> 1/2", lines)
+        self.assertIn("new      b: 1/1", lines)
+        self.assertIn("gone     c", lines)
+        self.assertIn("prompt 120 -> 133", lines)
+        self.assertEqual(E.compare(cases, per_case, None), ["(no record to compare with)"])
+
+
+
+class Rounds(unittest.TestCase):
+    def test_a_read_only_tool_is_answered_and_the_turn_goes_on(self):
+        import asyncio
+        seen = []
+
+        class LLM:
+            async def stream(self, messages, tools, on_text, st):
+                seen.append(messages)
+                st.update(prompt=10, cached=5, out=2)
+                if len(seen) == 1:
+                    return "", [{"id": "r", "name": "standing_list", "arguments": "{}"}]
+                if len(seen) == 2:
+                    return "Your meditation slipped.", [{"id": "s", "name": "badge_show", "arguments": "{}"}]
+                return "never", []
+        st = {}
+        said, calls = asyncio.run(E.turn_of(LLM(), [{"role": "user", "content": "hi"}], st))
+        self.assertEqual(said, "Your meditation slipped.")
+        self.assertEqual([c["name"] for c in calls], ["standing_list", "badge_show"])   # (it stopped at the show)
+        self.assertEqual(seen[1][-1], {"role": "tool", "tool_call_id": "r",
+                                       "content": json.dumps(E.READS["standing_list"])})
+        self.assertEqual(st, {"prompt": 20, "cached": 10, "out": 4})
 
 if __name__ == "__main__":
     unittest.main()

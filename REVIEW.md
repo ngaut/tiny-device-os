@@ -1042,7 +1042,9 @@ not white noise: words start turns; quiet, a short noise and words after the win
 A change to the system prompt or to what a tool tells the model is judged on the real model with
 `scripts/turn_eval.py --yes` (billed: only with the user's OK), before and after, comparing passes and
 tokens; a decision newly given to the model gets a case, and its judge a right and a wrong move in
-`tests/test_turn_eval.py`.
+`tests/test_turn_eval.py`. A run of every case writes `scripts/turn_eval_record.json`: commit it with
+the change it measures (the suite says when it is stale), and a case that passes only some of
+`--repeat` runs is inconsistent, not passing.
 
 ### voice-16
 - paths: `server/jarvis/turn.py`, `badge_scripts/lib/shell.lua`
