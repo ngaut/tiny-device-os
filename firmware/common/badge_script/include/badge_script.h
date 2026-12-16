@@ -41,6 +41,9 @@ enum {
        that paints pixel art in Lua as it starts, a tenth of what the app itself may take. */
     BADGE_SCRIPT_PREVIEW_STEPS = 2000000,
     BADGE_SCRIPT_DRAW_PIXELS = 16 * 360 * 360, /* native pixel visits per call */
+    /* A call that runs this long without a pause gives the CPU back (host breathe): the app check of a
+       large app ran 5 s in one call and starved its core's idle task (the task watchdog fired). */
+    BADGE_SCRIPT_BREATHE_MS = 100,
     BADGE_SCRIPT_SCENE_NODES = 4096,           /* nodes in one gfx.scene */
     BADGE_SCRIPT_MAX_CODE = KABI_LIMIT_SCRIPT_CODE,     /* bytes of Lua source */
     /* The system shell's Lua heap (PSRAM, taken only as used; ~5 MB is free). At 512 KB the
@@ -110,6 +113,9 @@ typedef struct {
     uint32_t (*now_us)(void *user);        /* for perf(); NULL = now_ms * 1000 */
     /* The head now: pitch, roll, yaw (deg), gyro x y z (deg/s), accel x y z (g), still (0/1); false: no IMU */
     bool (*imu)(float out[10], void *user);
+    /* breathe: one call (a load, the app check driving every control) has run BADGE_SCRIPT_BREATHE_MS
+       without a pause: give the CPU back briefly (its idle task feeds the task watchdog). NULL = never. */
+    void (*breathe)(void *user);
     void *user;
     size_t mem_limit;                      /* 0 = 256 KB */
     uint32_t step_limit;                   /* 0 = BADGE_SCRIPT_STEP_LIMIT */

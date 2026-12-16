@@ -1093,6 +1093,10 @@ static void replay(int vm)              /* where things stand, to one that just 
 
 static void no_present(const uint16_t *fb, const int (*rects)[4], int n, void *u) { (void)fb, (void)rects, (void)n, (void)u; }
 
+/* One long call (a load, the app check) gives the CPU back a tick every BADGE_SCRIPT_BREATHE_MS, so its
+   core's idle task runs (the task watchdog): the check of a large app once ran 5 s in one go. */
+static void h_breathe(void *u) { (void)u; jv_sleep_ms(10); }
+
 /* The check (badge_scripts/lib/check.lua) in a sandbox of its own, freed after: the app then starts
    fresh, without the check's memory or anything it touched. NULL, or the flaw (a static buffer). */
 static const char *check_trial(const char *code)
@@ -1101,7 +1105,7 @@ static const char *check_trial(const char *code)
     badge_script_host_t h = {.now_ms = h_now, .now_us = h_now_us, .lib = h_lib, .log = h_log, .present = no_present,
         .text = h_text, .has = h_has, .imu = h_imu, .store_get = h_store_get, .trial = h_trial,
         .realloc = jv_realloc_slow, .mem_limit = BADGE_SCRIPT_CHECK_MEMORY, .step_limit = BADGE_SCRIPT_STEP_LIMIT,
-        .frame_step_limit = FRAME_STEPS};
+        .frame_step_limit = FRAME_STEPS, .breathe = h_breathe};
     badge_script_t *vm = badge_script_new(&h);
     if (!vm) return "No memory to check this app.";
     const char *e = badge_script_load(vm, "check", code);
@@ -1330,8 +1334,9 @@ static void tick_here(void)
     tell_app_light();
 }
 
-#define REST_EVERY_MS 1000               /* a script that draws every frame keeps this task busy: */
-#define REST_MS 10                       /* let its CPU's idle task run (the task watchdog) */
+#define REST_EVERY_MS 250                /* a script that draws every frame keeps this task busy: */
+#define REST_MS 10                       /* let its CPU's idle task run (the task watchdog); once a second
+                                            was not enough while Jarvis spoke (audio and display busy too) */
 
 static void script_task(void *arg)
 {
@@ -1467,7 +1472,7 @@ void script_init(jv_client_t *client)
                                  .sys = i == SHELL ? h_sys : NULL,
                                  .mem_limit = i == SHELL ? BADGE_SCRIPT_SHELL_MEMORY : APP_MEMORY,
                                  .step_limit = i == SHELL ? SHELL_STEPS : BADGE_SCRIPT_STEP_LIMIT,
-                                 .frame_step_limit = FRAME_STEPS};
+                                 .frame_step_limit = FRAME_STEPS, .breathe = h_breathe};
         s_vm[i].bs = badge_script_new(&h);
     }
     if (!s_vm[SHELL].bs || !s_vm[APP].bs) return;

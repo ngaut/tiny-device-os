@@ -817,6 +817,24 @@ static void test_ui(badge_script_t *s)
     trying = false;
 }
 
+/* ------------------------------------------------------------------ a long call breathes */
+static int breaths;
+static uint32_t ticking_ms;
+static uint32_t ticking(void *u) { (void)u; return ticking_ms += 3; }    /* (time moves as the VM runs) */
+static void breathe(void *u) { (void)u; breaths++; }
+
+static void test_breathe(void)
+{
+    badge_script_host_t h = host();
+    h.now_ms = ticking, h.breathe = breathe;
+    badge_script_t *b = badge_script_new(&h);
+    const char *e = badge_script_load(b, "short", RT "local x = 0 for i = 1, 100 do x = x + i end");
+    CHECK(e == NULL && breaths == 0, "a short call never breathes (%d)", breaths);
+    e = badge_script_load(b, "long", RT "local x = 0 for i = 1, 400000 do x = x + i end");
+    CHECK(e == NULL && breaths > 0, "a long call gives the CPU back (host breathe) as it runs (%s)", e ? e : "ok");
+    badge_script_free(b);
+}
+
 int main(void)
 {
     badge_script_host_t h = host();
@@ -826,6 +844,7 @@ int main(void)
     test_frames(s, h);
     test_ui(s);
     badge_script_free(s);
+    test_breathe();
     printf("badge_script: %d/%d checks passed\n", checks - fails, checks);
     return fails ? 1 : 0;
 }

@@ -868,6 +868,15 @@ core to 4.5%). A face feature that moves with time (a background, bob, an animat
 makes still return nil while it moves; face_cost.lua checks that each still frame draws what the last
 one with that key drew.
 
+
+### perf-10
+- paths: `firmware/ear-voice/main/lua_runtime.c`, `firmware/common/badge_script/badge_script.c`, `firmware/common/badge_script/include/badge_script.h`
+- tests: `firmware/common/badge_script/tests/test_badge_script.c`
+
+The script task never holds a core long enough to starve its idle task (the task watchdog): its loop
+rests every REST_EVERY_MS even while frames are due, and one long call (a load, the app check) gives
+the CPU back every BADGE_SCRIPT_BREATHE_MS (host breathe). Check the badge log while Jarvis writes an
+app and speaks: `kernel: cpu:` keeps script under 100% and no `task_wdt` appears.
 ## sleep: sleep, wake and the key
 
 ### sleep-1

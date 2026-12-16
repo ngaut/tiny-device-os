@@ -91,6 +91,10 @@ ui.app{
                 with self.assertRaises(ValueError):
                     r.c.replay_contact([[10,1,95,115],[45,2,97,116]])
                 r.c.replay_contact([[10,1,95,115],[45,2,97,116],[110,0,96,114]])
+                # (the tap is handled and drawn on the script task, which rests a moment now and then)
+                deadline = time.monotonic() + 1.0
+                while r.c.hit_map()["boxes"][0] != [45,100,85,142,1] and time.monotonic() < deadline:
+                    time.sleep(0.02)
                 self.assertEqual(r.c.hit_map()["boxes"][0], [45,100,85,142,1])
 
     def test_switching_apps_discards_the_old_pending_timer(self):

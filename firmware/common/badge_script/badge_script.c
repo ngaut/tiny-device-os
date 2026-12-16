@@ -75,6 +75,7 @@ struct badge_script {
     lua_heap_t heap;
     uint32_t draw_pixels;       /* bounded native graphics work in this call */
     uint32_t steps;             /* VM instructions in the current call */
+    uint32_t breathed_ms;       /* when this call last gave the CPU back (h.breathe) */
     bool over_steps, over_draw;
     bool quiet, frame_failing;  /* a frame that failed before: its next failures are not reported */
     bool frames_paused;         /* its on('frame') returned false: none until its next other callback */
@@ -247,6 +248,13 @@ static void hook(lua_State *L, lua_Debug *ar)
     (void)ar;
     badge_script_t *s = self(L);
     s->steps += HOOK_EVERY;
+    if (s->h.breathe && s->steps % (16 * HOOK_EVERY) == 0) {      /* (the clock read every 16 000 only) */
+        uint32_t now = s->h.now_ms(s->h.user);
+        if (now - s->breathed_ms >= BADGE_SCRIPT_BREATHE_MS) {
+            s->h.breathe(s->h.user);
+            s->breathed_ms = s->h.now_ms(s->h.user);
+        }
+    }
     if (s->steps > s->limit) {
         s->over_steps = true;
         luaL_error(L, "script ran too long (over %d instructions in one call)", (int)s->limit);
@@ -308,6 +316,7 @@ static bool call_n(badge_script_t *s, int nargs, int nres, const char *what)
     s->steps = 0;
     s->draw_pixels = 0;
     s->over_steps = s->over_draw = false;
+    s->breathed_ms = s->h.now_ms(s->h.user);
     if (!s->limit) s->limit = s->h.step_limit;
     const bool timed = strcmp(what, KABI_EVENT_FRAME) != 0;     /* (a frame times itself) */
     const uint32_t t0 = timed ? now_us(s) : 0;
