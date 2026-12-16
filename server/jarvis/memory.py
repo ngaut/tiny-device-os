@@ -194,9 +194,11 @@ def summary(ctx, limit=SUMMARY_CHARS):
 SPECS = {
     "memory_remember": {
         "cap": None, "local": True, "who": "wearer",
-        "description": "Keep a lasting fact about the user for later conversations, when they tell you "
-                       "something about themselves to remember (name, preferences, people, places, "
-                       "routines). The same key replaces its fact. Never passwords, codes or card numbers.",
+        "description": "Keep a lasting fact about the user for later conversations: what they ask you to "
+                       "remember about themselves (name, preferences, people, places, routines) and, unasked, "
+                       "a correction or preference about how to serve them that will come up again (their "
+                       "language, a style they want, what a name means to them); not one-off details. The same "
+                       "key replaces its fact. Never passwords, codes or card numbers.",
         "parameters": {"type": "object", "properties": {
             "key": {"type": "string", "description": "a short name for it, e.g. 'home city', 'coffee'"},
             "fact": {"type": "string", "description": "the fact, in one short sentence"}},

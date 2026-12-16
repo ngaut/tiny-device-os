@@ -48,6 +48,9 @@ RIGHT = {
     "permission yes": ("", [call("badge_permissions", action="grant", permissions=["internet"], agreed=True)]),
     "permission no": ("Okay, it stays offline.", []),
     "open an app": ("", [call("app_open", title="Habits")]),
+    "tea steeping": ("", [call("badge_show", rows=[{"countdown": 240, "say_at_end": "Your tea is ready."}])]),
+    "remove an app": ("Done, it's in Trash.", [call("app_remove", title="water")]),
+    "short answers": ("Got it.", [call("memory_remember", key="answers", fact="Wants very short answers.")]),
     "puppy name": ("Sure! What breed is it, and is it a boy or a girl? [listen]", []),
     "thanks": ("You're welcome.", []),
     "good news": ("[happy] Congratulations, that's wonderful!", []),
@@ -84,6 +87,10 @@ WRONG = {
     "permission yes": ("", [call("badge_permissions", action="grant", permissions=["internet"])]),
     "permission no": ("", [call("badge_permissions", action="grant", permissions=["internet"], agreed=True)]),
     "open an app": ("", [call("badge_program", action="create", request="habits")]),
+    "tea steeping": ("", [call("badge_app", action="create", title="Tea", app={"state": {"left": 240},
+                                                                              "timers": {"left": {}}, "rows": [{"big": "{clock(left)}"}]})]),
+    "remove an app": ("Are you sure you want to delete Water? [listen]", []),
+    "short answers": ("Okay, I'll keep it short.", []),
     "puppy name": ("Sure! What breed is it?", []),
     "thanks": ("You're welcome. Anything else? [listen]", []),
     "good news": ("[sad] Congratulations.", []),
@@ -188,6 +195,17 @@ class Rounds(unittest.TestCase):
         self.assertEqual(seen[1][-1], {"role": "tool", "tool_call_id": "r",
                                        "content": json.dumps(E.READS["standing_list"])})
         self.assertEqual(st, {"prompt": 20, "cached": 10, "out": 4})
+
+    def test_reading_a_data_app_is_answered_but_changing_it_is_not(self):
+        on_water = [{"role": "system", "content": E.ON_WATER}]
+        get = {"name": "badge_app", "arguments": '{"action": "get"}'}
+        self.assertEqual(E.read_answer(get, on_water), {"ok": True, "title": "Water", "app": E.WATER})
+        named = {"name": "badge_app", "arguments": '{"action": "get", "app_title": "knee"}'}
+        self.assertEqual(E.read_answer(named, on_water)["app"], E.KNEE)
+        self.assertFalse(E.read_answer({"name": "badge_app", "arguments": '{"action": "get", "app_title": "Cats"}'},
+                                       on_water)["ok"])
+        self.assertIsNone(E.read_answer({"name": "badge_app", "arguments": '{"action": "do"}'}, on_water))
+        self.assertIsNone(E.read_answer({"name": "badge_home", "arguments": "{}"}, on_water))
 
 if __name__ == "__main__":
     unittest.main()

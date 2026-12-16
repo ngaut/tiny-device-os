@@ -84,8 +84,11 @@ async def _time(s, a):
 SPECS = {
     "badge_program": {
         "cap": "script", "run": _program, "events": True,
-        "description": "Create or update a badge app for drawings, animations, games, clocks or reactions "
-                       "to touch, tilt or shaking. Takes 10 to 30 seconds. Use reset to return to the normal face.",
+        "description": "Write a badge app as code, for behaviour data cannot give: games, animation, clocks, "
+                       "reactions to touch, tilt or shaking. Takes 10 to 30 seconds: call it at once, without a "
+                       "word first (the badge shows that it is writing), and speak once, with the result. An app "
+                       "that counts, tracks, times or shows a drawing is badge_app. Use reset to return to the "
+                       "normal face.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "Describe the app fully in the user's terms: what it shows, how things "
                                                          "look and move, what taps do, and every detail the user gave in this "
@@ -133,7 +136,8 @@ SPECS = {
                    "[{\"check\": \"morning\", \"item\": \"Stretch\"}] (a checklist item done; \"to\": false undoes it), "
                    "[{\"add_item\": \"shop\", \"item\": \"Milk\"}] or remove_item (an open list's items, in the "
                    "user's words), [{\"log\": \"cups\", \"text\": \"espresso\", \"at\": \"08:30\"}] (an entry in "
-                   "a log, in the user's words; at only when they said when, else it is now) or [{\"unlog\": \"cups\"}] "
+                   "a log: text is what happened, in the user's words; when they said when, it goes in at as HH:MM, "
+                   "never in text; else it is now) or [{\"unlog\": \"cups\"}] "
                    "(takes the newest off; with text, the newest of that text)"},
             "app": {"type": "object", "description":
                     "create, change: the app as data. Examples. A counter: {\"title\": \"Water\", \"state\": "
@@ -210,7 +214,7 @@ SPECS = {
     "app_remove": {
         "cap": "script", "who": "wearer", "run": _remove,
         "description": "Move an app in Kept to Trash, by its name. Only when the user asked to remove it, or "
-                       "agreed when you offered (apps_list shows apps never or long not opened): ask first. "
+                       "agreed when you offered it (apps_list shows apps never or long not opened). "
                        "It stays in Trash, with its data, until restored there or Trash is emptied.",
         "parameters": {"type": "object", "properties": {
             "title": {"type": "string", "description": "The app's name as the user said it"}},
@@ -244,7 +248,8 @@ SPECS = {
     },
     "badge_show": {
         "cap": "script", "who": "free", "fast": True, "events": True, "run": _show,
-        "description": "Put a screen on the badge at once (no app is written); it stays until tapped. Compose "
+        "description": "Put a screen on the badge at once (no app is written); it stays until tapped ('keep "
+                       "it' then makes it an app: badge_app keep). Compose "
                        "it for the answer: a page of rows, top to bottom, or a picture drawn on the whole "
                        "round screen (a drawing, a logo, big words, a face). clear: true removes it. Short "
                        "text, English or common Chinese; a refusal says what to shorten. A colour is white, "

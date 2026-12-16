@@ -259,8 +259,8 @@ SPECS = {
             "if": {"type": "string", "description": "app: an expression of its names that must hold, as "
                    "'glasses < goal' or 'chores_done < chores_total'"},
             "own": {"type": "boolean", "description": "true when you set it yourself, unasked: a check-in to "
-                    f"follow something up later (once: in_minutes or at; {OWN_MOST} pending at most); tell the "
-                    "user you will"}},
+                    "follow up something ahead that matters to them (an interview, an exam, a hard talk), once "
+                    f"after it (in_minutes or at; {OWN_MOST} pending at most); tell the user you will"}},
             },
     },
     "standing_list": {

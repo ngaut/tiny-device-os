@@ -5,7 +5,7 @@
    "runs": 1
   },
   "change water goal": {
-   "passed": 1,
+   "passed": 0,
    "runs": 1
   },
   "countdown screen": {
@@ -33,7 +33,7 @@
    "runs": 1
   },
   "habit fits": {
-   "passed": 1,
+   "passed": 0,
    "runs": 1
   },
   "habit stays out": {
@@ -76,12 +76,24 @@
    "passed": 1,
    "runs": 1
   },
+  "remove an app": {
+   "passed": 1,
+   "runs": 1
+  },
   "shopping list": {
+   "passed": 1,
+   "runs": 1
+  },
+  "short answers": {
    "passed": 1,
    "runs": 1
   },
   "symptom diary": {
    "passed": 0,
+   "runs": 1
+  },
+  "tea steeping": {
+   "passed": 1,
    "runs": 1
   },
   "tea timer": {
@@ -114,11 +126,11 @@
   }
  },
  "date": "2026-12-16",
- "fingerprint": "f2d5d4b2f64e05e3",
+ "fingerprint": "b0ff3f4622c6acec",
  "model": "gpt-6-luna",
  "per_case": {
-  "cached": 3583,
+  "cached": 3741,
   "out": 71,
-  "prompt": 4825
+  "prompt": 4836
  }
 }

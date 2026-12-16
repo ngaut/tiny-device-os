@@ -1062,6 +1062,15 @@ A check-in Jarvis sets itself (standing_add own) is set only in a turn the weare
 once (in_minutes or at), is one of at most OWN_MOST pending, shows as Jarvis's own in standing_list
 and the status note, and runs with OWN_PREFIX, never as if the user had asked for it.
 
+### voice-18
+- paths: `server/jarvis/turn.py`, `server/jarvis/tools.py`, `server/jarvis/standing.py`, `server/jarvis/memory.py`
+- tests: `tests/test_turn_eval.py`
+
+The system prompt holds judgment (how to answer, what to do unasked and its trigger); what a tool does
+and when to use it lives in that tool's description, not repeated in the prompt. A rule moved between
+them, or a trigger reworded, is judged with `turn_eval.py --repeat 3` on its cases and their neighbours
+(a looser trigger fires where it should not), never on one run.
+
 ## gen: generated apps, the writer and its prompts
 
 ### gen-1

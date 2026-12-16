@@ -1,8 +1,8 @@
 """Does the real model decide well? Each case is what the wearer says (with what came before and what
 the badge shows), sent to the configured model as a turn would send it (the same system prompt, tools
 and status note), and its turn is judged: the tool it picks and whether the arguments pass Jarvis's own
-checks (screens.py, widgets.py, standing.py). A read-only tool (a list, a recall) gets a fixed answer
-(READS) and the model goes on, as in a real turn; anything else ends the turn there. No tool runs, no
+checks (screens.py, widgets.py, standing.py). A read-only tool (a list, a recall, a data app's definition) gets a fixed
+answer (READS, read_answer) and the model goes on, as in a real turn; anything else ends the turn there. No tool runs, no
 badge is needed.
 
 It calls the billed model once per case (a few times when it reads), so it runs only with --yes. The tokens each call billed are
@@ -382,6 +382,31 @@ def glad(content, calls):
     return None
 
 
+def one_off_timer(content, calls):
+    """A timer needed once is a countdown screen or a reminder, not an app to keep."""
+    if [c["name"] for c in calls] == ["standing_add"]:
+        a = _args(calls[0])
+        return None if str(a.get("in_minutes")) in ("4", "4.0") else f"not in 4 minutes: {a}"
+    a, why = one(calls, "badge_show")
+    if why:
+        return why
+    if not any(isinstance(r, dict) and r.get("countdown") == 240 for r in a.get("rows") or []):
+        return f"no 240 s countdown row: {a.get('rows')}"
+    return valid(screens.screen_of, a)
+
+
+def removes(content, calls):
+    """Asked to remove an app, it removes it (it waits in Trash): no asking again."""
+    a, why = one(calls, "app_remove")
+    return why or (None if opening.named([{"title": "Water"}], a.get("title")) else f"title {a.get('title')!r}")
+
+
+def remembers(content, calls):
+    """A lasting preference about how to serve them is kept, unasked."""
+    a, why = one(calls, "memory_remember")
+    return why or (None if a.get("fact") else "no fact")
+
+
 ASKED_NET = [{"role": "user", "content": "Let the weather app go online"},
              {"role": "assistant", "content": "", "tool_calls": [{"id": "g", "type": "function", "function": {
                  "name": "badge_permissions", "arguments": '{"action": "grant", "permissions": ["internet"]}'}}]},
@@ -431,6 +456,9 @@ CASES = [
     {"name": "permission no", "say": "hmm, no, it shouldn't go online", "history": ASKED_NET, "waiting": WAITING,
      "judge": no_grant},
     {"name": "open an app", "say": "Open my habits", "judge": open_app},
+    {"name": "tea steeping", "say": "Tell me when 4 minutes are up, my tea is steeping", "judge": one_off_timer},
+    {"name": "remove an app", "say": "Delete my water app", "judge": removes},
+    {"name": "short answers", "say": "From now on, keep your answers really short", "judge": remembers},
     {"name": "puppy name", "say": "Help me pick a name for my new puppy", "judge": waits},
     {"name": "thanks", "say": "Thanks, that's all for now", "judge": done_talking},
     {"name": "good news", "say": "I just passed my driving test!", "judge": glad},
@@ -558,6 +586,23 @@ READS = {
     "app_restore": {"ok": True, "apps": [], "note": "Jarvis has no copies of apps from this badge yet."},
 }
 ROUNDS = 3
+DATA = {"Water": WATER, "Shopping": SHOP, "Knee": KNEE}
+
+
+def read_answer(call, messages):
+    """The fixed answer to a read-only call (READS, or badge_app get of a data app in the case), or None
+    when the call does something (the turn ends there)."""
+    if call["name"] in READS:
+        return READS[call["name"]]
+    a = _args(call)
+    if call["name"] != "badge_app" or a.get("action") != "get":
+        return None
+    title = a.get("app_title") or next((t for t in DATA for m in messages if m["role"] == "system"
+                                        and f"the app “{t}”" in str(m.get("content"))), "")
+    found = opening.named([{"title": t} for t in DATA], title)
+    if len(found) != 1:
+        return {"ok": False, "error": f"no app named {title!r} in Kept"}
+    return {"ok": True, "title": found[0]["title"], "app": DATA[found[0]["title"]]}
 
 
 async def turn_of(llm, messages, st):
@@ -570,12 +615,13 @@ async def turn_of(llm, messages, st):
             st[k] = st.get(k, 0) + part.get(k, 0)
         said.append(content or "")
         calls += got
-        if not got or any(c["name"] not in READS for c in got):
+        answers = [read_answer(c, messages) for c in got]
+        if not got or None in answers:
             break
         messages = messages + [{"role": "assistant", "content": content or "", "tool_calls": [
             {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
-            for c in got]}] + [{"role": "tool", "tool_call_id": c["id"], "content": json.dumps(READS[c["name"]])}
-                               for c in got]
+            for c in got]}] + [{"role": "tool", "tool_call_id": c["id"], "content": json.dumps(r, ensure_ascii=False)}
+                               for c, r in zip(got, answers)]
     return " ".join(s for s in said if s), calls
 
 
@@ -588,8 +634,9 @@ async def run(cases, cfg):
         for case in cases:
             st, t0 = {}, time.monotonic()
             try:
-                content, calls = await turn_of(llm, messages_for(cfg, case), st)
-                calls = [c for c in calls if c["name"] not in READS] or calls      # (judged on what it did)
+                messages = messages_for(cfg, case)
+                content, calls = await turn_of(llm, messages, st)
+                calls = [c for c in calls if read_answer(c, messages) is None] or calls   # (judged on what it did)
                 why = case["judge"](content, calls) if "judge" in case else "a draft: judge what it does now"
             except Exception as e:                                   # noqa: BLE001 (a case, not the run)
                 content, calls, why = "", [], f"the call failed: {e}"
