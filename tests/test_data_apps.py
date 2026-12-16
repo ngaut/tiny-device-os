@@ -1,4 +1,4 @@
-"""Screens and data apps (server/jarvis/scripts/screens.py, dataapps.py; badge_scripts/lib/screen.lua):
+"""Screens and data apps (server/jarvis/scripts/screens/, dataapps.py; badge_scripts/lib/screen.lua):
 every field is checked and says what to change, the Lua library and Jarvis agree on what an expression
 is, example apps pass the writer's lint and the badge's own check (which taps every control), an app's
 data reads back from its code, and badge_app creates, changes, reads and keeps apps. No model, no badge."""

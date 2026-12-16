@@ -66,5 +66,26 @@ class IgnoreBuild(unittest.TestCase):
         self.assertEqual(self.decide("0" * 40)[0], "build")           # a commit it cannot fetch
 
 
+
+class CloudImage(unittest.TestCase):
+    """Every module Jarvis imports reaches the Cloud image: the Dockerfile copies it, and .dockerignore lets it
+    into the build context (a new package directory was once left out of both)."""
+
+    def test_every_jarvis_module_is_copied(self):
+        import fnmatch
+        docker = (ROOT / "Dockerfile").read_text()
+        copied = [w for line in docker.splitlines() if line.startswith("COPY ")
+                  for w in line.split()[1:-1]]
+        allowed = [line[1:] for line in (ROOT / ".dockerignore").read_text().splitlines() if line.startswith("!")]
+        for path in sorted((ROOT / "server/jarvis").rglob("*.py")):
+            rel = str(path.relative_to(ROOT))
+            if "__pycache__" in rel:
+                continue
+            with self.subTest(rel=rel):
+                self.assertTrue(any(fnmatch.fnmatchcase(rel, c) and rel.count("/") == c.count("/") for c in copied),
+                                "the Dockerfile copies it")
+                self.assertTrue(any(fnmatch.fnmatchcase(rel, a) and rel.count("/") == a.count("/") for a in allowed),
+                                ".dockerignore lets it in")
+
 if __name__ == "__main__":
     unittest.main()

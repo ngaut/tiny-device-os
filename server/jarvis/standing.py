@@ -22,7 +22,7 @@ Kept in server.standing_file (local data). The tools standing_add,
 standing_list and standing_remove are how Jarvis manages them; /api/standing lists them.
 
 Watching a data app: an instruction may name one (app) whose values the wearer let Jarvis read. An if
-(an expression of its names, screens.py's) must hold when it is due, else nothing happens; words to
+(an expression of its names, screens/expressions.py's) must hold when it is due, else nothing happens; words to
 say show its values as {expressions}; any other instruction gets the values with it. All worked out
 here, so a reminder that is not needed, or only says words, costs no model turn.
 

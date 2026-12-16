@@ -73,6 +73,15 @@ class WakeWordTests(unittest.TestCase):
                             str(ROOT / 'firmware/ear-voice/tests/host/test_wake_go_on.c'), '-o', exe], check=True)
             subprocess.run([exe], check=True)
 
+    def test_a_hands_free_turn_records_ends_and_starts_again_without_the_name(self):
+        """wake_turn.h: a turn ends on its pause; words while Jarvis decides go on from it; after a reply that
+        waits, words start a follow-up; a cut or timed-out turn has nothing going on after it."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = str(Path(d) / 'turn')
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                            str(ROOT / 'firmware/ear-voice/tests/host/test_wake_turn.c'), '-o', exe], check=True)
+            subprocess.run([exe], check=True)
+
     def test_model_offsets(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

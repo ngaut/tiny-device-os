@@ -218,6 +218,7 @@ CHANGED = [
     ("firmware/ear-voice/main/wake_gain.h", ("wake_word",)),
     ("firmware/ear-voice/main/wake_follow.h", ("wake_word",)),
     ("firmware/ear-voice/main/wake_go_on.h", ("wake_word",)),
+    ("firmware/ear-voice/main/wake_turn.h", ("wake_word",)),
     ("firmware/ear-voice/tests/host/test_wake_*.c", ("wake_word",)),
     ("firmware/ear-voice/main/jarvis/jv_tls_usb.*", ("tls_usb",)),
     ("firmware/ear-voice/main/debug_*.h", ("badge_debug",)),

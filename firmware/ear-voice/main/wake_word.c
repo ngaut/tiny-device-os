@@ -1,10 +1,8 @@
 #include "wake_word.h"
 #include <math.h>
-#include "wake_session.h"
 #include "wake_gate.h"
 #include "wake_gain.h"
-#include "wake_follow.h"
-#include "wake_go_on.h"
+#include "wake_turn.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
 #include "esp_vad.h"
@@ -93,25 +91,24 @@ static void worker(void *arg)
     int vad_n=0, gate_n=0, kept_at=0, kept_n=0;
     wake_gate_t gate={0};
     wake_gain_t loudness={0};
-    wake_follow_t follow={0};
-    wake_go_on_t go_on={0};
-    int16_t go_pcm[480];
-    int go_n=0;
-    bool going_on=false;          /* this recording goes on from a turn Jarvis is still deciding */
+    wake_turn_t turn={0};         /* the hands-free turn: recording, its end, its two windows (wake_turn.h) */
+    int16_t listen_pcm[480];      /* (the windows' VAD hears the microphone as it is: the gain lifts noise too) */
+    int listen_n=0;
     bool follow_shown=false;
     const int16_t *feed[WAKE_GATE_KEEP+1];
-    bool recording=false;
     unsigned last_dropped=0;
     int64_t cooldown=esp_timer_get_time()+1500000, recording_since=0;
-    wake_session_t session={0};
+    #define DECIDING() (go_on_ok && go_on_ok())
+    #define START(going_on, why) do { \
+        ESP_LOGI(TAG, "%s", why); \
+        if (trigger(true)) { wake_turn_start(&turn, going_on); recording_since=esp_timer_get_time(); vad_n=0; } \
+        cooldown=esp_timer_get_time()+1500000; \
+    } while (0)
+    #define STOP() do { trigger(false); wake_turn_stop(&turn); vad_n=0; cooldown=esp_timer_get_time()+1500000; } while (0)
     for (;;) {
-        /* A turn may record while one is allowed, or while it goes on from a turn Jarvis still decides
-           (until Jarvis answers its start with "listening", the phase stays thinking). */
-        bool may=allowed() || (going_on && go_on_ok && go_on_ok());
-        if (recording && (atomic_load(&cancel_requested) || !may ||
-                          esp_timer_get_time()-recording_since >= 15000000)) {
-            trigger(false); recording=false; vad_n=0; going_on=false;
-            cooldown=esp_timer_get_time()+1500000;
+        if (turn.recording && (atomic_load(&cancel_requested) || !wake_turn_may(&turn, allowed(), DECIDING()) ||
+                               esp_timer_get_time()-recording_since >= (int64_t)WAKE_TURN_LIMIT_MS*1000)) {
+            STOP();
             ESP_LOGI(TAG,"turn stopped: interrupted or time limit");
         }
         unsigned r=atomic_load_explicit(&rd,memory_order_relaxed);
@@ -138,11 +135,11 @@ static void worker(void *arg)
                      gate_on ? "on" : "off");
         }
         atomic_store_explicit(&rd,r+n,memory_order_release);
-        bool can=allowed() || (recording && going_on && go_on_ok && go_on_ok());
+        bool deciding=DECIDING(), can=wake_turn_may(&turn, allowed(), deciding);   /* (going on only while recording) */
         bool cancelled=atomic_exchange(&cancel_requested,false);
         unsigned lost=dropped;
         if (cancelled || !can || lost!=last_dropped) {
-            if (recording) { trigger(false); recording=false; going_on=false; cooldown=esp_timer_get_time()+1500000; }
+            if (turn.recording) STOP();
             vad_n=0;
         }
         if (!can || cancelled) cooldown=esp_timer_get_time()+1500000;
@@ -152,61 +149,35 @@ static void worker(void *arg)
             kept_n=0;
         }
         last_dropped=lost;
-        if (atomic_exchange(&follow_ended,false)) follow=(wake_follow_t){0};
-        if (atomic_exchange(&follow_requested,false)) { wake_follow_arm(&follow); wake_go_on_end(&go_on); }
-        if (recording) wake_go_on_end(&go_on);
-        if (!recording && go_on.f.armed && go_on_ok) {   /* Jarvis still deciding: the wearer may go on */
-            for (int i=0;i<n && go_on.f.armed;i++) {
-                go_pcm[go_n++]=ring[(r+i)%RING];
-                if (go_n<480) continue;
-                go_n=0;
-                bool ok=go_on_ok() && !cancelled;
-                bool speech=ok && vad_process(vad,go_pcm,16000,30)==VAD_SPEECH;
-                if (wake_go_on_step(&go_on,ok,speech,30)) {
-                    ESP_LOGI(TAG,"going on: speech while Jarvis decides");
-                    recording=trigger(true);
-                    going_on=recording;
-                    recording_since=esp_timer_get_time();
-                    session=(wake_session_t){0}; vad_n=0;
-                    cooldown=esp_timer_get_time()+1500000;
-                }
+        if (atomic_exchange(&follow_ended,false)) wake_turn_follow_end(&turn);
+        if (atomic_exchange(&follow_requested,false)) wake_turn_follow_up(&turn);
+        if (wake_turn_listening(&turn)) {          /* a window: the next words need no name */
+            for (int i=0;i<n && wake_turn_listening(&turn);i++) {
+                listen_pcm[listen_n++]=ring[(r+i)%RING];
+                if (listen_n<480) continue;
+                listen_n=0;
+                bool may_start=can && !cancelled, decides=deciding && !cancelled;
+                bool speech=(may_start || decides) && vad_process(vad,listen_pcm,16000,30)==VAD_SPEECH;
+                int start=wake_turn_listen(&turn,may_start,decides,speech,30);
+                if (start==WAKE_GOES_ON) START(true, "going on: speech while Jarvis decides");
+                else if (start==WAKE_FOLLOW_UP) START(false, "follow-up: speech after the answer");
             }
-        }
-        if (!recording && follow.armed) {          /* after an answer: the next words need no name */
-            for (int i=0;i<n && follow.armed;i++) {
-                vad_pcm[vad_n++]=ring[(r+i)%RING];      /* (the microphone as it is: the gain lifts noise too) */
-                if (vad_n<480) continue;
-                vad_n=0;
-                bool speech=can && !cancelled && vad_process(vad,vad_pcm,16000,30)==VAD_SPEECH;
-                if (wake_follow_step(&follow,can && !cancelled,speech,30)) {
-                    ESP_LOGI(TAG,"follow-up: speech after the answer");
-                    recording=trigger(true);
-                    going_on=false;
-                    recording_since=esp_timer_get_time();
-                    session=(wake_session_t){0}; vad_n=0;
-                    cooldown=esp_timer_get_time()+1500000;
-                }
-            }
-        }
-        bool follow_open=follow.armed && follow.left_ms>0;
+        } else listen_n=0;
+        bool follow_open=wake_turn_follow_open(&turn);
         if (follow_open!=follow_shown) {
             follow_shown=follow_open;
             if (follow_told && !listening_test()) follow_told(follow_open);
         }
-        if (recording) {
-            for (int i=0;i<n && recording;i++) {
+        if (turn.recording) {
+            for (int i=0;i<n && turn.recording;i++) {
                 vad_pcm[vad_n++]=pcm[i];
                 if (vad_n==480) {
                     vad_n=0;
                     bool speech=vad_process(vad,vad_pcm,16000,30)==VAD_SPEECH;
-                    if (wake_session_step(&session,speech,30)) {
-                        trigger(false); recording=false; going_on=false;
+                    if (wake_turn_record(&turn,speech,30)) {      /* ended (on a pause: it may go on) */
+                        trigger(false);
                         cooldown=esp_timer_get_time()+1500000;
-                        ESP_LOGI(TAG,"turn ended: %u ms, speech %u ms",session.elapsed,session.speech);
-                        if (session.speech >= 180 && session.elapsed < 15000) {   /* ended on a pause */
-                            wake_go_on_arm(&go_on);
-                            go_n=0;
-                        }
+                        ESP_LOGI(TAG,"turn ended: %u ms, speech %u ms",turn.session.elapsed,turn.session.speech);
                     }
                 }
             }
@@ -252,14 +223,9 @@ static void worker(void *arg)
             esp_pm_lock_release(cpu);
             frames++; elapsed_us+=cost;
             if (cost>worst_us) worst_us=cost;
-            if (!recording && esp_timer_get_time()>=cooldown && detected==WAKENET_DETECTED) {
+            if (!turn.recording && esp_timer_get_time()>=cooldown && detected==WAKENET_DETECTED) {
                 detections++;
-                ESP_LOGI(TAG,"detected Jarvis%s",k+1<runs ? " (in the lead-in)" : "");
-                recording=trigger(true);
-                going_on=false;
-                recording_since=esp_timer_get_time();
-                session=(wake_session_t){0}; vad_n=0;
-                cooldown=esp_timer_get_time()+1500000;
+                START(false, k+1<runs ? "detected Jarvis (in the lead-in)" : "detected Jarvis");
             }
         }
         taskYIELD();

@@ -1,5 +1,5 @@
 -- screen: a screen or a data app as Jarvis describes it, data in ui.lua's words, never code
--- (server/jarvis/scripts/screens.py checks every field first). A page of rows or a picture of shapes;
+-- (server/jarvis/scripts/screens/ checks every field first). A page of rows or a picture of shapes;
 -- a data app adds state, {expressions} in its texts, and taps that change its state. The shell shows
 -- Jarvis's screens with it (widgets.lua) and every data app carries a copy of it (Jarvis writes it into
 -- the app), so a screen kept as an app looks the same, and an app is changed by changing its data.
@@ -614,7 +614,7 @@ function S.new_day(def, st, changed)
   derive(def, st)
 end
 
--- A data app: ui.app over def (screens.py's), its state kept in the store; since: S.load's.
+-- A data app: ui.app over def (screens/apps.py's), its state kept in the store; since: S.load's.
 function S.app(def, since)
   local changed, taps, last = {}, {}, nil
   local has_log = next(logs(def)) ~= nil

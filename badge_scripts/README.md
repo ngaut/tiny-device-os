@@ -232,7 +232,7 @@ Other libraries still sync through Jarvis using a serialized storage worker. Fil
 ### Widgets, text and motion
 
 "Show a 25-minute countdown" needs no program at all: Jarvis's `badge_show` tool sends the screen to
-the shell (`shell_msg`), checked field by field (`server/jarvis/scripts/screens.py`), and it shows at
+the shell (`shell_msg`), checked field by field (`server/jarvis/scripts/screens/`), and it shows at
 once (a tap closes one; a countdown rings, can have Jarvis say something, and tells Jarvis
 `widget_done`; while an app holds the screen, an answer covers it until tapped or timed out, and a
 countdown is one line over it, moved below the breathing glow while Jarvis is active). While Jarvis is active the glow tells

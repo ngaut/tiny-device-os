@@ -650,7 +650,7 @@ A chart says how much, not only how things compare: its peak's value stands abov
 room kept for it (`peak = false` leaves it out); try it with negative, decimal and large values.
 
 ### ui-19
-- paths: `server/jarvis/scripts/screens.py`, `server/jarvis/scripts/widgets.py`, `badge_scripts/lib/widgets.lua`, `badge_scripts/lib/screen.lua`, `server/jarvis/tools.py`
+- paths: `server/jarvis/scripts/screens/*.py`, `server/jarvis/scripts/widgets.py`, `badge_scripts/lib/widgets.lua`, `badge_scripts/lib/screen.lua`, `server/jarvis/tools.py`
 - tests: `tests/test_data_apps.py`, `tests/test_native_journeys.py`
 
 A badge_show screen is data, never code: Jarvis checks every row and shape field, refuses a screen
@@ -1119,8 +1119,8 @@ them, or a trigger reworded, is judged with `turn_eval.py --repeat 3` on its cas
 (a looser trigger fires where it should not), never on one run.
 
 ### voice-19
-- paths: `server/jarvis/turn.py`, `server/jarvis/gateway.py`, `server/jarvis/waiting.py`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_go_on.h`, `firmware/ear-voice/main/voice.c`
-- tests: `tests/test_initiative.py`, `tests/test_turn_eval.py`, `firmware/ear-voice/tests/host/test_wake_go_on.c`
+- paths: `server/jarvis/turn.py`, `server/jarvis/gateway.py`, `server/jarvis/waiting.py`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_turn.h`, `firmware/ear-voice/main/wake_go_on.h`, `firmware/ear-voice/main/voice.c`
+- tests: `tests/test_initiative.py`, `tests/test_turn_eval.py`, `firmware/ear-voice/tests/host/test_wake_go_on.c`, `firmware/ear-voice/tests/host/test_wake_turn.c`
 
 A `[wait]` (the wearer's words broke off) counts only in a wearer's turn with no words and no tool call:
 it is never spoken, kept in the history or the dialogue checkpoint, opens the badge's follow-up window
@@ -1330,7 +1330,7 @@ the badge: open apps by name, go Home, read `/api/tool/apps_list`.
 `/api/tool/app_remove` on an app that saves.
 
 ### gen-29
-- paths: `server/jarvis/scripts/screens.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`
+- paths: `server/jarvis/scripts/screens/*.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`
 - tests: `tests/test_data_apps.py`, `tests/screen_lib.lua`
 
 A data app is data the model writes, never code: Jarvis checks every field and expression as
@@ -1381,7 +1381,7 @@ the day's change. The shell keeps them in its own store, and a message carrying 
 the screen.
 
 ### gen-34
-- paths: `server/jarvis/scripts/screens.py`, `badge_scripts/lib/screen.lua`
+- paths: `server/jarvis/scripts/screens/*.py`, `badge_scripts/lib/screen.lua`
 - tests: `tests/test_data_apps.py`, `tests/screen_lib.lua`
 
 A log entry takes its time from Jarvis's clock answer, never from a clock the badge does not have: one
@@ -1757,7 +1757,7 @@ does. A failed save names the cause (Kept full, partition full with the KB left,
 store logs why; test an already-kept install and one on a nearly full badge.
 
 ### apps-31
-- paths: `server/jarvis/scripts/screens.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`
+- paths: `server/jarvis/scripts/screens/*.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`
 - tests: `tests/test_data_apps.py`
 
 Every reader of a data app's rows walks its pages too (`all_rows`, `S.all_rows`): a key, log or
@@ -1908,7 +1908,7 @@ temporary file and a rename, keeping the old one until the new one is written an
 a file that could not be read; test an interrupted migration and a full disk.
 
 ### mem-3
-- paths: `server/jarvis/standing.py`, `server/jarvis/scripts/opening.py`, `server/jarvis/scripts/screens.py`
+- paths: `server/jarvis/standing.py`, `server/jarvis/scripts/opening.py`, `server/jarvis/scripts/screens/*.py`
 - tests: `tests/test_data_apps.py`, `tests/test_standing.py`
 
 A standing instruction watches a data app only while the wearer lets Jarvis read it (`grants.readable`,

@@ -1,5 +1,5 @@
 """badge_show and badge_ask: Jarvis's own screens and questions on the badge (the screens' rows and
-pictures are checked in screens.py)."""
+pictures are checked in screens/)."""
 import asyncio
 import contextlib
 import json
