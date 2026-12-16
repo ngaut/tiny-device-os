@@ -918,6 +918,11 @@ def app_of(args):
             used += h + GAP
     used += max(groups.values(), default=0) - GAP
     room = 3 * ROOM if lists else ROOM
+    for row in reversed(out):            # a log shows as many of its newest entries as fit (at least one)
+        if used > room and row["k"] == "log" and "if" not in row:
+            cut = min(row["show"] - 1, -(-(used - room) // 22))
+            row["show"] -= cut
+            used -= cut * 22
     if used > room:
         raise ValueError(f"too much for one screen (about {used} px of {room}): leave rows out or make them "
                          "shorter (a ring takes 84 px, a big value 56, buttons or two choices 44, a text line 22)")

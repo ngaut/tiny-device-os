@@ -90,11 +90,16 @@ async def tool(hv, args):
             app = args.get("app")
         else:
             return {"ok": False, "error": "action is create, change, get, keep or do"}
-        screens.app_of(app)                          # (checked before anything goes to the badge)
+        defn = screens.app_of(app)                   # (checked before anything goes to the badge)
         title = _title(args.get("title")) if action != "change" else ""
     except ValueError as e:
         return {"ok": False, "error": str(e)}
-    return await _install(hv, action, app, title, request, app_title if action == "change" else None)
+    result = await _install(hv, action, app, title, request, app_title if action == "change" else None)
+    fitted = [r["show"] for r in defn.get("rows") or () if r["k"] == "log"]
+    asked = [round(r.get("show", 3)) for r in app.get("rows") or () if isinstance(r, dict) and "log" in r]
+    if result.get("ok") and fitted != asked:
+        result["note"] = f"the log shows its newest {', '.join(map(str, fitted))} (as many as fit the screen)"
+    return result
 
 
 OPEN_WAIT = 4.0                     # seconds for an app just opened to start and offer its change command

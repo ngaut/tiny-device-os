@@ -172,7 +172,10 @@ SPECS = {
                                  "checklist key} (takes ticked items off an open list), {log: key, text} (an entry "
                                  "stamped with the time; text may show {expressions}), {unlog: key} (the newest off), {sound: "
                                  "tick|ok|win|chime|alarm}. Expressions: numbers, names, + - * / %, == != < <= > >=, "
-                                 "and or not, min max floor round abs, clock(seconds) as m:ss."},
+                                 "and or not, min max floor round abs, clock(seconds) as m:ss. A page holds 224 px: the "
+                                 "title 30, then each row and 8 between rows: a text line 22, buttons or choices 44, a "
+                                 "big value 56, a ring 84, a log 22 for each entry it shows (title, a line, buttons and "
+                                 "a log fit 4 entries)."},
                         "picture": {"type": "array", "items": {"type": "object"}, "description": "instead of rows: "
                                     "shapes, as badge_show's picture"},
                         "bg": {"type": "string"}}}},

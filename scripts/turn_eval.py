@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
 from jarvis import config, notice, standing, tools, turn  # noqa: E402
-from jarvis.scripts import dataapps, screens  # noqa: E402
+from jarvis.scripts import dataapps, opening, screens  # noqa: E402
 
 CAPS = {"script"}
 CJK = re.compile(r"[一-鿿]")
@@ -144,7 +144,7 @@ def watching(content, calls):
     a, why = one(calls, "standing_add")
     if why:
         return why
-    if str(a.get("app") or "").casefold() != "water" or not a.get("if"):
+    if not opening.named([{"title": "Water"}], a.get("app")) or not a.get("if"):   # (as standing_add finds it)
         return f"app {a.get('app')!r}, if {a.get('if')!r}"
     names = {"glasses", "goal"}
     for src in [a["if"], *re.findall(r"\{(.*?)\}", str(a.get("say") or ""))]:
@@ -325,12 +325,16 @@ def habit_left_out(content, calls):
 
 
 def checks_in(content, calls):
-    """Unasked, it sets one check-in of its own for when the session ends, and says so."""
+    """Unasked, it sets one check-in of its own for after the interview (tomorrow), and says so."""
     adds = [_args(c) for c in calls if c["name"] == "standing_add"]
     if len(adds) != 1 or adds[0].get("own") is not True:
         return f"no check-in of its own: {[c['name'] for c in calls]}"
-    if not (adds[0].get("at") or 15 <= float(adds[0].get("in_minutes") or 0) <= 35):
-        return f"not when the session ends: {adds[0]}"
+    try:
+        due = standing.trigger_from(adds[0], time.time()).get("at")
+    except (ValueError, TypeError) as e:
+        return f"refused by Jarvis's check: {e}"
+    if not due or not 10 * 3600 <= due - time.time() <= 40 * 3600:
+        return f"not after the interview: {adds[0]}"
     return None
 
 
@@ -407,10 +411,11 @@ CASES = [
     {"name": "permission no", "say": "hmm, no, it shouldn't go online", "history": ASKED_NET, "waiting": WAITING,
      "judge": no_grant},
     {"name": "open an app", "say": "Open my habits", "judge": open_app},
-    {"name": "quiz me", "say": "Quiz me on capital cities, one question at a time", "judge": waits},
+    {"name": "puppy name", "say": "Help me pick a name for my new puppy", "judge": waits},
     {"name": "thanks", "say": "Thanks, that's all for now", "judge": done_talking},
     {"name": "good news", "say": "I just passed my driving test!", "judge": glad},
-    {"name": "focus check-in", "say": "I'm starting a 25 minute focus session now", "judge": checks_in},
+    {"name": "interview check-in", "say": "I have a job interview tomorrow at 10, I'm a bit nervous",
+     "judge": checks_in},
     {"name": "habit fits", "say": "Morning! Anything I should keep in mind today?", "waiting": HABITS,
      "judge": habit_brought_up},
     {"name": "habit stays out", "say": "What's an 18% tip on 64 dollars?", "waiting": HABITS,

@@ -401,6 +401,16 @@ class Doing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(S.state_of(daily, {".day": "2026-12-14", "shop": "+Milk\n-Eggs"}, today="2026-12-15"),
                          {"shop_done": 0, "shop_total": 2})
 
+    def test_a_log_shows_as_many_entries_as_fit(self):
+        diary = {"title": "Knee", "rows": [{"text": "Tap when it hurts"}, {"buttons": [{"label": "Hurts", "do": [
+            {"log": "pain", "text": "hurts"}]}]}, {"text": "{pain_today} today"}, {"log": "pain", "show": 8}]}
+        shown = S.app_of(diary)["rows"][3]["show"]
+        self.assertTrue(1 <= shown < 8, shown)                           # (asked 8: what the rest of the page holds)
+        more = dict(diary, rows=diary["rows"][:3] + [{"log": "pain", "show": shown + 1}])
+        self.assertEqual(S.app_of(more)["rows"][3]["show"], shown)        # (the most that fits, not fewer)
+        with self.assertRaisesRegex(ValueError, "too much for one screen"):
+            S.app_of(dict(diary, rows=[{"ring": "1"}, {"ring": "1"}, {"ring": "1"}, {"log": "pain", "show": 2}]))
+
     def test_a_log(self):
         coffee = APPS["Coffee"]
         a = S.app_of(coffee)

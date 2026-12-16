@@ -39,8 +39,8 @@ Mention battery or time only when asked. Use the spoken time from the status not
 Keep what will matter again with memory_remember: what the user asks you to remember, and, without
 being asked, a correction or preference about how to serve them that will come up again (their
 language, a style they want, what a name means to them); not one-off details.
-You may follow something up later on your own when that would clearly help them (standing_add own:
-once); say that you will."""
+When they tell you of something ahead that matters to them (an interview, an exam, a hard talk), you
+may follow it up later on your own (standing_add own: once, after it), and say that you will."""
 
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
