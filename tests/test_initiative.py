@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
-from jarvis import config, events, initiative, protocol as P, standing, turn   # noqa: E402
+from jarvis import config, events, initiative, protocol as P, standing, turn, waiting   # noqa: E402
 import jarvis.gateway                                                            # noqa: E402,F401  (start_turn)
 from jarvis.scripts import install                                               # noqa: E402
 
@@ -80,7 +80,7 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(m["transcript"], "Remind me to call mum at six.")
         self.assertEqual(self.prompts[-1][0][-1]["content"], "Remind me to call mum at six.")
         self.assertIn((P.TRANSCRIPT, {"text": "Remind me to call mum at six."}), self.events)
-        self.assertIsNone(self.sess.unfinished)
+        self.assertFalse(waiting.of(self.sess).any())
 
     async def cut(self, text=None, pcm=None, by_speech=True, spoke=False):
         """A wearer's turn that the next words cut while the model (or the transcript) is still on its way."""
@@ -110,23 +110,23 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(turn.run_turn(self.sess, ctx, text=text, pcm=pcm))
             for _ in range(20):
                 await asyncio.sleep(0)
-            self.sess.cut_by_speech = by_speech
+            waiting.of(self.sess).cutting = by_speech
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
-            self.sess.cut_by_speech = False
+            waiting.of(self.sess).cutting = False
 
     async def test_words_that_go_on_while_jarvis_decides_join_the_ones_before(self):
         self.heard = []
         await self.cut(text="Remind me to")
-        self.assertEqual(self.sess.unfinished[0], "Remind me to")
+        self.assertEqual(waiting.of(self.sess).text, "Remind me to")
         self.assertEqual(self.sess.history, [], "the cut words wait for the rest, not in the history")
         self.assertNotIn(("phase", "idle"), self.events, "no idle between the cut and the words going on")
         m = await self.turn("call mum at six.", "At six, then.")
         self.assertEqual(m["transcript"], "Remind me to call mum at six.")
         self.heard = []
         await self.cut(pcm=b"\x01\x00" * 8000)                # (cut while still transcribing: the audio waits)
-        self.assertEqual(self.sess.unfinished[2], b"\x01\x00" * 8000)
+        self.assertEqual(waiting.of(self.sess).pcm, b"\x01\x00" * 8000)
         heard = []
 
         async def transcribe(audio):
@@ -169,12 +169,12 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(turn.run_turn(self.sess, ctx, text="Make me a habit tracker"))
             for _ in range(20):
                 await asyncio.sleep(0)
-            self.sess.cut_by_speech = True
+            waiting.of(self.sess).cutting = True
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
-            self.sess.cut_by_speech = False
-        self.assertIsNone(getattr(self.sess, "unfinished", None), "its words are no one's to go on from")
+            waiting.of(self.sess).cutting = False
+        self.assertFalse(waiting.of(self.sess).any(), "its words are no one's to go on from")
 
     async def test_the_gateway_joins_only_a_start_right_after_the_pause(self):
         from jarvis import gateway
@@ -184,18 +184,18 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         seen = []
 
         async def cancel_turn():
-            seen.append(self.sess.cut_by_speech)
+            seen.append(waiting.of(self.sess).cutting)
         self.sess.cancel_turn = cancel_turn
         await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "end"})      # (a short end: idle)
         await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "start"})
-        self.sess.turn_ended_at = time.monotonic() - turn.GO_ON_S - 1
+        waiting.of(self.sess).ended_at = time.monotonic() - waiting.GO_ON_S - 1
         await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "start"})
         self.assertEqual(seen, [True, False], "right after the pause: may go on; later (the key, the name): new")
         started = []
 
         async def start_turn(sess, ctx, **kw):
             started.append(kw)
-        self.sess.unfinished = ("What's on my calendar?", time.monotonic(), None)
+        waiting.of(self.sess).keep("What's on my calendar?")
         with patch.object(gateway, "start_turn", start_turn):
             await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "end"})  # (a 0 s recording)
         self.assertEqual(len(started), 1, "with words waiting, even a tiny recording answers them")
@@ -203,13 +203,13 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     async def test_a_cancel_or_a_turn_that_spoke_does_not_join(self):
         self.heard = []
         await self.cut(text="Remind me to", by_speech=False)
-        self.assertIsNone(getattr(self.sess, "unfinished", None), "a cancel is not words going on")
+        self.assertFalse(waiting.of(self.sess).any(), "a cancel is not words going on")
         await self.cut(text="Remind me to", spoke=True)
-        self.assertIsNone(self.sess.unfinished, "Jarvis had answered: new words are a new turn")
+        self.assertFalse(waiting.of(self.sess).any(), "Jarvis had answered: new words are a new turn")
 
     async def test_a_late_rest_or_a_program_does_not_join(self):
         await self.turn("Remind me to", "[wait]")
-        self.sess.unfinished = (self.sess.unfinished[0], time.monotonic() - turn.UNFINISHED_S - 1, None)
+        waiting.of(self.sess).at = time.monotonic() - waiting.KEEP_S - 1
         m = await self.turn("What time is it?", "Three.")
         self.assertNotIn("joined", m)
         self.assertEqual(m["transcript"], "What time is it?")

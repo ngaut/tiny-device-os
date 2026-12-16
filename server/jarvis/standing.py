@@ -285,7 +285,7 @@ def tool(hv, name, args):
     if name == "standing_list":
         return {"ok": True, "instructions": [_view(it) for it in st.items]}
     from . import grants
-    if grants.origin.get()[0] in ("standing", "moment"):   # (the tool list already leaves them out)
+    if not grants.kind().changes_standing:              # (the tool list already leaves them out)
         return {"ok": False, "error": "a standing instruction being carried out cannot change the instructions"}
     if name == "standing_remove":
         try:
@@ -300,7 +300,7 @@ def tool(hv, name, args):
         log.info("standing #%d removed (%s)", iid, it["text"][:60])
         return {"ok": True, "removed": _view(it)}
     if args.get("own") is True:
-        if grants.origin.get()[0] != "wearer":
+        if not grants.kind().wearer:
             return {"ok": False, "error": "a check-in of your own is set only in a turn the user started"}
         if not (args.get("in_minutes") or args.get("at")):
             return {"ok": False, "error": "a check-in of your own happens once: give in_minutes or at"}

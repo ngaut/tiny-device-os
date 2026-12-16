@@ -43,7 +43,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
-from jarvis import config, face, initiative, notice, standing, tools, turn  # noqa: E402
+from jarvis import config, face, grants, initiative, notice, standing, tools, turn  # noqa: E402
 from jarvis.scripts import dataapps, opening, screens  # noqa: E402
 
 CAPS = {"script"}
@@ -746,11 +746,10 @@ def refusal(call, messages):
 
 
 def tools_for(case):
-    """The tools a case's turn is offered: a wearer's (all), or a moment's (turn.offered's: none that
-    change the standing instructions, none only the wearer's own turns have)."""
-    if case.get("origin") != "moment":
-        return tool_list()
-    return [t for t in tool_list() if t["function"]["name"] not in (*standing.CHANGES, *tools.WEARER)]
+    """The tools a case's turn is offered, by its kind (grants.KINDS, as turn.offered reads it)."""
+    kind = grants.kind(case.get("origin", "wearer"))
+    return [t for t in tool_list() if (kind.changes_standing or t["function"]["name"] not in standing.CHANGES)
+            and (kind.wearer or t["function"]["name"] not in tools.WEARER)]
 
 
 async def turn_of(llm, messages, st, offered=None):

@@ -35,6 +35,7 @@ starts from its own grant). Enforced here on the Mac (scripts._do, tools.execute
 turn.run_turn): everything a program can reach beyond the badge goes through Jarvis.
 """
 import contextvars
+import dataclasses
 import hashlib
 import json
 import logging
@@ -50,8 +51,42 @@ PERMS = ("internet", "speak", "converse", "commands")
 # standing instructions' turns, never a program's: they change what runs, or what may.
 KEEP_PROGRAMS = 64
 
-# Who started the turn (or the program call) running now: ("wearer" | "standing" | "program", allowed).
+# Who started the turn (or the program call) running now: (a KINDS name, or "shell", allowed).
 origin = contextvars.ContextVar("jarvis_origin", default=("wearer", frozenset(PERMS)))
+
+
+@dataclasses.dataclass(frozen=True)
+class Kind:
+    """What a turn may do and show, by who started it: the one place that says it (turn.py, standing.py and
+    tools.py read it, never the origin's name)."""
+    wearer: bool            # the wearer started it: their words (a [wait], words going on, the checkpoint),
+                            # the screen they see, answers to Jarvis's questions, tools only for their turns
+    shown: bool             # the badge shows it thinking and captions its words, and a failure is said; a
+                            # moment shows nothing unless it speaks
+    listens: bool           # its reply may leave the badge listening ([listen])
+    the_user: bool          # it hears what Jarvis keeps of the user (memory); never a program's or an app's
+    habits: bool            # it hears how the user's habits went (notice.py)
+    changes_standing: bool  # standing_add / standing_remove: never in a turn an instruction or a moment started
+    tools: str              # "all", "granted" (what the program's permissions allow), "events" (specs saying events)
+
+
+KINDS = {
+    "wearer": Kind(wearer=True, shown=True, listens=True, the_user=True, habits=True, changes_standing=True,
+                   tools="all"),
+    "standing": Kind(wearer=False, shown=True, listens=True, the_user=True, habits=False, changes_standing=False,
+                     tools="all"),                    # (an instruction the user gave earlier)
+    "moment": Kind(wearer=False, shown=False, listens=True, the_user=True, habits=True, changes_standing=False,
+                   tools="all"),                      # (something happened that may be worth a word: initiative.py)
+    "program": Kind(wearer=False, shown=True, listens=False, the_user=False, habits=False, changes_standing=True,
+                    tools="granted"),                 # (a badge script's tell())
+    "event": Kind(wearer=False, shown=True, listens=False, the_user=False, habits=False, changes_standing=True,
+                  tools="events"),                    # (something Jarvis should know of: an app's crash)
+}
+
+
+def kind(name=None):
+    """The Kind of the turn running now (or of `name`); anything else (the shell's calls) is a program's."""
+    return KINDS.get(origin.get()[0] if name is None else name, KINDS["program"])
 
 
 def _path(ctx):
@@ -134,7 +169,7 @@ def running(ctx, sess):
 
 # ---------------------------------------------------------------- granting
 def wearer_turn():
-    return origin.get()[0] == "wearer"
+    return kind().wearer
 
 
 def set_program(ctx, code, allow, node=""):

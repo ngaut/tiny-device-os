@@ -9,7 +9,7 @@ import time
 
 from . import protocol as P
 from .badge import Badge
-from . import conversation, events, face, grants, home, initiative, memory, notice, scripts, standing, tools  # noqa: F401  (initiative: its subscriber)
+from . import conversation, events, face, grants, home, initiative, memory, notice, scripts, standing, tools, waiting  # noqa: F401  (initiative: its subscriber)
 from .scripts import dataapps
 
 log = logging.getLogger("jarvis.turn")
@@ -68,15 +68,6 @@ MOODS = tuple(m for m in P.ABI["names"]["moods"] if m not in ("neutral", "thinki
 MOOD_RE = re.compile(r"\[\s*(%s)\s*\]" % "|".join(MOODS), re.I)   # the model: its face while it speaks
 WAIT_RE = re.compile(r"\[\s*wait\s*\]", re.I)      # the model: the wearer has not finished (never spoken)
 QUIET_RE = re.compile(r"\[\s*quiet\s*\]", re.I)    # the model, at a moment: nothing worth saying (never spoken)
-UNFINISHED_S = 20          # seconds the words before a [wait] (or a turn cut by more of them) wait for the rest
-GO_ON_S = 3.5              # a turn started this soon after the last ended may be its words going on (wake_go_on.h:
-                           # speech begun within 2.5 s of the pause, lasting 240 ms, then the round trip)
-
-
-def waiting(sess):
-    """Words wait for the rest of them (a [wait], or a turn cut as they went on)."""
-    w = getattr(sess, "unfinished", None)
-    return bool(w) and time.monotonic() - w[1] < UNFINISHED_S
 
 
 def _pause(m):
@@ -205,13 +196,13 @@ async def _speak(queue, tts, sess, delivered, mark):
 
 
 async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
-    """origin: who started the turn: "wearer" (the user), "standing" (an instruction the user gave
-    earlier), "program" (a badge script's tell(): its tools are what `allowed` permits, grants.py),
-    "event" (something on the badge Jarvis should know of, as an app's crash: offered()) or "moment"
-    (something happened that may be worth a word, initiative.py: the model may stay quiet, and the
-    badge shows nothing unless it speaks)."""
+    """origin: who started the turn, a grants.KINDS name: "wearer" (the user), "standing" (an instruction
+    the user gave earlier), "program" (a badge script's tell(): its tools are what `allowed` permits),
+    "event" (something on the badge Jarvis should know of, as an app's crash) or "moment" (something
+    happened that may be worth a word, initiative.py). What each may do and show is its grants.Kind."""
     allowed = frozenset(grants.PERMS if allowed is None else allowed)
     grants.origin.set((origin, allowed))                     # (this turn's task: tools.execute checks it)
+    kind = grants.kind(origin)
     cfg, asr, llm, tts = ctx["cfg"], ctx["asr"], ctx["llm"], ctx["tts"]
     t0 = time.monotonic()
     m = {"input": "text" if text is not None else "audio"}
@@ -233,23 +224,19 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
 
     delivered = []
     splitter = None
-    hears = origin in ("wearer", "standing", "moment")   # whose turns may leave the badge listening (not a program's)
-    quietly = origin == "moment"                   # (no thinking face, no caption: it may well say nothing)
+    hears, quietly = kind.listens, not kind.shown
     hv = Badge(ctx, sess)
     hv.app_at_request = app_at_request or (getattr(sess, "script_hash", None), getattr(sess, "script_note", None))
-    # The words before a [wait], or before speech that cut a turn which had said and done nothing yet
-    # (the wearer went on after a pause): (text, when, pcm), the pcm when they were cut before their
-    # transcript. This turn's words are the rest of them.
-    before = getattr(sess, "unfinished", None)
-    sess.unfinished = None
-    if not (before and origin == "wearer" and time.monotonic() - before[1] < UNFINISHED_S):
+    # Words waiting for the rest (waiting.py): a wearer's turn's words are the rest of them.
+    before = waiting.of(sess).take()
+    if not kind.wearer:
         before = None
     try:
         if not quietly:
             await sess.set_phase("thinking")
         if text is None:
-            if before and before[0] is None and before[2]:
-                pcm, m["joined"] = before[2] + pcm, True      # (cut while transcribing: the audio joins)
+            if before and before[0] is None and before[1]:
+                pcm, m["joined"] = before[1] + pcm, True      # (cut while transcribing: the audio joins)
             m["audio_s"] = round(len(pcm) / (2 * P.AUDIO_RATE), 2)
             text = await asr.transcribe(pcm)
             mark("asr_ms")
@@ -303,13 +290,13 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
 
         caps = effective_caps(sess, ctx)
         system = system_prompt(cfg, caps)
-        hv.app_values = await dataapps.values_on_screen(hv) if origin == "wearer" else None   # (what the wearer sees)
+        hv.app_values = await dataapps.values_on_screen(hv) if kind.wearer else None   # (what the wearer sees)
         # The status note is kept in the history too, so that every prompt extends the previous one
         # exactly: the service reuses its cached prompt only for a strict prefix.
         status = {"role": "system", "content": live_status(hv, caps)}
-        waiting = grants.turn_started(ctx) if origin == "wearer" else None
-        if waiting:                                  # a permission Jarvis asked for: this may be the answer
-            status["content"] += " " + waiting
+        asked = grants.turn_started(ctx) if kind.wearer else None
+        if asked:                                    # a permission Jarvis asked for: this may be the answer
+            status["content"] += " " + asked
         new = [status, {"role": "user", "content": text}]
         hv.turn_messages = new
         m["history_turns"] = sum(msg["role"] == "user" for msg in sess.history)
@@ -318,7 +305,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         m["before"] = [{"role": msg["role"], "content": msg["content"][:400]} for msg in sess.history
                        if msg.get("role") in ("user", "assistant") and isinstance(msg.get("content"), str)
                        and msg["content"].strip()][-4:]
-        tool_list = offered(hv, caps, origin, allowed)
+        tool_list = offered(hv, caps, kind, allowed)
         m["tools"] = []
         program_failed = False        # badge_program failed this turn: it is not tried again
         program_announced = False
@@ -351,7 +338,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                                                     "tries three times itself). Do not call it again: tell the user "
                                                     "in one short sentence what went wrong."}
                 else:
-                    if origin == "wearer" and not program_announced and generates_app(c):
+                    if kind.wearer and not program_announced and generates_app(c):
                         await heard("thinking")         # (the badge captions what Jarvis is writing)
                         mark("program_ack_ms")
                         program_announced = True
@@ -374,9 +361,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                     m["fast_path"] = "llm"
                     break
         mark("llm_done_ms")
-        waits = (origin == "wearer" and splitter.wait and not replies and not m["tools"])
+        waits = (kind.wearer and splitter.wait and not replies and not m["tools"])
         if waits:                                   # not finished: the badge listens on, the words wait
-            sess.unfinished = (text, time.monotonic(), None)
+            waiting.of(sess).keep(text)
             m["wait"] = True
         m["listen"] = (splitter.listen or waits) and hears
         if quietly and not replies and all(initiative.looked(t) for t in m["tools"]):
@@ -387,7 +374,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         mark("audio_sent_ms")
         if not (waits or m.get("quiet")):              # (a [wait] or a [quiet] is no exchange to keep)
             _remember(sess, ctx, new)
-        if origin == "wearer":
+        if kind.wearer:
             ctx["wearer_turn_at"] = time.time()          # (a moment says how long ago: initiative.what)
         # Stay in this turn until the audio has played, so the badge knows when to listen again.
         # A barge-in during this wait cancels the turn and flushes the rest (below).
@@ -400,9 +387,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             speaker.cancel()
             await asyncio.gather(speaker, return_exceptions=True)
         await sess.flush_audio()
-        if (origin == "wearer" and getattr(sess, "cut_by_speech", False) and not replies and not m.get("acting")
+        if (kind.wearer and waiting.of(sess).cutting and not replies and not m.get("acting")
                 and (text or pcm)):                  # they went on before Jarvis said or did anything
-            sess.unfinished = (text or None, time.monotonic(), None if text else pcm)
+            waiting.of(sess).keep(text, pcm)
             m["cut"] = True
         elif new and "audio_sent_ms" not in m:               # keep what was said so far in the history
             _remember(sess, ctx, [new[0], *partial_exchange()])
@@ -434,7 +421,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             if not m.get("cut"):                   # (cut by more words: the next turn's listening follows)
                 await sess.set_phase("idle", listen=m.get("listen", False) and "audio_sent_ms" in m)
             extra = {}
-            if (origin == "wearer" and m.get("transcript") and getattr(sess, "resumes_dialogue", False)
+            if (kind.wearer and m.get("transcript") and getattr(sess, "resumes_dialogue", False)
                     and not (m.get("wait") or m.get("cut"))):     # (unfinished words: the rest carries them)
                 token = conversation.checkpoint(ctx, sess, partial_exchange())
                 if token:
@@ -448,20 +435,23 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
 STATUS_TOOLS = {"status_get", "time_now"}     # answered from the live status note instead
 
 
-def offered(hv, caps, origin, allowed):
-    """The tools a turn offers the model, by who started it: the wearer (all), a standing instruction
-    (none that change the instructions), a program (what its permissions allow), or an event on the
-    badge (those whose spec says events); what Jarvis keeps of the user only in the wearer's turns."""
+def offered(hv, caps, kind, allowed):
+    """The tools a turn of this grants.Kind (or origin name) offers the model: all, what a program's
+    permissions allow, or those whose spec says events; none that change the standing instructions unless
+    it may; the wearer's own (what Jarvis keeps of the user, their apps) only in their turns."""
+    kind = grants.kind(kind) if isinstance(kind, str) else kind
     tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
         + scripts.command_schemas(hv)                  # what the badge's script added (command())
-    if origin == "program":
-        tool_list = [t for t in tool_list if grants.tool_ok(t["function"]["name"], allowed)]
-    if origin in ("standing", "moment"):
-        tool_list = [t for t in tool_list if t["function"]["name"] not in standing.CHANGES]
-    if origin == "event":
-        tool_list = [t for t in tool_list if t["function"]["name"] in tools.EVENT]
-    if origin != "wearer":
-        tool_list = [t for t in tool_list if t["function"]["name"] not in tools.WEARER]
+    def name(t):
+        return t["function"]["name"]
+    if kind.tools == "granted":
+        tool_list = [t for t in tool_list if grants.tool_ok(name(t), allowed)]
+    if kind.tools == "events":
+        tool_list = [t for t in tool_list if name(t) in tools.EVENT]
+    if not kind.changes_standing:
+        tool_list = [t for t in tool_list if name(t) not in standing.CHANGES]
+    if not kind.wearer:
+        tool_list = [t for t in tool_list if name(t) not in tools.WEARER]
     return tool_list
 
 
@@ -560,12 +550,12 @@ def live_status(hv, caps):
         line = events.status_line(hv.ctx)               # what happened lately (events.py)
         if line:
             bits.append(line)
-        if grants.origin.get()[0] in ("wearer", "standing", "moment"):   # (a program's or an event's turn, whose words an
+        if grants.kind().the_user:                    # (a program's or an event's turn, whose words an
                                                               # app may have chosen, never hears the user's facts)
             line = memory.summary(hv.ctx)
             if line:
                 bits.append(line)
-        if grants.origin.get()[0] in ("wearer", "moment"):   # (what Jarvis noticed in their habits: notice.py)
+        if grants.kind().habits:                      # (what Jarvis noticed in their habits: notice.py)
             line = notice.status_line(hv)
             if line:
                 bits.append(line)

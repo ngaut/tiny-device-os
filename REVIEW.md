@@ -1119,15 +1119,15 @@ them, or a trigger reworded, is judged with `turn_eval.py --repeat 3` on its cas
 (a looser trigger fires where it should not), never on one run.
 
 ### voice-19
-- paths: `server/jarvis/turn.py`, `server/jarvis/gateway.py`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_go_on.h`, `firmware/ear-voice/main/voice.c`
+- paths: `server/jarvis/turn.py`, `server/jarvis/gateway.py`, `server/jarvis/waiting.py`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/wake_go_on.h`, `firmware/ear-voice/main/voice.c`
 - tests: `tests/test_initiative.py`, `tests/test_turn_eval.py`, `firmware/ear-voice/tests/host/test_wake_go_on.c`
 
 A `[wait]` (the wearer's words broke off) counts only in a wearer's turn with no words and no tool call:
 it is never spoken, kept in the history or the dialogue checkpoint, opens the badge's follow-up window
-though nothing was said (voice.c), and the next words within UNFINISHED_S join it (the model and the
+though nothing was said (voice.c), and the next words within waiting.KEEP_S join it (the model and the
 caption see the whole). Words that go on while Jarvis still decides (wake_go_on.h: begun within 2.5 s
 of a hands-free pause) cut that turn and join it too, its transcript or, cut while transcribing, its
-audio; only a start that soon after the pause joins (GO_ON_S), and a cancel, a turn that already spoke
+audio; only a start that soon after the pause joins (waiting.GO_ON_S), and a cancel, a turn that already spoke
 or started a tool, joins nothing. Words that wait are never dropped: a cough or a tiny recording after
 them answers them alone. Judge it on the real model with the
 unfinished cases and short complete requests beside them, and on the badge by speaking with a pause.
@@ -1405,6 +1405,14 @@ trying again. Noticing never wakes the screen or calls the model itself: Jarvis 
 moment the wearer made (mem-4), and anything more (waking the screen, a daily model call) is a change
 to the power design, not a tweak here.
 
+
+### gen-36
+- paths: `server/jarvis/grants.py`, `server/jarvis/turn.py`, `server/jarvis/standing.py`
+- tests: `tests/test_initiative.py`, `tests/test_repair.py`, `tests/test_memory_events.py`
+
+What a turn may do and show by who started it (shown, listens, hears the user, habits, changes the
+standing instructions, its tools) is its `grants.KINDS` entry, the one place that says it: code reads
+`grants.kind()`'s fields, never an origin's name, and a new kind of turn is one row there.
 ## check: the app check
 
 ### check-1
