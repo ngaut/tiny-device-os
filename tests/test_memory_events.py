@@ -123,6 +123,31 @@ class StandingSubscription(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
         await asyncio.gather(*list(self.ctx.get("standing_tasks") or ()), return_exceptions=True)
 
+    async def test_jarvis_sets_a_few_check_ins_of_its_own_once_and_only_in_the_wearers_turns(self):
+        hv = SimpleNamespace(ctx=self.ctx)
+        ask = {"instruction": "Ask how the focus session went.", "in_minutes": 25, "own": True}
+
+        def add(origin, **change):
+            token = grants.origin.set((origin, frozenset()))
+            try:
+                return standing.tool(hv, "standing_add", {**ask, **change})
+            finally:
+                grants.origin.reset(token)
+        self.assertIn("only in a turn the user started", add("program")["error"])
+        self.assertIn("once", add("wearer", in_minutes=None, daily="08:00")["error"])
+        added = add("wearer")
+        self.assertEqual(added["added"]["by"], "Jarvis (unasked)")
+        for n in (2, 3):
+            self.assertTrue(add("wearer", in_minutes=25 + n)["ok"])
+        self.assertIn("pending already", add("wearer", in_minutes=40)["error"])
+        self.assertTrue(add("wearer", own=None, in_minutes=40)["ok"], "the user's own reminders are not counted")
+        self.assertIn("(yours)", standing.status_line(hv))
+        it = standing.store(self.ctx).items[0]
+        self.ctx["sessions"] = {7: self.sess}
+        self.assertTrue(await standing._run(self.ctx, it, "time"))
+        self.assertTrue(self.turns[-1][0].startswith(standing.OWN_PREFIX))
+        self.assertEqual(self.turns[-1][1], "standing")
+
     async def test_without_a_standing_file_events_run_nothing(self):
         events.publish(self.ctx, "shake")
         await self.settle()

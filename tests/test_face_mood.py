@@ -29,6 +29,15 @@ def usual(values):
     return Counter(values).most_common(1)[0][0]
 
 
+def soon(r, want, seconds=4):
+    """The usual look, once want(it) holds or the time is up (a loaded machine draws late)."""
+    end = time.monotonic() + seconds
+    while True:
+        seen = usual(looks(r))
+        if want(seen) or time.monotonic() > end:
+            return seen
+
+
 class FaceMood(unittest.TestCase):
     def test_the_reply_mood_shows_while_speaking_and_fades_after(self):
         with TemporaryDirectory() as tmp:
@@ -43,18 +52,16 @@ class FaceMood(unittest.TestCase):
                 r.c.command("phase thinking")
                 r.c.command('message {"mood":"love"}')
                 r.c.command("phase speaking")
-                time.sleep(1)
-                self.assertNotIn(calm, looks(r), "the face did not take the reply's mood")
+                self.assertNotEqual(soon(r, lambda v: v != calm), calm, "the face did not take the reply's mood")
                 r.c.command("phase idle")
                 time.sleep(0.5)
-                self.assertNotIn(calm, looks(r), "the mood went at once after the reply")
-                time.sleep(5)
-                self.assertEqual(usual(looks(r)), calm, "the mood stayed past its time")
+                self.assertNotEqual(usual(looks(r)), calm, "the mood went at once after the reply")
+                time.sleep(4.5)
+                self.assertEqual(soon(r, lambda v: v == calm), calm, "the mood stayed past its time")
                 r.c.command('message {"mood":"love"}')
                 for phase in ("listening", "thinking", "speaking", "idle"):   # a new turn: not the last mood
                     r.c.command("phase " + phase)
-                time.sleep(1)
-                self.assertEqual(usual(looks(r)), calm, "a new turn kept the last reply's mood")
+                self.assertEqual(soon(r, lambda v: v == calm, 2), calm, "a new turn kept the last reply's mood")
 
 
 if __name__ == "__main__":

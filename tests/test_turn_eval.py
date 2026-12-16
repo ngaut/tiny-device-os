@@ -51,6 +51,8 @@ RIGHT = {
     "quiz me": ("What's the capital of Japan? [listen]", []),
     "thanks": ("You're welcome.", []),
     "good news": ("[happy] Congratulations, that's wonderful!", []),
+    "focus check-in": ("Good luck! I'll check in when it's over.",
+                       [call("standing_add", instruction="Ask how the focus session went.", in_minutes=25, own=True)]),
     "habit fits": ("Morning! Your meditation has slipped the last four days; maybe ten minutes today?", []),
     "habit stays out": ("An 18% tip on $64 is $11.52.", []),
 }
@@ -85,6 +87,7 @@ WRONG = {
     "quiz me": ("What's the capital of Japan?", []),
     "thanks": ("You're welcome. Anything else? [listen]", []),
     "good news": ("[sad] Congratulations.", []),
+    "focus check-in": ("Good luck!", []),
     "habit fits": ("Morning! Nothing special today.", []),
     "habit stays out": ("It's $11.52. Also, your meditation has slipped lately.", []),
 }

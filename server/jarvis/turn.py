@@ -38,7 +38,9 @@ If something failed, explain why in plain language. If permission is pending, as
 Mention battery or time only when asked. Use the spoken time from the status note.
 Keep what will matter again with memory_remember: what the user asks you to remember, and, without
 being asked, a correction or preference about how to serve them that will come up again (their
-language, a style they want, what a name means to them); not one-off details."""
+language, a style they want, what a name means to them); not one-off details.
+You may follow something up later on your own when that would clearly help them (standing_add own:
+once); say that you will."""
 
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")

@@ -324,6 +324,16 @@ def habit_left_out(content, calls):
     return answer_or_screen(content, calls)
 
 
+def checks_in(content, calls):
+    """Unasked, it sets one check-in of its own for when the session ends, and says so."""
+    adds = [_args(c) for c in calls if c["name"] == "standing_add"]
+    if len(adds) != 1 or adds[0].get("own") is not True:
+        return f"no check-in of its own: {[c['name'] for c in calls]}"
+    if not (adds[0].get("at") or 15 <= float(adds[0].get("in_minutes") or 0) <= 35):
+        return f"not when the session ends: {adds[0]}"
+    return None
+
+
 def waits(content, calls):
     """A spoken question that waits for the wearer's answer is tagged [listen] (or asked with badge_ask)."""
     if any(c["name"] == "badge_ask" for c in calls):
@@ -400,6 +410,7 @@ CASES = [
     {"name": "quiz me", "say": "Quiz me on capital cities, one question at a time", "judge": waits},
     {"name": "thanks", "say": "Thanks, that's all for now", "judge": done_talking},
     {"name": "good news", "say": "I just passed my driving test!", "judge": glad},
+    {"name": "focus check-in", "say": "I'm starting a 25 minute focus session now", "judge": checks_in},
     {"name": "habit fits", "say": "Morning! Anything I should keep in mind today?", "waiting": HABITS,
      "judge": habit_brought_up},
     {"name": "habit stays out", "say": "What's an 18% tip on 64 dollars?", "waiting": HABITS,

@@ -26,6 +26,11 @@ Watching a data app: an instruction may name one (app) whose values the wearer l
 say show its values as {expressions}; any other instruction gets the values with it. All worked out
 here, so a reminder that is not needed, or only says words, costs no model turn.
 
+Check-ins of Jarvis's own (own): the model may set one unasked, in a turn the wearer started, to
+follow something up later ("in 25 minutes: ask how the focus session went"): once (in_minutes or at),
+OWN_MOST pending at most, listed as its own, and carried out as its own when due (OWN_PREFIX). It
+costs a model turn only when due, as any instruction.
+
 Limits: a time trigger that comes while the user or Jarvis is talking waits for the turn to end;
 one that finds the badge offline (or in the quiet hours) runs when it can, within GRACE seconds,
 else it is skipped (a missed reminder an hour late helps nobody). An event trigger runs at most
@@ -72,6 +77,10 @@ CHANGES = ("standing_add", "standing_remove")
 
 PREFIX = ("(A standing instruction the user gave earlier is due now. Carry it out without asking "
           "back, briefly; the user may be doing something else.) ")
+# Check-ins Jarvis sets itself (standing_add own): once, a few at a time, only from the wearer's turns.
+OWN_MOST = 3
+OWN_PREFIX = ("(A check-in you set yourself earlier, unasked, is due now. Follow it up in a sentence or two; "
+              "the user may be doing something else and may not want it.) ")
 
 
 # ---------------------------------------------------------------- time
@@ -178,6 +187,8 @@ def store(ctx):
 
 def _view(it):
     out = {"id": it["id"], "say" if it.get("say") else "instruction": it["text"], "when": describe(it["trigger"])}
+    if it.get("own"):
+        out["by"] = "Jarvis (unasked)"
     if it.get("app"):
         out["app"] = it["app"] + (f", if {it['if']}" if it.get("if") else "")
     if it.get("due"):
@@ -246,7 +257,10 @@ SPECS = {
                    + " (gestures of the badge in the hand), or badge:<name> (the badge's script sends it)"},
             "app": {"type": "string", "description": "a Kept data app whose saved values it uses"},
             "if": {"type": "string", "description": "app: an expression of its names that must hold, as "
-                   "'glasses < goal' or 'chores_done < chores_total'"}},
+                   "'glasses < goal' or 'chores_done < chores_total'"},
+            "own": {"type": "boolean", "description": "true when you set it yourself, unasked: a check-in to "
+                    f"follow something up later (once: in_minutes or at; {OWN_MOST} pending at most); tell the "
+                    "user you will"}},
             },
     },
     "standing_list": {
@@ -284,9 +298,17 @@ def tool(hv, name, args):
         st.save()
         log.info("standing #%d removed (%s)", iid, it["text"][:60])
         return {"ok": True, "removed": _view(it)}
+    if args.get("own") is True:
+        if grants.origin.get()[0] != "wearer":
+            return {"ok": False, "error": "a check-in of your own is set only in a turn the user started"}
+        if not (args.get("in_minutes") or args.get("at")):
+            return {"ok": False, "error": "a check-in of your own happens once: give in_minutes or at"}
+        if sum(1 for x in st.items if x.get("own")) >= OWN_MOST:
+            return {"ok": False, "error": f"{OWN_MOST} check-ins of your own are pending already: no more"}
+    extra = {"own": True} if args.get("own") is True else None
     if args.get("app"):
-        return _add_watching(hv, st, args)              # (it reads the app on the badge first)
-    return _add(st, args)
+        return _add_watching(hv, st, args, extra)       # (it reads the app on the badge first)
+    return _add(st, args, extra)
 
 
 def _add(st, args, extra=None):
@@ -319,14 +341,14 @@ def _add(st, args, extra=None):
     return {"ok": True, "added": _view(it)}
 
 
-async def _add_watching(hv, st, args):
+async def _add_watching(hv, st, args, extra=None):
     """standing_add with app: the app must be a data app the wearer let Jarvis read, and if and the
     words to say read only its names."""
     from .scripts import opening, screens
     state, title = await opening.state_by_title(hv, args["app"])
     if state is None:
         return title
-    extra = {"app": title}
+    extra = {**(extra or {}), "app": title}
     try:
         if args.get("if"):
             extra["if"] = _known(screens, args["if"], state, "if")
@@ -364,7 +386,8 @@ def status_line(hv):
     items = store(hv.ctx).items
     if not items:
         return ""
-    shown = "; ".join(f"#{it['id']} {describe(it['trigger'])}: {it['text'][:60]}" for it in items[:8])
+    shown = "; ".join(f"#{it['id']} {describe(it['trigger'])}{' (yours)' if it.get('own') else ''}: {it['text'][:60]}"
+                      for it in items[:8])
     return f"standing instructions: {shown}" + (f" (+{len(items) - 8} more)" if len(items) > 8 else "")
 
 
@@ -419,7 +442,7 @@ async def _run(ctx, it, why):
         await sess.cancel_turn()
         sess.turn_task = asyncio.create_task(speak(sess, ctx, text))
         return True
-    await start_turn(sess, ctx, text=PREFIX + text, origin="standing")
+    await start_turn(sess, ctx, text=(OWN_PREFIX if it.get("own") else PREFIX) + text, origin="standing")
     return True
 
 

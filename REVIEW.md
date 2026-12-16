@@ -1042,6 +1042,14 @@ A reply's mood tag (`[happy]` ...: the spec's moods but neutral and thinking) is
 the shell (`shell_msg {mood}`) before the reply's first words, shows only while Jarvis speaks and
 5 s after, and a new turn's phase clears it; check on the badge that Home's face changes with it.
 
+### voice-17
+- paths: `server/jarvis/standing.py`, `server/jarvis/turn.py`
+- tests: `tests/test_memory_events.py`, `tests/test_turn_eval.py`
+
+A check-in Jarvis sets itself (standing_add own) is set only in a turn the wearer started, happens
+once (in_minutes or at), is one of at most OWN_MOST pending, shows as Jarvis's own in standing_list
+and the status note, and runs with OWN_PREFIX, never as if the user had asked for it.
+
 ## gen: generated apps, the writer and its prompts
 
 ### gen-1
