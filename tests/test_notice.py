@@ -1,6 +1,5 @@
-"""notice.py and screens.runs: what Jarvis notices on its own in the wearer's habits (a habit missed for
-days, a streak kept), worked out on the Mac from the apps the wearer let it read, with no model call,
-for the model to bring up when it fits.
+"""notice.py and screens.runs: how the wearer's habits went, worked out on the Mac from the apps the
+wearer let it read, with no model call, for the model to judge and bring up when it fits.
 
     .venv/bin/python -m unittest tests.test_notice
 """
@@ -26,29 +25,30 @@ class Runs(unittest.TestCase):
     def test_missed_days_count_and_today_so_far(self):
         data = {".day": "2026-12-15", ".h": "2026-12-10 10\n2026-12-11 15\n2026-12-12 5\n2026-12-14 0", "minutes": "5"}
         self.assertEqual(S.runs(MEDITATE, data, "2026-12-15"),            # (the 13th: not opened, so 0 minutes)
-                         [{"when": "minutes >= goal", "held": False, "run": 3, "days": 5, "held_days": 2, "today": False}])
+                         [{"when": "minutes >= goal", "days": [True, True, False, False, False], "today": False}])
 
     def test_a_day_saved_and_not_opened_since_is_a_day_kept(self):
         data = {".day": "2026-12-14", ".h": "2026-12-12 12\n2026-12-13 10", "minutes": "11"}
         self.assertEqual(S.runs(MEDITATE, data, "2026-12-15"),
-                         [{"when": "minutes >= goal", "held": True, "run": 3, "days": 3, "held_days": 3, "today": None}])
+                         [{"when": "minutes >= goal", "days": [True, True, True], "today": None}])
 
     def test_only_days_back_to_the_first_kept_and_as_many_as_history_keeps(self):
         short = dict(MEDITATE, history={"minutes": 2})
         data = {".day": "2026-12-15", ".h": "2026-12-01 10\n2026-12-14 10", "minutes": "0"}
-        self.assertEqual(S.runs(short, data, "2026-12-15")[0]["days"], 2)
+        self.assertEqual(len(S.runs(short, data, "2026-12-15")[0]["days"]), 2)
         self.assertEqual(S.runs(MEDITATE, {".day": "2026-12-15", "minutes": "3"}, "2026-12-15"), [])   # (no day yet)
         self.assertEqual(S.runs(dict(MEDITATE, rows=[{"chart": "minutes"}]), {".h": "2026-12-14 10"}, "2026-12-15"), [])
 
 
 class Facts(unittest.TestCase):
-    def test_only_runs_worth_noticing(self):
-        runs = [{"when": "minutes >= goal", "held": False, "run": 3, "days": 5, "held_days": 2, "today": False},
-                {"when": "steps >= 8000", "held": True, "run": 2, "days": 7, "held_days": 5, "today": None},
-                {"when": "pages >= 10", "held": True, "run": 4, "days": 7, "held_days": 6, "today": True}]
+    def test_every_habit_with_its_days_for_the_model_to_judge(self):
+        runs = [{"when": "minutes >= goal", "days": [True, True, False, False, False], "today": False},
+                {"when": "steps >= 8000", "days": [True], "today": None},
+                {"when": "pages >= 10", "days": [True] * 20, "today": True}]
         self.assertEqual(notice.facts_of("Habits", runs), [
-            "Habits: “minutes >= goal” has not held for 3 days in a row, up to yesterday (2 of the last 5 days); not yet today",
-            "Habits: “pages >= 10” held 4 days in a row, up to yesterday (6 of the last 7 days); today it holds"])
+            "Habits: “minutes >= goal” the last 5 days up to yesterday, oldest first: ✓✓✗✗✗; today so far ✗",
+            "Habits: “steps >= 8000” the last 1 days up to yesterday, oldest first: ✓",
+            "Habits: “pages >= 10” the last 14 days up to yesterday, oldest first: " + "✓" * 14 + "; today so far ✓"])
 
     def test_read_once_a_day_and_shown_only_in_the_wearers_turns(self):
         ctx = {"cfg": {}}
@@ -70,8 +70,8 @@ class Facts(unittest.TestCase):
                 return notice.status_line(SimpleNamespace(ctx=ctx))
         line = asyncio.run(run())
         self.assertEqual(len(reads), 1)
-        self.assertIn("you may bring it up unasked", line)
-        self.assertIn("Meditate: “minutes >= goal” has not held for 2 days in a row", line)
+        self.assertIn("you may bring one up unasked", line)
+        self.assertIn("Meditate: “minutes >= goal” the last 2 days up to yesterday, oldest first: ✗✗; today so far ✗", line)
         with tempfile.TemporaryDirectory() as folder:
             self.only_in_the_wearers_turns(folder)
 

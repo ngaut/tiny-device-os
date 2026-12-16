@@ -138,18 +138,17 @@ class Intent(unittest.TestCase):
 
 
 class Titles(unittest.TestCase):
-    def test_matches(self):
-        self.assertEqual(vault.score("吃药提醒", "吃药提醒"), 4)
-        self.assertEqual(vault.score("Medicine Reminder", "medicine reminder"), 4)
-        self.assertEqual(vault.score("the medicine app", "Medicine Reminder"), 3)
-        self.assertEqual(vault.score("吃药", "吃药提醒"), 3)
-        self.assertEqual(vault.score("吃药的应用", "吃药提醒"), 3)
-        self.assertGreaterEqual(vault.score("提醒吃药", "吃药提醒"), 1)
-        self.assertGreaterEqual(vault.score("pill reminder", "Reminder for pills"), 1)
-        for query, title in (("medicine", "Weather"), ("吃药", "天气"), ("app", "Weather"), ("", "Weather")):
-            self.assertLess(vault.score(query, title), 1, (query, title))
+    def test_named_is_the_name_or_the_one_containing_it(self):
+        from jarvis.scripts.opening import named
+        apps = [{"title": "吃药提醒"}, {"title": "Medicine Reminder"}, {"title": "Weather"}]
+        titles = lambda words: [a["title"] for a in named(apps, words)]          # noqa: E731
+        self.assertEqual(titles("medicine  reminder"), ["Medicine Reminder"])
+        self.assertEqual(titles("吃药"), ["吃药提醒"])
+        self.assertEqual(titles("open the weather app"), ["Weather"])
+        self.assertEqual(titles("the forecast"), [])          # (other words: the model picks from the list)
+        self.assertEqual(titles("提醒我吃药"), [])
 
-    def test_prefers_close_matches_then_recent(self):
+    def test_most_recently_active_first(self):
         versions = [
             {"digest": "1", "app": "a", "title": "Medicine reminder", "first_seen": 300.0,
              "last_seen_on_badge": None, "gone_at": 310.0, "allow": None},
@@ -160,12 +159,6 @@ class Titles(unittest.TestCase):
         ]
         apps = vault.apps_of(versions)
         self.assertEqual([a["title"] for a in apps], ["Medicine reminder", "Medicine log", "Medicine"])
-        best = max(apps, key=lambda a: (vault.score("medicine", a["title"]), a["active"]))
-        self.assertEqual(best["title"], "Medicine")
-        best = max(apps, key=lambda a: (vault.score("medicine app", a["title"]), a["active"]))
-        self.assertEqual(best["title"], "Medicine")
-        best = max(apps, key=lambda a: (vault.score("medicine reminder", a["title"]), a["active"]))
-        self.assertEqual(best["title"], "Medicine reminder")
 
 
 class FakeWS:

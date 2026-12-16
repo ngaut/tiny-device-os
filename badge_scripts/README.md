@@ -55,8 +55,8 @@ What Jarvis puts on the screen climbs a ladder, the cheapest step that fits firs
    Home shows up to two lines above the face that Jarvis composes (`badge_home`): plain, or filled on the
    Mac from a data app the wearer let it read, again on coming back Home and at the day's change; the
    shell keeps them, so they show offline, and receiving them never wakes the screen.
-   Jarvis also notices how habits go (a habit missed for days, a streak kept) once a day, on the Mac,
-   from the data apps the wearer let it read; the model may bring one up in the wearer's next turn.
+   Jarvis also works out how habits went (each day held or not) once a day, on the Mac, from the data
+   apps the wearer let it read; the model judges what is worth bringing up in the wearer's next turn.
    Nothing wakes the badge for it and it costs no model call.
 3. **A program the model writes** (`badge_program`), for games, animation, motion and anything else
    with behaviour of its own (below).

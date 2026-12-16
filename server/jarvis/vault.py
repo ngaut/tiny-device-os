@@ -307,40 +307,6 @@ async def on_connect(sess, ctx):
         log.warning("app vault: could not record what the badge keeps: %s", e)
 
 
-# ---------------------------------------------------------------- finding an app by its title
-_FILLER = {"app", "apps", "application", "program", "the", "my", "a", "an", "back", "please"}
-_CJK_FILLER = ("小程序", "应用", "程序", "软件", "那个", "我的", "的")
-_CJK = re.compile(r"[㐀-鿿豈-﫿]+")
-
-
-def _words(text):
-    text = str(text or "").casefold()
-    for filler in _CJK_FILLER:
-        text = text.replace(filler, " ")
-    return [w for w in re.findall(r"[^\W_]+", text) if w not in _FILLER]
-
-
-def _pairs(text):
-    return {run[i:i + 2] for run in _CJK.findall(text) for i in range(len(run) - 1)}
-
-
-def score(query, title):
-    """How well `title` answers `query`: 4 the same, 3 one contains the other, up to 2 for the share of
-    the query's words (or Chinese character pairs) in the title; under 1 is no match."""
-    q, t = _words(query), _words(title)
-    qs, ts = "".join(q), "".join(t)
-    if not qs or not ts:
-        return 0
-    if qs == ts:
-        return 4
-    if qs in ts or (len(ts) > 1 and ts in qs):
-        return 3
-    words = sum(w in ts for w in q) / len(q)
-    pairs = _pairs(qs)
-    shared = len(pairs & _pairs(ts)) / len(pairs) if pairs else 0
-    return 2 * max(words, shared)
-
-
 def apps_of(versions):
     """Versions grouped by app (newest version first), most recently active app first."""
     apps = {}
@@ -378,8 +344,8 @@ def listing(apps, limit=20):
 
 # ---------------------------------------------------------------- the app_restore tool
 async def restore(hv, title="", caption=""):
-    """app_restore: list the apps the vault keeps for this badge, or bring back the removed app whose
-    title best matches `title`: it returns to Kept and opens, as a new app from Jarvis does."""
+    """app_restore: list the apps the vault keeps for this badge, or bring back the removed app named
+    `title` (scripts.opening.named): it returns to Kept and opens, as a new app from Jarvis does."""
     from . import grants
     from .scripts import install, writer
     ctx, sess = hv.ctx, hv.sess
@@ -401,23 +367,23 @@ async def restore(hv, title="", caption=""):
         if reported is None:
             note += " Kept could not be read just now, so what is in Kept may be out of date."
         return {"ok": True, "apps": listing(apps), "note": note}
-    ranked = sorted(((score(title, a["title"]), a) for a in apps), key=lambda p: (p[0], p[1]["active"]), reverse=True)
-    matches = [a for s, a in ranked if s >= 1]
-    removed = [a for a in matches if not a["present"]]
+    from .scripts.opening import named
+    found = named(apps, title)
+    removed = [a for a in found if not a["present"]]
+    if found and not removed:
+        return {"ok": True, "done": f"“{found[0]['title']}” is already in Kept on the badge."}
     if not removed:
-        if matches:
-            return {"ok": True, "done": f"“{matches[0]['title']}” is already in Kept on the badge."}
-        return {"ok": False, "error": f"No app Jarvis kept matches “{title}”.", "apps": listing(apps, 10)}
+        gone = [a for a in apps if not a["present"]]
+        if not gone:
+            return {"ok": False, "error": f"No app Jarvis kept matches “{title}”, and none was removed.",
+                    "apps": listing(apps, 10)}
+        removed = gone
     if reported is None:
         return {"ok": False, "error": "Could not read Kept on the badge. Try again in a moment."}
-    # Brought back only by its name (the same, or the one removed app containing the words): which app
-    # words like "the medicine one" mean is the model's to judge, from the list.
-    sure = [a for s, a in ranked if s >= 3 and not a["present"]]
-    if len(sure) != 1:
+    if len(removed) != 1 or not found:
         return {"ok": False, "error": "Which app? Pick the one the user's words mean from these (or ask them) and "
                                       "call again with its exact title.", "apps": listing(removed, 10)}
-    app = sure[0]
-    others = [a["title"] for a in removed if a is not app][:3]
+    app = removed[0]
     await writer.progress(sess, " ".join(str(caption).split())[:40])      # (the model's words, or none)
     try:
         err = "no readable copy"
@@ -436,8 +402,6 @@ async def restore(hv, title="", caption=""):
                 result = {"ok": True, "done": f"“{app['title']}” is back in Kept and open on the badge "
                                               f"(removed {_day(app['gone_at'])}).",
                           "permissions": grants.clean(allowed)}
-                if others:
-                    result["also_matching"] = others
                 return result
             if err == install.APP_CHANGED or "Could not save" in err:
                 break                                    # the badge, not this version: an older one fares no better

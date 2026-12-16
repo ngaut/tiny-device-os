@@ -1,6 +1,6 @@
-"""What Jarvis notices on its own in the wearer's habits, for the model to bring up when it fits: a habit
-missed for days, or a streak kept. The model decides whether and how to say it (in the wearer's words,
-at most once, only when it fits); this only works out the facts.
+"""How the wearer's habits went, for the model to bring up when something in it is worth saying (a
+streak kept, a habit slipping). The model judges what is worth it, and whether and how to say it (in
+the wearer's words, at most once, only when it fits); this only works out each habit's days.
 
 Once a day, while the badge is online (the standing loop calls tick), Jarvis reads the data apps the
 wearer let it read (opening.readable_data_apps: grants.readable, as Home and app_data) and works out how
@@ -14,8 +14,8 @@ import time
 log = logging.getLogger("jarvis.notice")
 
 RETRY = 600                         # s before trying again when reading the apps failed
-MISSED = 2                          # days in a row a habit did not hold, worth noticing
-KEPT = 3                            # ... or held
+HABITS = 6                          # habits in the note at most
+DAYS = 14                           # days of each, at most
 
 
 class Notices:
@@ -33,15 +33,13 @@ def store(ctx):
 
 
 def facts_of(title, runs):
-    """The facts worth noticing in one app's runs (screens.runs), as plain sentences for the model."""
+    """One app's habits (screens.runs) as lines for the model: each day held (✓) or not (✗), oldest first."""
     out = []
     for r in runs:
-        if r["run"] < (KEPT if r["held"] else MISSED):
-            continue
-        how = (f"held {r['run']} days in a row" if r["held"] else f"has not held for {r['run']} days in a row")
-        today = "" if r["today"] is None else ("; today it holds" if r["today"] else "; not yet today")
-        out.append(f"{title}: “{r['when']}” {how}, up to yesterday ({r['held_days']} of the last {r['days']} "
-                   f"days){today}")
+        days = r["days"][-DAYS:]
+        today = "" if r["today"] is None else ("; today so far ✓" if r["today"] else "; today so far ✗")
+        out.append(f"{title}: “{r['when']}” the last {len(days)} days up to yesterday, oldest first: "
+                   f"{''.join('✓' if d else '✗' for d in days)}{today}")
     return out
 
 
@@ -53,7 +51,7 @@ async def refresh(ctx, sess):
     apps = await opening.readable_data_apps(Badge(ctx, sess))
     for title, app, data in apps:
         facts += facts_of(title, screens.runs(app, data, today))
-    n.day, n.facts = today, facts[:4]
+    n.day, n.facts = today, facts[:HABITS]
     log.info("notice: %d facts for %s, from %d apps Jarvis may read", len(n.facts), today, len(apps))
 
 
@@ -73,10 +71,17 @@ async def tick(ctx, sess):
     n.task = asyncio.create_task(run())
 
 
+def note(facts):
+    """The status note's line for these facts."""
+    return ("How the user's habits went, from apps they let you read (unlike the rest of this note, you may "
+            "bring one up unasked when something in it is worth saying, as a streak kept or a habit slipping: "
+            "at most one, briefly and in your own words, only when it fits what they are doing and you have "
+            "not already today; never as a lecture): " + "; ".join(facts))
+
+
 def status_line(hv):
     """For the status note of the wearer's own turns: today's facts, or ""."""
     n = store(hv.ctx)
     if n.day != time.strftime("%Y-%m-%d") or not n.facts:
         return ""
-    return ("Noticed in the user's apps (unlike the rest of this note, you may bring it up unasked: at most one, briefly and in your own words, only when it "
-            "fits what they are doing and you have not already today; never as a lecture): " + "; ".join(n.facts))
+    return note(n.facts)

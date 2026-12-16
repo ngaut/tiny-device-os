@@ -125,13 +125,14 @@ class LinkRest(unittest.IsolatedAsyncioTestCase):
             return jarvis, lines, device
 
     async def test_unused_link_rests_and_what_needs_jarvis_wakes_it_unseen(self):
-        # rests 1.5 s after use; a shake at 4 s wakes it; it rests again; a press at 9 s after first
-        # coming online wakes it and the whole second of speech arrives
+        # rests 1.5 s after use; a shake at 4 s wakes it; it rests again; a press at 12 s after first
+        # coming online wakes it and the whole second of speech arrives (the gaps leave room for a
+        # loaded machine: the link must have rested again before the press)
         def done(j, lines):
             return j.turn_ended.is_set()
         jarvis, lines, _ = await self.run_badge(
-            20, {'JV_IDLE_CLOSE_MS': '1500', 'JV_CHECKIN_MS': '600000', 'JV_SHAKE_AT': '4000',
-                 'JV_TALK_AT': '9000'}, until=done, speech_s=1.0)
+            24, {'JV_IDLE_CLOSE_MS': '1500', 'JV_CHECKIN_MS': '600000', 'JV_SHAKE_AT': '4000',
+                 'JV_TALK_AT': '12000'}, until=done, speech_s=1.0)
         conns = jarvis.connections
         log = '\n'.join(lines[-60:])
         self.assertGreaterEqual(len(conns), 3, log)

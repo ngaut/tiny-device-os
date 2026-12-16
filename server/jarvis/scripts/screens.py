@@ -382,10 +382,9 @@ def _decoded(v, first=None):
 
 def runs(app, data, today=None):
     """How each habit has gone, for Jarvis to notice (notice.py): for each dots row of days ({dots:
-    "minutes >= goal"}), on the days before today back to the first day kept, on how many it held and
-    for how many days in a row it held or not up to yesterday, and whether it holds today so far. A
-    day the app was not opened is a day its daily names stayed at their start. [{when, held, run,
-    days, held_days, today}]."""
+    "minutes >= goal"}), whether it held on each day before today back to the first day kept (oldest
+    first, up to yesterday), and whether it holds today so far (None: today not begun). A day the app
+    was not opened is a day its daily names stayed at their start. [{when, days, today}]."""
     today = today or time.strftime("%Y-%m-%d")
     history, state = app.get("history") or {}, app.get("state") or {}
     whens = [r["dots"] for r in app.get("rows") or () if isinstance(r, dict) and isinstance(r.get("dots"), str)]
@@ -419,10 +418,8 @@ def runs(app, data, today=None):
             held.append(v is not False and v is not None)
         if not held:
             continue
-        run = next((i for i, h in enumerate(held) if h != held[0]), len(held))
         v = evaluate(when, now) if data.get(".day") == today else None
-        out.append({"when": when, "held": held[0], "run": run, "days": len(held), "held_days": sum(held),
-                    "today": None if v is None else (v is not False)})
+        out.append({"when": when, "days": held[::-1], "today": None if v is None else (v is not False)})
     return out
 
 

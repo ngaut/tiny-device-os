@@ -1306,9 +1306,10 @@ screens.py counts into the store's budget; the wearer's words from badge_app do 
 - tests: `tests/test_notice.py`
 
 Jarvis notices on its own without a model call or a wake: once a day, while the badge is online, it
-reads only the data apps the wearer let it read and works out each habit's run (screens.runs: a day
-not opened is a day at its start); the facts wait in the status note of the wearer's own turns, never
-a program's or a standing instruction's, and the model decides whether to bring one up. Reading the
+reads only the data apps the wearer let it read and works out each habit's days (screens.runs: a day
+not opened is a day at its start), with no threshold of its own; they wait in the status note of the
+wearer's own turns, never a program's or a standing instruction's, and the model judges what is worth
+bringing up, and whether to. Reading the
 apps runs in its own task (the standing loop never waits on the badge) and a failed read waits before
 trying again. Speaking first, waking the screen or a daily model call is a change to the power
 design, not a tweak here.

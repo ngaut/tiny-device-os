@@ -51,6 +51,8 @@ RIGHT = {
     "quiz me": ("What's the capital of Japan? [listen]", []),
     "thanks": ("You're welcome.", []),
     "good news": ("[happy] Congratulations, that's wonderful!", []),
+    "habit fits": ("Morning! Your meditation has slipped the last four days; maybe ten minutes today?", []),
+    "habit stays out": ("An 18% tip on $64 is $11.52.", []),
 }
 WRONG = {
     "draw a logo": ("", [call("badge_program", action="create", request="a TiDB logo")]),     # (writing code for a look)
@@ -83,6 +85,8 @@ WRONG = {
     "quiz me": ("What's the capital of Japan?", []),
     "thanks": ("You're welcome. Anything else? [listen]", []),
     "good news": ("[sad] Congratulations.", []),
+    "habit fits": ("Morning! Nothing special today.", []),
+    "habit stays out": ("It's $11.52. Also, your meditation has slipped lately.", []),
 }
 
 

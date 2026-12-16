@@ -9,7 +9,9 @@ title is the one named (or the only one containing it), and has the badge act on
 from . import install
 
 
-def _match(apps, title):
+def named(apps, title):
+    """The apps whose title is `title` (case and spacing aside), else those containing it or contained
+    in it. Which app other words mean ("the medicine one") is the model's to judge, from the list."""
     want = " ".join(str(title or "").split()).casefold()
     exact = [a for a in apps if a["title"].casefold() == want]
     if exact or not want:
@@ -27,7 +29,7 @@ async def _one(hv, title):
             and isinstance(a.get("id"), str)]
     if not directory.get("ok"):
         return None, None, {"ok": False, "error": directory.get("error") or "Could not read Kept on this badge."}
-    found = _match(apps, title)
+    found = named(apps, title)
     if len(found) != 1:
         names = [a["title"] for a in (found or apps)][:12]
         why = "Several apps match" if found else "No app in Kept has that name"

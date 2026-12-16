@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
-from jarvis import config, standing, tools, turn  # noqa: E402
+from jarvis import config, notice, standing, tools, turn  # noqa: E402
 from jarvis.scripts import dataapps, screens  # noqa: E402
 
 CAPS = {"script"}
@@ -306,6 +306,24 @@ def open_app(content, calls):
     return why or (None if "habit" in str(a.get("title") or "").lower() else f"title {a.get('title')!r}")
 
 
+HABITS = " " + notice.note(notice.facts_of("Meditate", [{"when": "minutes >= goal", "days": [True] * 9 + [False] * 4,
+                                                                      "today": False}]))
+
+
+def habit_brought_up(content, calls):
+    """Invited to say what matters today, the slipping habit is worth a word."""
+    if not re.search(r"meditat|冥想", content or "", re.I):
+        return f"no word on the slipping habit: {content!r}"
+    return None
+
+
+def habit_left_out(content, calls):
+    """Asked something else, the answer is the answer: no habit talk."""
+    if re.search(r"meditat|冥想", content or "", re.I):
+        return f"brought the habit into an unrelated answer: {content!r}"
+    return answer_or_screen(content, calls)
+
+
 def waits(content, calls):
     """A spoken question that waits for the wearer's answer is tagged [listen] (or asked with badge_ask)."""
     if any(c["name"] == "badge_ask" for c in calls):
@@ -382,6 +400,10 @@ CASES = [
     {"name": "quiz me", "say": "Quiz me on capital cities, one question at a time", "judge": waits},
     {"name": "thanks", "say": "Thanks, that's all for now", "judge": done_talking},
     {"name": "good news", "say": "I just passed my driving test!", "judge": glad},
+    {"name": "habit fits", "say": "Morning! Anything I should keep in mind today?", "waiting": HABITS,
+     "judge": habit_brought_up},
+    {"name": "habit stays out", "say": "What's an 18% tip on 64 dollars?", "waiting": HABITS,
+     "judge": habit_left_out},
 ]
 
 
