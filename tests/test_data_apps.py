@@ -496,6 +496,10 @@ class Doing(unittest.IsolatedAsyncioTestCase):
                  "does not take pages|a drawing has no pages")):
             with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
                 S.app_of(app)
+        listed = dict(pills, rows=[{"checks": ["AM", "PM"], "key": "dose"}] + pills["rows"][2:],
+                      pages={"past": {"rows": [{"ring": "1"}] * 2 + [page["rows"][0], back]}})
+        with self.assertRaisesRegex(ValueError, "page past: too much"):
+            S.app_of(listed)                  # (a checklist on the first page gives only that page more room)
         with self.assertRaisesRegex(ValueError, "go is the wearer's"):
             S.voice_ops(pills, [{"go": "past"}])
         with self.assertRaisesRegex(ValueError, "has one of"):

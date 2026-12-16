@@ -964,12 +964,12 @@ def app_of(args):
         a["daily"] = list(daily)
     if "picture" in a:
         return a
-    a["rows"] = _page_rows(rows, "title" in a, lists, rules, "")
+    a["rows"] = _page_rows(rows, "title" in a, rules, "")
     if pages:
         a["pages"] = {}
         for name, p in pages.items():
             page = {"title": rules.live(p["title"], f"page {name} title", 22)} if p.get("title") is not None else {}
-            page["rows"] = _page_rows(p["rows"], "title" in page, lists, rules, f"page {name}: ")
+            page["rows"] = _page_rows(p["rows"], "title" in page, rules, f"page {name}: ")
             if not any(op.get("go") == BACK for r in page["rows"] if r["k"] == "buttons"
                        for b in r["items"] for op in b["do"]):
                 raise ValueError(f"page {name}: it needs a button that goes back ({{go: {BACK}}}), in the user's words")
@@ -986,7 +986,7 @@ def app_of(args):
     return a
 
 
-def _page_rows(rows, titled, lists, rules, where):
+def _page_rows(rows, titled, rules, where):
     """One page's rows, checked, and that they fit it (where: which page, for the error)."""
     # Its height: every row always shown, and the tallest group of rows shown under one condition (rows
     # under different conditions stand in for each other; a deck's cards show only until it is done).
@@ -1001,7 +1001,7 @@ def _page_rows(rows, titled, lists, rules, where):
         else:
             used += h + GAP
     used += max(groups.values(), default=0) - GAP
-    room = 3 * ROOM if lists else ROOM
+    room = 3 * ROOM if any(row["k"] == "checks" for row in out) else ROOM     # (a checklist on this page pages it)
     for row in reversed(out):            # a log shows as many of its newest entries as fit (at least one)
         if used > room and row["k"] == "log" and "if" not in row:
             cut = min(row["show"] - 1, -(-(used - room) // 22))

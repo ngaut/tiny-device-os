@@ -4,6 +4,7 @@
 #include "wake_gate.h"
 #include "wake_gain.h"
 #include "wake_follow.h"
+#include "wake_go_on.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
 #include "esp_vad.h"
@@ -34,7 +35,6 @@ static atomic_int gain_q8 = 0, threshold_milli = 0, gate_on = 1, threshold_set =
 static atomic_int above_x10 = 0;      /* the gate's margin over the room, in tenths (0: WAKE_GATE_ABOVE) */
 static TaskHandle_t task;
 static wake_allowed_fn allowed, go_on_ok;
-#define GO_ON_MS 8000                 /* after the pause: how long a turn may still go on (then not) */
 static wake_trigger_fn trigger;
 
 bool wake_word_ready(void) { return ready; }
@@ -93,10 +93,10 @@ static void worker(void *arg)
     int vad_n=0, gate_n=0, kept_at=0, kept_n=0;
     wake_gate_t gate={0};
     wake_gain_t loudness={0};
-    wake_follow_t follow={0}, go_on={0};
+    wake_follow_t follow={0};
+    wake_go_on_t go_on={0};
     int16_t go_pcm[480];
     int go_n=0;
-    int64_t go_on_since=0;
     bool going_on=false;          /* this recording goes on from a turn Jarvis is still deciding */
     bool follow_shown=false;
     const int16_t *feed[WAKE_GATE_KEEP+1];
@@ -153,16 +153,16 @@ static void worker(void *arg)
         }
         last_dropped=lost;
         if (atomic_exchange(&follow_ended,false)) follow=(wake_follow_t){0};
-        if (atomic_exchange(&follow_requested,false)) { wake_follow_arm(&follow); go_on=(wake_follow_t){0}; }
-        if (go_on.armed && (recording || esp_timer_get_time()-go_on_since>(int64_t)GO_ON_MS*1000)) go_on=(wake_follow_t){0};
-        if (!recording && go_on.armed && go_on_ok) {   /* Jarvis still deciding: the wearer may go on */
-            for (int i=0;i<n && go_on.armed;i++) {
+        if (atomic_exchange(&follow_requested,false)) { wake_follow_arm(&follow); wake_go_on_end(&go_on); }
+        if (recording) wake_go_on_end(&go_on);
+        if (!recording && go_on.f.armed && go_on_ok) {   /* Jarvis still deciding: the wearer may go on */
+            for (int i=0;i<n && go_on.f.armed;i++) {
                 go_pcm[go_n++]=ring[(r+i)%RING];
                 if (go_n<480) continue;
                 go_n=0;
                 bool ok=go_on_ok() && !cancelled;
                 bool speech=ok && vad_process(vad,go_pcm,16000,30)==VAD_SPEECH;
-                if (wake_follow_step(&go_on,ok,speech,30)) {
+                if (wake_go_on_step(&go_on,ok,speech,30)) {
                     ESP_LOGI(TAG,"going on: speech while Jarvis decides");
                     recording=trigger(true);
                     going_on=recording;
@@ -204,8 +204,8 @@ static void worker(void *arg)
                         cooldown=esp_timer_get_time()+1500000;
                         ESP_LOGI(TAG,"turn ended: %u ms, speech %u ms",session.elapsed,session.speech);
                         if (session.speech >= 180 && session.elapsed < 15000) {   /* ended on a pause */
-                            wake_follow_arm(&go_on);
-                            go_on_since=esp_timer_get_time(); go_n=0;
+                            wake_go_on_arm(&go_on);
+                            go_n=0;
                         }
                     }
                 }

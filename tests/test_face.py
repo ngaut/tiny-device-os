@@ -148,6 +148,8 @@ class Keep(unittest.IsolatedAsyncioTestCase):
         bad = await face.tool(self.hv, {"eyes": {"shape": "star"}})
         self.assertFalse(bad["ok"])
         self.assertEqual(face.store(self.ctx).spec["eyes"], {"shape": "diamond"}, "a refused face changes nothing")
+        both = await face.tool(self.hv, {"reset": True, "palette": {"main": "pink"}})
+        self.assertIn("takes nothing else", both["error"])
         await face.tool(self.hv, {"reset": True})
         self.assertEqual(self.sent[-1], (P.SHELL_MSG, {"data": {"face": False}}))
         self.assertEqual(face.status_line(self.hv), "")

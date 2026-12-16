@@ -17,6 +17,7 @@ from .registry import CloudSQLiteRegistry
 from .badge import Badge
 from .session import Session
 from .turn import run_turn
+from . import turn as turn_mod
 
 log = logging.getLogger("jarvis.gateway")
 REPLACED = "replaced: the badge connected again"
@@ -439,7 +440,9 @@ async def handle(sess, ctx, m):
             await sess.set_phase("listening")
         elif action == "start":                   # the user starts talking: interrupts any reply
             sess.recording_app = (sess.script_hash, sess.script_note)
-            sess.cut_by_speech = True             # (a turn that had said and done nothing: these words go on from it)
+            # Right after the last turn's pause, these words may go on from it (the badge's go-on window);
+            # a later start (the key, the name) is a new request, never joined to an abandoned one.
+            sess.cut_by_speech = time.monotonic() - getattr(sess, "turn_ended_at", 0) < turn_mod.GO_ON_S
             try:
                 await sess.cancel_turn()
             finally:
@@ -449,8 +452,10 @@ async def handle(sess, ctx, m):
             await sess.set_phase("listening")
         elif action == "end":
             sess.listening = False
+            sess.turn_ended_at = time.monotonic()
             pcm, sess.rec = bytes(sess.rec), bytearray()
-            if len(pcm) < P.AUDIO_RATE * 2 * 0.25:   # under 0.25 s: treat as an accidental press
+            # Under 0.25 s: an accidental press, unless words wait for the rest (then they are answered alone).
+            if len(pcm) < P.AUDIO_RATE * 2 * 0.25 and not turn_mod.waiting(sess):
                 await sess.set_phase("idle")
                 return
             if _asking(sess, ctx):

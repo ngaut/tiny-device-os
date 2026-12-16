@@ -64,6 +64,15 @@ class WakeWordTests(unittest.TestCase):
                             str(ROOT / 'firmware/ear-voice/tests/host/test_wake_follow.c'), '-o', exe], check=True)
             subprocess.run([exe], check=True)
 
+    def test_going_on_needs_lasting_speech_right_after_the_pause(self):
+        """wake_go_on.h: words carrying on after a pause, while Jarvis decides, start a turn; a cough, words
+        once it answered or words begun late (someone else talking) do not."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = str(Path(d) / 'go_on')
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror',
+                            str(ROOT / 'firmware/ear-voice/tests/host/test_wake_go_on.c'), '-o', exe], check=True)
+            subprocess.run([exe], check=True)
+
     def test_model_offsets(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

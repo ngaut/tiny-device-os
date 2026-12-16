@@ -145,6 +145,61 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(heard, [b"\x01\x00" * 8000 + b"\x02\x00" * 8000], "transcribed as one")
         self.assertTrue(self.metrics[-1]["joined"])
 
+    async def test_noise_that_went_on_leaves_the_words_answered_alone(self):
+        self.heard = []
+        await self.cut(text="What's on my calendar?")
+        m = await self.turn("", "You have nothing today.")          # (a cough: nothing transcribed)
+        self.assertTrue(m["joined"])
+        self.assertEqual(m["transcript"], "What's on my calendar?", "the words are answered, never dropped")
+
+    async def test_a_turn_already_acting_is_never_cut(self):
+        hold = asyncio.Event()
+
+        async def stream(messages, schemas, on_text, stats):
+            return "", [{"id": "a", "name": "badge_program", "arguments": "{}"}]
+
+        async def execute(*args):
+            await hold.wait()                              # (writing an app: 10 to 30 s)
+        ctx = {"cfg": copy.deepcopy(config.DEFAULTS), "asr": None, "llm": SimpleNamespace(stream=stream),
+               "tts": SimpleNamespace(synth=None), "log_turn": lambda s, m: self.metrics.append(m)}
+        with patch.object(turn, "live_status", return_value="status"), \
+             patch.object(turn.grants, "turn_started", return_value=None), \
+             patch.object(turn.scripts, "command_schemas", return_value=[]), \
+             patch.object(turn.tools, "execute", execute):
+            task = asyncio.create_task(turn.run_turn(self.sess, ctx, text="Make me a habit tracker"))
+            for _ in range(20):
+                await asyncio.sleep(0)
+            self.sess.cut_by_speech = True
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.sess.cut_by_speech = False
+        self.assertIsNone(getattr(self.sess, "unfinished", None), "its words are no one's to go on from")
+
+    async def test_the_gateway_joins_only_a_start_right_after_the_pause(self):
+        from jarvis import gateway
+        self.sess.rec, self.sess.listening, self.sess.asking = bytearray(), False, None
+        self.sess.script_hash = self.sess.script_note = None
+        self.sess.cancel_turn = AsyncMock()
+        seen = []
+
+        async def cancel_turn():
+            seen.append(self.sess.cut_by_speech)
+        self.sess.cancel_turn = cancel_turn
+        await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "end"})      # (a short end: idle)
+        await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "start"})
+        self.sess.turn_ended_at = time.monotonic() - turn.GO_ON_S - 1
+        await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "start"})
+        self.assertEqual(seen, [True, False], "right after the pause: may go on; later (the key, the name): new")
+        started = []
+
+        async def start_turn(sess, ctx, **kw):
+            started.append(kw)
+        self.sess.unfinished = ("What's on my calendar?", time.monotonic(), None)
+        with patch.object(gateway, "start_turn", start_turn):
+            await gateway.handle(self.sess, {}, {"type": P.TURN, "action": "end"})  # (a 0 s recording)
+        self.assertEqual(len(started), 1, "with words waiting, even a tiny recording answers them")
+
     async def test_a_cancel_or_a_turn_that_spoke_does_not_join(self):
         self.heard = []
         await self.cut(text="Remind me to", by_speech=False)

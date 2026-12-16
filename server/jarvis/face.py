@@ -267,6 +267,9 @@ async def tool(hv, args):
     """badge_face: check the face, keep it, and show it."""
     f = store(hv.ctx)
     if args.get("reset") is True:
+        if any(v is not None for k, v in args.items() if k != "reset"):
+            return {"ok": False, "error": "reset brings the built-in face back and takes nothing else: send the new "
+                                          "face alone (it replaces the last whole)"}
         f.spec = None
     else:
         try:

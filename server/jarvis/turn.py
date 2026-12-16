@@ -69,6 +69,14 @@ MOOD_RE = re.compile(r"\[\s*(%s)\s*\]" % "|".join(MOODS), re.I)   # the model: i
 WAIT_RE = re.compile(r"\[\s*wait\s*\]", re.I)      # the model: the wearer has not finished (never spoken)
 QUIET_RE = re.compile(r"\[\s*quiet\s*\]", re.I)    # the model, at a moment: nothing worth saying (never spoken)
 UNFINISHED_S = 20          # seconds the words before a [wait] (or a turn cut by more of them) wait for the rest
+GO_ON_S = 3.5              # a turn started this soon after the last ended may be its words going on (wake_go_on.h:
+                           # speech begun within 2.5 s of the pause, lasting 240 ms, then the round trip)
+
+
+def waiting(sess):
+    """Words wait for the rest of them (a [wait], or a turn cut as they went on)."""
+    w = getattr(sess, "unfinished", None)
+    return bool(w) and time.monotonic() - w[1] < UNFINISHED_S
 
 
 def _pause(m):
@@ -249,6 +257,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         if before and before[0] and text:
             text = before[0] + " " + text
             m["joined"] = True
+        elif before and before[0]:                  # (what went on was a cough or noise: the words alone)
+            text = before[0]
+            m["joined"] = True
         if not quietly:
             await sess.send(P.TRANSCRIPT, text=text)
         if not text:
@@ -347,6 +358,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                     if c["name"] == "badge_ask":
                         await heard(listen=True)        # (its question is on the screen; spoken answers too)
                         mark("question_ack_ms")
+                    m["acting"] = True                  # (from here, words going on are a new turn)
                     result = await tools.execute(hv, c["name"], c["arguments"])
                     if c["name"] == "badge_ask":
                         await sess.set_phase("thinking")
@@ -388,7 +400,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             speaker.cancel()
             await asyncio.gather(speaker, return_exceptions=True)
         await sess.flush_audio()
-        if (origin == "wearer" and getattr(sess, "cut_by_speech", False) and not replies and not m.get("tools")
+        if (origin == "wearer" and getattr(sess, "cut_by_speech", False) and not replies and not m.get("acting")
                 and (text or pcm)):                  # they went on before Jarvis said or did anything
             sess.unfinished = (text or None, time.monotonic(), None if text else pcm)
             m["cut"] = True
