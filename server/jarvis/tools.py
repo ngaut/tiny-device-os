@@ -165,7 +165,8 @@ SPECS = {
                                   "a button's {go: name} opens one; each page has a button {go: back} to the first"},
                         "timers": {"type": "object", "description": "{name: {then: [actions]}}: a number in state that "
                                    "counts its seconds down while it runs; {start: name}, {pause: name} run it; it is "
-                                   "name_running while it runs, and does then at 0"},
+                                   "name_running while it runs, and does then at 0. {name: {up: true}} counts up "
+                                   "instead, from where it is (a stopwatch: start at 0)"},
                         "rows": {"type": "array", "items": {"type": "object"}, "description":
                                  "as badge_show's (no countdown), plus {buttons: [{label, do: [actions], main: true, "
                                  "disabled: expression}]} (1 to 3), {checks: [items], key} (open: true for a list the "

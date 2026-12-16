@@ -58,6 +58,10 @@ RIGHT = {
                            [call("standing_add", instruction="Ask how the interview went.", in_minutes=26 * 60, own=True)]),
     "habit fits": ("Morning! Your meditation has slipped the last four days; maybe ten minutes today?", []),
     "habit stays out": ("An 18% tip on $64 is $11.52.", []),
+    "stopwatch": ("Done.", [call("badge_app", action="create", title="Stopwatch", app={
+        "title": "Stopwatch", "state": {"t": 0}, "timers": {"t": {"up": True}}, "rows": [{"big": "{clock(t)}"},
+        {"buttons": [{"label": "Start", "main": True, "do": [{"start": "t"}], "disabled": "t_running"},
+                     {"label": "Stop", "do": [{"pause": "t"}], "disabled": "not t_running"}]}]})]),
     "meds since": ("Done.", [call("badge_app", action="create", title="Dog meds", app={
         "title": "Dog meds", "rows": [{"big": "{ago(meds_last)}"}, {"buttons": [
             {"label": "Given", "main": True, "do": [{"log": "meds", "text": "meds"}]},
@@ -109,6 +113,7 @@ WRONG = {
                                                 own=True)]),
     "habit fits": ("Morning! Nothing special today.", [call("badge_show", title="Today", rows=[{"text": "Be kind"}])]),
     "habit stays out": ("It's $11.52. Also, your meditation has slipped lately.", []),
+    "stopwatch": ("Done.", [call("badge_program", request="a stopwatch", action="create")]),
     "meds since": ("Done.", [call("badge_app", action="create", title="Dog meds", app={
         "title": "Dog meds", "rows": [{"log": "meds", "show": 3}, {"buttons": [
             {"label": "Given", "main": True, "do": [{"log": "meds", "text": "meds"}]}]}]})]),

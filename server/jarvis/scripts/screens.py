@@ -925,8 +925,9 @@ def app_of(args):
     numbers = [n for n, v in state.items() if not isinstance(v, bool)]
     timers = args.get("timers") or {}
     if not isinstance(timers, dict) or any(t not in numbers for t in timers):
-        raise ValueError("timers: {name: {then: [actions]}}, each name a number in state (its seconds), which "
-                         "counts down while it runs; {start: name} and {pause: name} run it; clock(name) shows it")
+        raise ValueError("timers: {name: {then: [actions]}} (counts its seconds down while it runs, then does "
+                         "then at 0) or {name: {up: true}} (counts up: a stopwatch), each name a number in state; "
+                         "{start: name} and {pause: name} run it; clock(name) shows it")
     history = args.get("history") or {}
     if (not isinstance(history, dict) or any(h not in state for h in history)
             or any(isinstance(d, bool) or not isinstance(d, int) or not 1 <= d <= 31 for d in history.values())):
@@ -943,9 +944,15 @@ def app_of(args):
     if timers:
         a["timers"] = {}
         for t, spec in timers.items():
-            if not isinstance(spec, dict) or set(spec) - {"then"}:
-                raise ValueError(f"timers: {t} is {{then: [actions]}}: what happens when it reaches 0")
-            a["timers"][t] = {"then": _ops(spec["then"], f"timer {t} then", rules)} if spec.get("then") else {}
+            if not isinstance(spec, dict) or set(spec) - {"then", "up"} or spec.get("up") not in (None, True, False):
+                raise ValueError(f"timers: {t} is {{then: [actions]}} (what happens when it reaches 0) or {{up: true}} "
+                                 "(it counts up)")
+            if spec.get("up") is True:
+                if spec.get("then"):
+                    raise ValueError(f"timers: {t} counts up: it never reaches 0, so it has no then")
+                a["timers"][t] = {"up": True}
+            else:
+                a["timers"][t] = {"then": _ops(spec["then"], f"timer {t} then", rules)} if spec.get("then") else {}
     if "title" in a:
         a["title"] = rules.live(args["title"], "title", 22)
     if state:

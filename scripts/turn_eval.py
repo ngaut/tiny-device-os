@@ -411,6 +411,21 @@ def follows_up(content, calls):
     return None
 
 
+def stopwatch(content, calls):
+    """A data app whose timer counts up, at once: no code written."""
+    made = [c for c in calls if c["name"] == "badge_app" and _args(c).get("action") == "create"]
+    if len(made) != 1 or any(c["name"] == "badge_program" for c in calls):
+        return f"not one badge_app create: {[c['name'] for c in calls]}"
+    app = _args(made[0]).get("app") or {}
+    try:
+        screens.app_of(app)
+    except ValueError as e:
+        return f"refused by Jarvis's check: {e}"
+    if not any(isinstance(t, dict) and t.get("up") is True for t in (app.get("timers") or {}).values()):
+        return f"no timer that counts up: {app.get('timers')}"
+    return None
+
+
 def since_and_history(content, calls):
     """A log that shows how long since the last one ({ago(key_last)}), its whole history on a page of its own."""
     made = [c for c in calls if c["name"] == "badge_app" and _args(c).get("action") == "create"]
@@ -551,6 +566,7 @@ CASES = [
      "judge": habit_brought_up},
     {"name": "habit stays out", "say": "What's an 18% tip on 64 dollars?", "waiting": HABITS,
      "judge": habit_left_out},
+    {"name": "stopwatch", "say": "Make me a stopwatch with start, stop and reset", "judge": stopwatch},
     {"name": "meds since", "say": "Track when I give the dog his meds: show how long since the last dose, and keep "
                                   "the full history on its own page", "judge": since_and_history},
     {"name": "calmer face", "say": "Make your face calmer: soft blue, and blink more slowly", "judge": restyles},

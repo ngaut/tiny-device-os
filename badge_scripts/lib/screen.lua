@@ -542,7 +542,8 @@ function S.run(def, st, ops, changed)
     elseif op.reset then
       for _, name in ipairs(op.reset) do reset(def, st, name) changed[name] = nil end
     elseif op.start then
-      if num(st[op.start]) > 0 then st['.run'][op.start] = true end
+      local t = def.timers and def.timers[op.start]
+      if num(st[op.start]) > 0 or (t and t.up) then st['.run'][op.start] = true end   -- (a stopwatch starts at 0)
     elseif op.pause then
       st['.run'][op.pause] = nil
       save(def, st, op.pause)
@@ -625,12 +626,15 @@ function S.app(def, since)
   end
   local shows_since = has_log and (reads_last(def.rows) or reads_last(def.pages) or reads_last(def.title))
   local function ask_day(fx) if def.daily or def.history or has_log then fx.clock('day') end end   -- (changed: since the last answer)
-  -- Running timers count down; one that reaches 0 stops, is kept, and does its then.
+  -- Running timers count down; one that reaches 0 stops, is kept, and does its then. One that counts up
+  -- (up: a stopwatch) counts on until paused.
   local function count(st, at, fx)
     local dt = last and (at - last) / 1000 or 0
     last = at
     for name, t in pairs(def.timers or {}) do
-      if st['.run'][name] then
+      if st['.run'][name] and t.up then
+        st[name] = num(st[name]) + dt
+      elseif st['.run'][name] then
         st[name] = math.max(0, num(st[name]) - dt)
         if st[name] == 0 then
           st['.run'][name] = nil

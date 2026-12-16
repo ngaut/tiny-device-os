@@ -326,6 +326,23 @@ check(#kept.cups <= S.LOG_BYTES, 'within LOG_BYTES')
 app.update(s, {type = 'command', name = 'change', args = {{reset = {'cups'}}}}, fx)
 eq(kept.cups, '', 'reset empties it')
 
+-- ---------------------------------------------------------------- a stopwatch: a timer that counts up
+kept = {}
+local wdef = {state = {elapsed = 0}, timers = {elapsed = {up = true}},
+              rows = {{k = 'big', text = '{clock(elapsed)}'},
+                      {k = 'buttons', items = {{label = 'Start', ['do'] = {{start = 'elapsed'}}},
+                                               {label = 'Stop', ['do'] = {{pause = 'elapsed'}}}}}}}
+S.app(wdef)
+s = app.init()
+tapdef(wdef, 'Start', s)
+eq(s.elapsed_running, true, 'a stopwatch starts at 0')
+app.update(s, {type = 'tick', now = 1000}, fx)
+app.update(s, {type = 'tick', now = 3500}, fx)
+eq(S.fmt('{clock(elapsed)}', s), '0:03', 'it counts up while it runs')
+tapdef(wdef, 'Stop', s)
+eq(s.elapsed_running, false, 'stopped')
+eq(kept.elapsed, '2.5', 'kept where it stopped')
+
 -- ---------------------------------------------------------------- how long ago: key_last, ago()
 eq(S.eval('ago(5)', {}), '5 min', 'ago: minutes')
 eq(S.eval('ago(150)', {}), '2 h', 'ago: hours')

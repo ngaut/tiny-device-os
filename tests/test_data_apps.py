@@ -59,6 +59,12 @@ APPS = {
                      {"label": "Pause", "do": [{"pause": "left"}], "disabled": "not left_running"},
                      {"label": "Reset", "do": [{"pause": "left"}, {"set": "left", "to": "total"}],
                       "disabled": "left == total and not left_running"}]}]},
+    "Stopwatch": {"title": "Stopwatch", "state": {"elapsed": 0}, "timers": {"elapsed": {"up": True}}, "rows": [
+        {"big": "{clock(elapsed)}"},
+        {"buttons": [{"label": "Start", "main": True, "do": [{"start": "elapsed"}], "disabled": "elapsed_running"},
+                     {"label": "Stop", "do": [{"pause": "elapsed"}], "disabled": "not elapsed_running"},
+                     {"label": "Reset", "do": [{"pause": "elapsed"}, {"set": "elapsed", "to": 0}],
+                      "disabled": "elapsed == 0 and not elapsed_running"}]}]},
     "首都": {"title": "首都", "rows": [
         {"note": "{deck_at}/{deck_total} · 记住 {deck_known}", "if": "not deck_done"},
         {"cards": [["法国", "巴黎"], ["日本", "东京"], ["埃及", "开罗"]], "key": "deck",
@@ -459,6 +465,14 @@ class Doing(unittest.IsolatedAsyncioTestCase):
                                     today="2026-12-15")["cups_last"], 7, "and read its own value")
         self.assertEqual(S.log_entries(coffee, {"cups": "2026-12-14 09:00 tea\n2026-12-15 08:00 coffee\n? tea"}, most=2),
                          {"cups (newest)": "12-15 08:00 coffee; ? tea"})
+
+    def test_a_stopwatch_counts_up(self):
+        self.assertEqual(S.app_of(APPS["Stopwatch"])["timers"], {"elapsed": {"up": True}})
+        for timers, why in (({"elapsed": {"up": True, "then": [{"sound": "ok"}]}}, "counts up: it never reaches 0"),
+                            ({"elapsed": {"up": "yes"}}, "or {up: true}"),
+                            ({"elapsed": {"down": True}}, "or {up: true}")):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                S.app_of(dict(APPS["Stopwatch"], timers=timers))
 
     def test_pages(self):
         pills = APPS["Pills"]

@@ -108,6 +108,10 @@
    "passed": 1,
    "runs": 1
   },
+  "stopwatch": {
+   "passed": 1,
+   "runs": 1
+  },
   "symptom diary": {
    "passed": 1,
    "runs": 1
@@ -154,11 +158,11 @@
   }
  },
  "date": "2026-12-16",
- "fingerprint": "6e4f7ca6fa9eb105",
+ "fingerprint": "d53591e6150be741",
  "model": "gpt-6-luna",
  "per_case": {
-  "cached": 4751,
-  "out": 81,
-  "prompt": 5889
+  "cached": 4818,
+  "out": 74,
+  "prompt": 5930
  }
 }
