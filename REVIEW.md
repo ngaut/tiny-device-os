@@ -663,8 +663,11 @@ it with `POST /api/tool/badge_show` and look with `badge.py screen`.
 - tests: `tests/test_face.py`, `tests/test_ui_cost.py`
 
 A badge_face spec is checked against what facekit draws (each field, enum and range there), comes back
-the same from the shell's store (`facekit.pack`/`unpack`), and its costliest frame (any background,
-heart eyes, every mood and extra) stays inside the face's frame budget. A new face draws afresh (the
+the same from the shell's store (`facekit.pack`/`unpack`: text that reads as a number stays text), and
+a face accepted costs at most a quarter more than the built-in one (face.COST: each part the larger of
+its host count, which the kernel's 60 000-instruction call limit shares with the rest of Home's frame,
+and its time on the badge). Its description says which choices keep the face
+still (perf-9), and a calm restyled face keeps its still key. A new face draws afresh (the
 canvas's key reset) and reset brings the built-in one back.
 
 ## gfx: drawing, previews and status rings
@@ -1056,9 +1059,9 @@ margin is checked with `badge.py wake-check --settings "gate off" auto-gain` (so
 - paths: `firmware/ear-voice/main/wake_follow.h`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/voice.c`, `badge_scripts/lib/shell.lua`, `abi/kernel.toml`, `server/jarvis/turn.py`
 - tests: `firmware/ear-voice/tests/host/test_wake_follow.c`, `tests/test_wake_word.py`, `tests/test_turn_ack.py`
 
-Only a spoken reply the model tagged `[listen]` (or a badge_ask question) opens the 5 s follow-up
-window, never in a program's turn and never with the tag spoken; only lasting speech in it starts a
-turn, and a silent test closes its window. Check with `badge.py wake-check --follow-up` over room noise,
+Only a reply the model tagged `[listen]` (a spoken one while replies are spoken), a badge_ask question,
+or a silent `[wait]` (voice-19) opens the 5 s follow-up window, never in a program's turn and never with
+the tag spoken; only lasting speech in it starts a turn, and a silent test closes its window. Check with `badge.py wake-check --follow-up` over room noise,
 not white noise: words start turns; quiet, a short noise and words after the window do not.
 
 ### voice-15
@@ -1098,13 +1101,16 @@ them, or a trigger reworded, is judged with `turn_eval.py --repeat 3` on its cas
 (a looser trigger fires where it should not), never on one run.
 
 ### voice-19
-- paths: `server/jarvis/turn.py`
+- paths: `server/jarvis/turn.py`, `server/jarvis/gateway.py`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/voice.c`
 - tests: `tests/test_initiative.py`, `tests/test_turn_eval.py`
 
 A `[wait]` (the wearer's words broke off) counts only in a wearer's turn with no words and no tool call:
-it is never spoken or kept in the history, leaves the badge listening, and the next words within
-UNFINISHED_S join it (the model and the caption see the whole). Judge it on the real model with the
-unfinished cases and short complete requests beside them: a finished request never waits.
+it is never spoken, kept in the history or the dialogue checkpoint, opens the badge's follow-up window
+though nothing was said (voice.c), and the next words within UNFINISHED_S join it (the model and the
+caption see the whole). Words that go on while Jarvis still decides (wake_word.c's go-on window after a
+hands-free pause) cut that turn and join it too, its transcript or, cut while transcribing, its audio;
+a cancel, or a turn that already spoke or acted, joins nothing. Judge it on the real model with the
+unfinished cases and short complete requests beside them, and on the badge by speaking with a pause.
 
 ## gen: generated apps, the writer and its prompts
 
@@ -1372,11 +1378,12 @@ screens.py counts into the store's budget; the wearer's words from badge_app do 
 Jarvis notices on its own without a model call or a wake: once a day, while the badge is online, it
 reads only the data apps the wearer let it read and works out each habit's days (screens.runs: a day
 not opened is a day at its start), with no threshold of its own; they wait in the status note of the
-wearer's own turns, never a program's or a standing instruction's, and the model judges what is worth
-bringing up, and whether to. Reading the
+wearer's own turns and of a moment (initiative.py, mem-4), never a program's or a standing
+instruction's, and the model judges what is worth bringing up, and whether to. Reading the
 apps runs in its own task (the standing loop never waits on the badge) and a failed read waits before
-trying again. Speaking first, waking the screen or a daily model call is a change to the power
-design, not a tweak here.
+trying again. Noticing never wakes the screen or calls the model itself: Jarvis speaks first only at a
+moment the wearer made (mem-4), and anything more (waking the screen, a daily model call) is a change
+to the power design, not a tweak here.
 
 ## check: the app check
 
@@ -1883,10 +1890,11 @@ Mac as screen.lua would (the test compares both on the same expressions), so one
 hold, or that only says words, costs no model turn.
 
 ### mem-4
-- paths: `server/jarvis/initiative.py`, `server/jarvis/events.py`, `badge_scripts/lib/shell.lua`
-- tests: `tests/test_initiative.py`
+- paths: `server/jarvis/initiative.py`, `server/jarvis/events.py`, `badge_scripts/lib/shell.lua`, `firmware/ear-voice/main/lua_runtime.c`, `abi/kernel.toml`
+- tests: `tests/test_initiative.py`, `tests/test_badge_client.py`
 
 Code only gates which moments reach the model (the shell's back after a hand's wake past BACK_MIN, a
-shake no standing instruction waits for): never in the quiet hours, while the wearer or Jarvis talks,
+shake no standing instruction waits for; an app's send() of a shell event, `shell_events` in
+abi/kernel.toml, is refused by the kernel, so no app starts one): never in the quiet hours, while the wearer or Jarvis talks,
 past PER_HOUR or GAP, or with initiative off. A moment's [quiet] shows nothing: no thinking face, no
 caption, no history and no failure phrase; check `logs/jarvis_local.out` for "moment" lines after a day.

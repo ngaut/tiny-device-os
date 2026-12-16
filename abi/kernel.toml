@@ -208,6 +208,12 @@ moods = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", 
 system_ui = ["theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit",
              "lang", "chrome", "keyboard", "library", "apps", "prefs", "settings", "screen", "widgets", "wifi", "gestures", "halo", "captions", "shell"]
 app_ui = ["ui", "facekit", "sfx"]
+# What the shell tells Jarvis with send() (scripts/install.handle trusts them as the shell's): an app's
+# send() of one of these names is refused by the kernel (lua_runtime.c h_send), so no app can speak for
+# the shell (start a moment, change Jarvis's language, answer a question it never showed). The kernel's
+# own script_error and shell_error are listed too.
+shell_events = ["shell_started", "shell_error", "script_error", "language", "back", "ask_answer", "widget_closed",
+                "widget_done"]
 
 # ---------------------------------------------------------------- limits
 [limits]

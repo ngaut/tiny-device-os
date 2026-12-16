@@ -68,7 +68,7 @@ MOODS = tuple(m for m in P.ABI["names"]["moods"] if m not in ("neutral", "thinki
 MOOD_RE = re.compile(r"\[\s*(%s)\s*\]" % "|".join(MOODS), re.I)   # the model: its face while it speaks
 WAIT_RE = re.compile(r"\[\s*wait\s*\]", re.I)      # the model: the wearer has not finished (never spoken)
 QUIET_RE = re.compile(r"\[\s*quiet\s*\]", re.I)    # the model, at a moment: nothing worth saying (never spoken)
-UNFINISHED_S = 20          # seconds the words before a [wait] are kept for the rest of them
+UNFINISHED_S = 20          # seconds the words before a [wait] (or a turn cut by more of them) wait for the rest
 
 
 def _pause(m):
@@ -229,17 +229,24 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
     quietly = origin == "moment"                   # (no thinking face, no caption: it may well say nothing)
     hv = Badge(ctx, sess)
     hv.app_at_request = app_at_request or (getattr(sess, "script_hash", None), getattr(sess, "script_note", None))
+    # The words before a [wait], or before speech that cut a turn which had said and done nothing yet
+    # (the wearer went on after a pause): (text, when, pcm), the pcm when they were cut before their
+    # transcript. This turn's words are the rest of them.
+    before = getattr(sess, "unfinished", None)
+    sess.unfinished = None
+    if not (before and origin == "wearer" and time.monotonic() - before[1] < UNFINISHED_S):
+        before = None
     try:
         if not quietly:
             await sess.set_phase("thinking")
         if text is None:
+            if before and before[0] is None and before[2]:
+                pcm, m["joined"] = before[2] + pcm, True      # (cut while transcribing: the audio joins)
             m["audio_s"] = round(len(pcm) / (2 * P.AUDIO_RATE), 2)
             text = await asr.transcribe(pcm)
             mark("asr_ms")
         text = (text or "").strip()
-        before = getattr(sess, "unfinished", None)     # the words before a [wait]: these are the rest
-        sess.unfinished = None
-        if before and origin == "wearer" and text and time.monotonic() - before[1] < UNFINISHED_S:
+        if before and before[0] and text:
             text = before[0] + " " + text
             m["joined"] = True
         if not quietly:
@@ -357,7 +364,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         mark("llm_done_ms")
         waits = (origin == "wearer" and splitter.wait and not replies and not m["tools"])
         if waits:                                   # not finished: the badge listens on, the words wait
-            sess.unfinished = (text, time.monotonic())
+            sess.unfinished = (text, time.monotonic(), None)
             m["wait"] = True
         m["listen"] = (splitter.listen or waits) and hears
         if quietly and not replies and all(initiative.looked(t) for t in m["tools"]):
@@ -381,7 +388,11 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             speaker.cancel()
             await asyncio.gather(speaker, return_exceptions=True)
         await sess.flush_audio()
-        if new and "audio_sent_ms" not in m:                 # keep what was said so far in the history
+        if (origin == "wearer" and getattr(sess, "cut_by_speech", False) and not replies and not m.get("tools")
+                and (text or pcm)):                  # they went on before Jarvis said or did anything
+            sess.unfinished = (text or None, time.monotonic(), None if text else pcm)
+            m["cut"] = True
+        elif new and "audio_sent_ms" not in m:               # keep what was said so far in the history
             _remember(sess, ctx, [new[0], *partial_exchange()])
         raise
     except Exception as e:
@@ -408,9 +419,11 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         m["reply"] = "".join(replies)
         mark("total_ms")
         try:
-            await sess.set_phase("idle", listen=m.get("listen", False) and "audio_sent_ms" in m)
+            if not m.get("cut"):                   # (cut by more words: the next turn's listening follows)
+                await sess.set_phase("idle", listen=m.get("listen", False) and "audio_sent_ms" in m)
             extra = {}
-            if origin == "wearer" and m.get("transcript") and getattr(sess, "resumes_dialogue", False):
+            if (origin == "wearer" and m.get("transcript") and getattr(sess, "resumes_dialogue", False)
+                    and not (m.get("wait") or m.get("cut"))):     # (unfinished words: the rest carries them)
                 token = conversation.checkpoint(ctx, sess, partial_exchange())
                 if token:
                     extra["resume_token"] = token

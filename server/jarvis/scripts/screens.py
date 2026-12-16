@@ -146,6 +146,7 @@ def shapes_of(shapes):
 # or not, ( ), min max floor round abs, and the app's names.
 _TOKEN = re.compile(r"\s*(?:(\d+\.?\d*)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%<>(),]))")
 FUNCS = {"min", "max", "floor", "round", "abs", "clock", "ago"}
+LATER = {"ago"}                     # functions added after apps were kept: a state name may still be one
 WORDS = {"and", "or", "not", "true", "false"}
 
 
@@ -366,7 +367,8 @@ def state_of(app, data, today=None):
             lines = [line for line in str(data.get(r["log"]) or "").split("\n") if line.strip()]
             days = [line[:10] for line in lines]
             st[r["log"] + "_today"], st[r["log"] + "_total"] = days.count(today), len(days)
-            st[r["log"] + "_last"] = _minutes_since(lines)
+            if r["log"] + "_last" not in (app.get("state") or {}):       # (an older app's own name wins)
+                st[r["log"] + "_last"] = _minutes_since(lines)
     for t in app.get("timers") or {}:
         st[t + "_running"] = False                  # (a timer waits while its app is closed)
     names = sorted(app.get("history") or {})
@@ -887,7 +889,7 @@ def app_of(args):
     if not isinstance(state, dict) or len(state) > 16:
         raise ValueError("state is an object of up to 16 names, each a number or true/false: {\"count\": 0}")
     for name, v in state.items():
-        if not NAME.fullmatch(name) or name in WORDS | FUNCS:
+        if not NAME.fullmatch(name) or name in WORDS | (FUNCS - LATER):
             raise ValueError(f"state: {name!r} is not a name (a-z, 0-9 and _, starting with a letter)")
         if not isinstance(v, (bool, int, float)) or v != v or (not isinstance(v, bool) and abs(v) > 1e9):
             raise ValueError(f"state: {name} starts as a number or true/false")
@@ -932,7 +934,8 @@ def app_of(args):
                          "dots row then shows them; name_yesterday reads the last day)")
     rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], lists, decks, timers, history,
                    logs, pages)
-    clash = derived(lists, decks, timers, history, logs) & set(state)
+    # (a log's key_last came later: an app that kept a state name of that form keeps it, and reads its own)
+    clash = derived(lists, decks, timers, history, logs) & set(state) - {f"{k}_last" for k in logs}
     if clash:
         raise ValueError(f"state: {', '.join(sorted(clash))} is a checklist's, deck's, timer's or log's own name")
     if history:

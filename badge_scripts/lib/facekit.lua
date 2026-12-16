@@ -903,8 +903,9 @@ function K.new(spec)
 end
 
 -- A spec kept as text (the shell's store keeps strings): a line "path=value" each, a list's items by
--- number ("extras.1.kind=letter"); a value is a number, true or false when it reads as one, else text
--- (a line break in it as \n). Jarvis checks a spec before it comes (server/jarvis/face.py).
+-- number ("extras.1.kind='letter"); a text value starts with ' (so "01" stays text, never the number 1)
+-- and keeps a line break as \n; a number, true and false are as Lua writes them. Jarvis checks a spec
+-- before it comes (server/jarvis/face.py).
 function K.pack(spec, path, out)
   out = out or {}
   local keys = {}
@@ -913,7 +914,8 @@ function K.pack(spec, path, out)
   for _, k in ipairs(keys) do
     local v, p = spec[k], path and path .. '.' .. tostring(k) or tostring(k)
     if type(v) == 'table' then K.pack(v, p, out)
-    else out[#out + 1] = p .. '=' .. tostring(v):gsub('\\', '\\\\'):gsub('\n', '\\n') end
+    elseif type(v) == 'string' then out[#out + 1] = p .. "='" .. v:gsub('\\', '\\\\'):gsub('\n', '\\n')
+    else out[#out + 1] = p .. '=' .. tostring(v) end
   end
   return path and out or table.concat(out, '\n')
 end
@@ -923,9 +925,10 @@ function K.unpack(text)
   for line in text:gmatch('[^\n]+') do
     local path, v = line:match('^([^=]+)=(.*)$')
     if path then
-      v = v:gsub('\\(.)', function(c) return c == 'n' and '\n' or c end)
-      local value = v == 'true' or (v ~= 'false' and (tonumber(v) or v))
-      if v == 'false' then value = false end
+      local value
+      if v:sub(1, 1) == "'" then value = v:sub(2):gsub('\\(.)', function(c) return c == 'n' and '\n' or c end)
+      elseif v == 'true' or v == 'false' then value = v == 'true'
+      else value = tonumber(v) or v end
       local t, keys = spec, {}
       for k in path:gmatch('[^.]+') do keys[#keys + 1] = tonumber(k) or k end
       for i = 1, #keys - 1 do

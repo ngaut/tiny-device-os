@@ -570,9 +570,22 @@ static void h_show(const char *text, int ms, uint32_t rgb, void *u)
 
 static atomic_uint taps_queued, taps_rejected;
 
+/* An event Jarvis trusts as the shell's (abi/kernel.toml shell_events): never an app's to send. */
+static bool shell_event(const char *name)
+{
+    static const char *const SHELL_EVENTS[] = KABI_SHELL_EVENTS;
+    for (int i = 0; i < KABI_SHELL_EVENTS_COUNT; i++)
+        if (name && strcmp(name, SHELL_EVENTS[i]) == 0) return true;
+    return false;
+}
+
 static bool h_send(const char *name, const char *data_json, void *u)
 {
     if (vm_of(u) == APP && app_host_local()) return false;
+    if (vm_of(u) == APP && shell_event(name)) {
+        jv_log("script: an app's send(\"%s\") refused: the shell's own event", name);
+        return false;
+    }
     return s_client && jv_client_event(s_client, name, data_json);
 }
 

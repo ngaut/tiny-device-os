@@ -82,9 +82,79 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertIn((P.TRANSCRIPT, {"text": "Remind me to call mum at six."}), self.events)
         self.assertIsNone(self.sess.unfinished)
 
+    async def cut(self, text=None, pcm=None, by_speech=True, spoke=False):
+        """A wearer's turn that the next words cut while the model (or the transcript) is still on its way."""
+        hold = asyncio.Event()
+
+        async def stream(messages, schemas, on_text, stats):
+            if spoke:
+                on_text("Sure. ")
+            await hold.wait()
+            return "", []
+
+        async def transcribe(audio):
+            self.heard.append(audio)
+            if text is None:
+                await hold.wait()
+            return "Remind me to"
+
+        async def synth(sentence):
+            yield sentence.encode()
+        ctx = {"cfg": copy.deepcopy(config.DEFAULTS), "asr": SimpleNamespace(transcribe=transcribe),
+               "llm": SimpleNamespace(stream=stream), "tts": SimpleNamespace(synth=synth),
+               "log_turn": lambda s, m: self.metrics.append(m)}
+        with patch.object(turn, "live_status", return_value="status"), \
+             patch.object(turn.grants, "turn_started", return_value=None), \
+             patch.object(turn.scripts, "command_schemas", return_value=[]):
+            self.events.clear()
+            task = asyncio.create_task(turn.run_turn(self.sess, ctx, text=text, pcm=pcm))
+            for _ in range(20):
+                await asyncio.sleep(0)
+            self.sess.cut_by_speech = by_speech
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.sess.cut_by_speech = False
+
+    async def test_words_that_go_on_while_jarvis_decides_join_the_ones_before(self):
+        self.heard = []
+        await self.cut(text="Remind me to")
+        self.assertEqual(self.sess.unfinished[0], "Remind me to")
+        self.assertEqual(self.sess.history, [], "the cut words wait for the rest, not in the history")
+        self.assertNotIn(("phase", "idle"), self.events, "no idle between the cut and the words going on")
+        m = await self.turn("call mum at six.", "At six, then.")
+        self.assertEqual(m["transcript"], "Remind me to call mum at six.")
+        self.heard = []
+        await self.cut(pcm=b"\x01\x00" * 8000)                # (cut while still transcribing: the audio waits)
+        self.assertEqual(self.sess.unfinished[2], b"\x01\x00" * 8000)
+        heard = []
+
+        async def transcribe(audio):
+            heard.append(audio)
+            return "Remind me to call mum"
+
+        async def stream(messages, schemas, on_text, stats):
+            return "", []
+        ctx = {"cfg": copy.deepcopy(config.DEFAULTS), "asr": SimpleNamespace(transcribe=transcribe),
+               "llm": SimpleNamespace(stream=stream), "tts": SimpleNamespace(synth=None),
+               "log_turn": lambda s, m: self.metrics.append(m)}
+        with patch.object(turn, "live_status", return_value="status"), \
+             patch.object(turn.grants, "turn_started", return_value=None), \
+             patch.object(turn.scripts, "command_schemas", return_value=[]):
+            await turn.run_turn(self.sess, ctx, pcm=b"\x02\x00" * 8000)
+        self.assertEqual(heard, [b"\x01\x00" * 8000 + b"\x02\x00" * 8000], "transcribed as one")
+        self.assertTrue(self.metrics[-1]["joined"])
+
+    async def test_a_cancel_or_a_turn_that_spoke_does_not_join(self):
+        self.heard = []
+        await self.cut(text="Remind me to", by_speech=False)
+        self.assertIsNone(getattr(self.sess, "unfinished", None), "a cancel is not words going on")
+        await self.cut(text="Remind me to", spoke=True)
+        self.assertIsNone(self.sess.unfinished, "Jarvis had answered: new words are a new turn")
+
     async def test_a_late_rest_or_a_program_does_not_join(self):
         await self.turn("Remind me to", "[wait]")
-        self.sess.unfinished = (self.sess.unfinished[0], time.monotonic() - turn.UNFINISHED_S - 1)
+        self.sess.unfinished = (self.sess.unfinished[0], time.monotonic() - turn.UNFINISHED_S - 1, None)
         m = await self.turn("What time is it?", "Three.")
         self.assertNotIn("joined", m)
         self.assertEqual(m["transcript"], "What time is it?")

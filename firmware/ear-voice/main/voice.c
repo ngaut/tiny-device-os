@@ -120,12 +120,13 @@ static void on_phase(const char *phase, bool listen, void *user)
     taskEXIT_CRITICAL(&s_lock);
     ESP_LOGI(TAG,"phase %s",phase);
     debug_voice_phase(p);
-    /* A spoken reply that waits for an answer (Jarvis's model says so: listen): the next words need no
-       "Jarvis" (wake_follow.h). Any other reply opens no window. */
+    /* A reply that waits for an answer (Jarvis's model says so: listen): the next words need no
+       "Jarvis" (wake_follow.h). A spoken one only while replies are spoken (else the wearer never heard
+       it); one with no words (the wearer had not finished: [wait]) at once. Any other opens no window. */
     static bool spoke;
     if (p == VOICE_SPEAKING) spoke = true;
     if (p == VOICE_IDLE) {
-        if (listen && spoke && requested_replies) wake_word_follow_up();
+        if (listen && (!spoke || requested_replies)) wake_word_follow_up();
         spoke = false;
     }
     if (p==VOICE_IDLE && (s_reply_queued || s_reply_silent)) {
@@ -279,6 +280,15 @@ static bool playback_busy(void)
     return sugarat_audio_get_status(&audio) && audio.out_active;
 }
 
+/* Going on after a pause (wake_word.h): Jarvis is still deciding on a hands-free turn, nothing plays and
+   no key is held, so speech now joins the words before it (Jarvis cancels its decision and joins them). */
+static bool go_on_allowed(void)
+{
+    voice_snapshot_t state;
+    voice_snapshot(&state);
+    return !s_talk_down && state.link==JV_ONLINE && state.phase==VOICE_THINKING && !playback_busy();
+}
+
 static bool wake_trigger(bool start)
 {
     jv_lock(s_talk_mu);
@@ -291,7 +301,7 @@ static bool wake_trigger(bool start)
     if (start) {
         voice_snapshot_t state;
         voice_snapshot(&state);
-        if (!s_talk_down && state.link==JV_ONLINE && state.phase==VOICE_IDLE) {
+        if (!s_talk_down && state.link==JV_ONLINE && (state.phase==VOICE_IDLE || go_on_allowed())) {
             s_auto_talk=true;
             debug_voice_wake_start();
             /* Local feedback and radio wake must not wait for a Cloud round trip. */
@@ -359,6 +369,7 @@ esp_err_t voice_start(void)
     script_init(s_client);
     wake_word_on_follow(follow_told);
     if (!wake_word_start(wake_allowed,wake_trigger)) ESP_LOGE(TAG,"wake detector could not start");
+    wake_word_on_go_on(go_on_allowed);
     /* Internal-RAM stack: this task writes the device key and the script to NVS (flash), which a
        PSRAM stack must not do. About 4 KB is used at most (two 640-sample buffers, JSON, a frame,
        a script's signature check), and mbedTLS's handshake (wss://, a cloud Jarvis) about 6 KB more;

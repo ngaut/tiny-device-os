@@ -154,11 +154,11 @@
   }
  },
  "date": "2026-12-16",
- "fingerprint": "5ad9855a854d64cb",
+ "fingerprint": "6e4f7ca6fa9eb105",
  "model": "gpt-6-luna",
  "per_case": {
-  "cached": 5033,
-  "out": 92,
-  "prompt": 6181
+  "cached": 4751,
+  "out": 81,
+  "prompt": 5889
  }
 }

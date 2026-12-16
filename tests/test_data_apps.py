@@ -452,6 +452,11 @@ class Doing(unittest.IsolatedAsyncioTestCase):
         ago = (time.time() - time.mktime(time.strptime("2026-12-15 08:00", "%Y-%m-%d %H:%M"))) // 60
         self.assertEqual(last, max(0, int(ago)), "minutes since the newest stamped entry")
         self.assertEqual(S.state_of(coffee, {}, today="2026-12-15")["cups_last"], -1)
+        older = {"title": "Old", "state": {"cups_last": 3, "ago": 1}, "rows": [
+            {"big": "{cups_last} {ago}"}, {"log": "cups", "show": 2}]}   # (kept before key_last and ago())
+        self.assertEqual(S.app_of(older)["state"], {"cups_last": 3, "ago": 1}, "an older app's names still pass")
+        self.assertEqual(S.state_of(older, {"cups_last": "7", "cups": "2026-12-15 08:00 tea"},
+                                    today="2026-12-15")["cups_last"], 7, "and read its own value")
         self.assertEqual(S.log_entries(coffee, {"cups": "2026-12-14 09:00 tea\n2026-12-15 08:00 coffee\n? tea"}, most=2),
                          {"cups (newest)": "12-15 08:00 coffee; ? tea"})
 

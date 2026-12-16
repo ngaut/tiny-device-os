@@ -343,7 +343,15 @@ ms = ms + 20 * 60 * 1000                                    -- across midnight: 
 app.update(s, {type = 'tick', now = ms}, fx)
 eq(s.cups_last, 20, 'key_last: minutes since the newest, across a day')
 eq(S.fmt('{ago(cups_last)}', s), '20 min', 'shown as how long ago')
-check(app.tick(s) == 60000, 'an app with a log ticks each minute while open')
+check(app.tick(s) == nil, 'a log that shows no time since: no tick')
+kept = {cups_last = '7'}
+eq(S.load({state = {cups_last = 0}, rows = {{k = 'log', key = 'cups', show = 3}}}).cups_last, 7,
+   "an older app's own cups_last wins over key_last")
+kept = {}
+local sdef = {state = {}, rows = {{k = 'big', text = '{ago(cups_last)}'}, {k = 'log', key = 'cups', show = 3}}}
+S.app(sdef)
+check(app.tick(app.init()) == 60000, 'an app that shows how long ago ticks each minute while open')
+S.app(gdef)
 
 -- ---------------------------------------------------------------- pages: a detail page and back
 kept = {}

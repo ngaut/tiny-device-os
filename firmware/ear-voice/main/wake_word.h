@@ -11,6 +11,10 @@ bool wake_word_ready(void);
 void wake_word_follow_up(void);
 void wake_word_follow_end(void);
 void wake_word_on_follow(void (*told)(bool open));   /* (the shell shows the window: voice.c) */      /* (a silent test is over: its window must not reach real speech) */
+/* Going on after a pause: a hands-free turn ended on its pause (wake_session.h), and while Jarvis is
+   still deciding (can: voice.c says a turn may join the words before it), speech that lasts starts a
+   turn as a follow-up would (wake_follow.h), which Jarvis joins to those words. */
+void wake_word_on_go_on(wake_allowed_fn can);
 void wake_word_feed(const int16_t *pcm, size_t count);
 void wake_word_cancel(void);
 void wake_word_report(void);

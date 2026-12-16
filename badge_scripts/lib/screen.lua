@@ -323,7 +323,9 @@ local function derive(def, st)
     local n = 0
     for _, en in ipairs(list) do if en.day == today or en.ms then n = n + 1 end end
     st[key .. '_today'], st[key .. '_total'] = n, #list
-    st[key .. '_last'] = minutes_since(list, st['.clock'])
+    if not (def.state and def.state[key .. '_last'] ~= nil) then   -- (an older app's own name wins)
+      st[key .. '_last'] = minutes_since(list, st['.clock'])
+    end
   end
   local last = st['.h'] and st['.h'][#st['.h']]
   for name in pairs(def.history or {}) do
@@ -615,6 +617,13 @@ end
 function S.app(def, since)
   local changed, taps, last = {}, {}, nil
   local has_log = next(logs(def)) ~= nil
+  -- Does the app show how long ago (a log's key_last)? Only then does time move what it shows.
+  local function reads_last(v)
+    if type(v) == 'string' then return v:find('_last', 1, true) ~= nil end
+    if type(v) == 'table' then for _, x in pairs(v) do if reads_last(x) then return true end end end
+    return false
+  end
+  local shows_since = has_log and (reads_last(def.rows) or reads_last(def.pages) or reads_last(def.title))
   local function ask_day(fx) if def.daily or def.history or has_log then fx.clock('day') end end   -- (changed: since the last answer)
   -- Running timers count down; one that reaches 0 stops, is kept, and does its then.
   local function count(st, at, fx)
@@ -654,7 +663,7 @@ function S.app(def, since)
     tick = function(st)
       if next(st['.run']) then return 250 end
       last = nil
-      if has_log then return 60000 end                 -- (how long ago an entry was moves on: key_last)
+      if shows_since then return 60000 end             -- (how long ago an entry was moves on: key_last)
     end,
     update = function(st, e, fx)
       if e.type == 'start' then ask_day(fx) return end

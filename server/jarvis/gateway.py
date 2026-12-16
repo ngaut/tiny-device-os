@@ -439,7 +439,11 @@ async def handle(sess, ctx, m):
             await sess.set_phase("listening")
         elif action == "start":                   # the user starts talking: interrupts any reply
             sess.recording_app = (sess.script_hash, sess.script_note)
-            await sess.cancel_turn()
+            sess.cut_by_speech = True             # (a turn that had said and done nothing: these words go on from it)
+            try:
+                await sess.cancel_turn()
+            finally:
+                sess.cut_by_speech = False
             sess.rec = bytearray()
             sess.listening = True
             await sess.set_phase("listening")

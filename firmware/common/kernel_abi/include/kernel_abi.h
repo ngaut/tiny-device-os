@@ -86,6 +86,8 @@
 #define KABI_SYSTEM_UI_COUNT 25
 #define KABI_APP_UI {"ui", "facekit", "sfx"}
 #define KABI_APP_UI_COUNT 3
+#define KABI_SHELL_EVENTS {"shell_started", "shell_error", "script_error", "language", "back", "ask_answer", "widget_closed", "widget_done"}
+#define KABI_SHELL_EVENTS_COUNT 8
 
 /* limits */
 #define KABI_LIMIT_APP_EVENT_STEPS 20000000

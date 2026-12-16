@@ -55,6 +55,34 @@ EXTRA_FIELDS = {"kind": ("enum", ("letter", "glyph", "text")), "x": ("num", 0, 2
                 "size": ("num", 8, 90), "color": ("color",)}
 EXTRAS = 6
 
+# What a face costs to draw beyond the built-in one, in its units: the built-in face's worst frame, 28 000
+# Lua instructions on the host (59 ms on the badge, cycling moods and phases). Each part costs the larger of
+# its host count and its time on the badge (a heart eye +50%, a letter extra +12% there; rounded eyes
+# only +6% there but 14 000 instructions, and the kernel stops a call past 60 000, shared with the rest of
+# the shell's frame: a rounded face cut Home's frame off while Jarvis spoke). A face may cost at most a
+# quarter more than the built-in one (the busiest face once accepted took 146 ms a frame).
+BASE_COST = 28_000
+COST = {"eyes": {"rect": 2_500, "rounded": 14_000, "hex": 9_300, "diamond": 3_100, "heart": 14_000},
+        "background": {"rain": 4_000, "grid": 300, "dots": 1_400, "stripes": 200, "honeycomb": 1_200,
+                       "stars": 1_400, "plasma": 2_000, "radar": 1_500, "terminal": 300},
+        "scanlines": 800, "mouth_letter": 3_400, "extra_letter": 3_400, "extra": 100}
+BUDGET = BASE_COST // 4
+
+def cost(spec):
+    """About how many Lua instructions a face's worst frame adds to the built-in one's, and by what."""
+    shapes = [spec.get("eyes", {}).get("shape", "round")] + [m["eyes"] for m in (spec.get("moods") or {}).values()
+                                                             if "eyes" in m]
+    eyes = max(shapes, key=lambda e: COST["eyes"].get(e, 0))
+    bg = spec.get("background", {})
+    mouths = [spec.get("mouth", {}).get("shape")] + [m.get("mouth") for m in (spec.get("moods") or {}).values()]
+    parts = {f"{eyes} eyes": COST["eyes"].get(eyes, 0),
+             f"a {bg.get('kind')} background": COST["background"].get(bg.get("kind"), 0),
+             "scanlines": COST["scanlines"] if bg.get("scanlines") else 0,
+             "a letter mouth": COST["mouth_letter"] if "letter" in mouths else 0,
+             "letter extras": sum(COST["extra_letter"] if x["kind"] == "letter" else COST["extra"]
+                                  for x in spec.get("extras") or ())}
+    return sum(parts.values()), {k: v for k, v in parts.items() if v}
+
 SPECS = {
     "badge_face": {
         "cap": "script",
@@ -62,14 +90,17 @@ SPECS = {
                        "data, kept until changed: its colours, background, eyes, mouth, motion and how each mood "
                        "looks. Listening shows the surprised mood, thinking the thinking mood, speaking the mood you "
                        "tag. For what the user asks of your look ('a calmer face', 'pink eyes', 'like a terminal'). "
-                       "Send the whole face each time (it replaces the last); reset: the built-in face. An app with "
-                       "a face of its own is badge_program.",
+                       "A face that keeps still between blinks costs little power: a solid background, outline eyes "
+                       "(not glyph or letter), a line, curve or dots mouth, no bob, jitter or extras. Anything else "
+                       "redraws all the time the screen is on, several times the power: only when the user wants "
+                       "that look. Send the whole face each time (it replaces the last); reset: the built-in face. "
+                       "An app with a face of its own is badge_program.",
         "parameters": {"type": "object", "properties": {
             "palette": {"type": "object", "description": "{bg, main, accent, dim}: colours, a name (white, red, "
                         "green, blue, yellow, orange, cyan, magenta, purple, pink, gray) or #rrggbb"},
             "background": {"type": "object", "description": "{kind: " + ", ".join(BACKGROUNDS) + "; color, color2, "
                            "density 0.1-1, speed 0-4, scanlines: true; rain: glyphs (its characters); terminal: "
-                           "text (up to 6 lines)}. Anything but solid moves all the time (more power)"},
+                           "text (up to 6 lines)}"},
             "eyes": {"type": "object", "description": "{shape: " + ", ".join(EYES) + "; size 16-90, gap 30-120, y "
                      "60-150, color, highlight: false; glyph: a letter or digit for shape glyph; letters: [left, "
                      "right] for shape letter}"},
@@ -187,18 +218,25 @@ def check(args):
     if not spec:
         raise ValueError("say what to change of the face (palette, background, eyes, mouth, brows, motion, moods, "
                          "extras), or reset: true")
+    total, parts = cost(spec)
+    if total > BUDGET:
+        costly = ", ".join(k for k, _ in sorted(parts.items(), key=lambda kv: -kv[1]))
+        raise ValueError(f"that face is too costly to draw on the badge (about {round(100 * total / BASE_COST)}% "
+                         f"more than the built-in one; at most {round(100 * BUDGET / BASE_COST)}%): its costliest "
+                         f"parts are {costly}; leave some out (round or oval eyes cost least)")
     if len(packed(spec).encode()) > PACKED:
         raise ValueError("the face is too big to keep on the badge: fewer extras or moods")
     return spec
 
 
 def packed(spec, path=""):
-    """The spec as facekit.pack writes it (its size on the badge): a line "path=value" each."""
+    """The spec as facekit.pack writes it (its size on the badge): a line "path=value" each, text as 'text."""
     out = []
     items = enumerate(spec, 1) if isinstance(spec, list) else spec.items()
     for k, v in items:
         p = f"{path}.{k}" if path else str(k)
-        text = json.dumps(v) if isinstance(v, bool) else str(v).replace("\\", "\\\\").replace("\n", "\\n")
+        text = (json.dumps(v) if isinstance(v, bool) else str(v) if isinstance(v, (int, float))
+                else "'" + str(v).replace("\\", "\\\\").replace("\n", "\\n"))
         out.append(packed(v, p) if isinstance(v, (dict, list)) else f"{p}={text}")
     return "\n".join(x for x in out if x)
 

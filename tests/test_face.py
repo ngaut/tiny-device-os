@@ -18,10 +18,11 @@ sys.path[:0] = [str(ROOT / "server"), str(ROOT / "tests")]
 from jarvis import config, face, protocol as P, tools  # noqa: E402
 from test_shell_policy import lua_host  # noqa: E402
 
+BUILT_IN = 28_070                     # the built-in face's worst frame on the host (FACE_LUA, tests/face_cost.lua)
 # A busy face: every part set, the costliest background, letters for eyes, every mood, every extra.
 BUSY = {
     "palette": {"bg": "#101820", "main": "pink", "accent": "white", "dim": "gray"},
-    "background": {"kind": "rain", "glyphs": "01ab", "density": 1, "speed": 4, "scanlines": True},
+    "background": {"kind": "rain", "glyphs": "01", "density": 1, "speed": 4, "scanlines": True},
     "eyes": {"shape": "letter", "letters": ["o", "x"], "size": 90, "gap": 120, "y": 100, "highlight": False},
     "mouth": {"shape": "wave", "width": 140, "y": 200, "color": "cyan"},
     "brows": "always",
@@ -29,7 +30,7 @@ BUSY = {
     "moods": {m: {"color": "yellow", "eyes": "heart", "mouth": "curve", "background_color": "#200010"}
               for m in face.MOODS},
     "extras": [{"kind": "letter", "value": "j", "x": 20 + 30 * i, "y": 30, "size": 40, "color": "orange"}
-               for i in range(face.EXTRAS)],
+               for i in range(face.EXTRAS - 1)] + [{"kind": "text", "value": "007", "x": 120, "y": 220}],
 }
 
 
@@ -59,6 +60,7 @@ end
 local spec = K.unpack(text)
 print(K.pack(spec))
 print('--')
+print(type(spec.background and spec.background.glyphs), type(spec.extras and spec.extras[#spec.extras].value))
 local f
 local made = cost(function() f = K.new(spec) end)
 local worst, t = 0, 0
@@ -75,7 +77,11 @@ print(('new %d frame %d'):format(made, worst))
 
 class Check(unittest.TestCase):
     def test_a_face_is_checked_and_normalized(self):
-        spec = face.check(BUSY)
+        full = dict(BUSY, moods={m: {"color": "yellow", "eyes": "oval", "mouth": "curve", "background_color": "#200010"}
+                                 for m in face.MOODS},
+                    background={"kind": "stars", "density": 1, "scanlines": True},
+                    extras=BUSY["extras"][:1] + BUSY["extras"][-1:])
+        spec = face.check(full)                     # (every part set, within what the badge can draw)
         self.assertEqual(spec["palette"]["main"], 0xff6b9a)
         self.assertEqual(spec["eyes"]["letters"], ["O", "X"])
         self.assertEqual(set(spec["moods"]), set(face.MOODS))
@@ -150,21 +156,69 @@ class Keep(unittest.IsolatedAsyncioTestCase):
         self.assertIn("when it is back online", got["done"])
 
 
+STILL_LUA = r"""
+local ROOT, text = arg[1], arg[2]
+local K = assert(loadfile(ROOT .. '/badge_scripts/lib/facekit.lua'))()
+gfx = setmetatable({}, {__index = function() return function() return 10 end end})
+local f = K.new(K.unpack(text) or {})
+local key
+for t = 0, 3000, 33 do                -- (an idle face: its outlines made, then a frame between blinks)
+  f.draw({mood = 'neutral', phase = 'idle', level = 0, t = t}, 33)
+  key = f.still({mood = 'neutral', phase = 'idle', level = 0, t = t})
+end
+print(key or 'moving')
+"""
+
+
 class OnTheBadge(unittest.TestCase):
-    def test_kept_as_text_and_a_busy_face_within_the_badges_budget(self):
-        # (heart eyes over rain: the costliest frame of any background and eyes, measured)
-        for eyes in (BUSY["eyes"], {"shape": "heart", "size": 90}):
-            with self.subTest(eyes=eyes["shape"]):
-                text = face.packed(face.check(dict(BUSY, eyes=eyes)))
+    def test_a_calm_restyled_face_keeps_still_and_a_moving_one_does_not(self):
+        calm = face.packed(face.check({"palette": {"main": "#7fb3ff", "bg": "#06101c"}, "eyes": {"shape": "oval"},
+                                       "mouth": {"shape": "curve"}, "motion": {"blink": 7000}}))
+        run = lua(STILL_LUA, calm)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotEqual(run.stdout.strip(), "moving", "Home skips redrawing it between blinks")
+        for moving in ({"motion": {"bob": 2}}, {"eyes": {"shape": "letter", "letters": ["O", "O"]}},
+                       {"background": {"kind": "stars"}}):
+            with self.subTest(moving=moving):
+                run = lua(STILL_LUA, face.packed(face.check(moving)))
+                self.assertEqual(run.stdout.strip(), "moving", "what the description warns costs power")
+
+
+    def test_kept_as_text_and_the_costliest_faces_within_the_budget(self):
+        extras = [{"kind": "letter", "value": "j", "x": 20 + 30 * i, "y": 30, "size": 40} for i in range(5)]
+        for spec in (BUSY, {"eyes": {"shape": "heart"}, "extras": extras[:1]},   # (146 and 97 ms a frame on the
+                     {"eyes": {"shape": "rounded"}}):                         # badge, 59 built in; and Home's frame
+            with self.assertRaisesRegex(ValueError, "too costly to draw"):      # cut off past 60 000 instructions)
+                face.check(spec)
+        costly = [   # (near the budget, each a different way)
+            {"eyes": {"shape": "rect"}, "background": {"kind": "rain", "glyphs": "01"}},
+            {"eyes": {"shape": "diamond"}, "background": {"kind": "stars"},
+             "extras": [{"kind": "text", "value": "007", "x": 120, "y": 220}]},
+            {"extras": extras[:2]},
+            {"mouth": {"shape": "letter", "letter": "o"}, "background": {"kind": "plasma", "scanlines": True}},
+            {"moods": {m: {"eyes": "diamond"} for m in face.MOODS}, "background": {"kind": "dots"}},
+        ]
+        for spec in costly:
+            with self.subTest(spec=sorted(spec)):
+                checked = face.check(spec)
+                text = face.packed(checked)
                 run = lua(FACE_LUA, text)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                repacked, _, cost = run.stdout.partition("--\n")
+                repacked, _, rest = run.stdout.partition("--\n")
+                kinds, _, cost = rest.partition("\n")
                 self.assertEqual(set(repacked.strip().split("\n")), set(text.split("\n")),
                                  "the same face back from the store")
                 made, worst = (int(x) for x in cost.split()[1::2])
-                # (tests/face_cost.lua's budget for the built-in face: the shell's start, and a frame)
-                self.assertLess(made, 200_000, "making it")
-                self.assertLess(worst, 60_000, "its worst frame")
+                # (time on the badge is what face.COST holds, timed there; here the kernel's own limits)
+                self.assertLess(made, 200_000, "making it within the shell's start")
+                self.assertLess(worst, face.BASE_COST + face.BUDGET + 2_000,
+                                "within a quarter more than the built-in face, leaving the shell its share of a frame")
+        run = lua(FACE_LUA, face.packed(face.check(costly[0])))
+        self.assertEqual(run.stdout.partition("--\n")[2].split("\n")[0].split(), ["string", "nil"],
+                         "text that reads as a number stays text (rain glyphs '01')")
+        run = lua(FACE_LUA, face.packed(face.check(costly[1])))
+        self.assertEqual(run.stdout.partition("--\n")[2].split("\n")[0].split(), ["nil", "string"],
+                         "an extra's text '007' too")
 
 
 if __name__ == "__main__":

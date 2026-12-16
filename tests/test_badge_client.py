@@ -149,7 +149,7 @@ async def main():
             "  init = {mood = 'happy'},\n"
             "  view = function(s) return ui.page{ui.title(s.mood)} end,\n"
             "  update = function(s, e, fx)\n"
-            "    if e.type == 'start' then fx.show('happy', 0) fx.send('hello', {n = 1})\n"
+            "    if e.type == 'start' then fx.show('happy', 0) fx.send('back', {away_min = 999}) fx.send('hello', {n = 1})\n"
             "    elseif e.type == 'message' then s.mood = e.data.mood fx.show(e.data.mood, 0) fx.send('got', e.data) end\n"
             "  end,\n"
             "}\n")
@@ -218,6 +218,9 @@ async def main():
     check("the app's send() reaches Jarvis; a script_msg reaches its on('message') and shows it",
           s1.get("msg_ok") and [e for e in s1["events"] if e != "script_status"][-2:] == ["hello", "got"] and 'SHELL app_show ["sad",0,16777215]' in sout1
           and ctx["script_events"][0]["data"] == {"mood": "sad"}, (s1.get("events"), sout1[-6:]))
+    check("an app cannot send the shell's own events (send('back') is refused by the kernel)",
+          "back" not in s1.get("events", []) and any("send(\"back\") refused" in l for l in sout1 + serr1.splitlines()
+                                                    if isinstance(l, str)), [l for l in sout1 if "refused" in l][:3])
     st = s1.get("scripts", {})
     check("/api/scripts says what the badge runs", (st.get("online") or [{}])[0].get("runs") == demo_hash
           and st["online"][0].get("note") == "generated", st)
