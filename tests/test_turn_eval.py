@@ -186,7 +186,8 @@ class Rounds(unittest.TestCase):
                 if len(seen) == 1:
                     return "", [{"id": "r", "name": "standing_list", "arguments": "{}"}]
                 if len(seen) == 2:
-                    return "Your meditation slipped.", [{"id": "s", "name": "badge_show", "arguments": "{}"}]
+                    return "Your meditation slipped.", [{"id": "s", "name": "badge_show",
+                                                         "arguments": '{"rows": [{"text": "Meditate"}]}'}]
                 return "never", []
         st = {}
         said, calls = asyncio.run(E.turn_of(LLM(), [{"role": "user", "content": "hi"}], st))
@@ -195,6 +196,46 @@ class Rounds(unittest.TestCase):
         self.assertEqual(seen[1][-1], {"role": "tool", "tool_call_id": "r",
                                        "content": json.dumps(E.READS["standing_list"])})
         self.assertEqual(st, {"prompt": 20, "cached": 10, "out": 4})
+
+    def test_a_refused_call_gets_its_refusal_and_the_turn_goes_on(self):
+        import asyncio
+        seen = []
+        bad = call("badge_app", action="create", title="Water", app={"rows": [{"buttons": [
+            {"label": "A label far too long", "do": [{"add": "glasses"}]}]}], "state": {"glasses": 0}})
+        good = call("badge_app", action="create", title="Water", app=E.WATER)
+
+        class LLM:
+            async def stream(self, messages, tools, on_text, st):
+                seen.append(messages)
+                return "", [dict(bad if len(seen) == 1 else good, id=str(len(seen)))]
+        st = {}
+        said, calls = asyncio.run(E.turn_of(LLM(), [{"role": "user", "content": "water"}], st))
+        self.assertEqual(len(seen), 2)
+        self.assertFalse(json.loads(seen[1][-1]["content"])["ok"])        # (the refusal, as the tool says it)
+        self.assertEqual([c["arguments"] for c in calls], [good["arguments"]])   # (judged on the call it kept)
+        self.assertEqual(len(st["refused"]), 1)
+
+    def test_a_turn_refused_to_its_end_is_judged_on_the_refused_call(self):
+        import asyncio
+        bad = call("standing_add", say="Pills", at="25:99")
+
+        class LLM:
+            n = 0
+
+            async def stream(self, messages, tools, on_text, st):
+                LLM.n += 1
+                return "", [dict(bad, id=str(LLM.n))]
+        said, calls = asyncio.run(E.turn_of(LLM(), [{"role": "user", "content": "pills"}], {}))
+        self.assertEqual(LLM.n, E.ROUNDS)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNotNone(E.CASES[[c["name"] for c in E.CASES].index("plain reminder")]["judge"]("", calls))
+
+    def test_what_jarvis_would_carry_out_is_not_refused(self):
+        on_water = [{"role": "system", "content": E.ON_WATER}]
+        for c in RIGHT["drank two"][1] + RIGHT["water app"][1] + RIGHT["countdown screen"][1] + RIGHT["plain reminder"][1]:
+            self.assertIsNone(E.refusal(c, on_water), c)
+        self.assertIsNotNone(E.refusal(WRONG["countdown screen"][1][0] | {"arguments": '{"rows": [{"countdown": "x"}]}'},
+                                       on_water))
 
     def test_reading_a_data_app_is_answered_but_changing_it_is_not(self):
         on_water = [{"role": "system", "content": E.ON_WATER}]

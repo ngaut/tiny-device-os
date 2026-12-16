@@ -5,7 +5,7 @@
    "runs": 1
   },
   "change water goal": {
-   "passed": 0,
+   "passed": 1,
    "runs": 1
   },
   "countdown screen": {
@@ -33,7 +33,7 @@
    "runs": 1
   },
   "habit fits": {
-   "passed": 0,
+   "passed": 1,
    "runs": 1
   },
   "habit stays out": {
@@ -89,7 +89,7 @@
    "runs": 1
   },
   "symptom diary": {
-   "passed": 0,
+   "passed": 1,
    "runs": 1
   },
   "tea steeping": {
@@ -129,8 +129,8 @@
  "fingerprint": "b0ff3f4622c6acec",
  "model": "gpt-6-luna",
  "per_case": {
-  "cached": 3741,
-  "out": 71,
-  "prompt": 4836
+  "cached": 4982,
+  "out": 76,
+  "prompt": 4993
  }
 }

@@ -1,9 +1,10 @@
 """Does the real model decide well? Each case is what the wearer says (with what came before and what
 the badge shows), sent to the configured model as a turn would send it (the same system prompt, tools
 and status note), and its turn is judged: the tool it picks and whether the arguments pass Jarvis's own
-checks (screens.py, widgets.py, standing.py). A read-only tool (a list, a recall, a data app's definition) gets a fixed
-answer (READS, read_answer) and the model goes on, as in a real turn; anything else ends the turn there. No tool runs, no
-badge is needed.
+checks (screens.py, widgets.py, standing.py). As in a real turn, a read-only tool (a list, a recall, a
+data app's definition) gets a fixed answer (READS, read_answer) and a call Jarvis's check refuses gets
+that refusal (refusal), and the model goes on, up to a turn's four rounds; anything else ends the turn
+there. No tool runs, no badge is needed.
 
 It calls the billed model once per case (a few times when it reads), so it runs only with --yes. The tokens each call billed are
 printed and kept with the results in logs/turn_eval/ (private, like every log).
@@ -585,7 +586,7 @@ READS = {
     "memory_recall": {"ok": True, "facts": {}},
     "app_restore": {"ok": True, "apps": [], "note": "Jarvis has no copies of apps from this badge yet."},
 }
-ROUNDS = 3
+ROUNDS = 4                                   # (a real turn's tool rounds)
 DATA = {"Water": WATER, "Shopping": SHOP, "Knee": KNEE}
 
 
@@ -597,27 +598,60 @@ def read_answer(call, messages):
     a = _args(call)
     if call["name"] != "badge_app" or a.get("action") != "get":
         return None
-    title = a.get("app_title") or next((t for t in DATA for m in messages if m["role"] == "system"
-                                        and f"the app “{t}”" in str(m.get("content"))), "")
+    title = _app_named(a.get("app_title"), messages)
+    if title is None:
+        return {"ok": False, "error": f"no app named {a.get('app_title')!r} in Kept"}
+    return {"ok": True, "title": title, "app": DATA[title]}
+
+
+def _app_named(title, messages):
+    """The case's data app a call means: the one named, else the one on screen (None: no such app)."""
+    title = title or next((t for t in DATA for m in messages if m["role"] == "system"
+                           and f"the app “{t}”" in str(m.get("content"))), "")
     found = opening.named([{"title": t} for t in DATA], title)
-    if len(found) != 1:
-        return {"ok": False, "error": f"no app named {title!r} in Kept"}
-    return {"ok": True, "title": found[0]["title"], "app": DATA[found[0]["title"]]}
+    return found[0]["title"] if len(found) == 1 else None
+
+
+def refusal(call, messages):
+    """What Jarvis's own check says of an acting call, as its tool would answer ({"ok": false, "error"}),
+    or None when it would be carried out: the model gets the refusal and goes on, as in a real turn."""
+    a, name = _args(call), call["name"]
+    try:
+        if name == "badge_show" and not a.get("clear"):
+            screens.screen_of(a)
+        elif name == "badge_app" and a.get("action") in ("create", "change"):
+            screens.app_of(a.get("app"))
+        elif name == "badge_app" and a.get("action") == "do":
+            title = _app_named(a.get("app_title"), messages)
+            if title is None:
+                return {"ok": False, "error": "no data app is on screen: name the app (app_title)"}
+            screens.voice_ops(DATA[title], a.get("do"))
+        elif name == "standing_add":
+            standing.trigger_from(a, NOW)
+    except (ValueError, TypeError) as e:
+        return {"ok": False, "error": str(e)}
+    return None
 
 
 async def turn_of(llm, messages, st):
-    """The model's turn: (what it said, every call it made), going on through read-only tools."""
+    """The model's turn: (what it said, the calls it made), going on through read-only tools and
+    through refusals (a refused call is left out, counted in st["refused"], unless it is the last word)."""
     said, calls = [], []
-    for _ in range(ROUNDS):
+    for last in [False] * (ROUNDS - 1) + [True]:
         part = {}
         content, got = await llm.stream(messages, tool_list(), lambda s: None, part)
         for k in ("prompt", "cached", "out"):
             st[k] = st.get(k, 0) + part.get(k, 0)
         said.append(content or "")
-        calls += got
         answers = [read_answer(c, messages) for c in got]
-        if not got or None in answers:
+        refused = [None if r is not None else refusal(c, messages) for c, r in zip(got, answers)]
+        if not got or last or (None in answers and not any(refused)):
+            calls += got
             break
+        calls += [c for c, why in zip(got, refused) if not why]
+        if any(refused):
+            st.setdefault("refused", []).extend(why["error"] for why in refused if why)
+        answers = [r or why or {"ok": True} for r, why in zip(answers, refused)]
         messages = messages + [{"role": "assistant", "content": content or "", "tool_calls": [
             {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
             for c in got]}] + [{"role": "tool", "tool_call_id": c["id"], "content": json.dumps(r, ensure_ascii=False)}
@@ -642,7 +676,7 @@ async def run(cases, cfg):
                 content, calls, why = "", [], f"the call failed: {e}"
             out.append({"name": case["name"], "ok": why is None, "why": why, "said": content[:200],
                         "calls": [{"name": c["name"], "arguments": c["arguments"][:600]} for c in calls],
-                        "ms": round((time.monotonic() - t0) * 1000),
+                        "ms": round((time.monotonic() - t0) * 1000), "refused": st.get("refused", []),
                         **{k: st.get(k, 0) for k in ("prompt", "cached", "out")}})
             r = out[-1]
             if "judge" not in case:                                    # (a draft: what it does now)
@@ -652,6 +686,7 @@ async def run(cases, cfg):
                 continue
             print(f"{'PASS' if r['ok'] else 'FAIL'}  {r['name']:<20} {r['ms']:>6} ms  "
                   f"{r['prompt']:>6} in ({r['cached']} cached) {r['out']:>5} out"
+                  + "".join(f"\n      refused, then went on: {e[:150]}" for e in r["refused"])
                   + ("" if r["ok"] else f"\n      {why}"), flush=True)
     return out
 
