@@ -26,6 +26,8 @@ without saying anything first: the badge shows that it is writing, and you speak
 result. Skip technical phrases such as 'writing a Lua script'. To open an app the user already has
 ("open my habits"), use app_open, not badge_program. Which apps the user has or uses: apps_list. To remove one, ask first, then app_remove. To answer from what an app recorded (a habit, a score), app_data. What they want to see at a glance on Home ("show my water on Home"): badge_home.
 When you need more information, briefly say what you need, then use badge_ask and wait for the answer.
+When your spoken reply asks the user something and waits for their answer, end it with [listen]: the
+badge then hears the answer without its name. Leave it out when nothing waits for them.
 For other actions, use the tools quietly. Wait for the result before claiming success.
 When a result comes, say only what is new in a sentence or two: never repeat what you already said
 this turn. Say how to use it if helpful. You cannot see the screen: tell what was done, not how it
@@ -64,6 +66,7 @@ NON_BMP_RE = re.compile(r"[\U00010000-\U0010FFFF]")       # emoji etc.
 
 
 DASH_RE = re.compile(r"\s*(?:—+|–|--+|…+|\.\.\.)\s*")       # read as odd pauses or not at all
+LISTEN_RE = re.compile(r"\[\s*listen\s*\]", re.I)    # the model: this reply waits for an answer (never spoken)
 
 
 def _pause(m):
@@ -81,12 +84,18 @@ def speakable(s):
 class Splitter:
     """Cut streamed text into sentences. The first sentence may also be cut at a comma once it is
     long enough, so Jarvis starts speaking sooner (thresholds in characters: CJK text packs more
-    speech per character than English)."""
+    speech per character than English). listen: the model tagged the reply [listen]."""
 
     def __init__(self, first_soft_cjk=8, first_soft_latin=24):
         self.buf = ""
         self.first = True
+        self.listen = False
         self.first_soft_cjk, self.first_soft_latin = first_soft_cjk, first_soft_latin
+
+    def _spoken(self):
+        text, tags = LISTEN_RE.subn("", self.buf)
+        self.listen = self.listen or tags > 0
+        return speakable(text)
 
     def _soft_ok(self):
         cjk = sum(1 for ch in self.buf if "\u3000" <= ch <= "\u9fff")
@@ -102,7 +111,7 @@ class Splitter:
             if not cut and self.first and ch in SOFT_CHARS and self._soft_ok():
                 cut = True
             if cut:
-                s = speakable(self.buf)
+                s = self._spoken()
                 if len(s) >= 2:
                     out.append(s)
                     self.buf = ""
@@ -110,7 +119,7 @@ class Splitter:
         return out
 
     def flush(self):
-        s = speakable(self.buf)
+        s = self._spoken()
         self.buf = ""
         return [s] if s else []
 
@@ -194,6 +203,8 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         return messages
 
     delivered = []
+    splitter = None
+    hears = origin in ("wearer", "standing")       # whose turns may leave the badge listening (not a program's)
     hv = Badge(ctx, sess)
     hv.app_at_request = app_at_request or (getattr(sess, "script_hash", None), getattr(sess, "script_note", None))
     try:
@@ -217,7 +228,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             replies.append(s)
             queue.put_nowait(s)
 
-        async def heard(phase="idle"):
+        async def heard(phase="idle", listen=False):
             """Finish this speech segment before a question or a long-running tool."""
             for s in splitter.flush():
                 say(s)
@@ -232,7 +243,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                     drained.cancel()
             await asyncio.sleep(max(0.0, getattr(sess, "_play_until", 0.0) - time.monotonic()))
             await sess.send(P.AUDIO_END)
-            await sess.set_phase(phase)
+            await sess.set_phase(phase, listen=listen and hears)
 
         def on_text(piece):
             mark("llm_first_ms")
@@ -294,7 +305,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                         mark("program_ack_ms")
                         program_announced = True
                     if c["name"] == "badge_ask":
-                        await heard()                   # (its question is on the screen)
+                        await heard(listen=True)        # (its question is on the screen; spoken answers too)
                         mark("question_ack_ms")
                     result = await tools.execute(hv, c["name"], c["arguments"])
                     if c["name"] == "badge_ask":
@@ -311,6 +322,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                     m["fast_path"] = "llm"
                     break
         mark("llm_done_ms")
+        m["listen"] = splitter.listen and hears
         await queue.put(None)
         await speaker
         speaker = None
@@ -352,7 +364,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         m["reply"] = "".join(replies)
         mark("total_ms")
         try:
-            await sess.set_phase("idle")
+            await sess.set_phase("idle", listen=m.get("listen", False) and "audio_sent_ms" in m)
             extra = {}
             if origin == "wearer" and m.get("transcript") and getattr(sess, "resumes_dialogue", False):
                 token = conversation.checkpoint(ctx, sess, partial_exchange())

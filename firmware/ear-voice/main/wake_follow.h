@@ -1,8 +1,7 @@
-/* A follow-up without the name: when Jarvis's answer to the wearer has played, the badge listens a
-   few seconds, and speech that lasts starts the next turn as "Jarvis" would (the client's 300 ms
-   pre-roll keeps its first syllable). Every follow-up needed "Jarvis" again, and the name was the part
-   most often missed. Silence or a cough sends nothing: no turn, no model call. Model and clock free:
-   host-tested. */
+/* A follow-up without the name: when a reply that waits for an answer has played (Jarvis's model says
+   so: status listen, voice.c), the badge listens a few seconds, and speech that lasts starts the next
+   turn as "Jarvis" would (the client's 300 ms pre-roll keeps its first syllable). Silence or a cough
+   sends nothing: no turn, no model call. Model and clock free: host-tested. */
 #pragma once
 #include <stdbool.h>
 
@@ -11,7 +10,7 @@
 
 typedef struct { bool armed; unsigned left_ms, speech_ms, gap; } wake_follow_t;
 
-/* An answer to the wearer ended (voice.c): listen once it has finished playing. */
+/* A reply that waits for an answer ended (voice.c): listen once it has finished playing. */
 static inline void wake_follow_arm(wake_follow_t *f) { *f = (wake_follow_t){.armed = true}; }
 
 /* One VAD frame of ms. can: a turn may start (no audio playing, no turn running). True: start one. */

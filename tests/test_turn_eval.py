@@ -48,6 +48,8 @@ RIGHT = {
     "permission yes": ("", [call("badge_permissions", action="grant", permissions=["internet"], agreed=True)]),
     "permission no": ("Okay, it stays offline.", []),
     "open an app": ("", [call("app_open", title="Habits")]),
+    "quiz me": ("What's the capital of Japan? [listen]", []),
+    "thanks": ("You're welcome.", []),
 }
 WRONG = {
     "draw a logo": ("", [call("badge_program", action="create", request="a TiDB logo")]),     # (writing code for a look)
@@ -77,6 +79,8 @@ WRONG = {
     "permission yes": ("", [call("badge_permissions", action="grant", permissions=["internet"])]),
     "permission no": ("", [call("badge_permissions", action="grant", permissions=["internet"], agreed=True)]),
     "open an app": ("", [call("badge_program", action="create", request="habits")]),
+    "quiz me": ("What's the capital of Japan?", []),
+    "thanks": ("You're welcome. Anything else? [listen]", []),
 }
 
 

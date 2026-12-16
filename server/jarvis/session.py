@@ -73,10 +73,11 @@ class Session:
         async with self._send_lock:
             await self.ws.send_str(json.dumps({"v": P.VERSION, "type": type_, **kw}, ensure_ascii=False))
 
-    async def set_phase(self, phase):
+    async def set_phase(self, phase, listen=False):
+        """listen (with idle): the reply waits for an answer, so the badge hears it without the wake word."""
         if phase != self.phase:
             self.phase = phase
-            await self.send(P.STATUS, phase=phase)
+            await self.send(P.STATUS, phase=phase, **({"listen": True} if listen else {}))
 
     async def send_audio(self, pcm: bytes):
         """Send audio as 20 ms frames, paced against the estimated playback position."""

@@ -7,7 +7,7 @@ typedef bool (*wake_allowed_fn)(void);
 typedef bool (*wake_trigger_fn)(bool start);
 bool wake_word_start(wake_allowed_fn allowed, wake_trigger_fn trigger);
 bool wake_word_ready(void);
-/* An answer to the wearer ended: listen a few seconds for a follow-up without the name (wake_follow.h). */
+/* A reply that waits for an answer ended: listen a few seconds for it without the name (wake_follow.h). */
 void wake_word_follow_up(void);
 void wake_word_follow_end(void);
 void wake_word_on_follow(void (*told)(bool open));   /* (the shell shows the window: voice.c) */      /* (a silent test is over: its window must not reach real speech) */

@@ -5,7 +5,7 @@
 #
 # version: bump it when anything here changes meaning (a name renamed or removed, a limit lowered).
 # The badge says its version in hello ("abi"); Jarvis warns when it is not its own.
-version = 12
+version = 13
 
 # ---------------------------------------------------------------- the wire
 # Text frames: JSON {"v": 1, "type": <name>, ...}. Binary frames: one kind byte, then audio.
@@ -39,7 +39,7 @@ challenge = "{snonce, proof}  Jarvis proves it knows the key"
 welcome = "{session, tools:[...]}"
 paired = "{device, key}"
 error = "{message}"
-status = "{phase}  names.phases"
+status = "{phase, listen?}  names.phases; listen (with idle): the spoken reply waits for an answer"
 transcript = "{text}"
 reply = "{text}  a sentence at a time"
 audio_end = "{}  all audio of this turn is sent"

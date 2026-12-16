@@ -81,15 +81,16 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
 
     async def run_case(self, *, preamble='', request='a clock', reset=False,
                        fail=False, repeat=False, tts_error=False, cancel=False, answers=None,
-                       origin='wearer', text='Make a clock', tool_name='badge_program', llm_error=False):
+                       origin='wearer', text='Make a clock', tool_name='badge_program', llm_error=False,
+                       answer=None):
         events, metrics, prompts = [], [], []
         sess = SimpleNamespace(history=[], caps={'script'}, state={}, script_hash='', _play_until=0)
 
         async def send(kind, **data):
             events.append((kind, data))
 
-        async def phase(value):
-            events.append(('phase', value))
+        async def phase(value, listen=False):
+            events.append(('phase', value, 'listen') if listen else ('phase', value))
 
         async def audio(chunk):
             events.append(('audio', chunk))
@@ -113,9 +114,9 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
                 return preamble, [call]
             if repeat and rounds == 2:
                 return '', [dict(call, id='retry')]
-            answer = 'It failed.' if fail else 'Done.'
-            on_text(answer)
-            return answer, []
+            said = answer or ('It failed.' if fail else 'Done.')
+            on_text(said)
+            return said, []
 
         async def synth(sentence):
             events.append(('synth', sentence))
@@ -169,6 +170,21 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
         events, metrics, _, _ = await self.run_case(preamble="I'll make a clock.")
         self.assertEqual(metrics['reply'], "I'll make a clock.Done.")
         self.assertLess(events.index(('audio', b"I'll make a clock.")), events.index(('tool', None)))
+
+    async def test_a_reply_tagged_listen_leaves_the_badge_listening_and_the_tag_unspoken(self):
+        events, metrics, _, sess = await self.run_case(tool_name='badge_show', answer='Which city? [listen]')
+        self.assertEqual([e for e in events if e[0] == 'phase'][-1], ('phase', 'idle', 'listen'))
+        self.assertTrue(metrics['listen'])
+        self.assertEqual(metrics['reply'], 'Which city?')
+        self.assertFalse(any('listen' in str(e[1]) for e in events if e[0] in ('synth', P.REPLY)))
+        self.assertIn('[listen]', sess.history[-1]['content'])     # (the model sees what it wrote)
+
+    async def test_only_a_tagged_reply_and_never_a_programs_turn_leaves_it_listening(self):
+        for kw in ({'answer': 'It is 3 pm.'}, {'answer': 'Which city? [listen]', 'origin': 'program'}):
+            with self.subTest(**kw):
+                events, metrics, _, _ = await self.run_case(tool_name='badge_show', **kw)
+                self.assertEqual([e for e in events if e[0] == 'phase'][-1], ('phase', 'idle'))
+                self.assertFalse(metrics['listen'])
 
     async def test_a_silent_question_opens_its_popup_without_a_canned_line(self):
         events, metrics, _, _ = await self.run_case(tool_name='badge_ask')

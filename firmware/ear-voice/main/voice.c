@@ -108,7 +108,7 @@ static void on_link(jv_link_t link, const char *detail, void *user)
 
 static atomic_int requested_replies;             /* (below: spoken replies on or off) */
 
-static void on_phase(const char *phase, void *user)
+static void on_phase(const char *phase, bool listen, void *user)
 {
     static const char *const PHASES[] = KABI_PHASES;      /* in voice_phase_t's order */
     _Static_assert(KABI_PHASES_COUNT == 4, "idle, listening, thinking, speaking");
@@ -120,14 +120,13 @@ static void on_phase(const char *phase, void *user)
     taskEXIT_CRITICAL(&s_lock);
     ESP_LOGI(TAG,"phase %s",phase);
     debug_voice_phase(p);
-    /* The wearer's turn (it listened) answered aloud: the next words need no "Jarvis" (wake_follow.h).
-       A reminder or anything Jarvis starts on its own never listened, and opens no window. */
-    static bool listened, spoke;
-    if (p == VOICE_LISTENING) listened = true;
+    /* A spoken reply that waits for an answer (Jarvis's model says so: listen): the next words need no
+       "Jarvis" (wake_follow.h). Any other reply opens no window. */
+    static bool spoke;
     if (p == VOICE_SPEAKING) spoke = true;
     if (p == VOICE_IDLE) {
-        if (listened && spoke && requested_replies) wake_word_follow_up();
-        listened = spoke = false;
+        if (listen && spoke && requested_replies) wake_word_follow_up();
+        spoke = false;
     }
     if (p==VOICE_IDLE && (s_reply_queued || s_reply_silent)) {
         ESP_LOGI(TAG,"reply PCM: queued=%u silent=%u",s_reply_queued,s_reply_silent);

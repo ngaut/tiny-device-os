@@ -260,7 +260,7 @@ rt.on('voice_wake',function(online)
   if online then print('voice: local Listening frame submitted; render_ms='..(now()-received)) end
 end)
 
--- After an answer the badge listens a few seconds for more without the name (wake_follow.h): say so.
+-- After a reply that waits for an answer the badge listens a few seconds without the name (wake_follow.h): say so.
 rt.on('voice_follow',function(open)
   if open and phase=='idle' and link=='online' then used() captions.say('Go on', DIM, 5000)
   elseif not open and phase=='idle' then captions.fade(600) end

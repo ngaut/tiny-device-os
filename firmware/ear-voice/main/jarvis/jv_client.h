@@ -42,7 +42,8 @@ typedef struct {
     /* Callbacks run on the network task except on_script/on_file, which run on
        a serialized storage worker with an internal-RAM stack. */
     void (*on_link)(jv_link_t link, const char *detail, void *user);
-    void (*on_phase)(const char *phase, void *user);               /* listening / thinking / speaking / idle */
+    /* listening / thinking / speaking / idle; listen (with idle): the reply waits for an answer */
+    void (*on_phase)(const char *phase, bool listen, void *user);
     void (*on_audio)(const int16_t *pcm, size_t samples, void *user);  /* Jarvis's voice, 16 kHz mono */
     void (*on_flush)(void *user);                                   /* drop queued playback */
     void (*on_text)(const char *kind, const char *text, void *user);  /* "transcript" / "reply" */

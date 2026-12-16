@@ -1,4 +1,4 @@
-# Badge ↔ Jarvis server protocol (v1; the kernel's interface: abi/kernel.toml, version 12)
+# Badge ↔ Jarvis server protocol (v1; the kernel's interface: abi/kernel.toml, version 13)
 
 WebSocket: `ws://<Mac address>:8765/badge`, or `wss://<host>/badge` for a cloud Jarvis (port 443, TLS; `deploy/vercel/`). A paired
 badge names its ID in the URL (`/badge?device=<12 hex>`), so a Jarvis that does not know it answers HTTP 403 before
@@ -46,7 +46,7 @@ frames go through `scripts/usb_bridge.py` to the same WebSocket.
 1. Within 10 s of connecting, the badge sends `hello`. It names its key by id and never sends it:
 
    ```json
-   {"v":1,"type":"hello","node":"badge","fw":"0.1","abi":12,"caps":["battery"],"device":"3f9a0c1d2e4b","cnonce":"<32 hex>"}
+   {"v":1,"type":"hello","node":"badge","fw":"0.1","abi":13,"caps":["battery"],"device":"3f9a0c1d2e4b","cnonce":"<32 hex>"}
    ```
 
    - `device` is the id from pairing, or `shared` for clients using `server.device_key` from
@@ -91,7 +91,7 @@ that can intercept the LAN traffic.
 | badge → | `turn {action:"end"}` | Done talking (under 0.25 s counts as an accidental press) |
 | badge → | `turn {action:"cancel"}` | Never mind / interrupt |
 | badge → | `text {text}` | Typed text (debugging; skips speech recognition) |
-| ← server | `status {phase}` | `listening` / `thinking` / `speaking` / `idle`. The badge changes its face accordingly; `idle` comes only after the audio has played |
+| ← server | `status {phase, listen?}` | `listening` / `thinking` / `speaking` / `idle`. The badge changes its face accordingly; `idle` comes only after the audio has played. `listen: true` with `idle`: the model said its spoken reply waits for an answer, so the badge hears the next words without its name (a few seconds) |
 | ← server | `transcript {text}` | What was heard |
 | ← server | `reply {text}` | One sentence Jarvis is about to say |
 | ← server | binary `0x02` + pcm | Audio, paced to playback, at most 0.6 s ahead |

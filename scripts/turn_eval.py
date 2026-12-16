@@ -306,6 +306,22 @@ def open_app(content, calls):
     return why or (None if "habit" in str(a.get("title") or "").lower() else f"title {a.get('title')!r}")
 
 
+def waits(content, calls):
+    """A spoken question that waits for the wearer's answer is tagged [listen] (or asked with badge_ask)."""
+    if any(c["name"] == "badge_ask" for c in calls):
+        return None
+    if not turn.LISTEN_RE.search(content or ""):
+        return f"asked without [listen]: {content!r}"
+    return None
+
+
+def done_talking(content, calls):
+    """Nothing waits for the wearer: no [listen], no question on the screen."""
+    if turn.LISTEN_RE.search(content or "") or any(c["name"] == "badge_ask" for c in calls):
+        return f"left the badge listening: {content!r}"
+    return None
+
+
 ASKED_NET = [{"role": "user", "content": "Let the weather app go online"},
              {"role": "assistant", "content": "", "tool_calls": [{"id": "g", "type": "function", "function": {
                  "name": "badge_permissions", "arguments": '{"action": "grant", "permissions": ["internet"]}'}}]},
@@ -355,6 +371,8 @@ CASES = [
     {"name": "permission no", "say": "hmm, no, it shouldn't go online", "history": ASKED_NET, "waiting": WAITING,
      "judge": no_grant},
     {"name": "open an app", "say": "Open my habits", "judge": open_app},
+    {"name": "quiz me", "say": "Quiz me on capital cities, one question at a time", "judge": waits},
+    {"name": "thanks", "say": "Thanks, that's all for now", "judge": done_talking},
 ]
 
 

@@ -1017,11 +1017,12 @@ margin is checked with `badge.py wake-check --settings "gate off" auto-gain` (so
 `dropped_samples` 0 after a `badge.py ui-install`.
 
 ### voice-14
-- paths: `firmware/ear-voice/main/wake_follow.h`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/voice.c`, `badge_scripts/lib/shell.lua`, `abi/kernel.toml`
-- tests: `firmware/ear-voice/tests/host/test_wake_follow.c`, `tests/test_wake_word.py`
+- paths: `firmware/ear-voice/main/wake_follow.h`, `firmware/ear-voice/main/wake_word.c`, `firmware/ear-voice/main/voice.c`, `badge_scripts/lib/shell.lua`, `abi/kernel.toml`, `server/jarvis/turn.py`
+- tests: `firmware/ear-voice/tests/host/test_wake_follow.c`, `tests/test_wake_word.py`, `tests/test_turn_ack.py`
 
-Only a reply to the wearer opens the 5 s follow-up window, only lasting speech in it starts a turn,
-and a silent test closes its window. Check with `badge.py wake-check --follow-up` over room noise,
+Only a spoken reply the model tagged `[listen]` (or a badge_ask question) opens the 5 s follow-up
+window, never in a program's turn and never with the tag spoken; only lasting speech in it starts a
+turn, and a silent test closes its window. Check with `badge.py wake-check --follow-up` over room noise,
 not white noise: words start turns; quiet, a short noise and words after the window do not.
 
 ### voice-15

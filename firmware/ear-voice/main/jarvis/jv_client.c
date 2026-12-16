@@ -714,7 +714,8 @@ static int handle_text(jv_client_t *c, const char *text)
         if (strcmp(type, KABI_MSG_STATUS) == 0) {
             const cJSON *p = cJSON_GetObjectItem(j, "phase");
             if (cJSON_IsString(p)) c->voice_active=strcmp(p->valuestring,"idle")!=0;
-            if (cJSON_IsString(p) && c->c.on_phase) c->c.on_phase(p->valuestring, c->c.user);
+            if (cJSON_IsString(p) && c->c.on_phase)
+                c->c.on_phase(p->valuestring, cJSON_IsTrue(cJSON_GetObjectItem(j, "listen")), c->c.user);
         } else if (strcmp(type, KABI_MSG_METRICS) == 0) {
             /* Log only known numeric timings, never transcript, reply or arbitrary fields.
                All values are elapsed milliseconds since the Cloud received the command. */

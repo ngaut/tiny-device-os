@@ -54,9 +54,9 @@ static void on_link(jv_link_t l, const char *d, void *u)
         online = 1;
     }
 }
-static void on_phase(const char *p, void *u)
+static void on_phase(const char *p, bool listen, void *u)
 {
-    printf("PHASE %s\n", p);
+    printf("PHASE %s%s\n", p, listen ? " listen" : "");
     fflush(stdout);
     char a[64];
     snprintf(a, sizeof a, "[\"%s\"]", p);

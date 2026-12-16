@@ -2,7 +2,7 @@
    change abi/kernel.toml and run python3 scripts/gen_abi.py. */
 #pragma once
 
-#define KABI_VERSION 12
+#define KABI_VERSION 13
 
 /* the wire: audio, binary frame kinds */
 #define KABI_AUDIO_RATE 16000
