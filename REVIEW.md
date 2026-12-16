@@ -909,6 +909,14 @@ offline Wi-Fi offer (`G.wifi_offer`) counts only time the screen is on and never
 badge over USB, let it rest for three minutes: the log shows no `standby: screen on` without a touch,
 the key or the wake word.
 
+### sleep-8
+- paths: `badge_scripts/lib/shell.lua`
+- tests: `tests/test_ui_sleep.py`
+
+The touch that wakes a dark screen only wakes it: every finger event while dark ends any press and
+does nothing else, including a press the screen went dark under (its moves still arrive). Test with a
+press left open across standby, then a drag from the top: Quick controls stay closed.
+
 ## motion
 
 ### motion-1
@@ -924,6 +932,14 @@ previews.
 Compare the live sensor with Lua reads over USB (`badge.py motion`) and verify both directions and
 recovery in a Kept app. Tell injected tilts from physical motion, and check gyro calibration at rest
 on hardware.
+
+### motion-3
+- paths: `firmware/ear-voice/main/pose.c`, `firmware/ear-voice/main/lua_runtime.c`, `badge_scripts/lib/shell.lua`
+- tests: `firmware/ear-voice/tests/host/test_motion_api.c`, `tests/test_link_rest.py`
+
+What samples motion slowly while the badge is still wakes the moment it moves (`pose_on_move`), so a
+gesture's first swing is seen, not the next still-pace tick; a simulated gesture must pass repeated
+runs (`test_link_rest`'s shake), never one.
 
 ## voice: turns, speech and conversation
 

@@ -2,7 +2,8 @@
 #include "../../main/lua_runtime.c"
 #include <assert.h>
 
-static int requests;
+static int requests, moved;
+static void count_move(void) { moved++; }
 static void sensors(int who, bool on, bool mic)
 {
     assert(who==1 && !mic);
@@ -63,5 +64,19 @@ int main(void)
     release_motion();
     assert(requests==0 && !script_debug_tilt(0,0,100));
     badge_script_free(vm);
-    puts("Motion ownership, flat steering, stale readings and bounded app-only replay passed.");
+    /* A still badge that starts to move says so at once (the shell's slow still pace ends then). */
+    pose_on_move(count_move);
+    const float rest[3]={0,0,0}, up[3]={0,1,0}, turn[3]={0,200,0};
+    pose_init();
+    pose_sample(rest,up,.01f,true,jv_now_ms());
+    pose_sample(rest,up,.01f,true,jv_now_ms());
+    assert(moved==0);
+    pose_sample(turn,up,.01f,false,jv_now_ms());
+    pose_sample(turn,up,.01f,false,jv_now_ms());
+    assert(moved==1);
+    pose_sample(rest,up,.01f,true,jv_now_ms());
+    pose_sample(turn,up,.01f,false,jv_now_ms());
+    assert(moved==2);
+    pose_on_move(NULL);
+    puts("Motion ownership, flat steering, stale readings, bounded app-only replay and the move signal passed.");
 }

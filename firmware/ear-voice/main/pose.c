@@ -13,6 +13,9 @@ static motion_fusion_t s_fusion;
 static pose_state_t s_state;
 static bool s_have;
 static jv_mutex_t *s_mu;
+static void (*s_moved)(void);
+
+void pose_on_move(void (*fn)(void)) { s_moved = fn; }
 
 void pose_init(void)
 {
@@ -52,9 +55,11 @@ void pose_sample(const float dev_g[3], const float dev_a[3], float dt, bool stil
     st.still = still;
     st.at_ms = now;
     jv_lock(s_mu);
+    bool began = s_have && s_state.still && !still;
     s_state = st;
     s_have = true;
     jv_unlock(s_mu);
+    if (began && s_moved) s_moved();
 }
 
 bool pose_get(pose_state_t *out)

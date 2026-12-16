@@ -120,6 +120,34 @@ class UiSleep(unittest.TestCase):
             self.assertIn('BRIGHTNESS 45',woken,log)
             self.assertNotIn('BRIGHTNESS 60',woken,'The wake ignored the app\'s level')
 
+    def test_the_touch_that_wakes_only_wakes(self):
+        """A press the screen went dark under never got its release; the touch that wakes the screen next
+        must not carry it on (a pull from the top it began would open Quick controls)."""
+        from types import SimpleNamespace
+        import time
+        from scripts.journeys.simulator import Disposable
+
+        def drag_after(dark):
+            with tempfile.TemporaryDirectory() as tmp:
+                r = Disposable(SimpleNamespace(screens=False, settings=False), Path(tmp), tmp)
+                r.seed()
+                with r.boot():
+                    time.sleep(1)
+                    r.c.command("home")
+                    time.sleep(0.3)
+                    r.c.command("pointer 1 180 10")            # a press at the top, never released
+                    if dark:
+                        r.c.command("sleep")
+                        time.sleep(0.5)
+                    for y in (10, 100, 200, 300):             # the next contact: a drag down from the top
+                        r.c.command(f"pointer {1 if y == 10 else 2} 180 {y}")
+                        time.sleep(0.05)
+                    r.c.command("pointer 0 180 300")
+                    time.sleep(0.6)
+                    return r.c.status()["panel"]
+        self.assertTrue(drag_after(dark=False), "awake, that drag opens Quick controls")
+        self.assertFalse(drag_after(dark=True), "the waking drag carried on the press from before the dark")
+
     def test_key_wakes_after_asleep_ui_update(self):self.exercise({'JV_KEYS':'1600:80'})
     def test_key_wakes_after_sleep_without_update(self):self.exercise({'JV_KEYS':'1600:80'},update=False)
     def test_touch_wakes_after_asleep_ui_update(self):self.exercise({'JV_TAPS':'1600@120:120'})

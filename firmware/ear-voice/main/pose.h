@@ -35,6 +35,10 @@ void pose_init(void);
    rest (bias learned, rates small). */
 void pose_sample(const float gyro_dps[3], const float accel_g[3], float dt, bool still, uint32_t now_ms);
 
+/* fn runs (on the sampling task) when a still badge starts to move: what paces itself slowly while the
+   badge is still (the shell's motion events) catches the movement's first instant, not the next tick. */
+void pose_on_move(void (*fn)(void));
+
 /* The latest, false before the first sample or after 250 ms without data. */
 bool pose_get(pose_state_t *out);
 

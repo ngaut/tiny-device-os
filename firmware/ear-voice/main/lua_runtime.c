@@ -1253,6 +1253,7 @@ static uint32_t motion_due(void)                 /* ms until the next, UINT32_MA
     int32_t left = (int32_t)(s_motion_at + period - jv_now_ms());
     return left <= 0 ? 0 : (uint32_t)left;
 }
+static void motion_began(void) { if (s_wake) jv_event_set(s_wake); }   /* (pose_on_move: the moving pace now) */
 static void send_motion(void)
 {
     pose_state_t st;
@@ -1458,6 +1459,7 @@ void script_init(jv_client_t *client)
     }
     if (!s_vm[SHELL].bs || !s_vm[APP].bs) return;
     s_wake = jv_event_new();
+    pose_on_move(motion_began);
     app_host_open();
 
     /* The libraries first: the shell is one, and the kept app may use them. */

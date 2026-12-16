@@ -426,10 +426,10 @@ rt.on('finger',function(state,x,y,at)
   local dark=resting or manual_standby
   used(true)
   -- The touch that wakes a dark screen only wakes it, as on a phone: nobody saw what it would press.
-  if state=='down' then
-    if not dark then capture(x,y,at) end
-    return
-  end
+  -- Whatever the finger does while dark ends any press (one the screen went dark under never got its
+  -- release, and a finger still down reaches here as its move).
+  if dark then cancel_press() return end
+  if state=='down' then capture(x,y,at) return end
   local p=press
   if not p then return end
   if state~='move' and state~='up' then cancel_press() redraw() return end
