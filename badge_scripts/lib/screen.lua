@@ -29,6 +29,14 @@ local FN = {
     if s >= 3600 then return ('%d:%02d:%02d'):format(s // 3600, s // 60 % 60, s % 60) end
     return ('%d:%02d'):format(s // 60, s % 60)
   end,
+  -- minutes as how long ago: "5 min", "3 h", "2 d"; "-" for none (a log's key_last of -1)
+  ago = function(m)
+    m = math.floor(m)
+    if m < 0 then return '-' end
+    if m < 60 then return ('%d min'):format(m) end
+    if m < 1440 then return ('%d h'):format(m // 60) end
+    return ('%d d'):format(m // 1440)
+  end,
 }
 local function lex(src)
   local out, i = {}, 1
@@ -255,6 +263,17 @@ function S.page(def, st, countdown)
 end
 
 -- ------------------------------------------------------------------ data apps: state and taps
+-- Every row of a data app: its first page's, then its other pages' (def.pages: {name = {title, rows}}).
+local function all_rows(def)
+  local out = {}
+  for _, r in ipairs(def.rows or {}) do out[#out + 1] = r end
+  local names = {}
+  for name in pairs(def.pages or {}) do names[#names + 1] = name end
+  table.sort(names)
+  for _, name in ipairs(names) do for _, r in ipairs(def.pages[name].rows) do out[#out + 1] = r end end
+  return out
+end
+S.all_rows = all_rows
 -- State: the app's names (numbers and true/false) and, per checklist key, the set of items done. All of
 -- it lives in the app's store ("." keys are the runner's own), so Jarvis reads it (app_data) and a new
 -- version of the app keeps it.
@@ -262,10 +281,32 @@ local function decode(v, initial)
   if v == 'true' then return true elseif v == 'false' then return false end
   return tonumber(v) or initial
 end
+-- Days since 1970-01-01 of "YYYY-MM-DD" (the civil calendar), for how long ago a log's entry was.
+local function day_number(day)
+  local y, m, d = day:match('^(%d+)%-(%d+)%-(%d+)$')
+  y, m, d = tonumber(y), tonumber(m), tonumber(d)
+  if m <= 2 then y = y - 1 end
+  local era = (y >= 0 and y or y - 399) // 400
+  local yoe = y - era * 400
+  local doy = (153 * (m + (m > 2 and -3 or 9)) + 2) // 5 + d - 1
+  return era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468
+end
+-- Whole minutes since a log's newest entry, by the clock last answered (st['.clock']); -1: none, or no clock.
+local function minutes_since(list, c)
+  local en = list[#list]
+  if not en then return -1 end
+  if en.ms then return math.max(0, (now() - en.ms) // 60000) end
+  if not (en.day and c) then return -1 end
+  local h, mi = en.hm:match('^(%d+):(%d+)$')
+  local at = day_number(en.day) * 1440 + tonumber(h) * 60 + tonumber(mi)
+  local nw = day_number(c.day) * 1440 + (c.secs + (now() - c.ms) // 1000) // 60
+  return math.max(0, nw - at)
+end
 -- What expressions read beside the state: key_done, key_total for a checklist; key_at, key_total,
--- key_known, key_done for a deck of cards; name_running for a timer; key_today, key_total for a log.
+-- key_known, key_done for a deck of cards; name_running for a timer; key_today, key_total, key_last
+-- (minutes since the newest) for a log.
 local function derive(def, st)
-  for _, r in ipairs(def.rows or {}) do
+  for _, r in ipairs(all_rows(def)) do
     if r.k == 'checks' then
       local n, items = 0, S.items(r, st)
       for _, label in ipairs(items) do if st[r.key][label] then n = n + 1 end end
@@ -282,6 +323,7 @@ local function derive(def, st)
     local n = 0
     for _, en in ipairs(list) do if en.day == today or en.ms then n = n + 1 end end
     st[key .. '_today'], st[key .. '_total'] = n, #list
+    st[key .. '_last'] = minutes_since(list, st['.clock'])
   end
   local last = st['.h'] and st['.h'][#st['.h']]
   for name in pairs(def.history or {}) do
@@ -332,7 +374,7 @@ function S.record(def, st, day)
 end
 local function keyed(def, kind)
   local out = {}
-  for _, r in ipairs(def.rows or {}) do if r.k == kind then out[r.key] = r end end
+  for _, r in ipairs(all_rows(def)) do if r.k == kind then out[r.key] = r end end
   return out
 end
 local function checklists(def) return keyed(def, 'checks') end
@@ -474,7 +516,7 @@ local function reset(def, st, name)
   save(def, st, name)
 end
 -- The ops of a button: add (by, min, max), set (to), toggle, reset, start and pause (a timer), log
--- (text) and unlog, sound.
+-- (text) and unlog, sound, go (a page of the app; back: its first; st['.page'], never kept).
 -- Returns the sound to play.
 -- changed: what moved since the day was last asked (a new day keeps those changes).
 function S.run(def, st, ops, changed)
@@ -548,7 +590,8 @@ function S.run(def, st, ops, changed)
         end
         save(def, st, op.unlog)
       end
-    elseif op.sound then sound = op.sound end
+    elseif op.sound then sound = op.sound
+    elseif op.go then st['.page'] = op.go ~= 'back' and def.pages and def.pages[op.go] and op.go or nil end
   end
   derive(def, st)
   return sound, refused
@@ -605,12 +648,13 @@ function S.app(def, since)
     view = function(st)
       if def.picture then return S.picture(def) end
       local tree
-      tree, taps = S.page(def, st)
+      tree, taps = S.page(st['.page'] and def.pages[st['.page']] or def, st)
       return tree
     end,
     tick = function(st)
       if next(st['.run']) then return 250 end
       last = nil
+      if has_log then return 60000 end                 -- (how long ago an entry was moves on: key_last)
     end,
     update = function(st, e, fx)
       if e.type == 'start' then ask_day(fx) return end

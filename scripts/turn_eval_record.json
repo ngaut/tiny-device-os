@@ -4,6 +4,18 @@
    "passed": 1,
    "runs": 1
   },
+  "back, interview": {
+   "passed": 1,
+   "runs": 1
+  },
+  "back, nothing": {
+   "passed": 1,
+   "runs": 1
+  },
+  "calmer face": {
+   "passed": 1,
+   "runs": 1
+  },
   "change water goal": {
    "passed": 1,
    "runs": 1
@@ -56,6 +68,10 @@
    "passed": 1,
    "runs": 1
   },
+  "meds since": {
+   "passed": 1,
+   "runs": 1
+  },
   "open an app": {
    "passed": 1,
    "runs": 1
@@ -77,6 +93,10 @@
    "runs": 1
   },
   "remove an app": {
+   "passed": 1,
+   "runs": 1
+  },
+  "shake, unclaimed": {
    "passed": 1,
    "runs": 1
   },
@@ -108,6 +128,14 @@
    "passed": 1,
    "runs": 1
   },
+  "unfinished": {
+   "passed": 1,
+   "runs": 1
+  },
+  "unfinished zh": {
+   "passed": 1,
+   "runs": 1
+  },
   "watch water": {
    "passed": 1,
    "runs": 1
@@ -126,11 +154,11 @@
   }
  },
  "date": "2026-12-16",
- "fingerprint": "b0ff3f4622c6acec",
+ "fingerprint": "5ad9855a854d64cb",
  "model": "gpt-6-luna",
  "per_case": {
-  "cached": 4982,
-  "out": 76,
-  "prompt": 4993
+  "cached": 5033,
+  "out": 92,
+  "prompt": 6181
  }
 }

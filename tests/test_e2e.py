@@ -53,6 +53,7 @@ async def jarvis(cfg_over):
     cfg["server"]["grants_file"] = tempfile.mktemp(prefix="jarvis_grants_", suffix=".json")
     cfg["server"]["standing_file"] = tempfile.mktemp(prefix="jarvis_standing_", suffix=".json")
     cfg["server"]["memory_file"] = str(Path(tempfile.mkdtemp(prefix="jarvis_memory_")) / "memory.json")
+    cfg["server"]["face_file"] = tempfile.mktemp(prefix="jarvis_face_", suffix=".json")
     config._merge(cfg, cfg_over)
     ctx = {"cfg": cfg}
     http = aiohttp.ClientSession()
@@ -154,7 +155,7 @@ async def e2e():
           len(stat) == 1 and "battery 87%" in stat[0] and "local time" in stat[0]
           and req["messages"][-2]["content"] == stat[0]
           and not {"status_get", "time_now"} & set(t["function"]["name"] for t in req["tools"]), stat)
-    check("tools follow the badge's capabilities: it runs scripts", "badge_show" in names and "badge_face" not in names, names)
+    check("tools follow the badge's capabilities: it runs scripts", "badge_show" in names and "badge_face" in names, names)
     check("the system prompt is about the badge", "badge" in req["messages"][0]["content"],
           req["messages"][0]["content"][:300])
 
@@ -205,7 +206,14 @@ async def e2e():
     check("arguments of the wrong shape are rejected before the tool runs",
           r["ok"] is False and "rows must be a list" in r["error"], r)
     r = await tools_execute(S(), "badge_face", '{"mood": "happy"}')
-    check("there is no mood tool: a face is an app", r["ok"] is False and "no such tool" in r["error"], r)
+    from jarvis import face as face_mod
+    try:
+        face_mod.check({"mood": "happy"})
+        said = ""
+    except ValueError as e:
+        said = str(e)
+    check("badge_face styles the face, it sets no mood (a reply's tag does)",
+          r["ok"] is False and "no such tool" not in r["error"] and "does not take mood" in said, (r, said))
     r = await tools_execute(S(), "laser_on", '{"on": true}')
     check("a tool that does not exist is refused", r["ok"] is False and "no such tool" in r["error"], r)
 

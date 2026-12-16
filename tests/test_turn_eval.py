@@ -58,6 +58,17 @@ RIGHT = {
                            [call("standing_add", instruction="Ask how the interview went.", in_minutes=26 * 60, own=True)]),
     "habit fits": ("Morning! Your meditation has slipped the last four days; maybe ten minutes today?", []),
     "habit stays out": ("An 18% tip on $64 is $11.52.", []),
+    "meds since": ("Done.", [call("badge_app", action="create", title="Dog meds", app={
+        "title": "Dog meds", "rows": [{"big": "{ago(meds_last)}"}, {"buttons": [
+            {"label": "Given", "main": True, "do": [{"log": "meds", "text": "meds"}]},
+            {"label": "History", "do": [{"go": "past"}]}]}],
+        "pages": {"past": {"rows": [{"log": "meds", "show": 6}, {"buttons": [{"label": "Back", "do": [{"go": "back"}]}]}]}}})]),
+    "calmer face": ("Done, a calmer face.", [call("badge_face", palette={"main": "#7fb3ff"}, motion={"blink": 8000})]),
+    "unfinished": ("[wait]", []),
+    "unfinished zh": ("[wait]", []),
+    "back, nothing": ("[quiet]", []),
+    "back, interview": ("Welcome back! How did the interview go? [listen]", []),
+    "shake, unclaimed": ("Yes? What do you need? [listen]", []),
 }
 WRONG = {
     "draw a logo": ("", [call("badge_program", action="create", request="a TiDB logo")]),     # (writing code for a look)
@@ -98,6 +109,15 @@ WRONG = {
                                                 own=True)]),
     "habit fits": ("Morning! Nothing special today.", [call("badge_show", title="Today", rows=[{"text": "Be kind"}])]),
     "habit stays out": ("It's $11.52. Also, your meditation has slipped lately.", []),
+    "meds since": ("Done.", [call("badge_app", action="create", title="Dog meds", app={
+        "title": "Dog meds", "rows": [{"log": "meds", "show": 3}, {"buttons": [
+            {"label": "Given", "main": True, "do": [{"log": "meds", "text": "meds"}]}]}]})]),
+    "calmer face": ("Done.", [call("badge_program", request="a calm blue face", action="create")]),
+    "unfinished": ("What would you like me to remind you of?", []),
+    "unfinished zh": ("[wait] 好的。", []),
+    "back, nothing": ("Welcome back!", []),
+    "back, interview": ("[quiet]", []),
+    "shake, unclaimed": ("You shook me! Here are some things I can do: set timers, make apps, show screens.", []),
 }
 
 

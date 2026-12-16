@@ -8,6 +8,9 @@ DEFAULTS = {
     "standing": {
         "quiet": "",                # "23:00-07:00": timed standing instructions wait (or are skipped) then
     },
+    "initiative": {
+        "on": True,                 # Jarvis may speak first at a moment (initiative.py): each moment is a model turn
+    },
     "scripts": {
         "fetch": True,              # badge scripts may GET public web pages and APIs (never the Mac or the LAN)
     },

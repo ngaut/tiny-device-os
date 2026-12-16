@@ -5,7 +5,7 @@ import inspect
 import json
 import math
 
-from . import grants, home, memory, standing
+from . import face, grants, home, memory, standing
 
 PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
 
@@ -117,10 +117,11 @@ SPECS = {
     },
     "badge_app": {
         "cap": "script", "run": _app,
-        "description": "Make or change an app at once (about a second, no code written), as data: a page of "
+        "description": "Make or change an app at once (about a second, no code written), as data: pages of "
                        "rows with state that taps change, kept on the badge. For apps that count, track, tick "
                        "off, time, quiz, choose or work something out: a counter, a checklist, a water or habit "
-                       "log, a diary of when things happened (coffee, symptoms, meals), a timer, flashcards, a score keeper, a tip calculator. change sends the whole app again, keeping its name and "
+                       "log, a diary of when things happened and how long ago (coffee, pills, symptoms, feeding), "
+                       "a timer, flashcards, a score keeper, a tip calculator. change sends the whole app again, keeping its name and "
                        "what it saved (get reads an app that is not on screen); keep makes the screen badge_show "
                        "showed an app. do records what the user says they did in one of these apps, as their "
                        "taps would ('I drank two glasses', 'mark stretching done', 'start the tea timer'): it opens "
@@ -159,6 +160,9 @@ SPECS = {
                                     "(1 to 31 days), for a habit or a week: a row {\"dots\": \"minutes >= goal\"} shows "
                                     "on which days an expression held, {\"chart\": \"minutes\"} the days' values, today "
                                     "last; name_yesterday reads the last day"},
+                        "pages": {"type": "object", "description": "{name: {title, rows}}: up to 4 more pages, for "
+                                  "what does not fit or is a detail (a log's whole history, settings, a list's items): "
+                                  "a button's {go: name} opens one; each page has a button {go: back} to the first"},
                         "timers": {"type": "object", "description": "{name: {then: [actions]}}: a number in state that "
                                    "counts its seconds down while it runs; {start: name}, {pause: name} run it; it is "
                                    "name_running while it runs, and does then at 0"},
@@ -170,13 +174,14 @@ SPECS = {
                                  "again} (show, known, again: its buttons' words), {log: key, show: 1 to 8, today: true} (the "
                                  "newest entries of a log, each with the time it was added: for when things happened). "
                                  "A checklist's or deck's key gives expressions key_done, key_total (and a deck's "
-                                 "key_at, key_known), a log's key_today and key_total: read them, never set them. Any row takes if: an expression, shown only when it holds; texts show "
+                                 "key_at, key_known), a log's key_today, key_total and key_last (minutes since the newest, "
+                                 "-1 for none; {ago(key_last)} shows '3 h'): read them, never set them. Any row takes if: an expression, shown only when it holds; texts show "
                                  "{expressions}; ring and bar take one. Actions: {add: name, by, min, max}, {set: name, "
                                  "to}, {toggle: name}, {reset: [names]}, {start: timer}, {pause: timer}, {clear_done: "
                                  "checklist key} (takes ticked items off an open list), {log: key, text} (an entry "
                                  "stamped with the time; text may show {expressions}), {unlog: key} (the newest off), {sound: "
-                                 "tick|ok|win|chime|alarm}. Expressions: numbers, names, + - * / %, == != < <= > >=, "
-                                 "and or not, min max floor round abs, clock(seconds) as m:ss. A page holds 224 px: the "
+                                 "tick|ok|win|chime|alarm}, {go: page or back}. Expressions: numbers, names, + - * / %, == != < <= > >=, "
+                                 "and or not, min max floor round abs, clock(seconds) as m:ss, ago(minutes) as '5 min'. A page holds 224 px: the "
                                  "title 30, then each row and 8 between rows: a text line 22, buttons or choices 44, a "
                                  "big value 56, a ring 84, a log 22 for each entry it shows (title, a line, buttons and "
                                  "a log fit 4 entries)."},
@@ -313,6 +318,7 @@ SPECS = {
     **{n: dict(spec, run=lambda s, a, n=n: standing.tool(s, n, a)) for n, spec in standing.SPECS.items()},
     **{n: dict(spec, run=lambda s, a, n=n: memory.tool(s, n, a)) for n, spec in memory.SPECS.items()},
     **{n: dict(spec, run=lambda s, a: home.tool(s, a)) for n, spec in home.SPECS.items()},     # (home.py)
+    **{n: dict(spec, run=lambda s, a: face.tool(s, a)) for n, spec in face.SPECS.items()},     # (face.py)
 }
 FREE = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "free")     # also a program's own turns
 WEARER = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "wearer")  # only the wearer's turns

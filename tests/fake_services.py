@@ -46,6 +46,11 @@ async def chat(request):
                 return
             await asyncio.sleep(0.005)
 
+    if last["role"] == "user" and str(last["content"]).startswith("(Nobody asked you anything"):
+        await say("[quiet]")                   # a moment (initiative.py): nothing worth a word here
+        await r.write(b"data: [DONE]\n\n")
+        await r.write_eof()
+        return r
     called = [tc["function"]["name"] for m in msgs[-3:] if m.get("role") == "assistant"
               for tc in m.get("tool_calls") or []]
     if str(msgs[0].get("content", "")).startswith(GEN_MARK):

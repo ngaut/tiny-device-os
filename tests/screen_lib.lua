@@ -326,6 +326,48 @@ check(#kept.cups <= S.LOG_BYTES, 'within LOG_BYTES')
 app.update(s, {type = 'command', name = 'change', args = {{reset = {'cups'}}}}, fx)
 eq(kept.cups, '', 'reset empties it')
 
+-- ---------------------------------------------------------------- how long ago: key_last, ago()
+eq(S.eval('ago(5)', {}), '5 min', 'ago: minutes')
+eq(S.eval('ago(150)', {}), '2 h', 'ago: hours')
+eq(S.eval('ago(3000)', {}), '2 d', 'ago: days')
+eq(S.eval('ago(0 - 1)', {}), '-', 'ago: none')
+kept = {}
+ms = 1000
+S.app(gdef)
+s = app.init()
+eq(s.cups_last, -1, 'key_last: nothing logged')
+tapdef(gdef, 'Coffee', s)
+eq(s.cups_last, 0, 'key_last: waiting for the clock, from the tap')
+clock(14, 23, 50)
+ms = ms + 20 * 60 * 1000                                    -- across midnight: 00:10 the next day
+app.update(s, {type = 'tick', now = ms}, fx)
+eq(s.cups_last, 20, 'key_last: minutes since the newest, across a day')
+eq(S.fmt('{ago(cups_last)}', s), '20 min', 'shown as how long ago')
+check(app.tick(s) == 60000, 'an app with a log ticks each minute while open')
+
+-- ---------------------------------------------------------------- pages: a detail page and back
+kept = {}
+local pdef = {state = {n = 0}, rows = {{k = 'big', text = '{n}'},
+                                       {k = 'buttons', items = {{label = 'More', ['do'] = {{go = 'more'}}},
+                                                                {label = '+1', ['do'] = {{add = 'n'}}}}}},
+              pages = {more = {title = 'More', rows = {{k = 'log', key = 'lg', show = 8},
+                                                        {k = 'buttons', items = {{label = 'Back', ['do'] = {{go = 'back'}}},
+                                                                                 {label = 'Note', ['do'] = {{log = 'lg', text = 'x'}}}}}}}}}
+S.app(pdef)
+s = app.init()
+eq(s.lg_total, 0, 'a page\'s log is the app\'s too')
+tapdef(pdef, 'More', s)
+eq(s['.page'], 'more', 'go: the page opens')
+p = app.view(s)
+eq(p.rows[1][1], 'More', 'its own title')
+tapdef(pdef.pages.more, 'Note', s)
+eq(s.lg_total, 1, 'its controls work')
+tapdef(pdef.pages.more, 'Back', s)
+eq(s['.page'], nil, 'go back: the first page')
+eq(app.view(s).rows[1][1], '0', 'the first page again')
+eq(S.load(pdef)['.page'], nil, 'an app opens on its first page')
+eq(#S.all_rows(pdef), 4, 'every page\'s rows')
+
 -- ---------------------------------------------------------------- a screen and a picture
 local tree, taps = S.page({title = 'Hi', rows = {{k = 'text', text = 'Hello {x}'}, {k = 'ring', fraction = 0.5, text = '50%'}}})
 eq(tree.rows[2][1], 'Hello {x}', 'a screen has no state')

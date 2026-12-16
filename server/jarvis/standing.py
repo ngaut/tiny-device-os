@@ -54,6 +54,7 @@ log = logging.getLogger("jarvis.standing")
 
 EVENTS = {
     "online": "the badge connects to Jarvis (e.g. it was switched on)",
+    "back": "the user picks up the badge after two hours or more without using it",
     "shake": "the user shakes the badge",
     "tilt_left": "the user holds the badge tilted to the left",
     "tilt_right": "the user holds the badge tilted to the right",
@@ -284,7 +285,7 @@ def tool(hv, name, args):
     if name == "standing_list":
         return {"ok": True, "instructions": [_view(it) for it in st.items]}
     from . import grants
-    if grants.origin.get()[0] == "standing":            # (the tool list already leaves them out)
+    if grants.origin.get()[0] in ("standing", "moment"):   # (the tool list already leaves them out)
         return {"ok": False, "error": "a standing instruction being carried out cannot change the instructions"}
     if name == "standing_remove":
         try:

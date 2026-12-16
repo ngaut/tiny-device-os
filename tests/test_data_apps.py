@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,6 +81,15 @@ APPS = {
         {"buttons": [{"label": "Coffee", "main": True, "do": [{"log": "cups", "text": "coffee"}, {"sound": "tick"}]},
                      {"label": "Tea", "do": [{"log": "cups", "text": "tea"}]},
                      {"label": "Undo", "do": [{"unlog": "cups"}], "disabled": "cups_total == 0"}]}]},
+    "Pills": {"title": "Pills", "rows": [
+        {"big": "{ago(pills_last)}"},
+        {"note": "{pills_today} today"},
+        {"buttons": [{"label": "Taken", "main": True, "do": [{"log": "pills", "text": "taken"}]},
+                     {"label": "History", "do": [{"go": "past"}]}]}],
+              "pages": {"past": {"title": "History", "rows": [
+                  {"log": "pills", "show": 6},
+                  {"buttons": [{"label": "Back", "main": True, "do": [{"go": "back"}]},
+                               {"label": "Undo", "do": [{"unlog": "pills"}], "disabled": "pills_total == 0"}]}]}}},
     "Joke": {"title": "A joke", "rows": [{"text": "Why do programmers prefer dark mode? Because light attracts "
                                                   "bugs, and nobody wants more of those on a Monday morning."}]},
 }
@@ -133,7 +143,8 @@ class Library(unittest.TestCase):
         exprs = ["a + 1", "a / 2", "a / 0", "7 % 3", "-a", "d * 2", "d", "a > 2", "a == 3", "b == 1", "b", "not b",
                  "not c", "c and a", "f and a", "f or a", "c or a", "min(a, d) + max(1, a)", "round(d)", "floor(d)",
                  "abs(0 - d)", "missing + 1", "a % 0", "(a + c) * d - 1", "b and not f", "a >= 3 and d < 3",
-                 "1 / 3", "2 / 3 * 3", "a != 3"]
+                 "1 / 3", "2 / 3 * 3", "a != 3", "ago(5)", "ago(59.9)", "ago(60)", "ago(1439)", "ago(1440)",
+                 "ago(0 - 1)", "ago(a * 100)"]
         lines = "".join(f"print(S.text(S.eval({lua_string(e)}, st)))\n" for e in exprs)
         lines += f"print(S.fmt({lua_string('{a} of {a + c} ({d}%) {b}')}, st))\n"
         run = lua("local root = arg[1]\nlocal ui = {}\nfunction use() return ui end\n"
@@ -435,10 +446,41 @@ class Doing(unittest.IsolatedAsyncioTestCase):
                 S.app_of(app)
         with self.assertRaisesRegex(ValueError, "has one of"):
             S.screen_of({"rows": [{"log": "cups"}]})                          # (a screen keeps nothing)
-        self.assertEqual(S.state_of(coffee, {"cups": "2026-12-14 09:00 tea\n2026-12-15 08:00 coffee\n? tea"},
-                                    today="2026-12-15"), {"cups_today": 1, "cups_total": 3})
+        got = S.state_of(coffee, {"cups": "2026-12-14 09:00 tea\n2026-12-15 08:00 coffee\n? tea"}, today="2026-12-15")
+        last = got.pop("cups_last")
+        self.assertEqual(got, {"cups_today": 1, "cups_total": 3})
+        ago = (time.time() - time.mktime(time.strptime("2026-12-15 08:00", "%Y-%m-%d %H:%M"))) // 60
+        self.assertEqual(last, max(0, int(ago)), "minutes since the newest stamped entry")
+        self.assertEqual(S.state_of(coffee, {}, today="2026-12-15")["cups_last"], -1)
         self.assertEqual(S.log_entries(coffee, {"cups": "2026-12-14 09:00 tea\n2026-12-15 08:00 coffee\n? tea"}, most=2),
                          {"cups (newest)": "12-15 08:00 coffee; ? tea"})
+
+    def test_pages(self):
+        pills = APPS["Pills"]
+        a = S.app_of(pills)
+        self.assertEqual(a["pages"]["past"]["title"], "History")
+        self.assertEqual(a["rows"][2]["items"][1]["do"], [{"go": "past"}])
+        self.assertEqual([r["k"] for r in S.all_rows(a)], ["big", "note", "buttons", "log", "buttons"])
+        self.assertIn("pills_today", S.state_of(pills, {"pills": "2026-12-15 08:00 taken"}, today="2026-12-15"))
+        page = pills["pages"]["past"]
+        back = page["rows"][1]
+        for app, why in (
+                (dict(pills, pages={"past": dict(page, rows=page["rows"][:1] + [{"buttons": back["buttons"][1:]}])}),
+                 "needs a button that goes back"),
+                (dict(pills, pages={**pills["pages"], "more": page}), "no button opens page more"),
+                (dict(pills, rows=pills["rows"][:2] + [{"buttons": [{"label": "x", "do": [{"go": "elsewhere"}]}]}]),
+                 "go names one of the app's pages"),
+                (dict(pills, pages={"back": page}), "pages: "),
+                (dict(pills, pages={f"p{i}": page for i in range(S.PAGES + 1)}), "pages: "),
+                (dict(pills, pages={"past": {"rows": [{"ring": "1"}] * 3 + [page["rows"][0], back]}}), "page past: too much"),
+                ({"title": "x", "picture": [{"type": "circle", "x": 1, "y": 1, "r": 1}], "pages": {"p": page}},
+                 "does not take pages|a drawing has no pages")):
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                S.app_of(app)
+        with self.assertRaisesRegex(ValueError, "go is the wearer's"):
+            S.voice_ops(pills, [{"go": "past"}])
+        with self.assertRaisesRegex(ValueError, "has one of"):
+            S.screen_of({"rows": [{"buttons": [{"label": "x", "do": [{"go": "back"}]}]}]})
 
     def test_actions_checked_against_the_app(self):
         water, chores = APPS["Water"], APPS["Chores"]

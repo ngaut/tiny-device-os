@@ -9,7 +9,7 @@ import time
 
 from . import protocol as P
 from .badge import Badge
-from . import conversation, events, grants, home, memory, notice, scripts, standing, tools
+from . import conversation, events, face, grants, home, initiative, memory, notice, scripts, standing, tools  # noqa: F401  (initiative: its subscriber)
 from .scripts import dataapps
 
 log = logging.getLogger("jarvis.turn")
@@ -21,6 +21,8 @@ Answer in the moment: say it, or show it at once with badge_show, a screen you c
 only for something to use again, or when the user asks for one.
 When your spoken reply asks the user something and waits for their answer, end it with [listen]: the
 badge then hears the answer without its name. Leave it out when nothing waits for them.
+When their words break off mid-thought (they paused, not finished: "remind me to, um"), reply only
+[wait], with no tool: the badge listens on for the rest. A short complete request is finished.
 Your face on the badge shows how you feel while you speak: you may start a reply with one of {moods}
 when the moment has that feeling; otherwise use none.
 For other actions, use the tools quietly. Wait for the result before claiming success.
@@ -64,6 +66,9 @@ DASH_RE = re.compile(r"\s*(?:—+|–|--+|…+|\.\.\.)\s*")       # read as odd 
 LISTEN_RE = re.compile(r"\[\s*listen\s*\]", re.I)    # the model: this reply waits for an answer (never spoken)
 MOODS = tuple(m for m in P.ABI["names"]["moods"] if m not in ("neutral", "thinking"))   # (the face's own, those two)
 MOOD_RE = re.compile(r"\[\s*(%s)\s*\]" % "|".join(MOODS), re.I)   # the model: its face while it speaks
+WAIT_RE = re.compile(r"\[\s*wait\s*\]", re.I)      # the model: the wearer has not finished (never spoken)
+QUIET_RE = re.compile(r"\[\s*quiet\s*\]", re.I)    # the model, at a moment: nothing worth saying (never spoken)
+UNFINISHED_S = 20          # seconds the words before a [wait] are kept for the rest of them
 
 
 def _pause(m):
@@ -81,19 +86,26 @@ def speakable(s):
 class Splitter:
     """Cut streamed text into sentences. The first sentence may also be cut at a comma once it is
     long enough, so Jarvis starts speaking sooner (thresholds in characters: CJK text packs more
-    speech per character than English). listen: the model tagged the reply [listen]; mood: the first
-    mood it tagged ([happy] ...). Tags are never spoken."""
+    speech per character than English). listen: the model tagged the reply [listen]; wait: [wait] (the
+    wearer has not finished); quiet: [quiet] (a moment with nothing worth saying); mood: the first mood
+    it tagged ([happy] ...). Tags are never spoken."""
 
     def __init__(self, first_soft_cjk=8, first_soft_latin=24):
         self.buf = ""
         self.first = True
         self.listen = False
+        self.wait = False
+        self.quiet = False
         self.mood = None
         self.first_soft_cjk, self.first_soft_latin = first_soft_cjk, first_soft_latin
 
     def _spoken(self):
         text, tags = LISTEN_RE.subn("", self.buf)
         self.listen = self.listen or tags > 0
+        text, tags = WAIT_RE.subn("", text)
+        self.wait = self.wait or tags > 0
+        text, tags = QUIET_RE.subn("", text)
+        self.quiet = self.quiet or tags > 0
         found = MOOD_RE.search(text)
         if found and not self.mood:
             self.mood = found.group(1).lower()
@@ -186,8 +198,10 @@ async def _speak(queue, tts, sess, delivered, mark):
 
 async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
     """origin: who started the turn: "wearer" (the user), "standing" (an instruction the user gave
-    earlier), "program" (a badge script's tell(): its tools are what `allowed` permits, grants.py) or
-    "event" (something on the badge Jarvis should know of, as an app's crash: offered())."""
+    earlier), "program" (a badge script's tell(): its tools are what `allowed` permits, grants.py),
+    "event" (something on the badge Jarvis should know of, as an app's crash: offered()) or "moment"
+    (something happened that may be worth a word, initiative.py: the model may stay quiet, and the
+    badge shows nothing unless it speaks)."""
     allowed = frozenset(grants.PERMS if allowed is None else allowed)
     grants.origin.set((origin, allowed))                     # (this turn's task: tools.execute checks it)
     cfg, asr, llm, tts = ctx["cfg"], ctx["asr"], ctx["llm"], ctx["tts"]
@@ -211,21 +225,30 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
 
     delivered = []
     splitter = None
-    hears = origin in ("wearer", "standing")       # whose turns may leave the badge listening (not a program's)
+    hears = origin in ("wearer", "standing", "moment")   # whose turns may leave the badge listening (not a program's)
+    quietly = origin == "moment"                   # (no thinking face, no caption: it may well say nothing)
     hv = Badge(ctx, sess)
     hv.app_at_request = app_at_request or (getattr(sess, "script_hash", None), getattr(sess, "script_note", None))
     try:
-        await sess.set_phase("thinking")
+        if not quietly:
+            await sess.set_phase("thinking")
         if text is None:
             m["audio_s"] = round(len(pcm) / (2 * P.AUDIO_RATE), 2)
             text = await asr.transcribe(pcm)
             mark("asr_ms")
         text = (text or "").strip()
-        await sess.send(P.TRANSCRIPT, text=text)
+        before = getattr(sess, "unfinished", None)     # the words before a [wait]: these are the rest
+        sess.unfinished = None
+        if before and origin == "wearer" and text and time.monotonic() - before[1] < UNFINISHED_S:
+            text = before[0] + " " + text
+            m["joined"] = True
+        if not quietly:
+            await sess.send(P.TRANSCRIPT, text=text)
         if not text:
             return
         m["transcript"] = text
-        sess.spoken_zh = bool(_CJK.search(text))        # (the failure phrase, below, in their language)
+        if not quietly:                                 # (a moment's words are Jarvis's, not theirs)
+            sess.spoken_zh = bool(_CJK.search(text))    # (the failure phrase, below, in their language)
 
         speaker = asyncio.create_task(_speak(queue, tts, sess, delivered, mark))
         splitter = Splitter()
@@ -332,12 +355,21 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                     m["fast_path"] = "llm"
                     break
         mark("llm_done_ms")
-        m["listen"] = splitter.listen and hears
+        waits = (origin == "wearer" and splitter.wait and not replies and not m["tools"])
+        if waits:                                   # not finished: the badge listens on, the words wait
+            sess.unfinished = (text, time.monotonic())
+            m["wait"] = True
+        m["listen"] = (splitter.listen or waits) and hears
+        if quietly and not replies and all(initiative.looked(t) for t in m["tools"]):
+            m["quiet"] = True                       # (nothing said, nothing changed: no exchange to keep)
         await queue.put(None)
         await speaker
         speaker = None
         mark("audio_sent_ms")
-        _remember(sess, ctx, new)
+        if not (waits or m.get("quiet")):              # (a [wait] or a [quiet] is no exchange to keep)
+            _remember(sess, ctx, new)
+        if origin == "wearer":
+            ctx["wearer_turn_at"] = time.time()          # (a moment says how long ago: initiative.what)
         # Stay in this turn until the audio has played, so the badge knows when to listen again.
         # A barge-in during this wait cancels the turn and flushes the rest (below).
         left = sess.audio_left()
@@ -357,13 +389,15 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             _remember(sess, ctx, [new[0], *partial_exchange()])
         log.exception("turn failed")
         m["error"] = str(e) or repr(e)
-        await sess.send(P.ERROR, message=m["error"])
+        if not quietly:                            # (nobody asked: nothing to tell them failed)
+            await sess.send(P.ERROR, message=m["error"])
         if speaker and not speaker.done():
             speaker.cancel()
             await asyncio.gather(speaker, return_exceptions=True)
         try:                                       # let the wearer hear that something went wrong
-            async for chunk in tts.synth(failure_phrase(cfg, getattr(sess, "spoken_zh", False))):
-                await sess.send_audio(chunk)
+            if not quietly:                        # (not when they asked nothing: a moment's turn)
+                async for chunk in tts.synth(failure_phrase(cfg, getattr(sess, "spoken_zh", False))):
+                    await sess.send_audio(chunk)
             await sess.send(P.AUDIO_END)
         except Exception:
             pass
@@ -397,7 +431,7 @@ def offered(hv, caps, origin, allowed):
         + scripts.command_schemas(hv)                  # what the badge's script added (command())
     if origin == "program":
         tool_list = [t for t in tool_list if grants.tool_ok(t["function"]["name"], allowed)]
-    if origin == "standing":
+    if origin in ("standing", "moment"):
         tool_list = [t for t in tool_list if t["function"]["name"] not in standing.CHANGES]
     if origin == "event":
         tool_list = [t for t in tool_list if t["function"]["name"] in tools.EVENT]
@@ -495,15 +529,18 @@ def live_status(hv, caps):
         line = home.status_line(hv)                     # what Home shows (badge_home)
         if line:
             bits.append(line)
+        line = face.status_line(hv)                     # how Jarvis's face looks (badge_face)
+        if line:
+            bits.append(line)
         line = events.status_line(hv.ctx)               # what happened lately (events.py)
         if line:
             bits.append(line)
-        if grants.origin.get()[0] in ("wearer", "standing"):   # (a program's or an event's turn, whose words an
+        if grants.origin.get()[0] in ("wearer", "standing", "moment"):   # (a program's or an event's turn, whose words an
                                                               # app may have chosen, never hears the user's facts)
             line = memory.summary(hv.ctx)
             if line:
                 bits.append(line)
-        if grants.origin.get()[0] == "wearer":            # (what Jarvis noticed in their habits: notice.py)
+        if grants.origin.get()[0] in ("wearer", "moment"):   # (what Jarvis noticed in their habits: notice.py)
             line = notice.status_line(hv)
             if line:
                 bits.append(line)

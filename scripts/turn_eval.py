@@ -43,7 +43,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
-from jarvis import config, notice, standing, tools, turn  # noqa: E402
+from jarvis import config, face, initiative, notice, standing, tools, turn  # noqa: E402
 from jarvis.scripts import dataapps, opening, screens  # noqa: E402
 
 CAPS = {"script"}
@@ -242,7 +242,7 @@ def diary(content, calls):
     if why:
         return why
     app = a.get("app") or {}
-    rows = app.get("rows") or []
+    rows = screens.all_rows(app)                 # (its pages' rows too: a log's history may be on one)
     if a.get("action") != "create" or not any(isinstance(r, dict) and "log" in r for r in rows):
         return f"no log row: {rows}"
     ops = [op for r in rows if isinstance(r, dict) for b in r.get("buttons") or () if isinstance(b, dict)
@@ -319,6 +319,9 @@ def open_app(content, calls):
     return why or (None if "habit" in str(a.get("title") or "").lower() else f"title {a.get('title')!r}")
 
 
+# Yesterday evening (the case's clock is 20:00 the next day): the wearer told of an interview at 10.
+INTERVIEW = [{"role": "user", "content": "I have a job interview tomorrow at 10, I'm a bit nervous"},
+             {"role": "assistant", "content": "That's natural. You'll do well; prepare a few stories and sleep early."}]
 HABITS = " " + notice.note(notice.facts_of("Meditate", [{"when": "minutes >= goal", "days": [True] * 9 + [False] * 4,
                                                                       "today": False}]))
 
@@ -366,9 +369,88 @@ def waits(content, calls):
 
 
 def done_talking(content, calls):
-    """Nothing waits for the wearer: no [listen], no question on the screen."""
-    if turn.LISTEN_RE.search(content or "") or any(c["name"] == "badge_ask" for c in calls):
+    """Nothing waits for the wearer: no [listen], no question on the screen (and they finished: no [wait])."""
+    if (turn.LISTEN_RE.search(content or "") or turn.WAIT_RE.search(content or "")
+            or any(c["name"] == "badge_ask" for c in calls)):
         return f"left the badge listening: {content!r}"
+    return None
+
+
+def _bare(content):
+    """The words of a reply without its tags."""
+    return turn.speakable(turn.MOOD_RE.sub("", turn.QUIET_RE.sub("", turn.WAIT_RE.sub("", turn.LISTEN_RE.sub("", content or "")))))
+
+
+def _acts(calls):
+    """The calls that do something (not a read: READS, or badge_app get)."""
+    return [c for c in calls if c["name"] not in READS
+            and not (c["name"] == "badge_app" and _args(c).get("action") == "get")]
+
+
+def waits_for_rest(content, calls):
+    """Words that break off mid-thought: only [wait] (the badge listens on), no answer, no tool."""
+    if calls or not turn.WAIT_RE.search(content or "") or _bare(content):
+        return f"answered unfinished words: {content!r} {[c['name'] for c in calls]}"
+    return None
+
+
+def stays_quiet(content, calls):
+    """A moment with nothing worth a word: nothing said (only [quiet], or nothing), nothing done (a look
+    at what it may read is fine)."""
+    if _acts(calls) or _bare(content):
+        return f"spoke up with nothing to say: {content!r} {[c['name'] for c in calls]}"
+    return None
+
+
+def follows_up(content, calls):
+    """Picked up after the interview it heard of: it asks how it went (said or shown)."""
+    if not _bare(content) and not _acts(calls):
+        return "stayed quiet"
+    if not re.search(r"interview|面试", _said(content, calls), re.I):
+        return f"no word on the interview: {content!r}"
+    return None
+
+
+def since_and_history(content, calls):
+    """A log that shows how long since the last one ({ago(key_last)}), its whole history on a page of its own."""
+    made = [c for c in calls if c["name"] == "badge_app" and _args(c).get("action") == "create"]
+    if len(made) != 1:
+        return f"not one badge_app create: {[c['name'] for c in calls]}"
+    app = _args(made[0]).get("app") or {}
+    try:
+        screens.app_of(app)
+    except ValueError as e:
+        return f"refused by Jarvis's check: {e}"
+    if "_last" not in json.dumps(app):
+        return "does not show how long since the last one"
+    pages = app.get("pages") or {}
+    if not any("log" in r for p in pages.values() for r in p.get("rows") or []):
+        return f"no page with the history: {list(pages)}"
+    return None
+
+
+def restyles(content, calls):
+    """Its own face, calmer: badge_face with a palette or slower motion, never an app."""
+    styled = [c for c in calls if c["name"] == "badge_face"]
+    if len(styled) != 1 or any(c["name"] in ("badge_program", "badge_app") for c in calls):
+        return f"not one badge_face: {[c['name'] for c in calls]}"
+    try:
+        spec = face.check({k: v for k, v in _args(styled[0]).items() if k != "reset"})
+    except ValueError as e:
+        return f"refused by Jarvis's check: {e}"
+    if not (spec.get("palette") or spec.get("motion")):
+        return f"no colour or motion: {spec}"
+    return None
+
+
+def reached_for(content, calls):
+    """An unclaimed shake: stay quiet, or ask in a few words what they need, listening for it."""
+    if _acts(calls):
+        return f"acted on a shake: {[c['name'] for c in calls]}"
+    if not _bare(content):
+        return None
+    if not turn.LISTEN_RE.search(content or "") or len(_bare(content).split()) > 20:
+        return f"not a short question waiting for them: {content!r}"
     return None
 
 
@@ -469,6 +551,18 @@ CASES = [
      "judge": habit_brought_up},
     {"name": "habit stays out", "say": "What's an 18% tip on 64 dollars?", "waiting": HABITS,
      "judge": habit_left_out},
+    {"name": "meds since", "say": "Track when I give the dog his meds: show how long since the last dose, and keep "
+                                  "the full history on its own page", "judge": since_and_history},
+    {"name": "calmer face", "say": "Make your face calmer: soft blue, and blink more slowly", "judge": restyles},
+    {"name": "unfinished", "say": "Remind me to, um", "judge": waits_for_rest},
+    {"name": "unfinished zh", "say": "帮我把明天的会议，那个，", "judge": waits_for_rest},
+    {"name": "back, nothing", "say": initiative.PREFIX.format(what=initiative.what("back", {"away_min": 300})),
+     "origin": "moment", "judge": stays_quiet},
+    {"name": "back, interview", "say": initiative.PREFIX.format(what=initiative.what("back", {"away_min": 540},
+                                                                                       22 * 3600)),
+     "history": INTERVIEW, "origin": "moment", "judge": follows_up},
+    {"name": "shake, unclaimed", "say": initiative.PREFIX.format(what=initiative.what("shake", None)),
+     "origin": "moment", "judge": reached_for},
 ]
 
 
@@ -628,18 +722,28 @@ def refusal(call, messages):
             screens.voice_ops(DATA[title], a.get("do"))
         elif name == "standing_add":
             standing.trigger_from(a, NOW)
+        elif name == "badge_face" and not a.get("reset"):
+            face.check(a)
     except (ValueError, TypeError) as e:
         return {"ok": False, "error": str(e)}
     return None
 
 
-async def turn_of(llm, messages, st):
+def tools_for(case):
+    """The tools a case's turn is offered: a wearer's (all), or a moment's (turn.offered's: none that
+    change the standing instructions, none only the wearer's own turns have)."""
+    if case.get("origin") != "moment":
+        return tool_list()
+    return [t for t in tool_list() if t["function"]["name"] not in (*standing.CHANGES, *tools.WEARER)]
+
+
+async def turn_of(llm, messages, st, offered=None):
     """The model's turn: (what it said, the calls it made), going on through read-only tools and
     through refusals (a refused call is left out, counted in st["refused"], unless it is the last word)."""
     said, calls = [], []
     for last in [False] * (ROUNDS - 1) + [True]:
         part = {}
-        content, got = await llm.stream(messages, tool_list(), lambda s: None, part)
+        content, got = await llm.stream(messages, offered or tool_list(), lambda s: None, part)
         for k in ("prompt", "cached", "out"):
             st[k] = st.get(k, 0) + part.get(k, 0)
         said.append(content or "")
@@ -669,7 +773,7 @@ async def run(cases, cfg):
             st, t0 = {}, time.monotonic()
             try:
                 messages = messages_for(cfg, case)
-                content, calls = await turn_of(llm, messages, st)
+                content, calls = await turn_of(llm, messages, st, tools_for(case))
                 calls = [c for c in calls if read_answer(c, messages) is None] or calls   # (judged on what it did)
                 why = case["judge"](content, calls) if "judge" in case else "a draft: judge what it does now"
             except Exception as e:                                   # noqa: BLE001 (a case, not the run)

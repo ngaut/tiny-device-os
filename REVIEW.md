@@ -658,6 +658,15 @@ too big for the badge or a field it does not take, saying what to change, and th
 lays it out once in a protected call. A row kind lives in screens.py and screen.lua together; show
 it with `POST /api/tool/badge_show` and look with `badge.py screen`.
 
+### ui-20
+- paths: `server/jarvis/face.py`, `badge_scripts/lib/facekit.lua`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_face.py`, `tests/test_ui_cost.py`
+
+A badge_face spec is checked against what facekit draws (each field, enum and range there), comes back
+the same from the shell's store (`facekit.pack`/`unpack`), and its costliest frame (any background,
+heart eyes, every mood and extra) stays inside the face's frame budget. A new face draws afresh (the
+canvas's key reset) and reset brings the built-in one back.
+
 ## gfx: drawing, previews and status rings
 
 ### gfx-1
@@ -1087,6 +1096,15 @@ The system prompt holds judgment (how to answer, what to do unasked and its trig
 and when to use it lives in that tool's description, not repeated in the prompt. A rule moved between
 them, or a trigger reworded, is judged with `turn_eval.py --repeat 3` on its cases and their neighbours
 (a looser trigger fires where it should not), never on one run.
+
+### voice-19
+- paths: `server/jarvis/turn.py`
+- tests: `tests/test_initiative.py`, `tests/test_turn_eval.py`
+
+A `[wait]` (the wearer's words broke off) counts only in a wearer's turn with no words and no tool call:
+it is never spoken or kept in the history, leaves the badge listening, and the next words within
+UNFINISHED_S join it (the model and the caption see the whole). Judge it on the real model with the
+unfinished cases and short complete requests beside them: a finished request never waits.
 
 ## gen: generated apps, the writer and its prompts
 
@@ -1703,6 +1721,15 @@ Installing a Jarvis app already in Kept (its id) while it is not open updates it
 does. A failed save names the cause (Kept full, partition full with the KB left, or other) and the
 store logs why; test an already-kept install and one on a nearly full badge.
 
+### apps-31
+- paths: `server/jarvis/scripts/screens.py`, `server/jarvis/scripts/dataapps.py`, `badge_scripts/lib/screen.lua`
+- tests: `tests/test_data_apps.py`
+
+Every reader of a data app's rows walks its pages too (`all_rows`, `S.all_rows`): a key, log or
+checklist on a page is the app's. Each page is opened by a button (`go`) and has one going back; an app
+opens on its first page. A log's `key_last` and `ago()` give the same on the Mac and the badge, and an
+app with a log ticks each minute while open so how long ago moves on.
+
 ## release: UI packages, the kernel interface and firmware builds
 
 ### release-1
@@ -1854,3 +1881,12 @@ checked when it is added and each time it is due), and the status note shows the
 on screen only then, in the wearer's own turns. Its if and its "Say:" words are worked out on the
 Mac as screen.lua would (the test compares both on the same expressions), so one whose if does not
 hold, or that only says words, costs no model turn.
+
+### mem-4
+- paths: `server/jarvis/initiative.py`, `server/jarvis/events.py`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_initiative.py`
+
+Code only gates which moments reach the model (the shell's back after a hand's wake past BACK_MIN, a
+shake no standing instruction waits for): never in the quiet hours, while the wearer or Jarvis talks,
+past PER_HOUR or GAP, or with initiative off. A moment's [quiet] shows nothing: no thinking face, no
+caption, no history and no failure phrase; check `logs/jarvis_local.out` for "moment" lines after a day.

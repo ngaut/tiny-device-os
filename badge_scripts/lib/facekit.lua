@@ -902,4 +902,40 @@ function K.new(spec)
   return style
 end
 
+-- A spec kept as text (the shell's store keeps strings): a line "path=value" each, a list's items by
+-- number ("extras.1.kind=letter"); a value is a number, true or false when it reads as one, else text
+-- (a line break in it as \n). Jarvis checks a spec before it comes (server/jarvis/face.py).
+function K.pack(spec, path, out)
+  out = out or {}
+  local keys = {}
+  for k in pairs(spec) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  for _, k in ipairs(keys) do
+    local v, p = spec[k], path and path .. '.' .. tostring(k) or tostring(k)
+    if type(v) == 'table' then K.pack(v, p, out)
+    else out[#out + 1] = p .. '=' .. tostring(v):gsub('\\', '\\\\'):gsub('\n', '\\n') end
+  end
+  return path and out or table.concat(out, '\n')
+end
+function K.unpack(text)
+  if type(text) ~= 'string' or text == '' then return nil end
+  local spec = {}
+  for line in text:gmatch('[^\n]+') do
+    local path, v = line:match('^([^=]+)=(.*)$')
+    if path then
+      v = v:gsub('\\(.)', function(c) return c == 'n' and '\n' or c end)
+      local value = v == 'true' or (v ~= 'false' and (tonumber(v) or v))
+      if v == 'false' then value = false end
+      local t, keys = spec, {}
+      for k in path:gmatch('[^.]+') do keys[#keys + 1] = tonumber(k) or k end
+      for i = 1, #keys - 1 do
+        if type(t[keys[i]]) ~= 'table' then t[keys[i]] = {} end
+        t = t[keys[i]]
+      end
+      t[keys[#keys]] = value
+    end
+  end
+  return spec
+end
+
 return K

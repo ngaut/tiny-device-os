@@ -51,7 +51,10 @@ What Jarvis puts on the screen climbs a ladder, the cheapest step that fits firs
    `{log: key, text}` adds an entry stamped with the time (Jarvis's clock answer, then the badge's own
    count of the time since; `at: "HH:MM"` when the wearer said when), kept as `YYYY-MM-DD HH:MM text`
    lines, the newest 40 within 1000 bytes; `unlog` takes the newest off, and `key_today`, `key_total`
-   count them.
+   count them; `key_last` is the minutes since the newest (`{ago(key_last)}` shows "3 h").
+   A data app may have up to four more `pages` ({name: {title, rows}}) for what does not fit or is a
+   detail (a log's whole history, settings): a button's `{go: name}` opens one, `{go: back}` returns,
+   and its keys, logs and checklists are the app's own on every page.
    Home shows up to two lines above the face that Jarvis composes (`badge_home`): plain, or filled on the
    Mac from a data app the wearer let it read, again on coming back Home and at the day's change; the
    shell keeps them, so they show offline, and receiving them never wakes the screen.

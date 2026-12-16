@@ -90,10 +90,13 @@ API and limits: `badge_scripts/README.md`.
 
 ### Faces are apps
 
-Home shows the badge's built-in face (`facekit`), which reacts while Jarvis listens, thinks and
-speaks. A face of your own ("a Matrix-style face", "a happy TIDB face") is an app like any other:
-Jarvis writes it with `badge_program`, it is kept in Kept, and it can use `facekit` for an animated
-face with moods, blinking and the voice. There is no separate face-style system.
+Home shows Jarvis's own face (`facekit`), which reacts while Jarvis listens, thinks and speaks.
+Jarvis styles it itself with `badge_face` (`server/jarvis/face.py`): a facekit spec of colours, a
+background, eyes, a mouth, motion and how each mood looks, as data checked on the Mac and kept in the
+shell's store ("a calmer face", "pink eyes"; reset brings the built-in one back). A face of your own
+("a Matrix-style face", "a happy TIDB face") is an app like any other: Jarvis writes it with
+`badge_program`, it is kept in Kept, and it can use `facekit` for an animated face with moods,
+blinking and the voice.
 
 ## Standing instructions: everyday agents without code
 
@@ -116,6 +119,15 @@ disconnecting, its gestures, its apps' `send("<name>")` (`badge:<name>`) and eve
 instruction carried out are published there, with the last 100 kept in memory. Event-triggered
 standing instructions are its subscriber, and Jarvis's status note names the last few (never what an
 app sent with them).
+
+Jarvis also speaks first (`server/jarvis/initiative.py`): when the wearer picks the badge up after
+two hours unused (the shell's `back`) or shakes it with no instruction waiting for a shake, the model
+gets the moment as a turn of its own and decides whether anything is worth saying (the habits it
+noticed, an interview it heard of); with nothing, it answers `[quiet]` and the badge shows nothing.
+Code only gates the cost: never in the quiet hours or while anyone talks, three an hour at most and
+15 minutes apart (`[initiative] on = false` turns it off). In a wearer's own turn the model also
+judges whether they finished: words that break off mid-thought get `[wait]`, the badge listens on,
+and the rest joins them.
 
 It also has one memory, `memory.json` in the workspace (`server/jarvis/memory.py`, `server.memory_file`), in two
 namespaces. `user` holds facts about the wearer that Jarvis keeps with `memory_remember` /

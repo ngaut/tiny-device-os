@@ -2,13 +2,16 @@
 
 Publishers (all through publish(ctx, name, data)):
     "online" / "offline"        the badge's link to Jarvis (gateway.ws_badge)
+    "back"                      the wearer woke the badge after a long while unused ({"away_min"}; the
+                                shell's, scripts/install.handle)
     a gesture name              the badge's motion gestures, P.GESTURES (gateway.handle)
     "badge:<name>"              an app on the badge called send("<name>", data) (scripts/install.handle)
     "standing"                  a standing instruction was carried out ({"id", "why"}; standing._run)
 
 Subscribers (subscribe(fn)) are called at once, in the publisher's task, with (ctx, event); one
 that fails is logged and the rest still run, so a publisher (the badge's connection) never dies of
-one. Standing instructions are such a subscriber (standing._on_event, with their own rate limits).
+one. Standing instructions are such a subscriber (standing._on_event, with their own rate limits), and
+so is Jarvis speaking first (initiative._on_event: the model decides whether a moment is worth a word).
 Jarvis's live status reads the recent ones (status_line). The history is bounded (HISTORY events,
 each event's data cut to DATA_CHARS) and kept in memory only: it is what happened lately, not a log.
 """
@@ -90,7 +93,8 @@ def _ago(seconds):
 
 
 _PLAIN = re.compile(r"[A-Za-z0-9_]{1,40}")      # a name a program chose, shown only when it is a plain word
-_LINK = {"online": "the badge connected", "offline": "the badge disconnected"}
+_LINK = {"online": "the badge connected", "offline": "the badge disconnected",
+         "back": "the user picked up the badge after a while"}
 
 
 def _label(ev):

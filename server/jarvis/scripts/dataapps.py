@@ -95,8 +95,8 @@ async def tool(hv, args):
     except ValueError as e:
         return {"ok": False, "error": str(e)}
     result = await _install(hv, action, app, title, request, app_title if action == "change" else None)
-    fitted = [r["show"] for r in defn.get("rows") or () if r["k"] == "log"]
-    asked = [round(r.get("show", 3)) for r in app.get("rows") or () if isinstance(r, dict) and "log" in r]
+    fitted = [r["show"] for r in screens.all_rows(defn) if r["k"] == "log"]
+    asked = [round(r.get("show", 3)) for r in screens.all_rows(app) if "log" in r]
     if result.get("ok") and fitted != asked:
         result["note"] = f"the log shows its newest {', '.join(map(str, fitted))} (as many as fit the screen)"
     return result

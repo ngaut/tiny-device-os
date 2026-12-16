@@ -48,7 +48,7 @@ def unit():
     check("badge:<name> events", standing.trigger_from({"on": "badge:goal"}, t0) == {"on": "badge:goal"})
     check("the badge's gestures and its coming online are events",
           all(standing.trigger_from({"on": e}, t0) == {"on": e} for e in
-              ("online", "shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down")))
+              ("online", "back", "shake", "tilt_left", "tilt_right", "tip_forward", "tip_back", "face_down")))
     late = time.mktime((2026, 11, 30, 23, 30, 0, 0, 0, -1))
     early = time.mktime((2026, 11, 30, 6, 59, 0, 0, 0, -1))
     noon = time.mktime((2026, 11, 30, 12, 0, 0, 0, 0, -1))

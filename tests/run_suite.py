@@ -69,6 +69,8 @@ JOBS = [
     ("release_inputs", "quick", f"{PY} tests/test_release_inputs.py"),
     ("standing", "quick", f"{PY} tests/test_standing.py"),
     ("memory_events", "quick", f"{PY} -m unittest tests.test_memory_events"),
+    ("initiative", "quick", f"{PY} -m unittest tests.test_initiative"),     # speaking first; [wait] and [quiet]
+    ("face", "quick", f"{PY} -m unittest tests.test_face"),                 # badge_face: Jarvis's own face
     ("grants", "quick", f"{PY} tests/test_grants.py"),
     ("badge_tool", "quick", f"{PY} tests/test_badge_tool.py"),
     ("badge_cli", "quick", f"{USB} -m unittest tests.test_badge_cli"),      # scripts/badge.py's commands

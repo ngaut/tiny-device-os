@@ -42,5 +42,8 @@ error_phrase = "Sorry, something went wrong on my end."   # spoken to the user w
 [standing]                # standing instructions (README: everyday agents without code)
 quiet = ""                # e.g. "23:00-07:00": timed ones wait (skipped after 30 minutes)
 
+[initiative]              # Jarvis speaking first (server/jarvis/initiative.py)
+on = true                 # picking the badge up after 2 h, or an unclaimed shake: the model may say a word (a model turn each, 3 an hour at most)
+
 [scripts]                 # Lua scripts on the badge (badge_scripts/README.md)
 fetch = true              # their fetch(url): public web pages and APIs only, never this Mac or the LAN

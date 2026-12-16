@@ -512,12 +512,19 @@ def handle(sess, ctx, m):
             widgets.reshow(sess)
             from .. import home
             home.later(ctx, sess, "shell")
+            from .. import face
+            task = asyncio.create_task(face.on_shell(ctx, sess))     # (its face, if Jarvis restyled it)
+            ctx.setdefault("script_tasks", set()).add(task)
+            task.add_done_callback(ctx["script_tasks"].discard)
         else:
             log.info("badge: script event %s %s", ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
             d = ev["data"] if isinstance(ev["data"], dict) else {}
             if ev["name"] == "language":                                  # chosen in Settings, or online again
                 _language(ctx, sess, d)
+            if ev["name"] == "back" and isinstance(d.get("away_min"), (int, float)):   # the shell: woken after a while
+                from .. import events
+                events.publish(ctx, "back", {"away_min": int(d["away_min"])})
             if ev["name"] == "ask_answer" and sess.asking:                # the shell: a tap on badge_ask's options
                 sess.asking.tapped(d)
             if (ev["name"] == "widget_closed" and sess.asking and d.get("id") == sess.asking.widget_id

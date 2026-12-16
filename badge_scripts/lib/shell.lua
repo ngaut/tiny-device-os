@@ -92,12 +92,19 @@ local function rest(on)
   app_resting = on
   frame_rate(on and 0 or FPS_IDLE)
 end
-local function used(interaction)
+-- Woken by the wearer's hand (a touch, the key) after this long unused, the badge tells Jarvis
+-- (initiative.py): the model may have something worth saying as they pick it up.
+local BACK_MS = 2 * 3600 * 1000
+local function used(interaction, by_hand)
   if restoring_sleep and not interaction then return end
   if interaction then restoring_sleep=false end
   manual_standby=false
+  local away = now() - last_use
   last_use = now()
-  if resting then rest(false) end
+  if resting then
+    rest(false)
+    if by_hand and away >= BACK_MS then rt.send('back', {away_min = away // 60000}) end
+  end
 end
 
 local function talk(on)
@@ -115,9 +122,14 @@ local function talk(on)
 end
 
 -- ------------------------------------------------------------------ the face
--- Home's face: the built-in one. A face of the wearer's own is an app like any other (facekit is
--- there for apps too).
-local face = use('facekit').new {}
+-- Home's face: the built-in one, or as Jarvis restyled it (badge_face: a facekit spec, kept in the
+-- shell's store). A face of the wearer's own is an app like any other (facekit is there for apps too).
+local facekit = use 'facekit'
+local made_ok, made_face = pcall(facekit.new, facekit.unpack(store.get('face')) or {})
+local face = made_ok and made_face or facekit.new {}        -- (a kept face that fails: the built-in one)
+-- The face's canvas keeps its rev while the face would draw the same (face.still): the kernel then
+-- skips its drawing, most of a frame's cost on Home. A new face draws afresh (face_key nil).
+local face_rev, face_key = 0, nil
 
 -- The mood Jarvis gave its reply (shell_msg {mood}): shown while it speaks and SAID_MS after.
 local said, said_until, SAID_MS = nil, nil, 5000
@@ -199,6 +211,17 @@ rt.on('message',function(d)
     return
   end
   if type(d)=='table' and type(d.mood)=='string' then said, said_until = d.mood, nil return end
+  if type(d)=='table' and d.face~=nil and next(d)=='face' and next(d,'face')==nil then   -- badge_face
+    local spec = type(d.face)=='table' and d.face or nil
+    local ok, made = pcall(facekit.new, spec or {})
+    if ok then
+      face, face_key = made, nil
+      store.set('face', spec and facekit.pack(spec) or nil)
+      print('face: ' .. (spec and 'restyled by Jarvis' or 'the built-in one'))
+      redraw()
+    else print('face: refused: ' .. tostring(made)) end
+    return
+  end
   if type(d)=='table' and type(d.words)=='table' then   -- the system's words in the wearer's language
     local took = T.take(d.words)
     print(('words: %s %s'):format(tostring(d.words.lang), took and 'kept' or 'refused (not the language in use)'))
@@ -424,7 +447,7 @@ end
 
 rt.on('finger',function(state,x,y,at)
   local dark=resting or manual_standby
-  used(true)
+  used(true, true)
   -- The touch that wakes a dark screen only wakes it, as on a phone: nobody saw what it would press.
   -- Whatever the finger does while dark ends any press (one the screen went dark under never got its
   -- release, and a finger still down reaches here as its move).
@@ -495,7 +518,7 @@ rt.on('key', function(state, ms)
     if key.clicks == 0 then key.woke = resting end       -- (before used() wakes the screen)
     if key.gap then rt.cancel(key.gap) key.gap = nil end
   end
-  used(true)
+  used(true, true)
   if state == 'down' then
     key.talk_t = rt.after(TALK_MS, function()
       key.talk_t = nil
@@ -540,9 +563,6 @@ local function lively()
 end
 -- Home: the face (a canvas node, drawn again every frame it moves) and the lines under it.
 local frames = 0
--- The face's canvas keeps its rev while the face would draw the same (face.still): the kernel then
--- skips its drawing, most of a frame's cost on Home.
-local face_rev, face_key = 0, nil
 local function face_frame(dt,m)
   st.mood, st.phase, st.level, st.t, st.dt = m, phase, voice_level(), now(), dt or 33
   frames = frames + 1

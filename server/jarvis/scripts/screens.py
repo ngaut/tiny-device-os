@@ -145,7 +145,7 @@ def shapes_of(shapes):
 # What screen.lua evaluates, the same grammar: numbers and true/false, + - * / %, == != < <= > >=, and
 # or not, ( ), min max floor round abs, and the app's names.
 _TOKEN = re.compile(r"\s*(?:(\d+\.?\d*)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%<>(),]))")
-FUNCS = {"min", "max", "floor", "round", "abs", "clock"}
+FUNCS = {"min", "max", "floor", "round", "abs", "clock", "ago"}
 WORDS = {"and", "or", "not", "true", "false"}
 
 
@@ -266,8 +266,16 @@ def _clock(x):
     return "%d:%02d:%02d" % (s // 3600, s // 60 % 60, s % 60) if s >= 3600 else "%d:%02d" % (s // 60, s % 60)
 
 
+def _ago(m):
+    """Minutes as how long ago, short: "5 min", "3 h", "2 d"; "-" for none (a log's key_last of -1)."""
+    m = math.floor(m)
+    if m < 0:
+        return "-"
+    return f"{m} min" if m < 60 else f"{m // 60} h" if m < 1440 else f"{m // 1440} d"
+
+
 _FN = {"min": min, "max": max, "floor": math.floor, "abs": abs, "round": lambda x: math.floor(x + 0.5),
-       "clock": _clock}
+       "clock": _clock, "ago": _ago}
 
 
 def evaluate(src, state):
@@ -322,7 +330,7 @@ def state_of(app, data, today=None):
         if kept:                                     # (S.record: the day that ended joins the days kept)
             line = " ".join([data[".day"]] + [str(data.get(h, (app.get("state") or {}).get(h))).lower() for h in kept])
             data[".h"] = (str(data.get(".h") or "").strip() + "\n" + line).strip()
-        opened = {r.get("key") for r in app.get("rows") or () if isinstance(r, dict) and r.get("open") is True}
+        opened = {r.get("key") for r in all_rows(app) if r.get("open") is True}
         for name in app["daily"]:
             if name in opened and data.get(name) is not None:     # (an open list: its items stay, none done)
                 data[name] = "\n".join("-" + line[1:] for line in str(data[name]).split("\n") if line[1:])
@@ -338,7 +346,7 @@ def state_of(app, data, today=None):
                 st[name] = int(v) if re.fullmatch(r"-?\d+", str(v)) else float(v)
             except (TypeError, ValueError):
                 st[name] = first
-    for r in app.get("rows") or ():
+    for r in all_rows(app):
         if isinstance(r, dict) and "checks" in r and isinstance(r.get("key"), str) and r.get("open") is True:
             raw = data.get(r["key"])                   # ("+milk" done, "-eggs" to do; nothing saved: its seeds)
             marks = ([line[0] for line in str(raw).split("\n") if line[:1] in ("+", "-") and line[1:]]
@@ -355,8 +363,10 @@ def state_of(app, data, today=None):
             st.update({r["key"] + "_at": min(at, total), r["key"] + "_total": total, r["key"] + "_known": known,
                        r["key"] + "_done": at > total})
         if isinstance(r, dict) and isinstance(r.get("log"), str):     # ("YYYY-MM-DD HH:MM text" a line)
-            days = [line[:10] for line in str(data.get(r["log"]) or "").split("\n") if line.strip()]
+            lines = [line for line in str(data.get(r["log"]) or "").split("\n") if line.strip()]
+            days = [line[:10] for line in lines]
             st[r["log"] + "_today"], st[r["log"] + "_total"] = days.count(today), len(days)
+            st[r["log"] + "_last"] = _minutes_since(lines)
     for t in app.get("timers") or {}:
         st[t + "_running"] = False                  # (a timer waits while its app is closed)
     names = sorted(app.get("history") or {})
@@ -368,6 +378,17 @@ def state_of(app, data, today=None):
         if isinstance(st[h + "_yesterday"], float) and st[h + "_yesterday"].is_integer():
             st[h + "_yesterday"] = int(st[h + "_yesterday"])
     return st
+
+
+def _minutes_since(lines):
+    """A log's key_last: whole minutes since its newest stamped entry (its lines, oldest first), -1 for none."""
+    for line in reversed(lines):
+        try:
+            t = time.mktime(time.strptime(line[:16], "%Y-%m-%d %H:%M"))
+        except ValueError:
+            continue
+        return max(0, int((time.time() - t) // 60))
+    return -1
 
 
 def _decoded(v, first=None):
@@ -387,7 +408,7 @@ def runs(app, data, today=None):
     was not opened is a day its daily names stayed at their start. [{when, days, today}]."""
     today = today or time.strftime("%Y-%m-%d")
     history, state = app.get("history") or {}, app.get("state") or {}
-    whens = [r["dots"] for r in app.get("rows") or () if isinstance(r, dict) and isinstance(r.get("dots"), str)]
+    whens = [r["dots"] for r in all_rows(app) if isinstance(r.get("dots"), str)]
     if not history or not whens:
         return []
     names, kept = sorted(history), {}
@@ -427,8 +448,7 @@ def log_entries(app, data, most=6):
     """A data app's logs, for the status note: {"key (newest)": "12-14 09:29 coffee; ..."}, the newest
     `most` entries of each, oldest first (from the badge's data@: "YYYY-MM-DD HH:MM text" a line)."""
     out = {}
-    for key in dict.fromkeys(r["log"] for r in app.get("rows") or () if isinstance(r, dict)
-                             and isinstance(r.get("log"), str)):
+    for key in dict.fromkeys(r["log"] for r in all_rows(app) if isinstance(r.get("log"), str)):
         lines = [line[5:] if line[:1].isdigit() else line for line in str(data.get(key) or "").split("\n") if line.strip()]
         if lines:
             out[f"{key} (newest)"] = "; ".join(lines[-most:])
@@ -455,20 +475,35 @@ SOUNDS = ("tick", "ok", "win", "chime", "beep", "error", "lose", "alarm")
 NAME = re.compile(r"[a-z][a-z0-9_]{0,23}")
 
 
+PAGES = 4                           # pages a data app has besides its first
+BACK = "back"                       # {go: back}: to the app's first page
+
+
+def all_rows(app):
+    """Every row of a data app (as the model wrote it, or app_of's form): its first page's, then its other
+    pages' (pages: {name: {title, rows}})."""
+    pages = app.get("pages") if isinstance(app, dict) else None
+    rows = [r for r in (app.get("rows") or []) if isinstance(r, dict)] if isinstance(app, dict) else []
+    for page in (pages.values() if isinstance(pages, dict) else ()):
+        rows += [r for r in (page.get("rows") or []) if isinstance(r, dict)] if isinstance(page, dict) else []
+    return rows
+
+
 def derived(lists=(), decks=(), timers=(), histories=(), logs=()):
     """The names an app's expressions read beside its state (screen.lua's derive)."""
     return ({f"{k}_{x}" for k in lists for x in ("done", "total")}
             | {f"{k}_{x}" for k in decks for x in ("at", "total", "known", "done")}
             | {f"{t}_running" for t in timers} | {f"{h}_yesterday" for h in histories}
-            | {f"{k}_{x}" for k in logs for x in ("today", "total")})
+            | {f"{k}_{x}" for k in logs for x in ("today", "total", "last")})
 
 
 class _Rules:
     """What rows may hold: a screen's (no state), or a data app's (its names: what its expressions read)."""
 
-    def __init__(self, app=False, numbers=(), flags=(), lists=(), decks=(), timers=(), histories=(), logs=()):
+    def __init__(self, app=False, numbers=(), flags=(), lists=(), decks=(), timers=(), histories=(), logs=(), pages=()):
         self.app, self.numbers, self.flags, self.lists = app, set(numbers), set(flags), set(lists)
         self.decks, self.timers, self.histories, self.logs = set(decks), set(timers), set(histories), set(logs)
+        self.pages = set(pages)
 
     @property
     def names(self):
@@ -508,18 +543,18 @@ LOG_TEXT = 20                       # units in a log entry's text (one line besi
 
 def _ops(ops, what, rules):
     """A button's actions: add (by, min, max), set (to), toggle, reset, start, pause, clear_done, log
-    (text), unlog, sound."""
+    (text), unlog, sound, go (a page of the app, or back to its first)."""
     if not isinstance(ops, list) or not 1 <= len(ops) <= 8:
         raise ValueError(f"{what}: do is a list of 1 to 8 actions")
     out = []
     for j, op in enumerate(ops, 1):
         w = f"{what} action {j}"
-        verbs = [k for k in ("add", "set", "toggle", "reset", "start", "pause", "clear_done", "log", "unlog", "sound")
-                 if isinstance(op, dict) and k in op]
+        verbs = [k for k in ("add", "set", "toggle", "reset", "start", "pause", "clear_done", "log", "unlog", "sound",
+                             "go") if isinstance(op, dict) and k in op]
         if len(verbs) != 1:
             raise ValueError(f"{w} is one of {{add, by, min, max}}, {{set, to}}, {{toggle}}, {{reset: [names]}}, "
                              "{start: timer}, {pause: timer}, {clear_done: checklist}, {log: key, text}, "
-                             "{unlog: key}, {sound}")
+                             "{unlog: key}, {sound}, {go: page}")
         verb = verbs[0]
         extra = sorted(set(op) - {verb} - ({"by", "min", "max"} if verb == "add" else {"to"} if verb == "set"
                                            else {"text"} if verb == "log" else set()))
@@ -556,6 +591,10 @@ def _ops(ops, what, rules):
                 raise ValueError(f"{w}: {verb} names a log row's key ({', '.join(sorted(rules.logs)) or 'the app has none'})")
             if op.get("text") is not None:
                 d["text"] = rules.live(op["text"], f"{w} text", LOG_TEXT)
+        elif verb == "go":
+            if v != BACK and v not in rules.pages:
+                raise ValueError(f"{w}: go names one of the app's pages ({', '.join(sorted(rules.pages)) or 'it has none'}) "
+                                 f"or {BACK} (its first page)")
         elif verb in ("start", "pause"):
             if v not in rules.timers:
                 raise ValueError(f"{w}: {verb} names a timer ({', '.join(sorted(rules.timers)) or 'the app has none'})")
@@ -780,7 +819,7 @@ def voice_ops(app, ops):
     a log's {log: key, text, at: "HH:MM"} and {unlog: key, text}, the text the wearer's own words.
     Raises ValueError saying what to fix."""
     state = app.get("state") or {}
-    rows = [r for r in app.get("rows") or [] if isinstance(r, dict)]
+    rows = all_rows(app)
     items = {r.get("key"): [str(x) for x in r["checks"]] for r in rows if isinstance(r.get("checks"), list)}
     opened = {r.get("key") for r in rows if isinstance(r.get("checks"), list) and r.get("open") is True}
     decks = [r.get("key") for r in rows if "cards" in r]
@@ -832,6 +871,8 @@ def voice_ops(app, ops):
             if extra or not isinstance(op.get("to", True), bool):
                 raise ValueError(f"{w} is {{check, item, to}}: to is true (done, the default) or false")
             out.append({"check": key, "item": op["item"], "to": op.get("to", True)})
+        elif isinstance(op, dict) and "go" in op:
+            raise ValueError(f"action {j}: go is the wearer's (a button's), not something they did")
         else:
             out += _ops([op], f"action {j}", rules)
     return out
@@ -841,7 +882,7 @@ def app_of(args):
     """A data app's definition, checked and normalized (raises ValueError saying what to change)."""
     if not isinstance(args, dict):
         raise ValueError("an app is an object: {title, state, daily, rows} or {title, picture}")
-    a = _head(args, {"state", "daily", "timers", "history"})
+    a = _head(args, {"state", "daily", "timers", "history", "pages"})
     state = args.get("state") or {}
     if not isinstance(state, dict) or len(state) > 16:
         raise ValueError("state is an object of up to 16 names, each a number or true/false: {\"count\": 0}")
@@ -853,8 +894,17 @@ def app_of(args):
     rows = args.get("rows") if "picture" not in a else []
     if "picture" not in a and (not isinstance(rows, list) or not 1 <= len(rows) <= APP_ROWS):
         raise ValueError(f"rows is a list of 1 to {APP_ROWS} rows")
+    pages = args.get("pages") or {}
+    if pages and "picture" in a:
+        raise ValueError("a drawing has no pages")
+    if (not isinstance(pages, dict) or len(pages) > PAGES
+            or any(not isinstance(n, str) or not NAME.fullmatch(n) or n == BACK for n in pages)
+            or any(not isinstance(p, dict) or set(p) - {"title", "rows"} or not isinstance(p.get("rows"), list)
+                   or not 1 <= len(p["rows"]) <= APP_ROWS for p in pages.values())):
+        raise ValueError(f"pages: {{name: {{title, rows}}}}, up to {PAGES} pages besides the first, each 1 to "
+                         f"{APP_ROWS} rows; a button's {{go: name}} opens one, {{go: {BACK}}} returns")
     lists, decks, logs = [], [], []
-    for i, r in enumerate(rows, 1):
+    for i, r in enumerate(rows + [r for p in pages.values() for r in p["rows"]], 1):
         kind = next((k for k in ("checks", "cards", "log") if isinstance(r, dict) and k in r), None)
         if kind == "log":                            # (its key is the row's value: two rows may show one log)
             key = r["log"]
@@ -881,7 +931,7 @@ def app_of(args):
         raise ValueError("history: {name: days}: names in state to keep day by day, 1 to 31 days each (a chart or "
                          "dots row then shows them; name_yesterday reads the last day)")
     rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], lists, decks, timers, history,
-                   logs)
+                   logs, pages)
     clash = derived(lists, decks, timers, history, logs) & set(state)
     if clash:
         raise ValueError(f"state: {', '.join(sorted(clash))} is a checklist's, deck's, timer's or log's own name")
@@ -904,10 +954,34 @@ def app_of(args):
         a["daily"] = list(daily)
     if "picture" in a:
         return a
+    a["rows"] = _page_rows(rows, "title" in a, lists, rules, "")
+    if pages:
+        a["pages"] = {}
+        for name, p in pages.items():
+            page = {"title": rules.live(p["title"], f"page {name} title", 22)} if p.get("title") is not None else {}
+            page["rows"] = _page_rows(p["rows"], "title" in page, lists, rules, f"page {name}: ")
+            if not any(op.get("go") == BACK for r in page["rows"] if r["k"] == "buttons"
+                       for b in r["items"] for op in b["do"]):
+                raise ValueError(f"page {name}: it needs a button that goes back ({{go: {BACK}}}), in the user's words")
+            a["pages"][name] = page
+        unused = sorted(set(pages) - {op.get("go") for r in all_rows(a) if r["k"] == "buttons"
+                                      for b in r["items"] for op in b["do"]})
+        if unused:
+            raise ValueError(f"no button opens page {', '.join(unused)}: add one ({{go: name}}) or leave it out")
+    kept = sum(len(n) + 12 for n in state) + sum(sum(len(x.encode()) + 1 for x in r["items"]) + len(r["key"]) + 3
+                                                 for r in all_rows(a) if r["k"] == "checks") \
+        + max(history.values(), default=0) * (11 + 12 * len(history)) + sum(LOG_BYTES + len(k) + 3 for k in logs)
+    if kept > 3500:
+        raise ValueError(f"its state is too big to keep on the badge ({kept} of 3500 bytes): fewer or shorter items")
+    return a
+
+
+def _page_rows(rows, titled, lists, rules, where):
+    """One page's rows, checked, and that they fit it (where: which page, for the error)."""
     # Its height: every row always shown, and the tallest group of rows shown under one condition (rows
     # under different conditions stand in for each other; a deck's cards show only until it is done).
     # One screen, unless a checklist pages it (a long list pages itself).
-    out, used, groups = [], (22 + GAP if "title" in a else 0), {}
+    out, used, groups = [], (22 + GAP if titled else 0), {}
     for i, r in enumerate(rows, 1):
         row, h = row_of(r, i, rules)
         out.append(row)
@@ -924,15 +998,10 @@ def app_of(args):
             row["show"] -= cut
             used -= cut * 22
     if used > room:
-        raise ValueError(f"too much for one screen (about {used} px of {room}): leave rows out or make them "
-                         "shorter (a ring takes 84 px, a big value 56, buttons or two choices 44, a text line 22)")
-    kept = sum(len(n) + 12 for n in state) + sum(sum(len(x.encode()) + 1 for x in r["items"]) + len(r["key"]) + 3
-                                                 for r in out if r["k"] == "checks") \
-        + max(history.values(), default=0) * (11 + 12 * len(history)) + sum(LOG_BYTES + len(k) + 3 for k in logs)
-    if kept > 3500:
-        raise ValueError(f"its state is too big to keep on the badge ({kept} of 3500 bytes): fewer or shorter items")
-    a["rows"] = out
-    return a
+        raise ValueError(f"{where}too much for one screen (about {used} px of {room}): leave rows out, make them "
+                         "shorter (a ring takes 84 px, a big value 56, buttons or two choices 44, a text line 22) "
+                         "or put some on a page of their own (pages)")
+    return out
 
 
 def countdown(s):
