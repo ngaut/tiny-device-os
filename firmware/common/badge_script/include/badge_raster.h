@@ -14,10 +14,16 @@ static inline uint16_t badge_blend565(uint16_t fg, uint16_t bg, unsigned a)
     return (uint16_t)(m | m >> 16);
 }
 
-/* Paint *p with color at coverage a / 32: all of it, none, or a blend. */
+/* #ff00ff: where the shell's layer lets the app below show through (lua_runtime.c composes by it). An
+   edge never blends with it: the blend is a near-magenta that is not the key, a fringe over the app. */
+#define BADGE_KEY565 0xF81Fu
+
+/* Paint *p with color at coverage a / 32: all of it, none, or a blend; over the key, all of it from
+   half covered, else none (the app shows there). */
 static inline void badge_cover(uint16_t *p, uint16_t color, unsigned a)
 {
     if (a >= 32) *p = color;
+    else if (*p == BADGE_KEY565) { if (a >= 16) *p = color; }
     else if (a) *p = badge_blend565(color, *p, a);
 }
 

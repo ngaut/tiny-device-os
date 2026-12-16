@@ -25,6 +25,7 @@ class Text(unittest.TestCase):
             exe=Path(tmp)/'text'
             subprocess.run(['cc','-O1','-g','-Wall','-Wextra','-Wno-unused-parameter',
                             '-fsanitize=address,undefined','-I'+str(FONT.parent),
+                    '-I'+str(ROOT/'firmware/common/badge_script/include'),       # (badge_raster.h: the key colour)
                             str(ROOT/'firmware/ear-voice/tests/host/test_text.c'),
                             *[str(FONT/(name+'.c')) for name in ('badge_zh16','si_yuan_black_icon_16','lv_font_montserrat_32')],
                             '-o',str(exe)],check=True)

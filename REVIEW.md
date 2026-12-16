@@ -769,6 +769,15 @@ Each rounded corner is defined once: tile icons take the shell's radius (`ui.ico
 masked with `raster_round_cover`, `C.box` is round by default and `C.rect` square. The check refuses
 a square rect over a rounded rect's corner (`ux-corner`) unless it is over its own colour.
 
+
+### gfx-14
+- paths: `firmware/common/badge_script/include/badge_raster.h`, `firmware/ear-voice/main/text.c`, `firmware/ear-voice/main/lua_runtime.c`
+- tests: `firmware/ear-voice/tests/host/test_raster.c`
+
+Over the shell layer's see-through key (`BADGE_KEY565`, #ff00ff), an edge or a glyph's soft edge is
+the colour or the key, never a blend with it: the blend is a near-magenta the composer cannot tell
+from a colour, a fringe around shell pills and text over an app. Check a caption over an app with
+`badge.py screen`: no pixel near magenta.
 ## text: fonts and glyphs
 
 ### text-1

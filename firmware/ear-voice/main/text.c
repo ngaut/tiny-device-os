@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "fonts/lvgl.h"
+#include "badge_raster.h"
 
 LV_FONT_DECLARE(si_yuan_black_icon_16);    /* ASCII and ~180 characters */
 LV_FONT_DECLARE(badge_zh16);               /* Unicode cmap of Noto Sans CJK (tools/gen_zh16.py) */
@@ -117,7 +118,9 @@ static inline void plot(const target_t *t, int px, int py, uint16_t c, unsigned 
 {
     if (!a || px < t->x0 || py < t->y0 || px >= t->x1 || py >= t->y1) return;
     uint16_t *p = t->fb + py * t->stride + px;
-    *p = a >= 255 ? c : blend565(*p, c, a);
+    if (a >= 255) *p = c;
+    else if (*p == BADGE_KEY565) { if (a >= 128) *p = c; }   /* (over the shell's see-through key: no fringe) */
+    else *p = blend565(*p, c, a);
 }
 
 /* Bilinear samples of glyph g scaled by k: row r, columns q0 .. q0+n-1 of its alpha map (0..255).

@@ -43,6 +43,7 @@ class Labels:
                 "-fPIC",
                 "-ffp-contract=off",
                 "-O1",
+                f"-I{MAIN.parents[1] / 'common' / 'badge_script' / 'include'}",   # (badge_raster.h: the key colour)
                 str(MAIN / "text.c"),
                 *map(str, sorted((MAIN / "fonts").glob("*.c"))),
                 "-lm",

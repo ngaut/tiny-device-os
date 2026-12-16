@@ -38,7 +38,7 @@
 #define SHELL_CALL_BASE KABI_LIMIT_SHELL_CALL_BASE   /* the shell's requests to Jarvis: ids apart from the app's */
 #define SQ 360                          /* a layer: the whole round screen */
 #define SQ_AT 60                        /* where the 240 x 240 square in the middle starts */
-#define KEY_565 0xf81f                  /* #ff00ff: where the shell's layer lets the app show through */
+#define KEY_565 BADGE_KEY565            /* #ff00ff: where the shell's layer lets the app show through */
 
 enum { SHELL, APP, N_VM };
 typedef struct {

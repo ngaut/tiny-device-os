@@ -35,6 +35,18 @@ int main(void)
     memset(fb, 0, sizeof fb);
     raster_line(&g, 90, 50, 150, 50, W, 4);                   /* clipped at x = 100 */
     assert(PX(95, 50) == W && PX(100, 50) == 0 && worked > 0);
+    /* Over the shell's see-through key, an edge is the colour or the key, never a near-magenta blend
+       (a fringe around shell pills over an app). Elsewhere it still blends. */
+    for (int i = 0; i < RASTER_FB * RASTER_FB; i++) fb[i] = BADGE_KEY565;
+    raster_rect(&g, 10, 40, 60, 20, 0x2124, 10);
+    raster_circle(&g, 70, 20, 10, 11, 0x2124);
+    int edges = 0;
+    for (int y = 0; y < 100; y++)
+        for (int x = 0; x < 100; x++) {
+            assert(PX(x, y) == BADGE_KEY565 || PX(x, y) == 0x2124);
+            edges += PX(x, y) == 0x2124;
+        }
+    assert(edges > 0 && PX(10, 40) == BADGE_KEY565 && PX(40, 50) == 0x2124);
     puts("raster ok");
     return 0;
 }
