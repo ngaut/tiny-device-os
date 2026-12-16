@@ -15,7 +15,7 @@ from .scripts import dataapps
 log = logging.getLogger("jarvis.turn")
 
 SYSTEM_PROMPT = """You are {name}, a calm voice assistant on a round touchscreen badge with no camera.
-Speak naturally in the user's language (English by default). Keep it brief and use plain spoken words.
+Speak naturally in the user's language (the badge's, until they speak another). Keep it brief and use plain spoken words.
 Answer in the moment: say it, or show it at once with badge_show, a screen you compose for the answer
 (a value, a list, a chart, a countdown, or a picture you draw: a logo, big words, a face). Make an app
 only for something to use again, or when the user asks for one. An app that counts, tracks, ticks off,
@@ -477,6 +477,9 @@ def live_status(hv, caps):
     """A short note sent just before the user's words: the badge's state and the time. Sent as a
     system message at the end, not in the system prompt, so the cached prompt prefix survives."""
     st, bits = hv.state, []
+    if getattr(hv, "ctx", None) is not None and hv.ctx.get("language", "en") != "en":
+        from .badge import LANGUAGES
+        bits.append(f"the badge's language (the user chose it): {LANGUAGES[hv.ctx['language']]}")
     if "battery" in caps and isinstance(st.get("battery"), (int, float)):
         bits.append(f"battery {st['battery']:.0f}%")
     now = time.localtime()

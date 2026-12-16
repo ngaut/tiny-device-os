@@ -5,6 +5,7 @@
 local rt = ...
 local G = use 'gestures'
 local C = use 'chrome'
+local T=use 'lang'                       -- the words drawn here, in the wearer's language
 local ui = use 'ui'
 local library = use 'library'                    -- the wearer's apps (apps.lua draws them)
 local prefs = use 'prefs'                        -- the wearer's settings: back in the kernel now
@@ -216,7 +217,7 @@ rt.on('navigation',function()
   apps.close()
   settings.close()
   wifi.close()
-  captions.say('Home',DIM,1500)
+  captions.say(T'Home',DIM,1500)
   redraw()
 end)
 
@@ -240,10 +241,11 @@ rt.on('link', function(state, why)
   if state~='online' and widgets.asking() then widgets.cancel('offline') end
   if (library.active() or 0)>0 then captions.drop()
   elseif state == 'online' then
-    captions.say(rt.sys('wake_word') and 'Say "Jarvis"' or route..' connected', CYAN, 4000)
+    captions.say(T(rt.sys('wake_word') and 'Say "Jarvis"' or route..' connected'), CYAN, 4000)
   else
-    captions.say(stage,state=='offline' and RED or AMBER,nil,true)
+    captions.say(T(stage),state=='offline' and RED or AMBER,nil,true)
   end
+  if state == 'online' then rt.send('language', {lang = T.code()}) end   -- (a Jarvis started since learns it)
   if state ~= 'online' then phase='idle' talk(false) end
 end)
 
@@ -257,7 +259,7 @@ rt.on('voice_wake',function(online)
   heard,retry_until='',nil
   if online then
     phase='listening' frame_rate(FPS_VOICE)
-    captions.say('Listening',DIM,3000)
+    captions.say(T'Listening',DIM,3000)
   else
     interrupted,retry_until=false,now()+7000
   end
@@ -267,7 +269,7 @@ end)
 
 -- After a reply that waits for an answer the badge listens a few seconds without the name (wake_follow.h): say so.
 rt.on('voice_follow',function(open)
-  if open and phase=='idle' and link=='online' then used() captions.say('Go on', DIM, 5000)
+  if open and phase=='idle' and link=='online' then used() captions.say(T'Go on', DIM, 5000)
   elseif not open and phase=='idle' then captions.fade(600) end
   redraw()
 end)
@@ -280,8 +282,8 @@ rt.on('phase', function(p)
   if link ~= 'online' then return end
   if p ~= 'idle' and p ~= 'speaking' then said = nil end              -- (a new turn: its own face)
   if p == 'idle' and said then said_until = now() + SAID_MS end
-  if p == 'listening' then heard,retry_until='',nil captions.say('Listening', DIM)
-  elseif p == 'thinking' then captions.say(heard ~= '' and heard or 'Thinking', DIM, 6000)
+  if p == 'listening' then heard,retry_until='',nil captions.say(T'Listening', DIM)
+  elseif p == 'thinking' then captions.say(heard ~= '' and heard or T'Thinking', DIM, 6000)
   elseif p == 'idle' then
     captions.fade(1500)
     widgets.idle()
@@ -620,4 +622,4 @@ do                                               -- a hotspot left on by the she
   if type(s) == 'table' and s.setup then wifi.phone() end
 end
 
-rt.send('shell_started', {})                        -- Jarvis puts back the widget it showed
+rt.send('shell_started', {lang = T.code()})          -- Jarvis puts back the widget it showed; speaks the language

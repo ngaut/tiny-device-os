@@ -2,6 +2,7 @@
 -- was heard, what Jarvis says), an app's show() line and a widget's line. shell.lua decides when;
 -- these add chrome's nodes to the screen it builds.
 local C=use 'chrome'
+local T=use 'lang'                       -- the words drawn here, in the wearer's language
 local Z=C.zones
 local K={}
 local caption, line                    -- {text, rgb, until, status}; the app's show() line
@@ -28,8 +29,8 @@ function K.face(stage)
   K.tick()
   if caption and caption.status then
     C.rect(4,165,232,48,C.bg)
-    C.label(120,170,stage,caption.rgb,16,224)
-    C.label(120,191,'Swipe down for controls',C.dim,16,224)
+    C.label(120,170,T(stage),caption.rgb,16,224)
+    C.label(120,191,T'Swipe down for controls',C.dim,16,224)
   elseif caption then
     local lines=C.lines(caption.text,16,224,2)
     for i,l in ipairs(lines) do C.label(120,212-(#lines-i)*20,l,caption.rgb,16,236) end

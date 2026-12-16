@@ -4,6 +4,7 @@
 -- may make are the shell's input policy over the targets last shown.
 local _, rt = ...
 local ui = use 'ui'
+local W = use 'lang'                       -- the words drawn here (titles, rows, buttons) are said in it
 local C = {}
 for k, v in pairs(ui.colors) do C[k] = v end
 C.zones = ui.zones
@@ -77,14 +78,14 @@ function C.pill(id, x, y, w, h, text, color, bg, pad, size)
   if color == C.accent and not bg then color, bg = C.bg, C.accent end
   bg = bg or (color == C.danger and C.rose or C.surface)
   if bright(bg) and bright(color or C.ink) then color = C.bg end
-  put(ui.button{id = id, x = x + origin, y = y + origin, w = w, h = h, label = text, color = color or C.ink, bg = bg,
+  put(ui.button{id = id, x = x + origin, y = y + origin, w = w, h = h, label = W(text), color = color or C.ink, bg = bg,
     pad = pad, size = size or 20})
 end
 function C.control(id, x, y, w, h, label, color, bg, pad) C.pill(id, x, y, w, h, label, color, bg, pad, 16) end
 -- A text button: its label alone, the same box for layout and touch.
 function C.text_action(id, x, y, w, h, text, color, pad, size)
   size = size or 18
-  local t, px = ui.readout(tostring(text or ''), size, w - 6, 14)
+  local t, px = ui.readout(tostring(W(text) or ''), size, w - 6, 14)
   C.target(x, y, w, h, id, pad)
   C.label(x + w // 2, y + (h - px) // 2, t, color or C.accent, px)
 end
@@ -97,21 +98,22 @@ function C.tick(x, y, color)
   C.line(x - 2, y + 4, x + 7, y - 5, color, 3)
 end
 
--- A row of a list: its label, a chevron when it opens something, a rule under it.
-function C.row(id, y, text, last)
-  C.target(0, y, 240, 49, id, {left = 8, right = 8})
-  C.label(16, y + 13, text, id and C.ink or C.dim, 22, 191, 'left')
-  if id then C.chevron(222, y + 24, 1, C.dim) end
-  if not last then C.rect(20, y + 48, 200, 1, C.edge) end
+-- A row of a list: its label, a chevron when it opens something, a rule under it; h: its height (49).
+function C.row(id, y, text, last, h)
+  h = h or 49
+  C.target(0, y, 240, h, id, {left = 8, right = 8})
+  C.label(16, y + (h - 23) // 2, W(text), id and C.ink or C.dim, 22, 191, 'left')
+  if id then C.chevron(222, y + h // 2, 1, C.dim) end
+  if not last then C.rect(20, y + h - 1, 200, 1, C.edge) end
 end
 -- The label and the switch share one target; position and words both say the state.
 function C.toggle(id, y, text, on)
   C.target(0, y, 240, 49, id, {left = 8, right = 8})
-  C.label(7, y + 13, text, id and C.ink or C.dim, 22, 143, 'left')
+  C.label(7, y + 13, W(text), id and C.ink or C.dim, 22, 143, 'left')
   local ink = on and C.bg or C.ink
   C.box(156, y + 7, 78, 35, on and C.accent or C.surface, 17)
   C.circle(on and 216 or 174, y + 24, 11, ink, true)
-  C.label(on and 182 or 208, y + 16, on and 'On' or 'Off', ink, 16)
+  C.label(on and 182 or 208, y + 16, W(on and 'On' or 'Off'), ink, 16)
 end
 -- A segmented switch: one track, the whole width of each segment tappable.
 function C.segments(x, y, w, h, items, selected, pad)
@@ -128,7 +130,7 @@ function C.page(rows) rows.x, rows.y = origin, origin put(rows) end
 
 -- The shell's navigation and rim labels: they reach into the gesture strips and the round screen.
 function C.back(id, text)
-  local title = C.fit(text, 20, 176)
+  local title = C.fit(W(text), 20, 176)
   local w = gfx.measure(title, 20)
   C.target(0, -33, 240, 58, id)
   C.chevron(110 - w // 2, 9, -1, C.accent)
@@ -142,7 +144,7 @@ end
 function C.header(top)
   C.wide(true)
   C.rect(82, 25, 196, 26, C.bg)
-  C.label(180, 28, top, C.dim, 16, 184)
+  C.label(180, 28, W(top), C.dim, 16, 184)
   C.wide(false)
 end
 function C.ring(top, bottom, grip_top)
@@ -150,7 +152,7 @@ function C.ring(top, bottom, grip_top)
   C.wide(true)
   if bottom then
     C.rect(82, 309, 196, 25, C.bg)
-    C.label(180, 311, bottom, C.dim, 16, 184)
+    C.label(180, 311, W(bottom), C.dim, 16, 184)
   end
   C.box(157, grip_top and 17 or 338, 46, 4, C.edge, 2)
   C.wide(false)
@@ -161,7 +163,7 @@ function C.indicator(text, color)
   local Z = C.zones
   C.wide(true)
   C.box(Z.pill_x, Z.pill_y, Z.pill_w, Z.pill_h, color or (text == 'Mic on' and C.danger or C.warn), Z.pill_h // 2)
-  C.label(Z.pill_x + Z.pill_w // 2, Z.pill_y + 2, text, C.bg, 14, Z.pill_w - 6)
+  C.label(Z.pill_x + Z.pill_w // 2, Z.pill_y + 2, W(text), C.bg, 14, Z.pill_w - 6)
   C.wide(false)
 end
 
@@ -262,11 +264,11 @@ end
 
 -- Work under way: a bar that fills (done of count) or slides while there is no count.
 function C.progress(title, done, count)
-  C.label(120, 72, title, C.ink, 22, 234)
+  C.label(120, 72, W(title), C.ink, 22, 234)
   C.box(30, 121, 180, 6, C.surface, 3)
   if count then
     if done > 0 then C.box(30, 121, math.max(6, 180 * done // count), 6, C.accent, 3) end
-    C.label(120, 148, done .. ' of ' .. count, C.dim)
+    C.label(120, 148, W(done .. ' of ' .. count), C.dim)
   else C.box(30 + math.abs(now() // 7 % 260 - 130), 121, 50, 6, C.accent, 3) end
 end
 

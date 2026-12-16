@@ -1,6 +1,7 @@
 -- apps: the screens of Kept, the Inbox and Trash. What the folders are and which moves are allowed is
 -- library.lua's; tile icons are the firmware's pictures (image nodes), drawn as the sandbox makes them.
 local C,keyboard,ui,lib=use 'chrome',use 'keyboard',use 'ui',use 'library'
+local T=use 'lang'                       -- the words drawn here, in the wearer's language
 local A={}
 local tabs={'Inbox','Kept','Trash'}
 local screen,folder,idx,page,pages,revision,notice,editor
@@ -106,12 +107,12 @@ local function grid_page()
   if folder==1 and #tiles>0 then
     C.ring(nil,nil,true)
     C.wide(true)
-    C.label(159,28,editing and (total..' selected') or ((notice or 'Tap to run')..position),C.dim,16,127)
+    C.label(159,28,editing and T(total..' selected') or (T(notice or 'Tap to run')..position),C.dim,16,127)
     C.wide(false)
     C.text_action(editing and 'done_edit' or 'edit',148,-40,71,36,editing and 'Done' or 'Edit',C.accent,nil,16)
   elseif total==0 then
     local action=notice or (#tiles==0 and 'Apps' or 'Tap to select')
-    C.ring(action..position,nil,true)
+    C.ring(T(action)..position,nil,true)
   else C.ring(nil,nil,true) end
   C.tiles(tabs,folder,inbox_count)
   for slot=0,5 do
@@ -120,9 +121,9 @@ local function grid_page()
   end
   if #tiles==0 then
     C.symbol(82,'apps')
-    C.label(120,118,({'Inbox empty','No kept apps','Trash is empty'})[folder+1],C.ink,25)
+    C.label(120,118,T(({'Inbox empty','No kept apps','Trash is empty'})[folder+1]),C.ink,25)
     if folder==1 then C.control('tab1',45,156,150,37,'Open Inbox',C.accent)
-    else C.label(120,153,'Choose another folder',C.dim) end
+    else C.label(120,153,T'Choose another folder',C.dim) end
   end
   if undo then
     C.footer('undo',44,207,152,36,'Undo move',C.accent,6,6)
@@ -219,7 +220,7 @@ local function details()
   local status=notice or (update and 'Update ready') or (running and 'Running') or (paused and 'Startup paused')
   local name=labels[idx].name
   C.label(120,status and 36 or 49,name,C.ink,28,238)
-  if status then C.label(120,70,status,C.warn,18,234) end
+  if status then C.label(120,70,T(status),C.warn,18,234) end
   local main=folder==0 and 'Keep' or folder==2 and 'Restore' or
              update and 'Apply & open' or running and 'Resume' or paused and 'Retry' or 'Run'
   C.pill(folder==1 and 'run' or 'keep',20,104,200,48,main,C.accent,nil,6,24)
@@ -254,7 +255,7 @@ local function info()
     C.label(120,94+(i-1)*22,line,C.ink,16,238)
   end
   local hash=lib.id(idx)
-  C.label(120,187,'App '..idx..(type(hash)=='string' and ('  '..hash:sub(1,8)) or ''),C.dim,18)
+  C.label(120,187,T('App '..idx)..(type(hash)=='string' and ('  '..hash:sub(1,8)) or ''),C.dim,18)
 end
 -- Extend toward the rim only. Each target covers the visible button and
 -- a margin for off-center contacts, leaving an 8px inactive center gap.
@@ -268,16 +269,16 @@ local function dialog()
   local left=#job.ids-job.done
   local failed=screen=='failed'
   if screen=='outcome' then
-    C.label(120,45,'Apps updated',C.ink,24)
-    C.label(120,90,result_text(),C.accent,20,234)
-    C.label(120,124,left>0 and 'Review remaining apps' or 'Complete',C.dim,16,232)
+    C.label(120,45,T'Apps updated',C.ink,24)
+    C.label(120,90,T(result_text()),C.accent,20,234)
+    C.label(120,124,T(left>0 and 'Review remaining apps' or 'Complete'),C.dim,16,232)
     C.control('grid',50,184,140,44,left>0 and 'Review apps' or 'Done',C.accent)
     return
   end
   if screen=='removed' then
     C.symbol(36,'ok')
-    C.label(120,69,'Moved to Trash',C.ink,25)
-    C.label(120,102,#job.ids==1 and labels[job.ids[1]].short or #job.ids..' apps')
+    C.label(120,69,T'Moved to Trash',C.ink,25)
+    C.label(120,102,#job.ids==1 and labels[job.ids[1]].short or T(#job.ids..' apps'))
     dialog_button('grid',0,132,84,'Done',C.accent)
     dialog_button('view',124,132,84,'View Trash')
     return
@@ -285,20 +286,20 @@ local function dialog()
   local noun=left..(left==1 and ' app' or ' apps')
   if failed then
     local title=job.single and 14 or 45
-    C.label(120,title,'Action failed',C.ink,25)
-    C.label(120,title+34,result_text(),C.dim,16,232)
+    C.label(120,title,T'Action failed',C.ink,25)
+    C.label(120,title+34,T(result_text()),C.dim,16,232)
   elseif empty then
-    C.label(120,18,'Empty Trash?',C.ink,25)
-    C.label(120,54,noun..' to delete')
-    C.label(120,78,'Cannot restore on badge',C.warn)
-    C.label(120,99,'Badge copies only',C.dim)
+    C.label(120,18,T'Empty Trash?',C.ink,25)
+    C.label(120,54,T(noun..' to delete'))
+    C.label(120,78,T'Cannot restore on badge',C.warn)
+    C.label(120,99,T'Badge copies only',C.dim)
   elseif job.single then
     C.label(120,12,labels[job.ids[1]].name,C.dim,20,232)
-    C.label(120,44,job.op=='stop_trash' and 'Stop this app?' or 'Move to Trash?',C.ink,26,238)
-    C.label(120,177,'Restore later from Trash',C.dim,18,236)
+    C.label(120,44,T(job.op=='stop_trash' and 'Stop this app?' or 'Move to Trash?'),C.ink,26,238)
+    C.label(120,177,T'Restore later from Trash',C.dim,18,236)
   else
-    C.label(120,54,'Remove '..noun..'?',C.ink,25,238)
-    C.label(120,88,job.stops and 'Running app will stop' or 'Restore later from Trash',C.dim)
+    C.label(120,54,T('Remove '..noun..'?'),C.ink,25,238)
+    C.label(120,88,T(job.stops and 'Running app will stop' or 'Restore later from Trash'),C.dim)
   end
   -- Stop the touch areas above the previous Remove row (details 161,
   -- grid 206) so a repeated tap cannot confirm.

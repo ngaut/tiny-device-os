@@ -3,6 +3,17 @@
 The context and connection belong to the badge receiving the tool call."""
 
 
+# The languages the badge's system UI speaks (badge_scripts/lib/lang.lua's codes), as the model is told.
+LANGUAGES = {"en": "English", "zh": "Chinese (简体中文)"}
+
+
+def set_language(ctx, sess, code):
+    """The language the wearer chose in the badge's Settings (the shell says it as it starts and on
+    coming online): kept for this badge's workspace."""
+    if code in LANGUAGES:
+        ctx["language"] = code
+
+
 class Badge:
     def __init__(self, ctx, sess):
         self.ctx = ctx
@@ -15,6 +26,11 @@ class Badge:
         if getattr(self.sess, "script_hash", None) is not None:
             out.add("script")                          # it runs Lua scripts (scripts.program)
         return out
+
+    @property
+    def language(self):
+        """The badge's language as the model is told ("English", "Chinese (简体中文)")."""
+        return LANGUAGES[self.ctx.get("language") or "en"]
 
     @property
     def state(self):

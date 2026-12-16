@@ -1,4 +1,5 @@
 local C=use 'chrome'
+local T=use 'lang'                       -- the words drawn here, in the wearer's language
 local K={}
 local MODES = {
   {name = 'abc', next = 'ABC', keys = {'abc', 'def', 'ghi', 'jkl', 'mno', 'pqrs', 'tuv', 'wxyz', ' .-_'}},
@@ -11,7 +12,7 @@ local MODES = {
 -- Field values can be passwords. Measure here without retaining them in
 -- the shared fitted-label cache.
 local function field_text(text,secret,reveal)
-  if text=='' then return secret and 'Password' or 'App name' end
+  if text=='' then return T(secret and 'Password' or 'App name') end
   if secret and not reveal then
     text=string.rep('*',math.min(utf8.len(text) or #text,14))
   end
@@ -35,11 +36,11 @@ function K.draw(st,secret)
   local mode=MODES[st.mode]
   C.ring(nil,st.group and 'Pick a character' or 'Tap a letter group')
   C.text_action('back',24,-42,192,40,secret and (st.edit and '< Saved network' or '< Networks') or '< Cancel',nil,nil,16)
-  C.label(120,0,secret and st.ssid or 'App name',C.ink,16,224)
+  C.label(120,0,secret and st.ssid or T'App name',C.ink,16,224)
   C.box(6,20,228,30,C.surface,8)
   C.label(13,27,field_text(st.text,secret,st.reveal),C.ink,16,nil,'left')
   C.text_action('field',171,20,63,30,secret and (st.reveal and 'Hide' or 'Show') or 'Clear',nil,nil,16)
-  if st.error then C.label(120,52,st.error,C.danger,16,234) end
+  if st.error then C.label(120,52,T(st.error),C.danger,16,234) end
   if st.group then
     for i=1,#st.group do
       local c=st.group:sub(i,i)

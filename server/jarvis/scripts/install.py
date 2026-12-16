@@ -496,6 +496,8 @@ def handle(sess, ctx, m):
             sess.shell_error = str(ev["data"])[:500]
             log.warning("badge: shell error: %s", sess.shell_error)
         elif ev["name"] == "shell_started":                               # it lost what it showed: again
+            from ..badge import set_language
+            set_language(ctx, sess, (ev["data"] or {}).get("lang") if isinstance(ev["data"], dict) else None)
             sess.shell_error = None
             sess.shell_up.set()
             log.info("badge: shell running")
@@ -506,6 +508,9 @@ def handle(sess, ctx, m):
             log.info("badge: script event %s %s", ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
             d = ev["data"] if isinstance(ev["data"], dict) else {}
+            if ev["name"] == "language":                                  # the wearer chose it in Settings
+                from ..badge import set_language
+                set_language(ctx, sess, d.get("lang"))
             if ev["name"] == "ask_answer" and sess.asking:                # the shell: a tap on badge_ask's options
                 sess.asking.tapped(d)
             if (ev["name"] == "widget_closed" and sess.asking and d.get("id") == sess.asking.widget_id

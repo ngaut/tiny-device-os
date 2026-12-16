@@ -191,7 +191,9 @@ async def e2e():
     check("an English request is acknowledged in English",
           h.shown == [{"kind": "screen", "title": "Happy", "rows": [{"k": "text", "text": ":)", "lines": 2}]}] and m["reply"] == "Smiling now.", (h.shown, m.get("reply")))
     req = fake["llm_requests"][-1]
-    check("system prompt makes English the default", "English by default" in req["messages"][0]["content"])
+    check("system prompt makes the badge's language the default (English unless Settings says another)",
+          "the badge's, until they speak another" in req["messages"][0]["content"]
+          and not any("the badge's language" in str(m.get("content")) for m in req["messages"]))
 
     print("bad tool arguments")
 

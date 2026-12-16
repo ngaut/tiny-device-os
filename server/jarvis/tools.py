@@ -16,7 +16,7 @@ async def _program(s, a):
     from . import scripts
     return await scripts.program(s, str(a["request"]), reset=bool(a.get("reset")), allow=a.get("allow") or (),
                                  action=a["action"], interaction=a.get("interaction", "static"),
-                                 app_title=a.get("app_title"), language=a.get("language"),
+                                 app_title=a.get("app_title"), language=a.get("language") or getattr(s, "language", None),
                                  caption=a.get("caption"))
 
 

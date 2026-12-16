@@ -206,7 +206,7 @@ moods = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", 
 # firmware's own offline copy (the recovery UI) is this list as it was when it was built. Jarvis never
 # syncs these. An app may use() only app_ui of them (and the libraries Jarvis syncs).
 system_ui = ["theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit",
-             "chrome", "keyboard", "library", "apps", "prefs", "settings", "screen", "widgets", "wifi", "gestures", "halo", "captions", "shell"]
+             "lang", "chrome", "keyboard", "library", "apps", "prefs", "settings", "screen", "widgets", "wifi", "gestures", "halo", "captions", "shell"]
 app_ui = ["ui", "facekit", "sfx"]
 
 # ---------------------------------------------------------------- limits

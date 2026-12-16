@@ -56,6 +56,7 @@ JOBS = [
     ("review_rules", "quick", "python3 tests/test_review_rules.py"),        # REVIEW.md's format
     ("suite_map", "quick", "python3 tests/test_run_suite.py"),              # --changed's table
     ("shell_policy", "quick", f"{PY} -m unittest tests.test_shell_policy"),
+    ("lang", "quick", f"{PY} -m unittest tests.test_lang"),                 # the system UI's languages
     ("ui_cost", "quick", f"{PY} -m unittest tests.test_ui_cost"),       # facekit within the badge's limits
     ("appkit_drag", "quick", f"{PY} -m unittest tests.test_appkit_drag"),
     ("ignore_build", "quick", f"{PY} -m unittest tests.test_ignore_build"),
@@ -168,6 +169,7 @@ CHANGED = [
     ("tests/fixtures/xiangqi.lua", ("chess_app",)),
     ("tests/fixtures/preview_swatch.lua", ("native_journeys", "jarvis_units")),
     ("tests/shell_policy.lua", ("shell_policy",)),
+    ("tests/lang_lib.lua", ("lang",)),
     ("tests/face_cost.lua", ("ui_cost",)),
     ("tests/appkit_drag.lua", ("appkit_drag",)),
     ("tests/writer_tape/*.jsonl", ("writer_replay",)),

@@ -4,9 +4,10 @@ local C=use 'chrome'
 local S={}
 local CYAN,AMBER,RED,DIM,WHITE=C.accent,C.warn,C.danger,C.dim,C.ink
 local G=use 'gestures'
+local T=use 'lang'                       -- the words drawn here, in the wearer's language
 -- The Jarvis link as the shell keeps it (gestures.lua's G.link); this panel only shows it.
 local L,screen=G.unlinked(now()),nil
-local function text_line(t,y,color) C.label(120,y,t,color,16,238) end
+local function text_line(t,y,color) C.label(120,y,T(t),color,16,238) end
 local parents,notice,notice_end={},nil,0
 local function elapsed()
   return math.max(0,(now()-L.since)//1000)..'s'
@@ -29,13 +30,13 @@ local function connection_panel()
   elseif waiting and net.retry_ms then progress=(net.status=='not here' and 'Next scan in ' or 'Next try in ')..math.ceil(net.retry_ms/1000)..'s'
   elseif waiting and net.status=='joining' then progress='Waiting / '..elapsed() end
   progress=notice and now()<notice_end and notice or progress
-  C.label(120,25,progress,DIM,16,236)
+  C.label(120,25,T(progress),DIM,16,236)
   C.ring(route..' connection','Swipe up to close')
-  C.label(120,0,title,color,18,240)
+  C.label(120,0,T(title),color,18,240)
   C.box(0,51,240,87,C.surface)
-  C.label(120,57,'Wi-Fi '..(net.status or 'unknown'),WHITE)
+  C.label(120,57,T('Wi-Fi '..(net.status or 'unknown')),WHITE)
   C.label(120,78,net.ssid,DIM,16,220)
-  if host=='' then host='Local discovery' end
+  if host=='' then host=T'Local discovery' end
   local cut=host:sub(1,25):match('.*()%.')
   if gfx.measure(host,15)>222 then
     cut=cut or 23
@@ -56,7 +57,7 @@ local function connection_panel()
   elseif link=='pairing' and detail=='approval' then text_line('Check Jarvis admin',158,WHITE)
   elseif failure and link~='offline' and link~='online' then
     text_line('Previous error',148,DIM)
-    C.label(120,169,failure,DIM,16,236)
+    C.label(120,169,T(failure),DIM,16,236)
   elseif link=='online' then text_line(rt.sys('wake_word') and 'Say "Jarvis"' or 'Jarvis connected',158,WHITE)
   else text_line('Apps work offline',158,DIM) end
   C.footer('wifi',0,201,70,39,'Wi-Fi',CYAN,8,1)
@@ -83,23 +84,23 @@ local function quick()
     status=net.retry_ms and ((net.status=='not here' and 'Next scan in ' or 'Wi-Fi retry in ')..math.ceil(net.retry_ms/1000)..'s') or G.wifi_stage(net)
   end
   local vol=volume()
-  local online,ssid=link=='online',net.ssid or 'Networks'
+  local online,ssid=link=='online',net.ssid or T'Networks'
   C.ring('Quick controls',level and level>=0 and 'Battery '..level..'%' or 'Battery --')
   C.target(0,0,240,45,'connection')
   local via=(route=='Cloud via USB' or route=='Mac via USB') and 'USB' or 'Wi-Fi'
   C.circle(12,22,5,online and CYAN or link=='offline' and RED or AMBER,true)
-  C.label(26,12,status,WHITE,20,online and 138 or 190,'left')
-  if online then C.label(211,14,via,DIM,16,48,'right') end
+  C.label(26,12,T(status),WHITE,20,online and 138 or 190,'left')
+  if online then C.label(211,14,T(via),DIM,16,48,'right') end
   C.chevron(229,22,1)
   C.target(0,52,147,55,'wifi')
   C.box(0,52,147,55,C.surface)
-  C.label(13,57,'Wi-Fi',CYAN,18,114,'left')
+  C.label(13,57,T'Wi-Fi',CYAN,18,114,'left')
   C.label(13,81,ssid,WHITE,16,121,'left')
   C.target(154,52,86,55,'sound')
   C.box(154,52,86,55,C.surface)
-  C.label(197,57,'Speaker',CYAN,18)
-  C.label(197,81,vol==0 and 'Muted' or vol and vol..'%' or '--',WHITE)
-  C.label(4,115,'Brightness',WHITE,18,nil,'left')
+  C.label(197,57,T'Speaker',CYAN,18)
+  C.label(197,81,vol==0 and T'Muted' or vol and vol..'%' or '--',WHITE)
+  C.label(4,115,T'Brightness',WHITE,18,nil,'left')
   C.label(236,115,light..'%',WHITE,18,nil,'right')
   local selected
   for i,pct in ipairs(presets) do if light==pct then selected=i end end
@@ -119,7 +120,8 @@ function S.is_quick() return screen=='quick' end
 function S.close() root(nil) end
 
 local menus={
-  settings={{'network','Wi-Fi & Jarvis'},{'sound','Sound & voice'},{'apps','Apps'},{'help','Controls & Help'}},
+  settings={{'network','Wi-Fi & Jarvis'},{'sound','Sound & voice'},{'language','Language'},{'apps','Apps'},
+            {'help','Controls & Help'}},
   network={{'jarvis','Jarvis'},{'wifi','Nearby Wi-Fi'},{'saved','Saved networks'}}
 }
 local function back()
@@ -132,7 +134,7 @@ local function speaker()
   if type(replies)=='boolean' then
     C.toggle('replies',-2,'Voice replies',replies)
   else text_line('Speaker',8,DIM) end
-  C.label(120,53,v==0 and 'Muted' or v..'%',WHITE,26)
+  C.label(120,53,v==0 and T'Muted' or v..'%',WHITE,26)
   C.box(10,86,220,6,C.edge,3)
   if v>0 then C.box(10,86,math.max(6,220*v//100),6,CYAN,3) end
   C.control(v>0 and 'quieter' or nil,0,104,114,40,'- 10%',v==0 and DIM or WHITE)
@@ -144,8 +146,19 @@ end
 local function menu()
   if menus[screen] then
     C.ring(screen=='settings' and 'Settings' or 'Wi-Fi & Jarvis','Swipe up to close')
+    local h=#menus[screen]>4 and 39 or 49            -- (five rows fit above Back at 39 px)
     for i,row in ipairs(menus[screen]) do
-      C.row(row[1],(i-1)*49-2,row[2],i==#menus[screen])
+      C.row(row[1],(i-1)*h-2,row[2],i==#menus[screen],h)
+    end
+    back()
+  elseif screen=='language' then                   -- each language named in itself
+    C.ring('Language','Swipe up to close')
+    for i,c in ipairs(T.CODES) do                  -- choices: a tick on the one in use, no chevron
+      local y=(i-1)*49-2
+      C.target(0,y,240,49,'lang_'..c,{left=8,right=8})
+      C.label(16,y+13,T.NAMES[c],c==T.code() and CYAN or WHITE,22,180,'left')
+      if c==T.code() then C.tick(220,y+24,CYAN) end
+      if i<#T.CODES then C.rect(20,y+48,200,1,C.edge) end
     end
     back()
   elseif screen=='sound' then speaker()
@@ -162,16 +175,16 @@ local function menu()
   elseif screen=='jarvis' then          -- which Jarvis: this Mac's (USB, else the network) or Cloud
     local net=rt.sys('wifi') or {}
     C.ring('Jarvis','Swipe up to close')
-    C.label(120,2,'Talk to Jarvis on',DIM,16,220)
+    C.label(120,2,T'Talk to Jarvis on',DIM,16,220)
     C.segments(8,26,224,48,{{'jarvis_mac','This Mac'},{'jarvis_cloud','Cloud'}},(net.jarvis or '')=='' and 1 or 2)
     local status=notice and now()<notice_end and notice or (L.link=='online' and L.route..' online' or L.stage)
-    C.label(120,84,status,L.link=='online' and CYAN or AMBER,16,224)
+    C.label(120,84,T(status),L.link=='online' and CYAN or AMBER,16,224)
     C.row('connection',108,'Connection')
     C.row('advanced',157,'Advanced',true)
     back()
   elseif screen=='advanced' then
     C.ring('Advanced')
-    C.label(120,14,'Jarvis pairing',WHITE,22)
+    C.label(120,14,T'Jarvis pairing',WHITE,22)
     text_line('For connection issues,',62,DIM)
     text_line('try Retry now first.',86,DIM)
     C.control('reset',0,134,240,45,'Reset pairing',RED)
@@ -179,7 +192,7 @@ local function menu()
   elseif screen=='reset' then
     C.ring('Jarvis pairing')
     C.symbol(23,'!')
-    C.label(120,58,'Reset pairing?',WHITE,25)
+    C.label(120,58,T'Reset pairing?',WHITE,25)
     text_line('Erases the saved key.',96,WHITE)
     text_line('Pair with Jarvis again.',120,AMBER)
     -- Reset ends at y=179. Even a repeated tap at its lower edge must
@@ -194,7 +207,9 @@ function S.view()
   return C.build(screen=='quick' and quick or screen=='connection' and connection_panel or menu)
 end
 function S.tap(id)
-  if id:match('^light') then
+  if id:match('^lang_') then
+    if T.set(id:sub(6)) then rt.send('language',{lang=T.code()}) end   -- (Jarvis speaks it too)
+  elseif id:match('^light') then
     prefs.set_light(presets[tonumber(id:sub(6))])
   elseif id=='mute' or id=='quieter' or id=='louder' then
     local v=volume()

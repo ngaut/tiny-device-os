@@ -7,6 +7,7 @@ local _, rt = ...
 local W = {}
 
 local C = use 'chrome'
+local T = use 'lang'                       -- the words drawn here, in the wearer's language
 local DIM, RED, AMBER, CYAN, WHITE = C.dim, C.danger, C.warn, C.accent, C.ink
 local ROWS, JOIN_MS = 4, 25000
 
@@ -44,7 +45,7 @@ function W.close(note)
   if st.timer then rt.cancel(st.timer) end
   if st.hotspot then rt.sys('wifi_setup', false) end
   st = nil
-  if note then captions.say(note, CYAN, 4000) end
+  if note then captions.say(T(note), CYAN, 4000) end
 end
 
 local function network_key(s,n)
@@ -164,7 +165,7 @@ end
 function W.open(view)
   if st then return end
   local s = info()
-  if s.status == nil then captions.say('No Wi-Fi on this badge', DIM, 3000) return end
+  if s.status == nil then captions.say(T'No Wi-Fi on this badge', DIM, 3000) return end
   st = {screen = view=='saved' and 'saved' or 'list', parent=view, page = 1, seen = s, was = s.status == 'connected' and s.ssid or nil}
   if not s.scanning then rt.sys('wifi_scan') end
   st.timer = rt.every(500, poll)
@@ -188,7 +189,7 @@ local function draw_list()
   st.paged=pages>1
   if st.page > pages then st.page = 1 end
   C.ring('Wi-Fi   '..st.page..'/'..pages,s.scanning and 'Scanning...' or 'Tap a network')
-  C.label(2,10,st.error or line,st.error and RED or rgb,16,157,'left')
+  C.label(2,10,T(st.error or line),st.error and RED or rgb,16,157,'left')
   C.control('Saved',164,0,76,37,'Saved')
   st.rows={}
   for i = 1, ROWS do
@@ -203,14 +204,14 @@ local function draw_list()
       local tag=n.open and 'Open' or kept(s,n.ssid) and 'Saved'
       C.label(10,y+9,n.ssid,active and CYAN or WHITE,16,(tag or active) and 138 or 186,'left')
       if active then C.tick(185,y+18,CYAN)
-      elseif tag then C.label(198,y+10,tag,DIM,14,46,'right') end
+      elseif tag then C.label(198,y+10,T(tag),DIM,14,46,'right') end
       local bars = strength(n.rssi)
       for b = 1, 3 do C.rect(202+b*7,y+24-b*5,5,b*5,b<=bars and CYAN or C.edge) end
     end
   end
   if #nets == 0 then
-    C.label(120,91,s.scanning and 'Scanning...' or 'No networks',WHITE,22)
-    if not s.scanning then C.label(120,133,'Scan again or use Phone',DIM) end
+    C.label(120,91,T(s.scanning and 'Scanning...' or 'No networks'),WHITE,22)
+    if not s.scanning then C.label(120,133,T'Scan again or use Phone',DIM) end
   end
   for i,label in ipairs(BOTTOM) do
     local title=label=='Close' and st.parent and 'Back' or label
@@ -227,7 +228,7 @@ local function draw_saved()
   local hint=edit and (total>0 and total..' selected' or 'Tap to select') or 'Tap for details'
   C.ring(edit and 'Select networks' or 'Saved networks',st.note or ((edit or #names>1) and hint or nil))
   if #names==0 then
-    C.label(120,65,'No saved networks',WHITE,20,226)
+    C.label(120,65,T'No saved networks',WHITE,20,226)
     C.control('nearby',20,110,200,43,'Nearby Wi-Fi',CYAN)
     C.footer('savedBack',60,201,120,39,'Back')
     return
@@ -237,9 +238,9 @@ local function draw_saved()
     local status,color=availability(s,name)
     C.target(-6,0,252,186,'net:'..name)
     C.box(0,12,240,160,C.surface,22)
-    C.label(120,35,status,color,16)
+    C.label(120,35,T(status),color,16)
     C.label(120,67,name,WHITE,22,218)
-    C.label(120,124,'Manage',CYAN,18)
+    C.label(120,124,T'Manage',CYAN,18)
     C.footer('savedBack',0,201,116,39,'Back',nil,8,2)
     C.footer('nearby',124,201,116,39,'Nearby',CYAN,2,8)
     return
@@ -260,8 +261,8 @@ local function draw_saved()
     end
     C.label(left,y+(compact and 10 or 8),name,selected and CYAN or WHITE,
             compact and 16 or 20,(compact and 151 or 232)-left,'left')
-    if compact then C.label(235,y+11,status,color,14,78,'right')
-    else C.label(left,y+34,status,color,16,204,'left') end
+    if compact then C.label(235,y+11,T(status),color,14,78,'right')
+    else C.label(left,y+34,T(status),color,16,204,'left') end
     if i<#names then C.rect(left,y+h-1,234-left,1,C.edge) end
   end
   if edit then
@@ -286,8 +287,8 @@ local function draw_confirm()
     C.label(count>1 and 17 or 120,y,row[1],WHITE,16,nil,count>1 and 'left' or 'center')
     y=y+20
   end
-  C.label(120,r.current and 91 or 109,count==1 and 'Password will be erased' or 'Passwords will be erased',DIM)
-  if r.current then C.label(120,115,'Wi-Fi will disconnect',AMBER) end
+  C.label(120,r.current and 91 or 109,T(count==1 and 'Password will be erased' or 'Passwords will be erased'),DIM)
+  if r.current then C.label(120,115,T'Wi-Fi will disconnect',AMBER) end
   -- No overlap with either entry button, including its touch margins.
   if r.page<#r.pages then
     C.footer('cancel',0,201,116,39,'Cancel',nil,8,2)
@@ -309,9 +310,9 @@ local function draw_detail()
   end
   local status,color=availability(st.seen,st.ssid)
   if in_use(st.seen,st.ssid) then
-    C.label(120,77,status,CYAN,22)
+    C.label(120,77,T(status),CYAN,22)
   else
-    C.label(120,59,st.error or (status=='Not seen' and 'Not seen in last scan' or status),
+    C.label(120,59,T(st.error or (status=='Not seen' and 'Not seen in last scan' or status)),
             st.error and RED or color,16,236)
     C.control('join',0,87,240,42,status=='Not seen' and 'Try anyway' or 'Connect',CYAN)
   end
@@ -332,16 +333,16 @@ local function draw_phone()
   local s, su = st.seen or {}, type((st.seen or {}).setup) == 'table' and st.seen.setup or nil
   C.ring('Phone setup',su and '192.168.4.1' or nil)
   if su then
-    C.label(120,46,'On your phone, join',DIM)
+    C.label(120,46,T'On your phone, join',DIM)
     C.label(120,68,su.name,WHITE,32,232)
-    C.label(120,108,'password',DIM)
+    C.label(120,108,T'password',DIM)
     C.label(120,128,su.password,WHITE,32,232)
-    C.label(120,168,'then pick a network',DIM)
+    C.label(120,168,T'then pick a network',DIM)
   else
-    C.label(120,110,'Starting...',DIM)
+    C.label(120,110,T'Starting...',DIM)
   end
   local line, rgb = status_line(s)
-  C.label(120,4,line,rgb,16,224)
+  C.label(120,4,T(line),rgb,16,224)
   C.footer('Close',62,202,116,38,'Close')
 end
 
