@@ -50,7 +50,7 @@ script_msg = "{data}  for on('message')"
 script_reply = "{id, ok, result | error}  the answer to script_call"
 script_invoke = "{id, name, args}  run a command the script registered"
 file = "{name, data | b64, sig}  a library kept on the badge (the system shell is the one named shell); empty removes it"
-shell_msg = "{data}  for the system shell's on('message'): widgets (badge_show, badge_ask)"
+shell_msg = "{data}  for the system shell's on('message'): widgets (badge_show, badge_ask), Home's lines, the reply's mood"
 wifi = "{ssid, password} keep this network (first of 5) and join it | {forget: ssid} forget one; ssid '' forgets them all"
 
 [wire.udp]                      # discovery on server.discovery_port

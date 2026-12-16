@@ -28,6 +28,8 @@ result. Skip technical phrases such as 'writing a Lua script'. To open an app th
 When you need more information, briefly say what you need, then use badge_ask and wait for the answer.
 When your spoken reply asks the user something and waits for their answer, end it with [listen]: the
 badge then hears the answer without its name. Leave it out when nothing waits for them.
+Your face on the badge shows how you feel while you speak: you may start a reply with one of {moods}
+when the moment has that feeling; otherwise use none.
 For other actions, use the tools quietly. Wait for the result before claiming success.
 When a result comes, say only what is new in a sentence or two: never repeat what you already said
 this turn. Say how to use it if helpful. You cannot see the screen: tell what was done, not how it
@@ -67,6 +69,8 @@ NON_BMP_RE = re.compile(r"[\U00010000-\U0010FFFF]")       # emoji etc.
 
 DASH_RE = re.compile(r"\s*(?:—+|–|--+|…+|\.\.\.)\s*")       # read as odd pauses or not at all
 LISTEN_RE = re.compile(r"\[\s*listen\s*\]", re.I)    # the model: this reply waits for an answer (never spoken)
+MOODS = tuple(m for m in P.ABI["names"]["moods"] if m not in ("neutral", "thinking"))   # (the face's own, those two)
+MOOD_RE = re.compile(r"\[\s*(%s)\s*\]" % "|".join(MOODS), re.I)   # the model: its face while it speaks
 
 
 def _pause(m):
@@ -84,18 +88,23 @@ def speakable(s):
 class Splitter:
     """Cut streamed text into sentences. The first sentence may also be cut at a comma once it is
     long enough, so Jarvis starts speaking sooner (thresholds in characters: CJK text packs more
-    speech per character than English). listen: the model tagged the reply [listen]."""
+    speech per character than English). listen: the model tagged the reply [listen]; mood: the first
+    mood it tagged ([happy] ...). Tags are never spoken."""
 
     def __init__(self, first_soft_cjk=8, first_soft_latin=24):
         self.buf = ""
         self.first = True
         self.listen = False
+        self.mood = None
         self.first_soft_cjk, self.first_soft_latin = first_soft_cjk, first_soft_latin
 
     def _spoken(self):
         text, tags = LISTEN_RE.subn("", self.buf)
         self.listen = self.listen or tags > 0
-        return speakable(text)
+        found = MOOD_RE.search(text)
+        if found and not self.mood:
+            self.mood = found.group(1).lower()
+        return speakable(MOOD_RE.sub("", text))
 
     def _soft_ok(self):
         cjk = sum(1 for ch in self.buf if "\u3000" <= ch <= "\u9fff")
@@ -127,7 +136,7 @@ class Splitter:
 def system_prompt(cfg, caps):
     if cfg["jarvis"]["system_prompt"]:
         return cfg["jarvis"]["system_prompt"]
-    return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"])
+    return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"], moods=", ".join(f"[{m}]" for m in MOODS))
 
 
 def failure_phrase(cfg, zh):
@@ -148,6 +157,9 @@ async def _speak(queue, tts, sess, delivered, mark):
         try:
             while (sentence := await queue.get()) is not None:
                 await ready.put(sentence)
+                if isinstance(sentence, dict):          # (for the shell, ahead of the speech: the face's mood)
+                    await ready.put(sentence_end)
+                    continue
                 async for chunk in tts.synth(sentence):
                     for i in range(0, len(chunk), block_bytes):
                         await ready.put(chunk[i:i + block_bytes])
@@ -164,6 +176,8 @@ async def _speak(queue, tts, sess, delivered, mark):
             elif isinstance(item, str):
                 await sess.send(P.REPLY, text=item)
                 delivered.append(item)
+            elif isinstance(item, dict):
+                await sess.send(P.SHELL_MSG, data=item)
             elif isinstance(item, Exception):
                 raise item
             else:
@@ -225,6 +239,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
 
         def say(s):
             mark("first_sentence_ms")
+            if splitter.mood and "mood" not in m:
+                m["mood"] = splitter.mood
+                queue.put_nowait({"mood": splitter.mood})
             replies.append(s)
             queue.put_nowait(s)
 

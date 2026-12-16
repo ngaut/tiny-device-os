@@ -50,6 +50,7 @@ RIGHT = {
     "open an app": ("", [call("app_open", title="Habits")]),
     "quiz me": ("What's the capital of Japan? [listen]", []),
     "thanks": ("You're welcome.", []),
+    "good news": ("[happy] Congratulations, that's wonderful!", []),
 }
 WRONG = {
     "draw a logo": ("", [call("badge_program", action="create", request="a TiDB logo")]),     # (writing code for a look)
@@ -81,6 +82,7 @@ WRONG = {
     "open an app": ("", [call("badge_program", action="create", request="habits")]),
     "quiz me": ("What's the capital of Japan?", []),
     "thanks": ("You're welcome. Anything else? [listen]", []),
+    "good news": ("[sad] Congratulations.", []),
 }
 
 

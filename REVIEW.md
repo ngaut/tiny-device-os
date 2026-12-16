@@ -1034,6 +1034,14 @@ A change to the system prompt or to what a tool tells the model is judged on the
 tokens; a decision newly given to the model gets a case, and its judge a right and a wrong move in
 `tests/test_turn_eval.py`.
 
+### voice-16
+- paths: `server/jarvis/turn.py`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_turn_ack.py`, `tests/test_abi.py`
+
+A reply's mood tag (`[happy]` ...: the spec's moods but neutral and thinking) is never spoken, reaches
+the shell (`shell_msg {mood}`) before the reply's first words, shows only while Jarvis speaks and
+5 s after, and a new turn's phase clears it; check on the badge that Home's face changes with it.
+
 ## gen: generated apps, the writer and its prompts
 
 ### gen-1

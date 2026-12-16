@@ -111,6 +111,7 @@ JOBS = [
     ("app_preview_pixels", "full", f"{PY} -m unittest tests.test_app_preview_pixels"),
     ("chess_app", "full", f"{PY} -m unittest tests.test_chess_app"),
     ("xiangqi_touch", "full", f"{PY} -m unittest tests.test_xiangqi_touch"),
+    ("face_mood", "full", f"{PY} -m unittest tests.test_face_mood"),          # Home's face takes the reply's mood
     ("voice_uplink", "full", f"{PY} -m unittest tests.test_voice_uplink"),
     ("link_rest", "full", f"{PY} -m unittest tests.test_link_rest"),
     ("tls_usb", "full", f"{PY} -m unittest tests.test_tls_usb"),

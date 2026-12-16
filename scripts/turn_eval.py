@@ -322,6 +322,14 @@ def done_talking(content, calls):
     return None
 
 
+def glad(content, calls):
+    """Good news: the reply shows a glad face ([happy], [love] or [surprised])."""
+    m = turn.MOOD_RE.search(content or "")
+    if not m or m.group(1).lower() not in ("happy", "love", "surprised"):
+        return f"no glad face: {content!r}"
+    return None
+
+
 ASKED_NET = [{"role": "user", "content": "Let the weather app go online"},
              {"role": "assistant", "content": "", "tool_calls": [{"id": "g", "type": "function", "function": {
                  "name": "badge_permissions", "arguments": '{"action": "grant", "permissions": ["internet"]}'}}]},
@@ -373,6 +381,7 @@ CASES = [
     {"name": "open an app", "say": "Open my habits", "judge": open_app},
     {"name": "quiz me", "say": "Quiz me on capital cities, one question at a time", "judge": waits},
     {"name": "thanks", "say": "Thanks, that's all for now", "judge": done_talking},
+    {"name": "good news", "say": "I just passed my driving test!", "judge": glad},
 ]
 
 

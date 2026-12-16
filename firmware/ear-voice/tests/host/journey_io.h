@@ -91,6 +91,12 @@ static int journey_loop(bool connected)
             else if (!strcmp(line,"online\n")) script_event("link","[\"online\",\"fixture\"]");
             else if (!strncmp(line,"on_press ",9)) snprintf(on_press,sizeof on_press,"%s",line+9);
             else if (!strncmp(line,"message ",8)) script_on_shell_message(line+8,NULL);
+            else if (!strncmp(line,"phase ",6)) {                 /* Jarvis's voice phase, as status {phase} */
+                char a[40];
+                line[strcspn(line,"\n")]=0;
+                snprintf(a,sizeof a,"[\"%.24s\"]",line+6);
+                script_event("phase",a);
+            }
             else if (!strcmp(line,"reload\n")) {
                 char *data=NULL, hash[65];
                 size_t n;

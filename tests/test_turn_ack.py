@@ -179,6 +179,15 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any('listen' in str(e[1]) for e in events if e[0] in ('synth', P.REPLY)))
         self.assertIn('[listen]', sess.history[-1]['content'])     # (the model sees what it wrote)
 
+    async def test_a_mood_tag_reaches_the_face_before_the_words_and_is_never_spoken(self):
+        events, metrics, _, _ = await self.run_case(tool_name='badge_show', answer='[Happy] Great news! You did it.')
+        mood = events.index((P.SHELL_MSG, {'data': {'mood': 'happy'}}))
+        first = next(i for i, e in enumerate(events) if e[0] == P.REPLY)
+        self.assertLess(mood, first)
+        self.assertEqual(metrics['mood'], 'happy')
+        self.assertEqual(metrics['reply'], 'Great news!You did it.')
+        self.assertFalse(any('appy]' in str(e[1]) for e in events if e[0] in ('synth', P.REPLY)))
+
     async def test_only_a_tagged_reply_and_never_a_programs_turn_leaves_it_listening(self):
         for kw in ({'answer': 'It is 3 pm.'}, {'answer': 'Which city? [listen]', 'origin': 'program'}):
             with self.subTest(**kw):

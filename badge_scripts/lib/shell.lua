@@ -118,11 +118,15 @@ end
 -- there for apps too).
 local face = use('facekit').new {}
 
+-- The mood Jarvis gave its reply (shell_msg {mood}): shown while it speaks and SAID_MS after.
+local said, said_until, SAID_MS = nil, nil, 5000
+
 local function mood()
   if link == 'pairing' then return 'neutral' end
   if link ~= 'online' then return link == 'offline' and 'sad' or 'sleepy' end
   if talking or phase == 'listening' then return 'surprised' end
   if phase == 'thinking' then return 'thinking' end
+  if said and (phase == 'speaking' or now() < (said_until or 0)) then return said end
   return 'neutral'
 end
 
@@ -193,6 +197,7 @@ rt.on('message',function(d)
     end
     return
   end
+  if type(d)=='table' and type(d.mood)=='string' then said, said_until = d.mood, nil return end
   used(true)
   if type(d)=='table' and type(d.caption)=='string' then   -- Jarvis at work (writing an app): "" ends it
     if d.caption=='' then captions.drop() else captions.say(d.caption,CYAN,60000) end
@@ -273,6 +278,8 @@ rt.on('phase', function(p)
   if p ~= 'idle' then frame_rate(FPS_LIVE) end
   phase = p
   if link ~= 'online' then return end
+  if p ~= 'idle' and p ~= 'speaking' then said = nil end              -- (a new turn: its own face)
+  if p == 'idle' and said then said_until = now() + SAID_MS end
   if p == 'listening' then heard,retry_until='',nil captions.say('Listening', DIM)
   elseif p == 'thinking' then captions.say(heard ~= '' and heard or 'Thinking', DIM, 6000)
   elseif p == 'idle' then
