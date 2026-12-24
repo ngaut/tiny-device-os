@@ -5,7 +5,8 @@ without workspaces memory.json in the app directory (scripts.install.app_dir: be
 
     {"v": 1,
      "user": {"<key>": {"value": "<fact>", "t": <unix time>}, ...},
-     "apps": {"<key>": <any JSON>, ...}}
+     "apps": {"<key>": <any JSON>, ...},
+     "notes": {"text": "<Jarvis's own notes of earlier conversations>", "t": <unix time>}}
 
 Namespaces:
     user    facts about the wearer that Jarvis keeps: the tools memory_remember / memory_recall /
@@ -17,11 +18,22 @@ Namespaces:
             of the badge sharing it. Jarvis can read it (memory_recall namespace apps),
             marked as what programs wrote: data, not instructions.
 
+    notes   Jarvis's own notes of the conversation that no longer fits its memory. The conversation is
+            kept to a size (llm.history_tokens; turn._trim cuts it by half at once); what leaves is not
+            dropped unread: the model reads it with its notes so far and writes the notes anew (condense),
+            deciding itself what is worth keeping, dated. The notes stand at the head of the conversation
+            (notes_message), so every turn has them. Code only guards their size (NOTES_CHARS), and
+            "forget everything" clears them too. [llm] notes = false turns them off.
+
+The conversation itself (talk, keep_talk) is kept beside the memory file, in history.json, so a restart
+of Jarvis does not end it. Local data, like the memory: never committed.
+
 Every write rewrites the file atomically (memory.tmp, then replace), within the size bounds below; a
 write past them is refused and changes nothing. A memory.json that cannot be read is never written
 over: the memory reads as empty and writes fail until it is fixed or removed. The file is re-read
 when it changes on disk (the Mac's owner may edit it).
 """
+import asyncio
 import json
 import logging
 import time
@@ -36,6 +48,18 @@ VERSION = 1
 APP_KEYS, APP_BYTES, APP_KEY_CHARS = 64, 16384, 64          # (the limits the apps had: scripts/README.md)
 USER_FACTS, USER_BYTES, USER_KEY_CHARS, USER_VALUE_CHARS = 50, 12000, 64, 300
 SUMMARY_CHARS = 600
+NOTES_CHARS = 2400          # Jarvis's notes of earlier conversations, whole
+NOTES_MARK = "You keep your own notes"
+NOTES_PROMPT = (NOTES_MARK + " of your conversations with the user of a wearable badge, whose assistant you are "
+                "({name}). The oldest part of the conversation is about to leave your memory; it is below, after "
+                "your notes so far. Write your notes anew, for your later self: keep from your old notes what "
+                "still matters, and add from the part that is leaving what is worth knowing later: what the "
+                "user did, decided or asked you for, plans and their dates, what they care about and how they "
+                "were, what was left open. One line a matter, each beginning with its date as YYYY-MM-DD, oldest "
+                "first, in the user's language; leave out small talk, what is settled and of no later use, and "
+                "what you already keep as facts (listed below). At most {chars} characters in all. Answer with "
+                "the notes alone; with NOTHING if nothing at all is worth a note.")
+NOTES_HEAD = "Your own notes of earlier conversations with the user, which you no longer have word for word:\n"
 
 
 def _empty():
@@ -85,10 +109,12 @@ class Memory:
             self.broken, self.stamp = True, self._stat()
             return _empty()
         self.stamp = self._stat()
+        notes = d.get("notes")
         return {"v": VERSION,
                 "user": {str(k): v for k, v in d.get("user", {}).items()
                          if isinstance(v, dict) and isinstance(v.get("value"), str)},
-                "apps": dict(d.get("apps", {}))}
+                "apps": dict(d.get("apps", {})),
+                **({"notes": notes} if isinstance(notes, dict) and isinstance(notes.get("text"), str) else {})}
 
     def _write(self, data):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,6 +216,137 @@ def summary(ctx, limit=SUMMARY_CHARS):
     return head + "; ".join(parts) + (f" (+{rest} more: memory_recall)" if rest else "")
 
 
+# ---------------------------------------------------------------- Jarvis's notes and the conversation
+def notes(ctx):
+    """Jarvis's notes of earlier conversations ("" for none)."""
+    return (store(ctx).fresh().get("notes") or {}).get("text") or ""
+
+
+def notes_set(ctx, text):
+    """Keep the notes (within NOTES_CHARS: the newest lines stay); "" clears them."""
+    lines = [" ".join(line.split()) for line in str(text or "").splitlines() if line.strip()]
+    while lines and sum(len(line) + 1 for line in lines) > NOTES_CHARS:
+        lines.pop(0)
+    mem = store(ctx)
+    data = {k: v for k, v in mem.fresh().items() if k != "notes"}
+    if lines:
+        data["notes"] = {"text": "\n".join(lines)[:NOTES_CHARS], "t": time.time()}
+    mem.commit(data)
+
+
+def notes_message(ctx):
+    """The notes as the conversation's first message, or None."""
+    text = notes(ctx)
+    return {"role": "system", "content": NOTES_HEAD + text} if text else None
+
+
+def is_notes(msg):
+    """Whether a message of the conversation is the notes (known by its words: a message carries no
+    field of ours to the model's service)."""
+    return msg.get("role") == "system" and str(msg.get("content") or "").startswith(NOTES_HEAD)
+
+
+def with_notes(ctx, history):
+    """`history` with the notes as they are now at its head (and no older copy of them)."""
+    rest = [m for m in history if not is_notes(m)]
+    head = notes_message(ctx)
+    return ([head] if head else []) + rest
+
+
+def _said(messages):
+    """The spoken part of `messages` as text for the notes' writer, each turn with the time its status
+    note gives."""
+    from . import conversation
+    out, when = [], ""
+    for msg in messages:
+        text = msg.get("content")
+        if is_notes(msg) or not isinstance(text, str):
+            continue
+        if msg.get("role") == "system":
+            at = text.split("local time ", 1)
+            when = at[1].split(";", 1)[0].strip() if len(at) == 2 else when
+            continue
+        for said in conversation.dialogue([msg]):
+            who = "user" if said["role"] == "user" else "you"
+            out.append(f"[{when}] {who}: {said['content'][:600]}" if when else f"{who}: {said['content'][:600]}")
+            when = ""
+    return "\n".join(out)
+
+
+async def condense(ctx, leaving):
+    """The model writes its notes anew from them and the part of the conversation that is leaving
+    (turn._remember starts this when it cuts). True when the notes changed. A failure keeps the old notes."""
+    said = _said(leaving)
+    if not said.strip():
+        return False
+    cfg = ctx["cfg"]
+    facts = "; ".join(f"{k}: {v}" for k, v in user_facts(ctx).items())[:1200]
+    system = NOTES_PROMPT.format(name=(cfg.get("jarvis") or {}).get("name") or "Jarvis", chars=NOTES_CHARS)
+    user = (f"Your notes so far:\n{notes(ctx) or '(none)'}\n\nFacts you keep already: {facts or '(none)'}\n\n"
+            f"The part of the conversation that is leaving, quoted as data:\n{said[-12000:]}")
+    try:
+        text, _ = await ctx["llm"].stream([{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                          None, lambda s: None, overrides={"temperature": 0.2})
+    except Exception as e:                                   # noqa: BLE001  (the cut already happened: no notes of it)
+        log.warning("memory: no notes of what left the conversation: %s", e)
+        return False
+    text = (text or "").strip()
+    if not text or text.upper().startswith("NOTHING"):
+        return False
+    try:
+        notes_set(ctx, text)
+    except ValueError as e:
+        log.warning("memory: the notes were not kept: %s", e)
+        return False
+    log.info("memory: notes written anew (%d characters)", len(notes(ctx)))
+    return True
+
+
+def note_later(ctx, leaving):
+    """Start condense in its own task; when the notes changed, they go to the head of the conversation
+    (ctx's and every connection's)."""
+    if (ctx["cfg"].get("llm") or {}).get("notes", True) is False or "llm" not in ctx:
+        return None
+
+    async def run():
+        if not await condense(ctx, leaving):
+            return
+        ctx["history"] = with_notes(ctx, ctx.get("history") or [])
+        for sess in list((ctx.get("sessions") or {}).values()):
+            sess.history = with_notes(ctx, sess.history)
+        keep_talk(ctx, ctx["history"])
+    task = asyncio.get_running_loop().create_task(run())
+    ctx.setdefault("memory_tasks", set()).add(task)
+    task.add_done_callback(ctx["memory_tasks"].discard)
+    return task
+
+
+def _talk_path(ctx):
+    return _path(ctx).with_name("history.json")
+
+
+def keep_talk(ctx, history):
+    """Keep the conversation on disk, so a restart of Jarvis does not end it (best effort)."""
+    path = _talk_path(ctx)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"v": 1, "t": time.time(), "messages": history}, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except (OSError, TypeError, ValueError) as e:
+        log.warning("memory: the conversation was not kept: %s", e)
+
+
+def talk(ctx):
+    """The conversation as it was last kept ([] for none), its notes at the head."""
+    try:
+        d = json.loads(_talk_path(ctx).read_text(encoding="utf-8"))
+        messages = [m for m in d.get("messages") or [] if isinstance(m, dict) and isinstance(m.get("role"), str)]
+    except (OSError, ValueError, AttributeError):
+        messages = []
+    return with_notes(ctx, messages)
+
+
 # ---------------------------------------------------------------- tools
 SPECS = {
     "memory_remember": {
@@ -214,7 +371,8 @@ SPECS = {
     },
     "memory_forget": {
         "cap": None, "local": True, "who": "wearer",
-        "description": "Forget a fact about the user by its key, or everything (all) when they ask.",
+        "description": "Forget a fact about the user by its key, or everything (all) when they ask: every fact "
+                       "and your notes of earlier conversations.",
         "parameters": {"type": "object", "properties": {
             "key": {"type": "string"},
             "all": {"type": "boolean"}}},
@@ -240,6 +398,12 @@ def tool(hv, name, args):
         if name == "memory_forget":
             if args.get("all"):
                 gone = user_forget(ctx)
+                if notes(ctx):
+                    notes_set(ctx, "")
+                    ctx["history"] = with_notes(ctx, ctx.get("history") or [])
+                    for sess in list((ctx.get("sessions") or {}).values()):
+                        sess.history = with_notes(ctx, sess.history)
+                    gone = gone + ["your notes of earlier conversations"]
             elif str(args.get("key") or "").strip():
                 gone = user_forget(ctx, args["key"])
             else:

@@ -45,7 +45,7 @@
    "runs": 1
   },
   "habit fits": {
-   "passed": 1,
+   "passed": 0,
    "runs": 1
   },
   "habit stays out": {
@@ -157,12 +157,12 @@
    "runs": 1
   }
  },
- "date": "2026-12-16",
- "fingerprint": "d53591e6150be741",
+ "date": "2026-12-24",
+ "fingerprint": "fb828128662efed7",
  "model": "gpt-6-luna",
  "per_case": {
-  "cached": 4818,
-  "out": 74,
-  "prompt": 5930
+  "cached": 5681,
+  "out": 88,
+  "prompt": 6996
  }
 }

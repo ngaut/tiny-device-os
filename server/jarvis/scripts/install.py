@@ -345,7 +345,7 @@ def brief(err):
     err = str(err or "")
     if "layout: " in err:
         err = err.split("\nstack traceback:", 1)[0]
-    return err.strip()[:800]
+    return err.strip()[:P.LIMITS["error_text"]]             # (all the badge passes on: every flaw, the screen)
 
 
 def _undo_file(ctx):
@@ -475,8 +475,9 @@ def _shell_started(sess, ctx, data):                             # it lost what 
     sess.shell_up.set()
     log.info("badge: shell running")
     widgets.reshow(sess)
-    from .. import face, home
+    from .. import face, home, standing
     home.later(ctx, sess, "shell")
+    standing.on_shell(sess)
     task = asyncio.create_task(face.on_shell(ctx, sess))     # (its face, if Jarvis restyled it)
     ctx.setdefault("script_tasks", set()).add(task)
     task.add_done_callback(ctx["script_tasks"].discard)
@@ -513,9 +514,21 @@ def _widget_done(sess, ctx, data):
         sess.widget["done"] = True
 
 
+def _due(sess, ctx, data):                                       # its link is up for a reminder due in a moment
+    log.info("badge: awake for standing #%s", _dict(data).get("id"))   # (standing.tick runs it)
+
+
+def _rang(sess, ctx, data):                                      # what it rang by itself, Jarvis out of reach
+    from .. import standing
+    task = asyncio.create_task(standing.on_rang(ctx, sess, data))
+    ctx.setdefault("script_tasks", set()).add(task)
+    task.add_done_callback(ctx["script_tasks"].discard)
+
+
 SHELL_EVENTS = {"script_error": _script_error, "shell_error": _shell_error, "shell_started": _shell_started,
                 "language": lambda sess, ctx, data: _language(ctx, sess, _dict(data)), "back": _back,
-                "ask_answer": _ask_answer, "widget_closed": _widget_closed, "widget_done": _widget_done}
+                "ask_answer": _ask_answer, "widget_closed": _widget_closed, "widget_done": _widget_done,
+                "due": _due, "rang": _rang}
 assert set(SHELL_EVENTS) == set(P.NAMES["shell_events"]), "abi/kernel.toml shell_events and their handlers"
 
 

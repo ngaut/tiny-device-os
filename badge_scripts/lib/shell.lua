@@ -29,7 +29,9 @@ end
 local connection = G.unlinked(now())             -- the Jarvis link as the wearer is told it (G.link)
 local apps = lazy('apps', {active = no, close = no})
 local settings = lazy('settings', {active = no, close = no, link = no}, function(m) m.link(connection) end)
-local widgets = lazy('widgets', {current = no, asking = no, alert = no, cancel = no, idle = no, covers = no, under = no})
+local widgets = lazy('widgets', {current = no, asking = no, alert = no, cancel = no, idle = no, covers = no, under = no,
+  ringing = no, sounding = no, hush = no, unring = no})
+local reminders = use 'reminders'                -- what the badge rings by itself, Jarvis out of reach
 local captions = use 'captions'                  -- the lines of text over Home and over an app
 local wifi = lazy('wifi', {active = no, busy = no, close = no})
 C.prepare_voice() -- Warm the glow before listening. Standalone screens don't need it.
@@ -188,6 +190,7 @@ local function cancel_press()
 end
 
 local function surface()
+  if widgets.ringing() then return 'bell' end
   if widgets.asking() then return 'question' end
   if wifi.active() then return 'wifi' end
   if settings.active() then return 'settings' end
@@ -200,7 +203,17 @@ end
 -- Home's lines (badge_home): kept in the shell's store, drawn above the face. A new one never wakes
 -- the screen: it shows the next time Home does.
 local home_lines = G.home_of(store.get('home')) or {}
+local function ring(e)
+  used(true)
+  cancel_press()
+  widgets.ring(e)
+  redraw()
+end
 rt.on('message',function(d)
+  -- The next reminders (they never wake the screen: reminders.lua rings them when due), and one whose
+  -- turn failed before Jarvis said anything: the badge rings it.
+  if type(d)=='table' and type(d.reminders)=='table' then reminders.take(d) return end
+  if type(d)=='table' and type(d.ring)=='table' and type(d.ring.words)=='string' then ring(d.ring) return end
   if type(d)=='table' and d.home~=nil and next(d)=='home' and next(d,'home')==nil then
     local lines = G.home(d.home)
     if lines then
@@ -242,6 +255,7 @@ end)
 rt.on('navigation',function()
   used(true)
   cancel_press()
+  widgets.unring()
   widgets.cancel()
   apps.close()
   settings.close()
@@ -274,7 +288,10 @@ rt.on('link', function(state, why)
   else
     captions.say(T(stage),state=='offline' and RED or AMBER,nil,true)
   end
-  if state == 'online' then rt.send('language', {lang = T.code(), words = T.have()}) end   -- (a Jarvis started since learns it)
+  if state == 'online' then
+    rt.send('language', {lang = T.code(), words = T.have()})   -- (a Jarvis started since learns it)
+    reminders.online()
+  end
   if state ~= 'online' then phase='idle' talk(false) end
 end)
 
@@ -285,6 +302,7 @@ end)
 rt.on('voice_wake',function(online)
   local received=now()
   used(true)
+  widgets.unring()
   heard,retry_until='',nil
   if online then
     phase='listening' frame_rate(FPS_VOICE)
@@ -306,6 +324,7 @@ end)
 rt.on('phase', function(p)
   -- An idle notification during reconnect is not a voice interaction.
   if p~='idle' or phase~='idle' then used() end
+  if p~='idle' then widgets.hush() end
   if p ~= 'idle' then frame_rate(FPS_LIVE) end
   phase = p
   if link ~= 'online' then return end
@@ -347,7 +366,7 @@ end)
 -- ------------------------------------------------------------------ a finger on the screen
 local last_tap
 local function system_view(v)
-  return v=='apps' or v=='settings' or v=='wifi' or v=='question' or v=='widget'
+  return v=='apps' or v=='settings' or v=='wifi' or v=='question' or v=='widget' or v=='bell'
 end
 
 -- Home and an app give their top and bottom rims to the same system panels.
@@ -448,6 +467,7 @@ end
 rt.on('finger',function(state,x,y,at)
   local dark=resting or manual_standby
   used(true, true)
+  widgets.hush()
   -- The touch that wakes a dark screen only wakes it, as on a phone: nobody saw what it would press.
   -- Whatever the finger does while dark ends any press (one the screen went dark under never got its
   -- release, and a finger still down reaches here as its move).
@@ -515,7 +535,8 @@ local CLICK_GAP_MS = 400                         -- presses closer than this mak
 local key = {clicks = 0}
 rt.on('key', function(state, ms)
   if state == 'down' then
-    if key.clicks == 0 then key.woke = resting end       -- (before used() wakes the screen)
+    if key.clicks == 0 then key.woke = resting or widgets.ringing() end   -- (before used() wakes the screen)
+    widgets.unring()
     if key.gap then rt.cancel(key.gap) key.gap = nil end
   end
   used(true, true)
@@ -606,7 +627,7 @@ local function draw_frame(dt)
   if v=='app' then want=(captions.any() or widgets.current() or flag) and 'app+shell' or 'app' end
   if want~=layers then layers=want rt.sys('layers',want) end
   if lively() then used() end
-  if G.rests{view = v, widget = widgets.current(), captions_idle = captions.idle(), idle_ms = now() - last_use,
+  if G.rests{view = v, widget = widgets.current() or widgets.sounding(), captions_idle = captions.idle(), idle_ms = now() - last_use,
              rest_ms = REST_MS} then
     rest(true)
     return
@@ -623,7 +644,7 @@ local function draw_frame(dt)
   end
   local nodes=C.build(function()
     local panel=v=='apps' and apps.view() or v=='settings' and settings.view() or v=='wifi' and wifi.view()
-      or (v=='question' or v=='widget') and widgets.view()
+      or (v=='question' or v=='widget' or v=='bell') and widgets.view()
     if panel then for _,n in ipairs(panel) do C.add(n) end
     elseif v=='app' then
       local w=app.canvas~=360 and widgets.current()
@@ -640,6 +661,8 @@ local function draw_frame(dt)
 end
 redraw=draw_frame
 rt.on('frame',redraw)
+reminders.start{online = function() return link=='online' end, idle = function() return phase=='idle' and not talking end,
+  ring = ring}
 app_resting = resting
 frame_rate(resting and 0 or FPS_LIVE)
 

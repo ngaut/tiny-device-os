@@ -44,18 +44,6 @@ def effective_caps(sess, ctx):
     return Badge(ctx, sess).caps
 
 
-def generates_app(call):
-    """Resets and invalid requests do not start the slow app generator."""
-    if call["name"] != "badge_program":
-        return False
-    try:
-        args = tools._parse(call["arguments"])
-    except (TypeError, ValueError):
-        return False
-    request = args.get("request")
-    return isinstance(request, str) and bool(request.strip()) and str(args.get("reset", False)).lower() != "true"
-
-
 END_CHARS = set("。！？!?；;\n")
 SOFT_CHARS = set("，,、：:")
 MD_RE = re.compile(r"[*#`>_~|]+")
@@ -250,7 +238,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         elif before and before[0]:                  # (what went on was a cough or noise: the words alone)
             text = before[0]
             m["joined"] = True
-        if not quietly:
+        if kind.heard:                              # (someone's words; an instruction to the model is not shown)
             await sess.send(P.TRANSCRIPT, text=text)
         if not text:
             return
@@ -310,8 +298,6 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                        and msg["content"].strip()][-4:]
         tool_list = offered(hv, caps, kind, allowed)
         m["tools"] = []
-        program_failed = False        # badge_program failed this turn: it is not tried again
-        program_announced = False
         for _ in range(4):                                  # at most 4 tool rounds
             messages = [{"role": "system", "content": system}] + sess.history + [status] + new[1:]
             st = {}
@@ -336,24 +322,13 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             results = []
             for c in calls:
                 t1 = time.monotonic()
-                if c["name"] == "badge_program" and program_failed:
-                    result = {"ok": False, "error": "not carried out: badge_program already failed in this turn (it "
-                                                    "tries three times itself). Do not call it again: tell the user "
-                                                    "in one short sentence what went wrong."}
-                else:
-                    if kind.wearer and not program_announced and generates_app(c):
-                        await heard("thinking")         # (the badge captions what Jarvis is writing)
-                        mark("program_ack_ms")
-                        program_announced = True
-                    if c["name"] == "badge_ask":
-                        await heard(listen=True)        # (its question is on the screen; spoken answers too)
-                        mark("question_ack_ms")
-                    m["acting"] = True                  # (from here, words going on are a new turn)
-                    result = await tools.execute(hv, c["name"], c["arguments"])
-                    if c["name"] == "badge_ask":
-                        await sess.set_phase("thinking")
-                if c["name"] == "badge_program" and not result.get("ok"):
-                    program_failed = True
+                if c["name"] == "badge_ask":
+                    await heard(listen=True)            # (its question is on the screen; spoken answers too)
+                    mark("question_ack_ms")
+                m["acting"] = True                      # (from here, words going on are a new turn)
+                result = await tools.execute(hv, c["name"], c["arguments"])
+                if c["name"] == "badge_ask":
+                    await sess.set_phase("thinking")
                 results.append(result)
                 m["tools"].append({"name": c["name"], "args": c["arguments"], "ok": result.get("ok"),
                                    "ms": round((time.monotonic() - t1) * 1000)})
@@ -433,6 +408,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
         except Exception:
             pass
         ctx["log_turn"](sess, m)
+    return m                                           # (standing.py: was a reminder's turn heard?)
 
 
 STATUS_TOOLS = {"status_get", "time_now"}     # answered from the live status note instead
@@ -451,6 +427,8 @@ def offered(hv, caps, kind, allowed):
         tool_list = [t for t in tool_list if grants.tool_ok(name(t), allowed)]
     if kind.tools == "events":
         tool_list = [t for t in tool_list if name(t) in tools.EVENT]
+    if kind.tools == "none":
+        tool_list = []
     if not kind.changes_standing:
         tool_list = [t for t in tool_list if name(t) not in standing.CHANGES]
     if not kind.wearer:
@@ -541,6 +519,9 @@ def live_status(hv, caps):
     if line:
         bits.append(line)
     if hasattr(hv, "ctx"):
+        line = scripts.making.status_line(hv.ctx)       # the app being written in the background
+        if line:
+            bits.append(line)
         line = standing.status_line(hv)
         if line:
             bits.append(line)
@@ -566,9 +547,20 @@ def live_status(hv, caps):
 
 
 def _remember(sess, ctx, msgs):
+    """The turn joins the conversation. When that passes its size it is cut (_trim); what leaves, the
+    model reads once more and writes its notes of (memory.note_later), which stay at the head."""
     llm = ctx["cfg"]["llm"]
-    sess.history = _trim(sess.history + msgs, llm.get("history_messages") or 0, llm.get("history_tokens") or 0)
+    whole = sess.history + msgs
+    said = [m for m in whole if not memory.is_notes(m)]
+    kept = _trim(said, llm.get("history_messages") or 0, llm.get("history_tokens") or 0)
+    still = {id(m) for m in kept}
+    leaving = [m for m in said if id(m) not in still]
+    sess.history = [m for m in whole if memory.is_notes(m)][:1] + kept if leaving else whole
     ctx["history"] = sess.history                                         # survives reconnects
+    if ctx.get("keeps_talk"):                                             # (the server's own contexts: gateway.py)
+        memory.keep_talk(ctx, sess.history)                               # ... and a restart of Jarvis
+        if leaving:
+            memory.note_later(ctx, leaving)
 
 
 def _tokens(msg):

@@ -26,6 +26,12 @@ Watching a data app: an instruction may name one (app) whose values the wearer l
 say show its values as {expressions}; any other instruction gets the values with it. All worked out
 here, so a reminder that is not needed, or only says words, costs no model turn.
 
+Kept on the badge too (badge_scripts/lib/reminders.lua): whenever they change, the next times of the
+instructions with words of their own to show (say, or words beside an instruction) go to the badge
+(keep_on_badge). One due while Jarvis is out of reach, or that Jarvis did not take, the badge rings
+itself with those words; an alarm it always rings itself. It tells what it rang ("rang", on_rang), so
+nothing comes twice, and a turn that failed before a word was heard is rung by the badge (_ring).
+
 Check-ins of Jarvis's own (own): the model may set one unasked, in a turn the wearer started, to
 follow something up later ("in 25 minutes: ask how the focus session went"): once (in_minutes or at),
 OWN_MOST pending at most, listed as its own, and carried out as its own when due (OWN_PREFIX). It
@@ -72,6 +78,11 @@ EVENT_GAP = {"online": 3600}
 DEFAULT_GAP = 60
 PER_HOUR = 20
 TICK = 1.0
+ON_BADGE = 16               # times the badge keeps (reminders.lua R.MOST), from the next HORIZON seconds
+HORIZON = 7 * 24 * 3600
+WORDS_BYTES = 120           # of each (reminders.lua R.WORDS)
+RANG_WAIT = 8               # seconds after connecting that the badge may take to tell what it rang
+ALARM_WAIT = 90             # seconds after which Jarvis says an alarm the badge did not ring
 # The tools that change the instructions: never in a turn an instruction started (turn.run_turn), so
 # carrying one out cannot add more.
 CHANGES = ("standing_add", "standing_remove")
@@ -188,6 +199,10 @@ def store(ctx):
 
 def _view(it):
     out = {"id": it["id"], "say" if it.get("say") else "instruction": it["text"], "when": describe(it["trigger"])}
+    if it.get("alarm"):
+        out["alarm"] = True
+    if it.get("words"):
+        out["words"] = it["words"]
     if it.get("own"):
         out["by"] = "Jarvis (unasked)"
     if it.get("app"):
@@ -245,10 +260,16 @@ SPECS = {
                        "words to say then, with no turn (a plain reminder). With app (a data app the user let "
                        "you read) it watches that app's saved values: if must hold when it is due, else nothing "
                        "happens; say may show them as {expressions}, e.g. app 'Water', if 'glasses < goal', "
-                       "say '{glasses} of {goal} glasses so far today'.",
+                       "say '{glasses} of {goal} glasses so far today'. The badge keeps the timed ones too and "
+                       "shows their words with a chime if you are out of reach then: beside an instruction that "
+                       "reminds of something, give words. An alarm (wake me at 7, set an alarm) is alarm: true "
+                       "with say: the badge sounds it until they touch it, even muted.",
         "parameters": {"type": "object", "properties": {
             "instruction": {"type": "string", "description": "what to do, as a request to Jarvis"},
             "say": {"type": "string", "description": "instead of instruction: the words to say, as they are"},
+            "words": {"type": "string", "description": "beside instruction: the few words the badge shows if you "
+                      "are out of reach then, in the user's language, as 'Call Mum'"},
+            "alarm": {"type": "boolean", "description": "an alarm, not a reminder; say is what it shows"},
             "in_minutes": {"type": "number"},
             "at": {"type": "string", "description": "'HH:MM' or 'YYYY-MM-DD HH:MM'"},
             "daily": {"type": "string", "description": "'HH:MM'"},
@@ -325,6 +346,13 @@ def _add(st, args, extra=None):
     if not text:
         return {"ok": False, "error": "instruction is empty"}
     extra = {**(extra or {}), **({"say": True} if args.get("say") else {})}
+    if args.get("alarm") is True:
+        if not args.get("say") or args.get("app") or args.get("on"):
+            return {"ok": False, "error": "an alarm is say (what the badge shows) and a time: no instruction, app or on"}
+        extra["alarm"] = True
+    words = " ".join(str(args.get("words") or "").split())
+    if words and not extra.get("say"):
+        extra["words"] = words[:200]
     if len(st.items) >= MAX_ITEMS:
         return {"ok": False, "error": f"{MAX_ITEMS} standing instructions at most; remove some first"}
     now = _now()
@@ -333,7 +361,8 @@ def _add(st, args, extra=None):
     except (ValueError, TypeError) as e:
         return {"ok": False, "error": str(e)}
     same = next((x for x in st.items if x["trigger"] == trig and x["text"].strip().lower() == text.lower()
-                 and bool(x.get("say")) == bool(extra.get("say"))), None)
+                 and bool(x.get("say")) == bool(extra.get("say"))
+                 and bool(x.get("alarm")) == bool(extra.get("alarm"))), None)
     if same is not None:                                 # the same again: keep the one there is
         return {"ok": True, "already": _view(same)}
     it = {"id": st.next_id, "text": text, "trigger": trig, **extra,
@@ -406,6 +435,122 @@ def _busy(sess):
     return sess.listening or (sess.turn_task is not None and not sess.turn_task.done())
 
 
+# ---------------------------------------------------------------- kept on the badge
+def shown_words(it):
+    """What the badge shows of an instruction it rings itself; "" when only Jarvis can carry it out (no
+    words given, words that need an app's values, a check-in of Jarvis's own)."""
+    if it.get("app") or it.get("own") or not it.get("due"):
+        return ""
+    text = it["text"] if it.get("say") else it.get("words") or ""
+    text = " ".join(text.split()).encode("utf-8")
+    if len(text) > WORDS_BYTES:                          # (cut between characters)
+        text = text[:WORDS_BYTES - 3].decode("utf-8", "ignore").rstrip().encode("utf-8") + "…".encode("utf-8")
+    return text.decode("utf-8")
+
+
+def for_badge(items, cfg, now):
+    """The next times the badge keeps, soonest first: {id, at, ms, words, time, alarm?}. Every
+    instruction's next time comes before any one's later times; none (but an alarm) in the quiet hours."""
+    out = []
+    for it in items:
+        words = shown_words(it)
+        due, nth = it.get("due"), 0
+        while words and due and due < now + HORIZON and nth < ON_BADGE:
+            if due > now - GRACE and (it.get("alarm") or not _quiet(cfg, due)):
+                out.append((nth, due, {"id": it["id"], "at": int(due), "ms": round((due - now) * 1000), "words": words,
+                                       "time": time.strftime("%H:%M", time.localtime(due)),
+                                       **({"alarm": True} if it.get("alarm") else {})}))
+            due, nth = next_due(it["trigger"], due), nth + 1
+    out.sort(key=lambda x: x[:2])
+    return [e for _, _, e in sorted(out[:ON_BADGE], key=lambda x: x[1])]
+
+
+async def keep_on_badge(ctx, sess, took=None):
+    """Send the badge its next times when they changed since this connection last got them (every hour
+    too: later times come within reach). took: the keys of what it told it rang, so it forgets them."""
+    st = store(ctx)
+    cfg, now = ctx["cfg"].get("standing") or {}, _now()
+    state = (int(now // 3600), str(cfg.get("quiet") or ""),
+             tuple((it["id"], it.get("due"), shown_words(it), bool(it.get("alarm"))) for it in st.items))
+    if took is None and getattr(sess, "standing_kept", None) == state:
+        return
+    if not sess.shell_up.is_set():                          # (it starts again: then)
+        return
+    sess.standing_kept = state
+    await sess.send(P.SHELL_MSG, data={"reminders": for_badge(st.items, cfg, now), **({"took": took} if took else {})})
+
+
+def on_shell(sess):
+    """The shell started again: it gets its times again (on the next tick)."""
+    sess.standing_kept = None
+
+
+async def on_rang(ctx, sess, data):
+    """The badge tells what it rang by itself ([{id, at}]; none: also told, once connected): those times
+    are done here too, and it may forget them."""
+    sess.standing_told = True
+    st, took = store(ctx), []
+    for e in data if isinstance(data, list) else []:
+        if not isinstance(e, dict) or not all(type(e.get(k)) is int for k in ("id", "at")):
+            continue
+        took.append(f"{e['id']}@{e['at']}")
+        it = next((x for x in st.items if x["id"] == e["id"]), None)
+        log.info("standing #%d: the badge rang it itself (%s)", e["id"],
+                 time.strftime("%H:%M", time.localtime(e["at"])))
+        events.publish(ctx, "standing", {"id": e["id"], "why": "the badge rang it itself, showing its words"})
+        if it is None or not it.get("due") or int(it["due"]) > e["at"]:
+            continue
+        it["runs"], it["last"] = it.get("runs", 0) + 1, _now()
+        it["due"] = next_due(it["trigger"], max(it["due"], e["at"]))
+        if it["due"] is None:
+            st.items.remove(it)
+    if took:
+        st.save()
+        await keep_on_badge(ctx, sess, took)
+
+
+async def _ring(sess, it, due):
+    """Jarvis could not say it (the model or the voice is out of reach): the badge rings its words."""
+    words = shown_words({**it, "due": due})
+    if words:
+        log.warning("standing #%d could not be said: the badge rings it", it["id"])
+        await sess.send(P.SHELL_MSG, data={"ring": {
+            "words": words, "time": time.strftime("%H:%M", time.localtime(due)), "alarm": bool(it.get("alarm"))}})
+
+
+def _ring_if_unsaid(ctx, sess, it, due):
+    """Watch the turn that says a timed instruction: when it ends in an error with nothing heard, ring."""
+    turn = sess.turn_task
+    if turn is None:
+        return
+
+    async def watch():
+        await asyncio.wait({turn})
+        if turn.cancelled():                                 # (the wearer spoke over it: they are there)
+            return
+        if turn.exception() is not None:
+            log.warning("standing #%d: %s", it["id"], turn.exception())
+            unsaid = True
+        else:
+            m = turn.result()
+            unsaid = isinstance(m, dict) and "error" in m and "first_audio_ms" not in m
+        if unsaid and not sess.ws.closed:
+            await _ring(sess, it, due)
+    task = asyncio.create_task(watch())
+    ctx.setdefault("standing_tasks", set()).add(task)
+    task.add_done_callback(ctx["standing_tasks"].discard)
+
+
+def _badge_first(ctx, it, now):
+    """Whether a due instruction is the badge's for now: an alarm it is to ring, or one it may have rung
+    before this connection and has not told yet."""
+    sess = badge(ctx)
+    if it.get("alarm"):
+        return now - it["due"] < ALARM_WAIT or sess is None or now - sess.connected_at < RANG_WAIT
+    return (sess is not None and bool(shown_words(it)) and it["due"] <= sess.connected_at
+            and not getattr(sess, "standing_told", False) and now - sess.connected_at < RANG_WAIT)
+
+
 def _hour_ok(ctx):
     runs = ctx.setdefault("standing_runs", collections.deque())
     now = _now()
@@ -445,8 +590,10 @@ async def _run(ctx, it, why):
         from .scripts import speak
         await sess.cancel_turn()
         sess.turn_task = asyncio.create_task(speak(sess, ctx, text))
-        return True
-    await start_turn(sess, ctx, text=(OWN_PREFIX if it.get("own") else PREFIX) + text, origin="standing")
+    else:
+        await start_turn(sess, ctx, text=(OWN_PREFIX if it.get("own") else PREFIX) + text, origin="standing")
+    if why == "time" and it.get("due"):
+        _ring_if_unsaid(ctx, sess, it, it["due"])
     return True
 
 
@@ -459,10 +606,10 @@ async def tick(ctx):
         if not due or due > now:
             continue
         if now - due > GRACE:                               # waited too long: skip this one
-            log.info("standing #%d skipped: due %s, the badge was not free", it["id"],
-                     time.strftime("%H:%M", time.localtime(due)))
+            log.info("standing #%d skipped: due %s, %s", it["id"], time.strftime("%H:%M", time.localtime(due)),
+                     "left to the badge, which was away" if shown_words(it) else "the badge was not free")
             it["due"] = next_due(it["trigger"], now)
-        elif _quiet(cfg, now) or not await _run(ctx, it, "time"):
+        elif _badge_first(ctx, it, now) or (_quiet(cfg, now) and not it.get("alarm")) or not await _run(ctx, it, "time"):
             continue                                        # try again next tick
         else:
             it["due"] = next_due(it["trigger"], now)
@@ -471,6 +618,9 @@ async def tick(ctx):
         changed = True
     if changed:
         st.save()
+    sess = badge(ctx)
+    if sess is not None:
+        await keep_on_badge(ctx, sess)
 
 
 def _on_event(ctx, ev):
@@ -512,7 +662,8 @@ async def loop(ctx):
         try:
             for space in list(ctx["workspaces"].values()) if "workspaces" in ctx else [ctx]:
                 await tick(space)
-                from . import home, notice
+                from . import home, inbox, notice
+                await inbox.tick(space)
                 await home.tick(space, badge(space))
                 await notice.tick(space, badge(space))
         except Exception:                                   # noqa: BLE001  (never let the loop die)

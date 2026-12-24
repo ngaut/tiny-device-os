@@ -93,7 +93,7 @@ static const char *install_remote(const char *name, const char *code)
         app_catalog_remember_launch(0);
         return NULL;
     }
-    static char err[256];
+    static char err[KABI_LIMIT_ERROR_TEXT];
     /* A Jarvis app replaces a running local app: it stays in Kept, and its store (written as it
        changed) comes back when it runs again. */
     int previous_local=local_app;

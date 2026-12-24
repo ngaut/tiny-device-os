@@ -23,6 +23,8 @@ badge_scripts/*/
 !badge_scripts/lib/
 badge_scripts/memory.json
 badge_scripts/memory.tmp
+badge_scripts/history.json
+badge_scripts/history.tmp
 
 .venv*/
 __pycache__/

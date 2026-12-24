@@ -2,7 +2,9 @@
 -- app through every event it can make up, without drawing, sending or waiting: start, answers to its
 -- requests, ticks, a tap on every control twice round, failed answers, a gesture, a message, voice,
 -- drags and commands. After each event the screen is laid out and judged. use 'check'(spec, appkit)
--- returns nil, or the first flaw: its rule, what is wrong and the events that led there.
+-- returns nil, or what is wrong: every flaw of the first screen that has one (its rule, what is wrong),
+-- the events that led there, and what that screen held (each text and control with its place), so the
+-- writer can fix the screen in one go instead of a flaw a try.
 local theme, layout = use 'theme', use 'layout'
 
 return function(spec, appkit)
@@ -43,10 +45,24 @@ local Flaw = {}
 local function fail(rule, msg, ...)
   error(setmetatable({text = rule .. ': ' .. msg:format(...) .. '. After: ' .. where()}, Flaw), 0)
 end
+-- What a refusal may take, in bytes (abi/kernel.toml limits.error_text, less the kernel's "load: " and
+-- its NUL): the flaws first, FLAWS of it at most, then the screen's picture in what is left.
+local ROOM, FLAWS = 1000, 640
+-- A screen's flaws are gathered while it is judged and told together: told one a try, an app with a
+-- page too tall and two long labels took all the writer's tries and was not made.
+local found
+local function flaw(rule, msg, ...)
+  if not found then return fail(rule, msg, ...) end
+  local text = rule .. ': ' .. msg:format(...)
+  if not found.seen[text] then
+    found.seen[text] = true
+    found[#found + 1] = text
+  end
+end
 
 -- Texts cut short are gathered over the whole run and told at once: stopping at the first, a learning
 -- game spent all three tries fixing one long text a time, each on a deeper screen, and was not made.
--- (A refusal reaches Jarvis in at most 255 bytes: each text is named by its start.)
+-- (Each text is named by its start: a refusal has ROOM bytes, and the screen's picture wants some.)
 local cuts, cut_seen, first_cut = {}, {}, nil
 local function short(s, n)
   local stop = utf8.offset(s, n + 1)
@@ -64,7 +80,7 @@ local function cut_report()
   local after = first_cut
   if #after > 48 then after = '...' .. after:sub(-45) end
   return ('ux-cut: %d text%s too long (ui.text 3 lines, ui.note 2; ~20 letters or 10 Chinese a line), shorten each: %s. After: %s')
-    :format(#cuts, #cuts == 1 and '' or 's', table.concat(cuts, ', ', 1, math.min(#cuts, 4)), after)
+    :format(#cuts, #cuts == 1 and '' or 's', table.concat(cuts, ', ', 1, math.min(#cuts, 8)), after)
 end
 
 -- Requests: recorded, answered by the check.
@@ -91,7 +107,7 @@ local function copy(v)
 end
 local function fetched(url)
   if type(url) ~= 'string' then return ANSWER.fetch end
-  local key = url:sub(1, 230)                 -- (the badge passes at most 255 bytes of a refusal)
+  local key = url:sub(1, 230)                 -- (samples.py keys it the same)
   local v = samples[key]
   if v == nil then v = samples['*'] end
   if v == nil and learning then error(setmetatable({text = 'ux-sample: ' .. key}, Flaw), 0) end
@@ -189,7 +205,7 @@ local function round_corners(nodes)
                 if nodes[k][1] == 'rect' and holds(nodes[k], tx, ty) then under = nodes[k][6] break end
               end
               if rgb(under) ~= rgb(s[6]) then
-                fail('ux-corner', 'the square rect %s covers the round corner (radius %d) of the rect %s at %d, %d: '
+                flaw('ux-corner', 'the square rect %s covers the round corner (radius %d) of the rect %s at %d, %d: '
                   .. 'give it radius = %d too, or keep it off that corner', span({x, y, w, h}), r,
                   span({p[2], p[3], p[4], p[5]}), cx, cy, r)
               end
@@ -202,21 +218,57 @@ local function round_corners(nodes)
   end
 end
 
+-- What a screen held, for the writer: each text and control with its place, top to bottom.
+local function picture(out)
+  local items = {}
+  local function add(t, name)
+    items[#items + 1] = {t[2], t[1], ('%s x %d..%d y %d..%d'):format(name, t[1], t[1] + t[3], t[2], t[2] + t[4])}
+  end
+  for _, t in ipairs(out.texts) do add(t, '"' .. short((tostring(t[5]):gsub('%c', ' ')), 16) .. '"') end
+  for _, t in ipairs(out.targets) do
+    if not t.more then add(t, (t.area and 'area ' or 'control ') .. short((tostring(t[5]):gsub('%c', ' ')), 16)) end
+  end
+  table.sort(items, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end)
+  local list = {}
+  for i, it in ipairs(items) do list[i] = it[3] end
+  return list
+end
+
+-- The flaws gathered on this screen, told together (the first whole, the rest while they fit).
+local function told(out)
+  local list = found
+  found = nil
+  if #list == 0 then return end
+  local parts, used, more = {list[1]}, #list[1], 0
+  for i = 2, #list do
+    if used + #list[i] + 7 <= FLAWS then
+      parts[#parts + 1] = list[i]
+      used = used + #list[i] + 7
+    else more = more + 1 end
+  end
+  local text = table.concat(parts, '. Also ')
+  if more > 0 then text = text .. ('. And %d more on this screen'):format(more) end
+  error(setmetatable({text = text .. '. After: ' .. where(), screen = picture(out)}, Flaw), 0)
+end
+
 local function judge(out, facts)
+  found = {seen = {}}
   for _, f in ipairs(facts) do
     if f.rule == 'ux-cut' then note_cut(f.text)
-    else fail(f.rule, '%s', (f.text:gsub('^[%w-]+: ', ''))) end
+    else flaw(f.rule, '%s', (f.text:gsub('^[%w-]+: ', ''))) end
   end
+  -- (What the layout itself refused, as a page too tall, leaves nothing placed to judge further.)
+  if #found > 0 then return told(out) end
   round_corners(out.nodes)
   if #out.mains > 1 then
-    fail('ux-main', 'buttons %s and %s are both main (accent): give only the screen\'s main action main = true',
+    flaw('ux-main', 'buttons %s and %s are both main (accent): give only the screen\'s main action main = true',
       tostring(out.mains[1]), tostring(out.mains[2]))
   end
   local cx, cy, radius = size // 2, size // 2, size == 360 and Z.safe or 158
   for i, t in ipairs(out.targets) do
     if not t.more then
       if t[3] < Z.tap or t[4] < Z.tap then
-        fail('ux-layout', 'control %s %s is %dx%d px; make controls at least %d px each way (a fingertip covers about 60)',
+        flaw('ux-layout', 'control %s %s is %dx%d px; make controls at least %d px each way (a fingertip covers about 60)',
           tostring(t[5]), span(t), t[3], t[4], Z.tap)
       end
       local x0, y0 = 0, 0
@@ -227,14 +279,14 @@ local function judge(out, facts)
       local outside = t[1] < x0 or t[2] < y0 or t[1] + t[3] > x1 or t[2] + t[4] > y1
       if t.area then outside = t[1] >= x1 or t[2] >= y1 or t[1] + t[3] <= x0 or t[2] + t[4] <= y0 end
       if outside then
-        fail('ux-layout', 'control %s %s is outside the touch area (x %d..%d, y %d..%d): %s', tostring(t[5]), span(t),
+        flaw('ux-layout', 'control %s %s is outside the touch area (x %d..%d, y %d..%d): %s', tostring(t[5]), span(t),
           x0, x1, y0, y1, size == 360 and 'the round screen keeps its top and bottom strips for the system'
             or 'the app\'s square is 240 x 240 px, so a group in it is at most 240 tall (full = true gives 360 x 360)')
       end
       for j = 1, i - 1 do
         local o = out.targets[j]
         if not (o.area or t.area) and covers(o, t, 0) then
-          fail('ux-layout', 'controls %s %s and %s %s overlap; give each its own space', tostring(o[5]), span(o), tostring(t[5]), span(t))
+          flaw('ux-layout', 'controls %s %s and %s %s overlap; give each its own space', tostring(o[5]), span(o), tostring(t[5]), span(t))
         end
       end
     end
@@ -244,24 +296,25 @@ local function judge(out, facts)
     local dx = math.max(math.abs(t[1] + ix - cx), math.abs(t[1] + t[3] - ix - cx))
     local dy = math.max(math.abs(t[2] + iy - cy), math.abs(t[2] + t[4] - iy - cy))
     if dx * dx + dy * dy > radius * radius then
-      fail('ux-layout', 'the text %q %s runs past the round screen; keep text within %d px of the centre', t[5], span(t), radius)
+      flaw('ux-layout', 'the text %q %s runs past the round screen; keep text within %d px of the centre', t[5], span(t), radius)
     end
     for j = 1, i - 1 do
       local o = out.texts[j]
       local near = math.max(3, t[4] // 8)
       if covers(o, t, 1) and not (o[5] == t[5] and math.abs(o[1] - t[1]) <= near and math.abs(o[2] - t[2]) <= near) then
-        fail('ux-layout', 'the texts %q %s and %q %s overlap; give each its own line or show less', o[5], span(o), t[5], span(t))
+        flaw('ux-layout', 'the texts %q %s and %q %s overlap; give each its own line or show less', o[5], span(o), t[5], span(t))
       end
     end
     if t[6] ~= 'control' then              -- (a mark wholly inside its control, a cell's X, belongs to it)
       for _, c in ipairs(out.targets) do
         if not c.area and not c.more and covers(c, t, 3) and not inside(c, t) then
-          fail('ux-layout', 'the text %q %s runs across the edge of control %s %s; move it off the control or inside it',
+          flaw('ux-layout', 'the text %q %s runs across the edge of control %s %s; move it off the control or inside it',
             t[5], span(t), tostring(c[5]), span(c))
         end
       end
     end
   end
+  told(out)
 end
 
 -- A canvas's drawing, run as the badge runs it (when its rev changes), through a gfx that checks each
@@ -653,7 +706,26 @@ battery, brightness = real.battery, real.brightness
 if ok then return cut_report() end
 if getmetatable(err) == Flaw then
   local also = cut_report()
-  return also and not err.text:match('^ux%-cut') and (err.text .. ' Also ' .. also) or err.text
+  local text = also and not err.text:match('ux%-cut') and (err.text .. ' Also ' .. also) or err.text
+  if #text > ROOM then                               -- (cut between characters)
+    local stop = ROOM
+    while stop > 0 and (text:byte(stop + 1) & 0xC0) == 0x80 do stop = stop - 1 end
+    text = text:sub(1, stop)
+  end
+  -- What the screen held, in the room left: the writer sees where everything is, not only what clashed.
+  local shown, n = {}, 0
+  local head = ('. Screen (%d x %d px):'):format(size, size)
+  local used = #text + #head
+  for i, item in ipairs(err.screen or {}) do
+    if used + #item + 2 > ROOM - 12 then break end
+    shown[#shown + 1] = item
+    used, n = used + #item + 2, i
+  end
+  if #shown > 0 then
+    text = text .. head .. ' ' .. table.concat(shown, '; ')
+    if n < #err.screen then text = text .. ('; +%d more'):format(#err.screen - n) end
+  end
+  return text
 end
 return ('ux-error: %s. After: %s'):format(tostring(err), where())
 end

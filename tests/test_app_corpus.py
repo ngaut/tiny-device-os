@@ -18,6 +18,8 @@ from checkout_tmp import TMP  # noqa: E402
 from jarvis.scripts import install, prompts, samples  # noqa: E402
 
 CHECK = TMP / "check_app"
+ROOM = 1000                                    # check.lua's: what a refusal may take
+ROOM_APP = ROOT / "tests" / "apps" / "many_flaws.lua"
 APPS = sorted((ROOT / "tests" / "apps").glob("*.lua"))
 
 
@@ -42,7 +44,31 @@ class AppCorpus(unittest.TestCase):
         self.assertTrue(said.startswith("ux-cut: 3 texts too long"), said)
         for start in ("Build a database t", "The front desk und", "Data is copied to "):
             self.assertIn(start, said)
-        self.assertLessEqual(len(said.encode()), 255 + len("Also "), said)     # (a refusal's room)
+        self.assertLessEqual(len(said.encode()), ROOM, said)                   # (a refusal's room)
+
+    def test_every_flaw_of_a_screen_is_told_at_once_with_what_the_screen_held(self):
+        """Three flaws on one screen: one refusal names all three and where everything is, so the writer
+        fixes the screen in one more try (told one a try, such an app took every try and was not made)."""
+        said = check(ROOM_APP)
+        for flaw in ("ux-main: buttons plus and reset are both main", "Also ux-layout: control tiny",
+                     "is 20x20 px", 'Also ux-layout: the texts "Home team"', "After: the first screen. Screen (240 x 240 px):"):
+            self.assertIn(flaw, said)
+        screen = said.split("Screen (240 x 240 px): ", 1)[1]
+        for item in ('"Scores 0" x ', "control tiny x ", "control plus x ", "control reset x ", '"Reset" x '):
+            self.assertIn(item, screen)
+        self.assertRegex(screen, r'control tiny x \d+\.\.\d+ y \d+\.\.\d+')
+        self.assertLessEqual(len(said.encode()), ROOM, said)
+
+    def test_a_refusal_fits_what_the_badge_passes_on(self):
+        """The check's room is the kernel's limit less its "load: " and NUL; a crowded screen's picture is cut
+        between items, never mid-word, and says how many more there were."""
+        from jarvis import protocol as P
+        source = (ROOT / "badge_scripts/lib/check.lua").read_text()
+        self.assertIn(f"local ROOM, FLAWS = {ROOM}, ", source)
+        self.assertLessEqual(ROOM + len("load: ") + 1, P.LIMITS["error_text"])
+        said = check(ROOT / "tests" / "apps" / "page_too_long.lua")
+        self.assertLessEqual(len(said.encode()), ROOM, said)
+        self.assertRegex(said, r"y \d+\.\.\d+(; \+\d+ more)?$")
 
     def test_every_rule_catches_its_apps_and_good_apps_pass(self):
         self.assertTrue(APPS, "tests/apps holds the corpus")

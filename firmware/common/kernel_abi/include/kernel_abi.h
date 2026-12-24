@@ -82,12 +82,12 @@
 #define KABI_WIFI_PROBLEMS_COUNT 12
 #define KABI_MOODS {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"}
 #define KABI_MOODS_COUNT 8
-#define KABI_SYSTEM_UI {"theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit", "lang", "chrome", "keyboard", "library", "apps", "prefs", "settings", "screen", "widgets", "wifi", "gestures", "halo", "captions", "shell"}
-#define KABI_SYSTEM_UI_COUNT 25
+#define KABI_SYSTEM_UI {"theme", "typeset", "pen", "shapes", "rows", "layout", "appkit", "ui", "check", "sfx", "facekit", "lang", "chrome", "keyboard", "library", "apps", "prefs", "settings", "screen", "widgets", "wifi", "gestures", "halo", "captions", "reminders", "shell"}
+#define KABI_SYSTEM_UI_COUNT 26
 #define KABI_APP_UI {"ui", "facekit", "sfx"}
 #define KABI_APP_UI_COUNT 3
-#define KABI_SHELL_EVENTS {"shell_started", "shell_error", "script_error", "language", "back", "ask_answer", "widget_closed", "widget_done"}
-#define KABI_SHELL_EVENTS_COUNT 8
+#define KABI_SHELL_EVENTS {"shell_started", "shell_error", "script_error", "language", "back", "ask_answer", "widget_closed", "widget_done", "due", "rang"}
+#define KABI_SHELL_EVENTS_COUNT 10
 
 /* limits */
 #define KABI_LIMIT_APP_EVENT_STEPS 20000000
@@ -107,3 +107,4 @@
 #define KABI_LIMIT_SHELL_STORE 24576
 #define KABI_LIMIT_APP_STORE_KEY 32
 #define KABI_LIMIT_SHELL_CALL_BASE 1048576
+#define KABI_LIMIT_ERROR_TEXT 1024

@@ -47,6 +47,8 @@ DEFAULTS = {
         # to the newest half at once.
         "history_tokens": 32000,
         "history_messages": 0,      # also at most this many messages; 0 = no count limit
+        "notes": True,              # before a part of the conversation leaves, the model writes its own notes of
+                                    # it (memory.py; one short model call at each cut)
         "extra": {},                # merged verbatim into the request body (e.g. reasoning_effort)
     },
     "asr": {
@@ -77,6 +79,8 @@ DEFAULTS = {
         "system_prompt": "",        # empty = built-in prompt
         "error_phrase": "Sorry, something went wrong on my end.",   # spoken to the user when a turn fails
         "error_phrase_zh": "抱歉，我这边出了点问题。",            # ... when they last spoke Chinese
+        "app_answers": 5,           # what writing one app may cost: the model's answers (scripts/writer.py),
+        "app_seconds": 300,         # and how long it may take; past either the writer stops and Jarvis says so
     },
 }
 

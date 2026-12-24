@@ -164,7 +164,7 @@ local function plan(list, top, bottom, measured, split)
     -- A drawing taller than its room is the usual cause: say how tall it may be here, or, when that
     -- would squeeze it to a strip (a game field), how it takes the room left without dropping the
     -- page's other rows ("its own screen" made a model return the field alone, with no Start button).
-    -- (Short: the badge passes at most 255 bytes of a refusal.)
+    -- (Short: a refusal's room is shared with the screen's other flaws and its picture: check.lua ROOM.)
     local room = tall and tall.h - over
     local hint = ': show less on this screen, or split it into screens'
     if room and room >= 100 then

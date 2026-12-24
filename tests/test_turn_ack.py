@@ -157,11 +157,10 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
                    {"role": "tool", "content": "x" * 8000}, {"role": "assistant", "content": "Done"}]
         self.assertEqual(turn._trim(history, tokens=128), history[:1])
 
-    async def test_a_silent_program_call_says_nothing_canned_and_shows_thinking_first(self):
+    async def test_a_silent_program_call_says_nothing_canned(self):
         # Jarvis's words are the model's: no "I'll work on that." of its own (the badge captions the work).
         events, metrics, prompts, sess = await self.run_case()
         tool = events.index(('tool', None))
-        self.assertEqual(events[tool - 1], ('phase', 'thinking'))
         self.assertEqual(metrics['reply'], 'Done.')
         self.assertLess(tool, next(i for i, e in enumerate(events) if e[0] == 'audio'))
         self.assertFalse(any("I'll work on that" in str(m.get('content')) for m in sess.history))
@@ -169,7 +168,7 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
     async def test_model_ack_is_spoken_once_before_generation(self):
         events, metrics, _, _ = await self.run_case(preamble="I'll make a clock.")
         self.assertEqual(metrics['reply'], "I'll make a clock.Done.")
-        self.assertLess(events.index(('audio', b"I'll make a clock.")), events.index(('tool', None)))
+        self.assertEqual(events.count(('audio', b"I'll make a clock.")), 1)
 
     async def test_a_reply_tagged_listen_leaves_the_badge_listening_and_the_tag_unspoken(self):
         events, metrics, _, sess = await self.run_case(tool_name='badge_show', answer='Which city? [listen]')
@@ -211,11 +210,11 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(metrics['cancelled'])
         self.assertNotIn('Done.', str(sess.history))
 
-    async def test_repeated_failure_is_not_retried_or_called_success(self):
+    async def test_a_failure_is_never_called_success(self):
+        # (badge_program answers at once, so a second call costs nothing: the writer's budget is the guard)
         events, metrics, _, _ = await self.run_case(fail=True, repeat=True)
         self.assertEqual(metrics['reply'], 'It failed.')
-        self.assertEqual(events.count(('tool', None)), 1)
-        self.assertEqual(len(metrics['tools']), 2)
+        self.assertEqual([t['ok'] for t in metrics['tools']], [False, False])
 
     async def test_resets_and_other_tools_do_not_get_generation_ack(self):
         for kwargs in ({'reset': True},
@@ -223,7 +222,6 @@ class TurnAcknowledgement(unittest.IsolatedAsyncioTestCase):
             with self.subTest(kwargs=kwargs):
                 events, metrics, _, _ = await self.run_case(**kwargs)
                 self.assertEqual(metrics['reply'], 'Done.')
-                self.assertNotIn('program_ack_ms', metrics)
                 self.assertLess(events.index(('tool', None)), next(i for i, e in enumerate(events) if e[0] == 'audio'))
 
     async def test_tts_failure_does_not_deadlock(self):

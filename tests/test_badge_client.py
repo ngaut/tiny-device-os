@@ -727,10 +727,17 @@ ui.app{{
         # who may grant: badge_program's allow counts in the wearer's turn, not a standing instruction's
         # or a program's
         fake["program_requests"].clear()
-        out["by_wearer"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
-            hv, "badge_program", json.dumps({"action": "create", "request": "make the badge show a happy face", "allow": ["speak"]}))))
-        out["by_standing"] = await asyncio.create_task(in_origin("standing", jgrants.PERMS, lambda: execute(
-            hv, "badge_program", json.dumps({"action": "edit", "request": "make the badge show a happy face", "allow": ["internet"]}))))
+        async def written(args):                 # (badge_program starts it; the job's end is the result)
+            res = await execute(hv, "badge_program", json.dumps(args))
+            return await ctx["making"].task if res.get("started") else res
+        out["by_wearer"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: written(
+            {"action": "create", "request": "make the badge show a happy face", "allow": ["speak"]})))
+        out["by_standing"] = await asyncio.create_task(in_origin("standing", jgrants.PERMS, lambda: written(
+            {"action": "edit", "request": "make the badge show a happy face", "allow": ["internet"]})))
+        for _ in range(100):                     # (each end is told in a turn of its own: let them pass)
+            if not ctx.get("inbox") and (sess.turn_task is None or sess.turn_task.done()):
+                break
+            await asyncio.sleep(0.05)
         out["by_program"] = await asyncio.create_task(in_origin("program", jgrants.PERMS, lambda: execute(
             hv, "badge_program", json.dumps({"action": "edit", "request": "make the badge show a happy face", "allow": ["internet"]}))))
         out["gen_note"] = "does NOT have permission" in (fake["program_requests"][0]["system"] if fake["program_requests"] else "")
@@ -989,9 +996,18 @@ ui.app{{
                 if ctx["turn_seq"] > t0:
                     break
                 await asyncio.sleep(0.05)
+            asked = ctx["turns"][0] if ctx["turn_seq"] > t0 else {}
+            # written in the background: the turn only starts it, and Jarvis says the result in a turn of its own
+            for _ in range(900 if key != "reset" else 0):
+                if ctx["turn_seq"] > t0 + 1:
+                    break
+                await asyncio.sleep(0.05)
             code = (sess.programs or {}).get(sess.script_hash) if sess.script_hash else None
             pending = list((tmp / "libraries").glob(".update-*"))
-            out[key] = {"tools": ctx["turns"][0].get("tools") if ctx["turn_seq"] > t0 else None,
+            out[key] = {"tools": asked.get("tools"), "first": asked.get("reply"),
+                        "turns": [(str(t.get("transcript"))[:50], t.get("reply"), t.get("cancelled"), t.get("error"))
+                                  for t in list(ctx["turns"])[:3]],
+                        "made": (ctx.get("making").result if ctx.get("making") else None) if key != "reset" else None,
                         "staged": [p.read_text().partition("\n")[2] for p in pending],
                         "reply": ctx["turns"][0].get("reply") if ctx["turn_seq"] > t0 else None,
                         "attempts": len(fake["program_requests"]) - n0,
@@ -1002,7 +1018,8 @@ ui.app{{
     hp, br, fl, rs = (pg.get(k, {}) for k in ("happy", "broken", "fails", "reset"))
     check("app creation and reset: Jarvis says only the model's words about the result (nothing canned)",
           all((item.get("reply") or "").startswith("Done") for item in (hp, br, rs))
-          and (fl.get("reply") or "").startswith("It did not work"), [i.get("reply") for i in (hp, br, fl, rs)])
+          and all(item.get("first") == "Writing it." for item in (hp, br, fl))
+          and (fl.get("reply") or "").startswith("It did not work"), [(i.get("reply"), i.get("turns")) for i in (hp, br, fl, rs)])
     check("'make the badge show a happy face': Jarvis calls badge_program, its LLM writes the Lua, the badge runs it",
           hp.get("tools") and hp["tools"][0]["name"] == "badge_program" and hp["tools"][0]["ok"]
           and hp["attempts"] == 1 and "happy face and arcs" in (hp.get("file") or "")
@@ -1015,9 +1032,9 @@ ui.app{{
           and "syntax error" in fake["program_requests"][2]["last"]
           and "happy face and arcs" not in fake["program_requests"][1]["system"]
           and any("happy face and arcs" in m["content"] for m in fake["program_requests"][1]["input"] if m["role"] == "user"), (br, [r["attempt"] for r in fake["program_requests"]]))
-    check("a program that keeps failing: three tries, then the old one stays (file and badge) and Jarvis says so",
-          fl.get("attempts") == 3 and fl.get("file") == br.get("file") and fl.get("hash") == br.get("hash")
-          and fl["tools"][0]["ok"] is False and "did not work" in (fl.get("reply") or ""), fl)
+    check("a program that keeps failing: the writer's budget, then the old one stays (file and badge) and Jarvis says so",
+          fl.get("attempts") == __import__("jarvis.scripts", fromlist=["x"]).ANSWERS and fl.get("file") == br.get("file") and fl.get("hash") == br.get("hash")
+          and fl["tools"][0]["ok"] and fl["made"]["ok"] is False and "did not work" in (fl.get("reply") or ""), fl)
     kept = sorted((sdir / ".revisions").glob("[0-9a-f]" * 64)) if (sdir / ".revisions").exists() else []
     check("'back to normal': the badge goes Home (the app stays in Kept); Jarvis keeps every version it installed",
           rs.get("tools") and rs["tools"][0]["ok"] and rs.get("file") is None and rs.get("hash") == ""

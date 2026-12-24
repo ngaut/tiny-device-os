@@ -47,7 +47,7 @@ typedef struct {
         char name[32];
         const char *code;
         bool pending, syntax_only;
-        char err[256];
+        char err[KABI_LIMIT_ERROR_TEXT];
     } req;
 } vm_t;
 static vm_t s_vm[N_VM];
@@ -1101,7 +1101,7 @@ static void h_breathe(void *u) { (void)u; jv_sleep_ms(10); }
    fresh, without the check's memory or anything it touched. NULL, or the flaw (a static buffer). */
 static const char *check_trial(const char *code)
 {
-    static char flaw[256];
+    static char flaw[KABI_LIMIT_ERROR_TEXT];
     badge_script_host_t h = {.now_ms = h_now, .now_us = h_now_us, .lib = h_lib, .log = h_log, .present = no_present,
         .text = h_text, .has = h_has, .imu = h_imu, .store_get = h_store_get, .trial = h_trial,
         .realloc = jv_realloc_slow, .mem_limit = BADGE_SCRIPT_CHECK_MEMORY, .step_limit = BADGE_SCRIPT_STEP_LIMIT,
@@ -1248,13 +1248,13 @@ static bool app_waiting_display(void)
     return s_app_pending && !s_panel && s_mode != SCRIPT_LAYERS_SHELL;
 }
 
-static void run_load_request(int vm, const char *name, const char *code, bool syntax_only, char error[256])
+static void run_load_request(int vm, const char *name, const char *code, bool syntax_only, char error[KABI_LIMIT_ERROR_TEXT])
 {
     if (syntax_only) {
-        badge_script_check_syntax(s_vm[vm].bs, code, error, 256);
+        badge_script_check_syntax(s_vm[vm].bs, code, error, KABI_LIMIT_ERROR_TEXT);
     } else {
         const char *err = load_here(vm, name, code);
-        snprintf(error, 256, "%s", err ? err : "");
+        snprintf(error, KABI_LIMIT_ERROR_TEXT, "%s", err ? err : "");
     }
 }
 
@@ -1267,8 +1267,8 @@ static uint32_t motion_due(void)                 /* ms until the next, UINT32_MA
     if (!s_shell_motion) return UINT32_MAX;
     pose_state_t st;
     uint32_t period = s_motion_ms[pose_now(&st) && !st.still ? 0 : 1];
-    int32_t left = (int32_t)(s_motion_at + period - jv_now_ms());
-    return left <= 0 ? 0 : (uint32_t)left;
+    uint32_t since = jv_now_ms() - s_motion_at;  /* (time gone by: right however long ago the last was) */
+    return since >= period ? 0 : period - since;
 }
 static void motion_began(void) { if (s_wake) jv_event_set(s_wake); }   /* (pose_on_move: the moving pace now) */
 static void send_motion(void)
@@ -1372,7 +1372,7 @@ static void script_task(void *arg)
    valid until the next load). */
 static const char *request_load(int vm, const char *name, const char *code, bool syntax_only)
 {
-    static char err[256];
+    static char err[KABI_LIMIT_ERROR_TEXT];
     vm_t *v = &s_vm[vm];
     if (!s_threaded) {
         jv_lock(s_mu);
@@ -1429,7 +1429,7 @@ void runtime_wake(void) { wake(); }
    frames before it is stored. Only the caller (the storage worker) waits: input, audio and Lua run on. */
 const char *runtime_watch_startup(void)
 {
-    static char err[256];
+    static char err[KABI_LIMIT_ERROR_TEXT];
     const uint32_t startup_ms = 1200;
     badge_script_t *bs = s_vm[APP].bs;
     jv_lock(s_mu);

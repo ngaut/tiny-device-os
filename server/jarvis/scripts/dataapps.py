@@ -10,6 +10,7 @@ import asyncio
 import json
 from pathlib import Path
 
+from .. import guides
 from . import install as inst
 from . import screens, writer
 
@@ -80,7 +81,7 @@ async def tool(hv, args):
         defn = screens.definition_of(a.current)
         if defn is None:
             return {"ok": False, "error": "that app is not a data app (its code was written): badge_program changes it"}
-        return {"ok": True, "title": a.header[2], "app": defn}
+        return guides.attach(hv, "data app", {"ok": True, "title": a.header[2], "app": defn})   # (a change follows)
     try:
         if action == "keep":
             app = (getattr(hv, "ctx", None) or {}).get("screen")
@@ -93,7 +94,8 @@ async def tool(hv, args):
         defn = screens.app_of(app)                   # (checked before anything goes to the badge)
         title = _title(args.get("title")) if action != "change" else ""
     except ValueError as e:
-        return {"ok": False, "error": str(e)}
+        refused = {"ok": False, "error": str(e)}
+        return guides.attach(hv, "data app", refused) if action in ("create", "change") else refused
     result = await _install(hv, action, app, title, request, app_title if action == "change" else None)
     fitted = [r["show"] for r in screens.all_rows(defn) if r["k"] == "log"]
     asked = [round(r.get("show", 3)) for r in screens.all_rows(app) if "log" in r]

@@ -5,7 +5,7 @@ import inspect
 import json
 import math
 
-from . import face, grants, home, memory, standing
+from . import face, grants, guides, home, memory, standing
 
 PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
 
@@ -14,7 +14,9 @@ PERMS = ["internet", "speak", "converse", "commands"]     # grants.PERMS
 # (the modules they call import tools' users: imported in the call, not at the top)
 async def _program(s, a):
     from . import scripts
-    return await scripts.program(s, str(a["request"]), reset=bool(a.get("reset")), allow=a.get("allow") or (),
+    if a["action"] not in ("undo", "cancel") and not a.get("reset") and not str(a.get("request") or "").strip():
+        return {"ok": False, "error": "request: describe the app"}
+    return await scripts.program(s, str(a.get("request") or ""), reset=bool(a.get("reset")), allow=a.get("allow") or (),
                                  action=a["action"], interaction=a.get("interaction", "static"),
                                  app_title=a.get("app_title"), language=a.get("language") or getattr(s, "language", None),
                                  caption=a.get("caption"))
@@ -85,22 +87,24 @@ SPECS = {
     "badge_program": {
         "cap": "script", "run": _program, "events": True,
         "description": "Write a badge app as code, for behaviour data cannot give: games, animation, clocks, "
-                       "reactions to touch, tilt or shaking. Takes 10 to 30 seconds: call it at once, without a "
-                       "word first (the badge shows that it is writing), and speak once, with the result. An app "
-                       "that counts, tracks, times or shows a drawing is badge_app. Use reset to return to the "
-                       "normal face.",
+                       "reactions to touch, tilt or shaking. It is written in the background (10 to 60 seconds, "
+                       "the badge shows the progress) while you and the user go on: the result says it started, "
+                       "you say so in a few words, and you are told when it runs or did not work. One at a "
+                       "time; cancel stops it. An app that counts, tracks, times or shows a drawing is "
+                       "badge_app. Use reset to return to the normal face.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "Describe the app fully in the user's terms: what it shows, how things "
                                                          "look and move, what taps do, and every detail the user gave in this "
                                                          "conversation. In this description call yourself 'Jarvis' and the wearer "
                                                          "'the user'; the app's own words never call the wearer 'user'"},
-            "action": {"type": "string", "enum": ["create", "edit", "undo", "rebuild"],
+            "action": {"type": "string", "enum": ["create", "edit", "undo", "rebuild", "cancel"],
                        "description": "create: a new app, its own tile in Kept, the open one stays (any request for "
                                       "an app with another purpose, even while one is open); edit: change the app open "
                                       "when the wearer started speaking (its look or behaviour, as 'make it bigger'); "
                                       "undo: put that app back as it was before its last change; rebuild: write that "
                                       "app again from everything the user asked of it, not from its code (it stopped "
-                                      "working after an update, or the user wants it made afresh)."},
+                                      "working after an update, or the user wants it made afresh); cancel: stop "
+                                      "the app being written now (the user changed their mind)."},
             "app_title": {"type": "string", "description": "For an edit to a named app, use its Kept title. Omit for this app."},
             "language": {"type": "string", "description": "the language the user speaks, which every word on the "
                          "app's screen is in (e.g. English, 简体中文, 繁體中文)"},
@@ -113,7 +117,7 @@ SPECS = {
             "allow": {"type": "array", "items": {"type": "string", "enum": PERMS},
                       "description": "only if needed: internet, speak (Jarvis says its words), converse (it "
                                      "starts a conversation), commands (new voice commands)"}},
-            "required": ["request", "action"]},
+            "required": ["action"]},
     },
     "badge_app": {
         "cap": "script", "run": _app,
@@ -140,55 +144,9 @@ SPECS = {
                    "a log: text is what happened, in the user's words; when they said when, it goes in at as HH:MM, "
                    "never in text; else it is now) or [{\"unlog\": \"cups\"}] "
                    "(takes the newest off; with text, the newest of that text)"},
-            "app": {"type": "object", "description":
-                    "create, change: the app as data. Examples. A counter: {\"title\": \"Water\", \"state\": "
-                    "{\"glasses\": 0, \"goal\": 8}, \"daily\": [\"glasses\"], \"rows\": [{\"ring\": \"glasses / "
-                    "goal\", \"text\": \"{glasses}/{goal}\"}, {\"buttons\": [{\"label\": \"+1\", \"main\": true, "
-                    "\"do\": [{\"add\": \"glasses\"}]}]}]}. A timer: {\"state\": {\"left\": 180}, \"timers\": "
-                    "{\"left\": {\"then\": [{\"sound\": \"alarm\"}]}}, \"rows\": [{\"big\": \"{clock(left)}\"}, "
-                    "{\"buttons\": [{\"label\": \"Start\", \"main\": true, \"do\": [{\"start\": \"left\"}], "
-                    "\"disabled\": \"left_running\"}]}]}. Flashcards: {\"rows\": [{\"note\": \"{deck_at}/"
-                    "{deck_total}\"}, {\"cards\": [[\"apple\", \"苹果\"]], \"key\": \"deck\", \"show\": \"翻面\", "
-                    "\"known\": \"认识\", \"again\": \"再练\"}]}. Or a drawing: {title, picture, bg}.",
-                    "properties": {
-                        "title": {"type": "string"},
-                        "state": {"type": "object", "description": "every name the app keeps and its first value, a "
-                                  "number or true/false; a timer is one of these (its seconds)"},
-                        "daily": {"type": "array", "items": {"type": "string"}, "description": "names (and checklist or "
-                                  "deck keys) that start again each day"},
-                        "history": {"type": "object", "description": "{name: days}: names in state kept day by day "
-                                    "(1 to 31 days), for a habit or a week: a row {\"dots\": \"minutes >= goal\"} shows "
-                                    "on which days an expression held, {\"chart\": \"minutes\"} the days' values, today "
-                                    "last; name_yesterday reads the last day"},
-                        "pages": {"type": "object", "description": "{name: {title, rows}}: up to 4 more pages, for "
-                                  "what does not fit or is a detail (a log's whole history, settings, a list's items): "
-                                  "a button's {go: name} opens one; each page has a button {go: back} to the first"},
-                        "timers": {"type": "object", "description": "{name: {then: [actions]}}: a number in state that "
-                                   "counts its seconds down while it runs; {start: name}, {pause: name} run it; it is "
-                                   "name_running while it runs, and does then at 0. {name: {up: true}} counts up "
-                                   "instead, from where it is (a stopwatch: start at 0)"},
-                        "rows": {"type": "array", "items": {"type": "object"}, "description":
-                                 "as badge_show's (no countdown), plus {buttons: [{label, do: [actions], main: true, "
-                                 "disabled: expression}]} (1 to 3), {checks: [items], key} (open: true for a list the "
-                                 "user adds to, as shopping or to-do: items may start empty), {choices: [labels], set: "
-                                 "name, values: [numbers], do: [actions]}, {cards: [[front, back]], key, show, known, "
-                                 "again} (show, known, again: its buttons' words), {log: key, show: 1 to 8, today: true} (the "
-                                 "newest entries of a log, each with the time it was added: for when things happened). "
-                                 "A checklist's or deck's key gives expressions key_done, key_total (and a deck's "
-                                 "key_at, key_known), a log's key_today, key_total and key_last (minutes since the newest, "
-                                 "-1 for none; {ago(key_last)} shows '3 h'): read them, never set them. Any row takes if: an expression, shown only when it holds; texts show "
-                                 "{expressions}; ring and bar take one. Actions: {add: name, by, min, max}, {set: name, "
-                                 "to}, {toggle: name}, {reset: [names]}, {start: timer}, {pause: timer}, {clear_done: "
-                                 "checklist key} (takes ticked items off an open list), {log: key, text} (an entry "
-                                 "stamped with the time; text may show {expressions}), {unlog: key} (the newest off), {sound: "
-                                 "tick|ok|win|chime|alarm}, {go: page or back}. Expressions: numbers, names, + - * / %, == != < <= > >=, "
-                                 "and or not, min max floor round abs, clock(seconds) as m:ss, ago(minutes) as '5 min'. A page holds 224 px: the "
-                                 "title 30, then each row and 8 between rows: a text line 22, buttons or choices 44, a "
-                                 "big value 56, a ring 84, a log 22 for each entry it shows (title, a line, buttons and "
-                                 "a log fit 4 entries)."},
-                        "picture": {"type": "array", "items": {"type": "object"}, "description": "instead of rows: "
-                                    "shapes, as badge_show's picture"},
-                        "bg": {"type": "string"}}}},
+            "app": {"type": "object", "description": "create, change: the app as data: {title, state, daily, "
+                    "history, pages, timers, rows} or {title, picture, bg}. Its format is guide 'data app': read "
+                    "it before your first create or change in a conversation."}},
             "required": ["action"]},
     },
     "app_restore": {
@@ -320,6 +278,7 @@ SPECS = {
     **{n: dict(spec, run=lambda s, a, n=n: memory.tool(s, n, a)) for n, spec in memory.SPECS.items()},
     **{n: dict(spec, run=lambda s, a: home.tool(s, a)) for n, spec in home.SPECS.items()},     # (home.py)
     **{n: dict(spec, run=lambda s, a: face.tool(s, a)) for n, spec in face.SPECS.items()},     # (face.py)
+    **{n: dict(spec, run=lambda s, a: guides.tool(s, a)) for n, spec in guides.SPECS.items()},  # (guides.py)
 }
 FREE = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "free")     # also a program's own turns
 WEARER = frozenset(n for n, spec in SPECS.items() if spec.get("who") == "wearer")  # only the wearer's turns

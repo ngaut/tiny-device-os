@@ -265,13 +265,35 @@ class Rounds(unittest.TestCase):
     def test_reading_a_data_app_is_answered_but_changing_it_is_not(self):
         on_water = [{"role": "system", "content": E.ON_WATER}]
         get = {"name": "badge_app", "arguments": '{"action": "get"}'}
-        self.assertEqual(E.read_answer(get, on_water), {"ok": True, "title": "Water", "app": E.WATER})
+        from jarvis import guides
+        self.assertEqual(E.read_answer(get, on_water),      # (with the format, as the tool's get: a change follows)
+                         {"ok": True, "title": "Water", "app": E.WATER, "format": guides.GUIDES["data app"]})
+        read = on_water + [{"role": "tool", "tool_call_id": "g", "content": json.dumps(guides.tool(None, {"topic": "data app"}))}]
+        self.assertEqual(E.read_answer(get, read), {"ok": True, "title": "Water", "app": E.WATER})   # (once a conversation)
         named = {"name": "badge_app", "arguments": '{"action": "get", "app_title": "knee"}'}
         self.assertEqual(E.read_answer(named, on_water)["app"], E.KNEE)
         self.assertFalse(E.read_answer({"name": "badge_app", "arguments": '{"action": "get", "app_title": "Cats"}'},
                                        on_water)["ok"])
         self.assertIsNone(E.read_answer({"name": "badge_app", "arguments": '{"action": "do"}'}, on_water))
         self.assertIsNone(E.read_answer({"name": "badge_home", "arguments": "{}"}, on_water))
+
+    def test_reading_a_guide_is_answered_with_the_real_text_and_is_not_the_turns_move(self):
+        import asyncio
+        from jarvis import guides
+        seen = []
+        made = call("badge_app", action="create", title="Water", app=E.WATER)
+
+        class LLM:
+            async def stream(self, messages, tools, on_text, st):
+                seen.append(messages)
+                return "", [dict(call("guide", topic="data app") if len(seen) == 1 else made, id=str(len(seen)))]
+        st = {}
+        said, calls = asyncio.run(E.turn_of(LLM(), [{"role": "user", "content": "a water app"}], st))
+        self.assertEqual(json.loads(seen[1][-1]["content"]), {"ok": True, "guide": guides.GUIDES["data app"]})
+        self.assertEqual([c["name"] for c in calls], ["badge_app"])        # (judged on what it made)
+        self.assertEqual(st["guides"], 1)
+        self.assertIsNone(E.water_app("", calls))
+
 
 if __name__ == "__main__":
     unittest.main()

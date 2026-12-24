@@ -48,8 +48,9 @@ class RestGate:
     instance (and its bill) running though nobody uses the badge. The shell logs
     'standby: screen off' when it rests and 'standby: screen on' when anything wakes it; after
     REST_GRACE seconds of rest the relay stops its hellos and closes the stream, as an unplugged
-    cable would, and it resumes as soon as the screen wakes."""
-    OFF, ON = b'standby: screen off', b'standby: screen on'
+    cable would, and it resumes as soon as the screen wakes. 'standby: link wanted' (a reminder is due
+    in a moment: reminders.lua) opens it for another REST_GRACE without the screen."""
+    OFF, ON, WANTED = b'standby: screen off', b'standby: screen on', b'standby: link wanted'
 
     def __init__(self, grace=REST_GRACE, clock=time.monotonic):
         self.grace, self.clock = grace, clock
@@ -65,6 +66,8 @@ class RestGate:
                 self.resting()
             elif self.ON in ln:
                 self.awake()
+            elif self.WANTED in ln and self.since is not None:
+                self.since = self.clock()
 
     def resting(self, already=False):
         """The badge rests (already: found resting, so the grace is over)."""

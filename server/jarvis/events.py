@@ -7,6 +7,7 @@ Publishers (all through publish(ctx, name, data)):
     a gesture name              the badge's motion gestures, P.GESTURES (gateway.handle)
     "badge:<name>"              an app on the badge called send("<name>", data) (scripts/install.handle)
     "standing"                  a standing instruction was carried out ({"id", "why"}; standing._run)
+    "made"                      an app Jarvis was writing in the background ended ({"app", "ok"}; scripts/making.py)
 
 Subscribers (subscribe(fn)) are called at once, in the publisher's task, with (ctx, event); one
 that fails is logged and the rest still run, so a publisher (the badge's connection) never dies of
@@ -102,6 +103,9 @@ def _label(ev):
     name, d = ev["name"], ev.get("data")
     if name == "standing" and isinstance(d, dict):
         return f"standing instruction #{d.get('id')} ran ({d.get('why')})"
+    if name == "made" and isinstance(d, dict):
+        app = str(d.get("app") or "an app")[:60]
+        return f"the app you were writing, {app}, " + ("runs on the badge" if d.get("ok") else "did not work")
     if name.startswith("badge:"):
         return "badge event " + (name[6:] if _PLAIN.fullmatch(name[6:]) else "(unnamed)")
     return _LINK.get(name) or ("gesture " + name if _PLAIN.fullmatch(name) else "event")

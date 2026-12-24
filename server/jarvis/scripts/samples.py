@@ -16,7 +16,7 @@ NAME = "samples"
 ROUNDS = 4                  # URLs learned per install at most; then the rest answer {}
 KEEP = 4                    # URLs kept per badge
 LIMIT = 12 * 1024           # bytes of the library: the check loads it into the app's 512 KiB with the app
-KEY = 230                   # check.lua keys a URL by its first 230 bytes (the badge passes 255 of a refusal)
+KEY = 230                   # check.lua keys a URL by its first 230 bytes (a URL may be far longer)
 _WANTED = re.compile(r"ux-sample: (\S+)")
 
 

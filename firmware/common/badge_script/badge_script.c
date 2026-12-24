@@ -86,7 +86,7 @@ struct badge_script {
     bool finger_open, key_open;  /* each accepted down owns one free slot for its release */
     int q_head, q_len;
     char name[32];
-    char err[256];
+    char err[KABI_LIMIT_ERROR_TEXT], keep[KABI_LIMIT_ERROR_TEXT];   /* keep: err across an unload */
     bool held_show, held_brightness;
     int sys;                    /* registry ref of the prelude's internals: {sync, invoke} */
     struct { int id, ref; uint32_t at; } calls[MAX_CALLS];   /* id 0 = free */
@@ -141,6 +141,7 @@ static void ev_free(badge_script_t *s, char *p)
     else free(p);
 }
 
+static void utf8_clean(char *t);
 static void logf_(badge_script_t *s, const char *fmt, ...)
 {
     char line[300];
@@ -148,6 +149,7 @@ static void logf_(badge_script_t *s, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
+    utf8_clean(line);                               /* (a long error is cut here, perhaps inside a character) */
     if (s->h.log) s->h.log(line, s->h.user);
 }
 
@@ -2193,6 +2195,15 @@ void badge_script_check_syntax(const badge_script_t *s, const char *code, char *
     heap_release(&heap);
 }
 
+/* A failed load: the VM goes, what went wrong stays. */
+static const char *unload_keeping_error(badge_script_t *s)
+{
+    memcpy(s->keep, s->err, sizeof s->keep);
+    unload(s);
+    memcpy(s->err, s->keep, sizeof s->err);
+    return s->err;
+}
+
 const char *badge_script_load(badge_script_t *s, const char *name, const char *code)
 {
     unload(s);
@@ -2223,22 +2234,14 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
     s->send_tokens_ms = now_ms(s);
     lua_pushcfunction(s->L, open_sandbox);
     if (!call(s, 0, "start")) {
-        char keep[256];
-        snprintf(keep, sizeof keep, "%s", s->err);
-        unload(s);
-        snprintf(s->err, sizeof s->err, "%s", keep);
-        return s->err;
+        return unload_keeping_error(s);
     }
     /* Source text only ("t"): never precompiled bytecode, which can break the VM's safety. */
     if (luaL_loadbufferx(s->L, code, len, s->name, "t") != LUA_OK) {
         snprintf(s->err, sizeof s->err, "%s", lua_tostring(s->L, -1));
         logf_(s, "script %s: %s", s->name, s->err);
         if (s->h.error) s->h.error(s->err, s->h.user);
-        char keep[256];
-        snprintf(keep, sizeof keep, "%s", s->err);
-        unload(s);
-        snprintf(s->err, sizeof s->err, "%s", keep);
-        return s->err;
+        return unload_keeping_error(s);
     }
     int args = 0;
     if (s->h.sys) {                                 /* the system shell: the runtime is its argument */
@@ -2246,11 +2249,7 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
         args = 1;
     }
     if (!call(s, args, "load")) {
-        char keep[256];
-        snprintf(keep, sizeof keep, "%s", s->err);
-        unload(s);
-        snprintf(s->err, sizeof s->err, "%s", keep);
-        return s->err;
+        return unload_keeping_error(s);
     }
     logf_(s, "script %s running (%u bytes of Lua, %u KB memory)", s->name, (unsigned)len, (unsigned)(s->heap.used / 1024));
     badge_script_event(s, KABI_EVENT_START, NULL);

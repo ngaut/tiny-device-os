@@ -106,7 +106,7 @@ class StandingSubscription(unittest.IsolatedAsyncioTestCase):
             self.turns.append((text, origin))
         self.patch = patch("jarvis.gateway.start_turn", start_turn)
         self.patch.start()
-        self.sess = SimpleNamespace(ws=SimpleNamespace(closed=False), connected_at=1, listening=False,
+        self.sess = SimpleNamespace(shell_up=asyncio.Event(), ws=SimpleNamespace(closed=False), connected_at=1, listening=False,
                                     turn_task=None, id=7, cancel_turn=AsyncMock())
 
     async def asyncTearDown(self):

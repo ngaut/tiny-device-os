@@ -196,10 +196,10 @@ async def make(llm, name, request, interaction, allow, out):
                 {"role": "user", "content": request + "\n\n" + S.language_note(None)}]
     report = {"request": request, "interaction": interaction, "attempts": []}
     app_id = secrets.token_hex(16)
-    for attempt in range(S.GEN_TRIES):
+    for attempt in range(S.ANSWERS):
         t0 = time.monotonic()
         text, _ = await llm.stream(messages, None, lambda s: None,
-                                   overrides={"temperature": S.GEN_TEMPERATURES[attempt]})
+                                   overrides={"temperature": S.writer.temperature(attempt)})
         code = S._code_of(text)
         if code:
             title = " ".join((S._what(code) or name).split())[:60]

@@ -46,6 +46,11 @@ async def chat(request):
                 return
             await asyncio.sleep(0.005)
 
+    if str(msgs[0].get("content", "")).startswith("You keep your own notes"):
+        await say("2026-11-30 The user talked with Jarvis; notes written.")      # (memory.condense: its notes anew)
+        await r.write(b"data: [DONE]\n\n")
+        await r.write_eof()
+        return r
     if last["role"] == "user" and str(last["content"]).startswith("(Nobody asked you anything"):
         await say("[quiet]")                   # a moment (initiative.py): nothing worth a word here
         await r.write(b"data: [DONE]\n\n")
@@ -112,9 +117,15 @@ async def chat(request):
         args = json.dumps({"title": "Tea", "rows": [{"countdown": 2, "say_at_end": "Tea is ready"}]})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "type": "function",
                                                                    "function": {"name": "badge_show", "arguments": args}}]}}]}))
+    elif last["role"] == "user" and str(last["content"]).startswith("(The app the user asked you for"):
+        # what Jarvis was writing in the background ended (scripts/making.py): it tells the wearer
+        told = str(last["content"])
+        await say("Done: " + told.split("is finished: ", 1)[1].split(". Tell", 1)[0] + "." if "is finished: " in told
+                  else "It did not work: " + told.split("\u00ab", 1)[1].split("\u00bb", 1)[0] + ".")
     elif last["role"] == "tool" and "badge_program" in called:
         res = json.loads(last["content"])
-        await say(f"Done: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+        await say("Writing it." if res.get("started") else
+                  f"Done: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
     elif "badge_program" in tools and "badge" in last["content"].lower() and last["role"] == "user":
         args = json.dumps({"request": last["content"], "action": "edit" if "broken" in last["content"] else "create", "reset": "normal" in last["content"].lower()})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [

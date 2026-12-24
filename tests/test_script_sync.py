@@ -84,14 +84,13 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(scripts.writer, "program_libraries", return_value={}))
         self.enterContext(patch.object(scripts.install, "check", return_value=None))
         self.enterContext(patch.object(scripts.writer, "lint", return_value=None))
-        self.enterContext(patch.object(scripts.writer, "say_fixing", new=AsyncMock(return_value="")))  # (its own call)
         self.enterContext(patch.object(scripts.grants, "set_program"))
         self.enterContext(patch.object(scripts.grants, "recorded", return_value=set()))
 
     async def test_local_app_blocks_reset_and_edit_without_model_or_write(self):
         self.sess.script_note = "local app"
         for kw in (dict(reset=True), dict(action="edit")):
-            result = await scripts.program(self.badge, "make chess", **kw)
+            result = await scripts.write(self.badge, "make chess", **kw)
             self.assertEqual(result["error"], scripts.LOCAL_APP_ACTIVE)
             self.assertFalse(result["retryable"])
         self.llm.stream.assert_not_awaited()
@@ -100,7 +99,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
     async def test_new_app_replaces_a_local_app_naming_it(self):
         # The badge stops the local app (it stays in Kept) only for a request naming the app it runs.
         self.sess.script_note, self.sess.script_hash = "local app", "a" * 64
-        result = await scripts.program(self.badge, "make chess")
+        result = await scripts.write(self.badge, "make chess")
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.install.await_args.kwargs["command"], "new@" + "a" * 64)
         self.assertEqual(self.install.await_args.kwargs["target"], ("a" * 64, "local app"))
@@ -110,21 +109,21 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             self.sess.script_note = "local app"
             return "```lua\nshow('Ready')\n```", []
         self.llm.stream.side_effect = generate
-        result = await scripts.program(self.badge, "make chess")
+        result = await scripts.write(self.badge, "make chess")
         self.assertFalse(result["ok"])
         self.assertEqual(self.llm.stream.await_count, 1)
         self.install.assert_not_awaited()
 
     async def test_native_rejection_stops_retries_and_rollback(self):
         self.install.return_value = scripts.LOCAL_APP_ACTIVE
-        result = await scripts.program(self.badge, "make chess")
+        result = await scripts.write(self.badge, "make chess")
         self.assertFalse(result["retryable"])
         self.assertEqual(self.llm.stream.await_count, 1)
         self.assertEqual(self.install.await_count, 1)
 
     async def test_program_error_still_retries_and_saves_success(self):
         self.install.side_effect = ["bad script: unknown function", None]
-        result = await scripts.program(self.badge, "make chess")
+        result = await scripts.write(self.badge, "make chess")
         self.assertTrue(result["ok"])
         self.assertEqual(self.llm.stream.await_count, 2)
         self.assertEqual(self.install.await_count, 2)
@@ -137,62 +136,96 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             self.sess.script_hash = scripts.sha(code)
             return "the badge did not answer"
         self.install.side_effect = late
-        result = await scripts.program(self.badge, "an animation")
+        result = await scripts.write(self.badge, "an animation")
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.llm.stream.await_count, 1)               # no second, needless try
 
-    async def test_the_badge_shows_what_jarvis_is_doing_while_it_writes(self):
+    async def test_the_badge_shows_what_the_writer_says_it_is_doing(self):
         self.sess.send = AsyncMock()
         self.install.side_effect = ['load: ux-layout: the texts "a" and "b" overlap; give each its own line. After: start',
                                     "on touch: attempt to index a nil value", None]
-        async def writes(*a, **kw):                                        # (a writer takes a while)
-            await asyncio.sleep(0.01)
-            return "```lua\nshow('Ready')\n```", []
+        answers = iter(["```lua\nshow('Ready')\n```", "让文字放得下\n```lua\nshow('Ready')\n```",
+                        "```lua\nshow('Ready')\n```"])
+        async def writes(messages, tools, on_text, *a, **kw):           # (a writer takes a while; its words stream)
+            text = next(answers)
+            for piece in text.splitlines(True):
+                on_text(piece)
+                await asyncio.sleep(0.01)
+            return text, []
         self.llm.stream.side_effect = writes
-        said = AsyncMock(side_effect=["Making it fit", "Fixing a crash"])          # (the model's words)
-        with patch.object(scripts.writer, "say_fixing", new=said):
-            result = await scripts.program(self.badge, "make a quiz", language="English", caption="Writing your quiz")
+        result = await scripts.write(self.badge, "做一个测验", language="简体中文", caption="正在写测验")
+        await asyncio.sleep(0.02)
         self.assertTrue(result["ok"])
         captions = [c.kwargs["data"]["caption"] for c in self.sess.send.await_args_list]
-        self.assertEqual(captions[0], "Writing your quiz")                    # (the caption the model gave)
-        self.assertIn("Writing your quiz (2/3)", captions)
-        self.assertIn("Writing your quiz (3/3)", captions)
+        self.assertEqual(captions[0], "正在写测验")                           # (the caption the model gave)
+        self.assertLess(captions.index("正在写测验 (2)"), captions.index("让文字放得下 (2)"))   # (the writer's own line for its fix)
+        self.assertEqual(captions[-2], "正在写测验 (3)")                      # (it gave none: the caption, and which try)
         self.assertEqual(captions[-1], "")                                    # (nothing left on the badge after)
-        self.assertEqual([c.args[2][:20] for c in said.await_args_list], ["load: ux-layout: the", "on touch: attempt to"])
+        system = self.llm.stream.await_args.args[0][0]["content"]
+        self.assertIn("in 简体中文", system)
+        told = [m["content"] for m in self.llm.stream.await_args.args[0] if m["role"] == "user"]
+        self.assertTrue(any("ux-layout" in t and "answers left" in t for t in told), told)   # (what the badge said of its try)
 
-    async def test_it_says_what_it_fixes_in_the_wearers_language(self):
-        self.sess.send = AsyncMock()
-        self.install.side_effect = ['load: ux-cut: the text "Tilt left / right" does not fit 104 px. After: start', None]
-        async def writes(*a, **kw):                                        # (a writer takes a while)
-            await asyncio.sleep(0.01)
-            return "```lua\nshow('Ready')\n```", []
+    async def test_the_writers_answer_ends_with_its_app(self):
+        # (a model went on with blank lines after its code, to its token limit: 4096 tokens for a 1.8 KB app)
+        returned = []
+        async def writes(messages, tools, on_text, stats, **kw):
+            for piece in ("Making it\n", "```lua\nshow('Ready')\n", "```", "\n \n", "\n \n"):
+                returned.append(on_text(piece))
+                if returned[-1] is True:
+                    stats["stopped"] = True
+                    break
+            return "Making it\n```lua\nshow('Ready')\n```", []
         self.llm.stream.side_effect = writes
-        said = AsyncMock(return_value="让文字放得下")                   # (the model's words for the fix)
-        with patch.object(scripts.writer, "say_fixing", new=said):
-            result = await scripts.program(self.badge, "做一个倾斜小游戏", language="简体中文",
-                                           caption="正在写倾斜小游戏")      # (the model names both)
-            await asyncio.sleep(0)
-        self.assertTrue(result["ok"])
-        captions = [c.kwargs["data"]["caption"] for c in self.sess.send.await_args_list]
-        self.assertEqual(captions[0], "正在写倾斜小游戏")
-        self.assertIn("正在写倾斜小游戏 (2/3)", captions)
-        self.assertEqual(captions[-1], "")                                    # (late words for a fix: not shown)
-        self.assertEqual(said.await_args.args[1:], ("简体中文", 'load: ux-cut: the text "Tilt left / right" does not fit 104 px. After: start'))
-        self.assertTrue(any("in 简体中文" in str(m.get("content")) for m in self.llm.stream.await_args.args[0]))
+        job = scripts.making.Job()
+        result = await scripts.write(self.badge, "a ball", job=job)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(returned, [None, None, True])
+        self.assertGreater(job.tokens, 0)                     # (counted about, with no count from the service)
+
+    async def test_the_writer_may_stop_and_say_why(self):
+        self.llm.stream.side_effect = [("这个徽章没有摄像头，做不了拍照应用。", [])]
+        result = await scripts.write(self.badge, "a camera app")
+        self.assertEqual((result["ok"], result["stopped"]), (False, "这个徽章没有摄像头，做不了拍照应用。"))
+        self.install.assert_not_awaited()
+
+    async def test_the_writer_reads_a_library_and_it_counts_as_an_answer(self):
+        lib = Path(self.ctx["cfg"]["server"]["scripts_dir"]) / "lib"
+        lib.mkdir()
+        (lib / "rows.lua").write_text("-- rows\nlocal R = {}\nfunction R.ring(t) end\nreturn R\n")
+        look = [{"id": "r1", "name": "read_library", "arguments": '{"name": "rows", "find": "R.ring"}'}]
+        self.llm.stream.side_effect = [("", look), ("```lua\nshow('Ready')\n```", [])]
+        job = scripts.making.Job()
+        self.install.side_effect = None
+        result = await scripts.write(self.badge, "a ring", job=job)
+        self.assertTrue(result["ok"], result)
+        seen = self.llm.stream.await_args.args[0]
+        self.assertEqual(seen[-2]["tool_calls"][0]["function"]["name"], "read_library")
+        self.assertTrue(seen[-1]["content"].startswith("function R.ring(t) end"), seen[-1])
+        self.assertEqual((job.answers, result["answers"]), (2, 2))
+        self.assertIn("the libraries: rows", scripts.writer.read_library(self.ctx, {"name": "nope"}))
+
+    async def test_the_budget_is_the_configured_one_and_counts_every_answer(self):
+        self.ctx["cfg"]["jarvis"] = {"app_answers": 2}
+        self.install.return_value = "first frame failed"
+        result = await scripts.write(self.badge, "make a game")
+        self.assertFalse(result["ok"])
+        self.assertEqual((self.llm.stream.await_count, result["answers"]), (2, 2))
+        self.assertIn("you have 2 in all", self.llm.stream.await_args.args[0][0]["content"])
 
     async def test_unclosed_code_block_is_retried_before_install(self):
-        self.llm.stream.side_effect = [("```lua\nshow('partial')", []), ("show('Complete')", [])]
-        result = await scripts.program(self.badge, "make a game")
+        self.llm.stream.side_effect = [("```lua\nshow('partial')", []), ("```lua\nshow('Complete')\n```", [])]
+        result = await scripts.write(self.badge, "make a game")
         self.assertTrue(result["ok"])
         self.install.assert_awaited_once()
         self.assertIn("Complete", self.install.await_args.args[2])
 
     async def test_an_app_the_check_refuses_is_never_installed(self):
-        self.install.side_effect = ['load: ux-layout: the texts "a" and "b" overlap. After: start'] * scripts.GEN_TRIES
-        result = await scripts.program(self.badge, "make a quiz")
+        self.install.side_effect = ['load: ux-layout: the texts "a" and "b" overlap. After: start'] * scripts.ANSWERS
+        result = await scripts.write(self.badge, "make a quiz")
         self.assertFalse(result["ok"])
-        self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
-        # Nothing more happens in this turn: the model is told not to promise another try.
+        self.assertEqual(self.install.await_count, scripts.ANSWERS)
+        # Nothing more happens by itself: the model is told not to promise another try.
         self.assertIs(result["retryable"], False)
         self.assertIn("do not say you will try again", result["note"])
 
@@ -200,7 +233,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         # The vault lists apps to restore: a refused attempt is not one (refused tries were listed, 2026-12-13).
         self.install.side_effect = ['load: ux-layout: the texts "a" and "b" overlap. After: start', None]
         with patch.object(scripts.writer.vault, "keep") as keep:
-            result = await scripts.program(self.badge, "make a quiz")
+            result = await scripts.write(self.badge, "make a quiz")
         self.assertTrue(result["ok"], result)
         keep.assert_called_once()
         self.assertEqual(scripts.sha(keep.call_args.args[1]), scripts.sha(self.install.await_args.args[2]))
@@ -208,9 +241,9 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
     async def test_failed_generation_sends_only_its_own_tries(self):
         self.sess.script_hash = scripts.sha("show('On badge')")
         self.install.return_value = "first frame failed"
-        result = await scripts.program(self.badge, "make a game")
+        result = await scripts.write(self.badge, "make a game")
         self.assertFalse(result["ok"])
-        self.assertEqual(self.install.await_count, scripts.GEN_TRIES)
+        self.assertEqual(self.install.await_count, scripts.ANSWERS)
         for call in self.install.await_args_list:
             self.assertIn("Ready", call.args[2])
             self.assertTrue(call.kwargs["command"].startswith("new@"))
@@ -223,7 +256,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             {"role": "assistant", "tool_calls": [{"id": "q", "function": {"name": "badge_ask"}}]},
             {"role": "tool", "tool_call_id": "q", "content": '{"answers":["Both sides"]}'},
             {"role": "tool", "tool_call_id": "other", "content": "private response"}]
-        result = await scripts.program(self.badge, "Make a selectable board", language="English")
+        result = await scripts.write(self.badge, "Make a selectable board", language="English")
         self.assertTrue(result["ok"])
         messages = self.llm.stream.await_args.args[0]
         self.assertIn(self.sess.history[0], messages)
@@ -237,24 +270,24 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
     async def test_switch_during_conversational_model_keeps_new_app(self):
         self.badge.app_at_request = (scripts.sha("original"), None)
         self.sess.script_hash = scripts.sha(self.on_screen)
-        result = await scripts.program(self.badge, "make these pieces larger", action="edit")
+        result = await scripts.write(self.badge, "make these pieces larger", action="edit")
         self.assertEqual(result["error"], scripts.APP_CHANGED)
         self.llm.stream.assert_not_awaited()
         self.install.assert_not_awaited()
 
     async def test_only_explicit_reset_stops_an_app(self):
-        result = await scripts.program(self.badge, "Default")
+        result = await scripts.write(self.badge, "Default")
         self.assertTrue(result["ok"])
         self.assertTrue(self.install.await_args.args[2])
         self.sess.script_hash = scripts.sha(self.install.await_args.args[2])
         self.badge.app_at_request = (self.sess.script_hash, self.sess.script_note)
-        result = await scripts.program(self.badge, "volver al inicio", reset=True)
+        result = await scripts.write(self.badge, "volver al inicio", reset=True)
         self.assertTrue(result["ok"])
         self.assertEqual(self.install.await_args.kwargs["command"], "reset@" + self.sess.script_hash)
 
     async def test_edit_requires_exact_source_and_rechecks_after_model(self):
         self.sess.script_hash = scripts.sha("other")
-        result = await scripts.program(self.badge, "change the color", action="edit")
+        result = await scripts.write(self.badge, "change the color", action="edit")
         self.assertFalse(result["ok"])
         self.llm.stream.assert_not_awaited()
         self.sess.script_hash = scripts.sha(self.on_screen)
@@ -263,7 +296,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             self.sess.script_hash = scripts.sha("switched")
             return "show('Ready')", []
         self.llm.stream.side_effect = switch
-        result = await scripts.program(self.badge, "change the color", action="edit")
+        result = await scripts.write(self.badge, "change the color", action="edit")
         self.assertEqual(result["error"], scripts.APP_CHANGED)
         self.install.assert_not_awaited()
 
@@ -281,7 +314,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
 
     async def test_each_success_joins_the_apps_intent(self):
         with patch.object(scripts.writer.vault, "remember_ask") as remember:
-            result = await scripts.program(self.badge, "a song player", interaction="animated", allow=["speak"])
+            result = await scripts.write(self.badge, "a song player", interaction="animated", allow=["speak"])
         self.assertTrue(result["ok"], result)
         code, action, words, interaction, _ = remember.call_args.args[1:]
         self.assertEqual((action, words, interaction), ("create", "a song player", "animated"))
@@ -293,7 +326,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
                 "asks": [{"action": "create", "words": "a song player"}, {"action": "edit", "words": "make it longer"}]}
         with patch.object(scripts.writer.vault, "intent", return_value=spec), \
              patch.object(scripts.writer.vault, "remember_ask") as remember:
-            result = await scripts.program(self.badge, "rebuild the song app", action="rebuild")
+            result = await scripts.write(self.badge, "rebuild the song app", action="rebuild")
         self.assertTrue(result["ok"], result)
         messages = self.llm.stream.await_args.args[0]
         self.assertEqual(len(messages), 2)                                  # the system prompt and the asks
@@ -306,7 +339,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
     async def test_rebuild_without_a_record_asks_for_the_change_instead(self):
         self.generated_app_on_screen()
         with patch.object(scripts.writer.vault, "intent", return_value=None):
-            result = await scripts.program(self.badge, "rebuild it", action="rebuild")
+            result = await scripts.write(self.badge, "rebuild it", action="rebuild")
         self.assertFalse(result["ok"])
         self.assertIn("no record", result["error"])
         self.llm.stream.assert_not_awaited()
@@ -314,7 +347,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
 
     async def test_editing_the_app_on_screen_replaces_it_in_place(self):
         code, requests = self.generated_app_on_screen()
-        result = await scripts.program(self.badge, "make the song longer", action="edit")
+        result = await scripts.write(self.badge, "make the song longer", action="edit")
         self.assertTrue(result["ok"], result)
         self.assertNotIn("Kept", result["done"])
         self.assertEqual(self.install.await_args.kwargs["command"], "edit@" + scripts.sha(code))
@@ -325,7 +358,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         # An edit request for a different app: the writer answers NEW APP and it is created on its own.
         code, _ = self.generated_app_on_screen()
         self.llm.stream.side_effect = [("NEW APP", []), ("```lua\n-- Medicine log\nshow('Pills')\n```", [])]
-        result = await scripts.program(self.badge, "make me a medicine log", action="edit")
+        result = await scripts.write(self.badge, "make me a medicine log", action="edit")
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.llm.stream.await_count, 2)
         self.assertIn(scripts.writer.NEW_APP, self.llm.stream.await_args_list[0].args[0][0]["content"])
@@ -340,7 +373,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         # change, so it hears that and tries again (no install of the same bytes, no "done").
         code, _ = self.generated_app_on_screen()
         self.llm.stream.side_effect = [("```lua\nshow('Song')\n```", []), ("```lua\nshow('Song', 'big')\n```", [])]
-        result = await scripts.program(self.badge, "the title does not show", action="edit")
+        result = await scripts.write(self.badge, "the title does not show", action="edit")
         self.assertTrue(result["ok"], result)
         self.assertNotIn("identical", result["done"])
         self.assertEqual(self.llm.stream.await_count, 2)
@@ -353,7 +386,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         code, _ = self.generated_app_on_screen()
         self.sess.script_error = "on tap: [string \"edit\"]:4: attempt to index a nil value"
         self.sess.script_failed = (0.0, self.sess.script_error)
-        await scripts.program(self.badge, "it doesn't show", action="edit")
+        await scripts.write(self.badge, "it doesn't show", action="edit")
         told = self.llm.stream.await_args_list[0].args[0]
         note = next(m["content"] for m in told if m["content"].startswith("What the badge reported"))
         self.assertIn("attempt to index a nil value", note)
@@ -363,7 +396,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         code, _ = self.generated_app_on_screen()
         self.sess.script_error = scripts.APP_CHANGED                    # Jarvis's own note, not the app's
         self.sess.script_failed = None
-        await scripts.program(self.badge, "make it blue", action="edit")
+        await scripts.write(self.badge, "make it blue", action="edit")
         told = self.llm.stream.await_args_list[0].args[0]
         self.assertFalse(any(m["content"].startswith("What the badge reported") for m in told))
 
@@ -384,22 +417,22 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
         # An English request came back named "Logo TIDB de Jerry": Jarvis says the app's title, not that.
         self.generated_app_on_screen()
         self.llm.stream.return_value = ("```lua\n-- Canción larga\nshow('A longer song')\n```", [])
-        result = await scripts.program(self.badge, "make the song longer", action="edit")
+        result = await scripts.write(self.badge, "make the song longer", action="edit")
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["done"], "Song")
 
     async def test_undo_puts_back_the_app_before_its_last_edit_and_again_redoes(self):
         code, _ = self.generated_app_on_screen()
-        self.assertIn("no earlier version", (await scripts.program(self.badge, "undo", action="undo"))["error"])
-        await scripts.program(self.badge, "make the song longer", action="edit")
+        self.assertIn("no earlier version", (await scripts.write(self.badge, "undo", action="undo"))["error"])
+        await scripts.write(self.badge, "make the song longer", action="edit")
         edited = self.install.await_args.args[2]
         self.sess.script_hash = scripts.sha(edited)                   # the edit is on screen
-        result = await scripts.program(self.badge, "undo that", action="undo")
+        result = await scripts.write(self.badge, "undo that", action="undo")
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.install.await_args.args[2], code)
         self.assertEqual(self.install.await_args.kwargs["command"], "edit@" + scripts.sha(edited))
         self.sess.script_hash = scripts.sha(code)
-        await scripts.program(self.badge, "undo that", action="undo")
+        await scripts.write(self.badge, "undo that", action="undo")
         self.assertEqual(self.install.await_args.args[2], edited)       # undo again: the edit is back
 
     async def test_an_edit_waits_in_kept_when_the_wearer_switched_apps(self):
@@ -408,7 +441,7 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             self.sess.script_hash = scripts.sha("another app")
             return "```lua\nshow('A longer song')\n```", []
         self.llm.stream.side_effect = switch
-        result = await scripts.program(self.badge, "make the song longer", action="edit")
+        result = await scripts.write(self.badge, "make the song longer", action="edit")
         self.assertTrue(result["ok"], result)
         self.assertIn("Apply & open", result["done"])
         self.install.assert_not_awaited()
@@ -423,14 +456,14 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
                 return {"ok": True, "source": kept}
             return {"ok": True, "staged": scripts.sha(code_)}
         requests.side_effect = badge
-        result = await scripts.program(self.badge, "make it blue", action="edit")
+        result = await scripts.write(self.badge, "make it blue", action="edit")
         self.assertTrue(result["ok"], result)
         self.assertIn("Apply & open", result["done"])
         self.install.assert_not_awaited()
 
     async def test_all_lint_failures_leave_device_untouched(self):
         with patch.object(scripts.writer, "lint", return_value="unknown API"):
-            result = await scripts.program(self.badge, "make a game")
+            result = await scripts.write(self.badge, "make a game")
         self.assertFalse(result["ok"])
         self.install.assert_not_awaited()
 
@@ -447,8 +480,8 @@ class ProgramOwnership(unittest.IsolatedAsyncioTestCase):
             self.sess.script_note = "local app"
             return "script runtime error"
         self.install.side_effect = rejected
-        with patch.object(scripts.writer, "GEN_TRIES", 1):
-            result = await scripts.program(self.badge, "make chess")
+        self.ctx["cfg"]["jarvis"] = {"app_answers": 1}
+        result = await scripts.write(self.badge, "make chess")
         self.assertEqual(result["error"], scripts.APP_CHANGED)
         self.assertEqual(self.install.await_count, 1)
 

@@ -116,7 +116,7 @@ def badge_workspace(root, device):
         server.update(standing_file=str(path / "standing.json"), grants_file=str(path / "grants.json"),
                       memory_file=str(path / "memory.json"))
         space = {k: root[k] for k in ("http", "llm", "asr", "tts", "devices", "log_turn") if k in root}
-        spaces[device] = dict(space, cfg=cfg, app_dir=path, sessions={})
+        spaces[device] = dict(space, cfg=cfg, app_dir=path, sessions={}, keeps_talk=True)
     return spaces[device]
 
 
@@ -388,6 +388,9 @@ async def ws_badge(request):
     if sess.id not in ctx["sessions"]:
         return ws
     conversation.restore(ctx, device, hello.get("resume_token"))
+    if "history" not in ctx and ctx.get("keeps_talk"):
+        from . import memory
+        ctx["history"] = memory.talk(ctx)                  # ... and a restart of Jarvis (history.json)
     sess.history = list(ctx.get("history") or [])          # the conversation survives reconnects
     events.publish(ctx, "online")
     log.info("badge online #%d fw=%s caps=%s from %s", sess.id, sess.fw, sorted(sess.caps), request.remote)

@@ -83,6 +83,23 @@ def cost(spec):
                                   for x in spec.get("extras") or ())}
     return sum(parts.values()), {k: v for k, v in parts.items() if v}
 
+# What each part of a face takes: the model reads it as guide 'face' (guides.py) before it styles one.
+FORMAT = {
+    "palette": "{bg, main, accent, dim}: colours, a name (white, red, green, blue, yellow, orange, cyan, magenta, "
+               "purple, pink, gray) or #rrggbb",
+    "background": "{kind: " + ", ".join(BACKGROUNDS) + "; color, color2, density 0.1-1, speed 0-4, scanlines: true; "
+                  "rain: glyphs (its characters); terminal: text (up to 6 lines)}",
+    "eyes": "{shape: " + ", ".join(EYES) + "; size 16-90, gap 30-120, y 60-150, color, highlight: false; glyph: a "
+            "letter or digit for shape glyph; letters: [left, right] for shape letter}",
+    "mouth": "{shape: " + ", ".join(MOUTHS) + "; width 10-140, y 120-225, color; letter for shape letter}",
+    "brows": "mood, always or none: when the brows show",
+    "motion": "{blink: ms between blinks (0: never), bob 0-20 px and bob_speed 0.1-5 (a slow float), voice_pulse: "
+              "false, jitter 0-8, morph 0-2 (how much letters bend with the mood)}",
+    "moods": "{mood: {color, background_color, eyes: a shape (as eyes.shape), mouth: a shape (as mouth.shape), glyph, "
+             "letters}} for " + ", ".join(MOODS) + ": how that mood looks (its colour is the eyes' and mouth's)",
+    "extras": f"up to {EXTRAS} marks around the face: [{{kind: letter, glyph or text; value, x, y (0-239), size, color}}]",
+}
+
 SPECS = {
     "badge_face": {
         "cap": "script",
@@ -94,27 +111,12 @@ SPECS = {
                        "(not glyph or letter), a line, curve or dots mouth, no bob, jitter or extras. Anything else "
                        "redraws all the time the screen is on, several times the power: only when the user wants "
                        "that look. Send the whole face each time (it replaces the last); reset: the built-in face. "
-                       "An app with a face of its own is badge_program.",
+                       "What each part takes is guide 'face': read it before you first style one in a "
+                       "conversation. An app with a face of its own is badge_program.",
         "parameters": {"type": "object", "properties": {
-            "palette": {"type": "object", "description": "{bg, main, accent, dim}: colours, a name (white, red, "
-                        "green, blue, yellow, orange, cyan, magenta, purple, pink, gray) or #rrggbb"},
-            "background": {"type": "object", "description": "{kind: " + ", ".join(BACKGROUNDS) + "; color, color2, "
-                           "density 0.1-1, speed 0-4, scanlines: true; rain: glyphs (its characters); terminal: "
-                           "text (up to 6 lines)}"},
-            "eyes": {"type": "object", "description": "{shape: " + ", ".join(EYES) + "; size 16-90, gap 30-120, y "
-                     "60-150, color, highlight: false; glyph: a letter or digit for shape glyph; letters: [left, "
-                     "right] for shape letter}"},
-            "mouth": {"type": "object", "description": "{shape: " + ", ".join(MOUTHS) + "; width 10-140, y 120-225, "
-                      "color; letter for shape letter}"},
+            **{name: {"type": "object"} for name in FORMAT},        # (what each takes: guide 'face')
             "brows": {"type": "string", "enum": ["mood", "always", "none"]},
-            "motion": {"type": "object", "description": "{blink: ms between blinks (0: never), bob 0-20 px and "
-                       "bob_speed 0.1-5 (a slow float), voice_pulse: false, jitter 0-8, morph 0-2 (how much "
-                       "letters bend with the mood)}"},
-            "moods": {"type": "object", "description": "{mood: {color, background_color, eyes: a shape (as "
-                      "eyes.shape), mouth: a shape (as mouth.shape), glyph, letters}} for " + ", ".join(MOODS)
-                      + ": how that mood looks (its colour is the eyes' and mouth's)"},
-            "extras": {"type": "array", "items": {"type": "object"}, "description": f"up to {EXTRAS} marks around "
-                       "the face: {kind: letter, glyph or text; value, x, y (0-239), size, color}"},
+            "extras": {"type": "array", "items": {"type": "object"}},
             "reset": {"type": "boolean", "description": "true: the built-in face again"}}},
     },
 }
@@ -275,7 +277,8 @@ async def tool(hv, args):
         try:
             f.spec = check({k: v for k, v in args.items() if k != "reset"})
         except ValueError as e:
-            return {"ok": False, "error": str(e)}
+            from . import guides                         # (the next try is written from the format)
+            return guides.attach(hv, "face", {"ok": False, "error": str(e)})
     f.save()
     log.info("face: %s", "the built-in one" if f.spec is None else ", ".join(sorted(f.spec)))
     sent = await send(hv.ctx, getattr(hv, "sess", None))

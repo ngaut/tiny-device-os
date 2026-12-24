@@ -319,6 +319,20 @@ class OwnerRelaysCloud(unittest.TestCase):
         self.owner.on_log(b'I (7) jarvis: [shell] standby: screen on\n')
         self.assertIn(b'H',self.kinds(1.1))                # touched: back at the next hello
 
+    def test_a_reminder_due_soon_opens_the_relay_of_a_resting_badge(self):
+        clock=[100.0]
+        self.owner.bridge.rest=RestGate(grace=120,clock=lambda:clock[0])
+        self.owner.ready.set()
+        self.owner.on_log(b'standby: screen off\n')
+        clock[0]+=121
+        self.kinds(.6)
+        self.assertNotIn(b'H',self.kinds(1.1))
+        self.owner.on_log(b'I (9) jarvis: [shell] standby: link wanted\n')
+        self.assertIn(b'H',self.kinds(1.1))                # Jarvis can say it, the screen still off
+        clock[0]+=121
+        self.kinds(.6)
+        self.assertNotIn(b'H',self.kinds(1.1))             # and it sleeps again after
+
     def test_a_badge_found_resting_sleeps_at_once(self):
         self.owner.checked.clear()
         self.owner.ready.set()

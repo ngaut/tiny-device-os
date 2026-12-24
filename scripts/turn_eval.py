@@ -43,7 +43,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
-from jarvis import config, face, grants, initiative, notice, standing, tools, turn  # noqa: E402
+from jarvis import config, face, grants, guides, initiative, notice, standing, tools, turn  # noqa: E402
 from jarvis.scripts import dataapps, opening, screens  # noqa: E402
 
 CAPS = {"script"}
@@ -72,7 +72,7 @@ def _args(call):
 
 def one(calls, name):
     """The arguments of the one call of tool `name`, or why not."""
-    names = [c["name"] for c in calls]
+    names = [c["name"] for c in calls]              # (a guide read is no call of the turn's: turn_of leaves it out)
     if names != [name]:
         return None, f"called {names or 'no tool'}, not {name}"
     return _args(calls[0]), None
@@ -707,13 +707,21 @@ def read_answer(call, messages):
     when the call does something (the turn ends there)."""
     if call["name"] in READS:
         return READS[call["name"]]
+    if call["name"] == "guide":                      # (how to write a format: the real text, as in a turn)
+        return guides.tool(None, _args(call))
     a = _args(call)
     if call["name"] != "badge_app" or a.get("action") != "get":
         return None
     title = _app_named(a.get("app_title"), messages)
     if title is None:
         return {"ok": False, "error": f"no app named {a.get('app_title')!r} in Kept"}
-    return {"ok": True, "title": title, "app": DATA[title]}
+    return _with_guide("data app", {"ok": True, "title": title, "app": DATA[title]}, messages)   # (as the tool's get)
+
+
+def _with_guide(topic, result, messages):
+    """`result` with the guide when the case's conversation does not hold it yet (guides.attach, as the tools do)."""
+    hv = type("Turn", (), {"sess": None, "turn_messages": messages})()
+    return guides.attach(hv, topic, result)
 
 
 def _app_named(title, messages):
@@ -743,7 +751,9 @@ def refusal(call, messages):
         elif name == "badge_face" and not a.get("reset"):
             face.check(a)
     except (ValueError, TypeError) as e:
-        return {"ok": False, "error": str(e)}
+        topic = {"badge_app": "data app", "badge_face": "face"}.get(name) if a.get("action") != "do" else None
+        refused = {"ok": False, "error": str(e)}
+        return _with_guide(topic, refused, messages) if topic else refused
     return None
 
 
@@ -766,10 +776,13 @@ async def turn_of(llm, messages, st, offered=None):
         said.append(content or "")
         answers = [read_answer(c, messages) for c in got]
         refused = [None if r is not None else refusal(c, messages) for c, r in zip(got, answers)]
+        read = lambda c: c["name"] == "guide"        # (reading how is not the turn's move: not judged)
+        if any(read(c) for c in got):
+            st["guides"] = st.get("guides", 0) + sum(read(c) for c in got)
         if not got or last or (None in answers and not any(refused)):
-            calls += got
+            calls += [c for c in got if not read(c)]
             break
-        calls += [c for c, why in zip(got, refused) if not why]
+        calls += [c for c, why in zip(got, refused) if not why and not read(c)]
         if any(refused):
             st.setdefault("refused", []).extend(why["error"] for why in refused if why)
         answers = [r or why or {"ok": True} for r, why in zip(answers, refused)]
@@ -798,6 +811,7 @@ async def run(cases, cfg):
             out.append({"name": case["name"], "ok": why is None, "why": why, "said": content[:200],
                         "calls": [{"name": c["name"], "arguments": c["arguments"][:600]} for c in calls],
                         "ms": round((time.monotonic() - t0) * 1000), "refused": st.get("refused", []),
+                        "guides": st.get("guides", 0),
                         **{k: st.get(k, 0) for k in ("prompt", "cached", "out")}})
             r = out[-1]
             if "judge" not in case:                                    # (a draft: what it does now)
@@ -807,6 +821,7 @@ async def run(cases, cfg):
                 continue
             print(f"{'PASS' if r['ok'] else 'FAIL'}  {r['name']:<20} {r['ms']:>6} ms  "
                   f"{r['prompt']:>6} in ({r['cached']} cached) {r['out']:>5} out"
+                  + (f"  read {r['guides']} guide" if r["guides"] else "")
                   + "".join(f"\n      refused, then went on: {e[:150]}" for e in r["refused"])
                   + ("" if r["ok"] else f"\n      {why}"), flush=True)
     return out

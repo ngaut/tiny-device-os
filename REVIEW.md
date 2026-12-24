@@ -947,6 +947,21 @@ The touch that wakes a dark screen only wakes it: every finger event while dark 
 does nothing else, including a press the screen went dark under (its moves still arrive). Test with a
 press left open across standby, then a drag from the top: Quick controls stay closed.
 
+### sleep-9
+- paths: `badge_scripts/lib/reminders.lua`, `badge_scripts/lib/widgets.lua`, `badge_scripts/lib/shell.lua`, `server/jarvis/standing.py`, `scripts/usb_bridge.py`
+- tests: `tests/test_reminders.py`, `tests/reminders_lib.lua`, `tests/test_usb_debug_transport.py`
+
+A timed reminder never depends on Jarvis being reachable when it is due: the badge holds its next times
+and words, rings what Jarvis did not take, and says what it rang before Jarvis runs anything overdue, so
+one is neither missed nor heard twice. Test each with Jarvis gone, asleep behind the relay, back late,
+and failing mid-turn; the ring is the one thing besides use that lights a resting screen.
+
+### sleep-10
+- paths: `badge_scripts/lib/*.lua`, `server/jarvis/standing.py`
+
+The badge has no wall clock: what it must do later is a time from now on `now()`'s wrapping 32 bits,
+kept with the moment it was saved, and a time saved before a reboot is dropped, never counted again.
+
 ## motion
 
 ### motion-1
@@ -970,6 +985,14 @@ on hardware.
 What samples motion slowly while the badge is still wakes the moment it moves (`pose_on_move`), so a
 gesture's first swing is seen, not the next still-pace tick; a simulated gesture must pass repeated
 runs (`test_link_rest`'s shake), never one.
+
+### motion-4
+- paths: `firmware/ear-voice/main/*.c`
+- tests: `tests/test_link_rest.py`
+
+How long ago something happened is `now - then` in uint32_t, compared with the period; never
+`(int32_t)(then + period - now)` when `then` may be 0 or weeks old: past 2^31 ms the wait comes out as
+weeks. A signed difference is only for a deadline set a moment ago.
 
 ## voice: turns, speech and conversation
 
@@ -1132,6 +1155,22 @@ or started a tool, joins nothing. Words that wait are never dropped: a cough or 
 them answers them alone. Judge it on the real model with the
 unfinished cases and short complete requests beside them, and on the badge by speaking with a pause.
 
+### voice-20
+- paths: `server/jarvis/backends.py`
+- tests: `tests/test_backends.py`
+
+Each call to a service a turn waits on has a connect limit of seconds and a limit on silence, not only a
+total: the wearer hears of an unreachable service within about 15 s. It is asked again only when it was
+never reached; a request it may have taken is never sent twice.
+
+### voice-21
+- paths: `server/jarvis/turn.py`, `server/jarvis/grants.py`, `badge_scripts/lib/shell.lua`
+- tests: `tests/test_initiative.py`, `tests/test_making.py`
+
+The badge shows as heard only words someone said (`grants.Kind.heard`: the wearer's, an app's tell()):
+the text of a turn Jarvis starts itself (a due instruction, a crash, a result) is an instruction to the
+model and never reaches the screen.
+
 ## gen: generated apps, the writer and its prompts
 
 ### gen-1
@@ -1236,8 +1275,9 @@ builder in `ui.lua`; change a builder and its line together, never a copy in `pr
 - paths: `server/jarvis/scripts/writer.py`, `server/jarvis/turn.py`
 - tests: `tests/test_script_sync.py`
 
-A failed tool result says what happens next: once badge_program's tries are spent, it tells the
-model not to promise another try. Read the final reply of a failed turn in `logs/turns.jsonl`.
+A failed result says what happens next: once the writer's budget is spent, what Jarvis hears tells the
+model that nothing more happens by itself and not to promise another try. Read the reply of the turn
+that told the wearer in `logs/turns.jsonl`.
 
 ### gen-18
 - paths: `server/jarvis/tools.py`
@@ -1290,9 +1330,9 @@ left. An event's turn offers only the tools whose spec says events and never hea
 - tests: `tests/test_script_sync.py`, `tests/test_vault.py`
 
 Words Jarvis puts on the badge are the model's, in the wearer's language: the caption badge_program and
-app_restore are given, what the writer fixes after a refusal (a short call of its own, never shown once
-the writer is done), and a question's screen words (badge_ask words), never a table of phrases or a
-language guessed from the text.
+app_restore are given, what the writer says it is doing on each further try (the line before its code,
+never shown once the writer is done), and a question's screen words (badge_ask words), never a table of
+phrases or a language guessed from the text.
 
 ### gen-25
 - paths: `server/jarvis/scripts/opening.py`, `server/jarvis/scripts/install.py`, `server/jarvis/tools.py`, `firmware/ear-voice/main/app_host.c`, `firmware/ear-voice/main/app_catalog.c`, `firmware/ear-voice/main/jarvis/jv_client.c`
@@ -1307,7 +1347,7 @@ with `POST /api/tool/app_open` from Home and from another app.
 - tests: `tests/test_app_corpus.py`, `tests/apps/long_texts.lua`
 
 A refusal names every flaw of its kind the writer can fix at once: texts cut short are gathered over
-the whole run and named together within the 255 bytes a refusal has, and the guide gives each text
+the whole run and named together within the room a refusal has (check.lua `ROOM`), and the guide gives each text
 row's budget in letters and Chinese characters. Gather any rule that can fire many times in one app
 the same way.
 
@@ -1413,6 +1453,43 @@ to the power design, not a tweak here.
 What a turn may do and show by who started it (shown, listens, hears the user, habits, changes the
 standing instructions, its tools) is its `grants.KINDS` entry, the one place that says it: code reads
 `grants.kind()`'s fields, never an origin's name, and a new kind of turn is one row there.
+
+### gen-37
+- paths: `server/jarvis/scripts/making.py`, `server/jarvis/scripts/writer.py`, `server/jarvis/tools.py`, `server/jarvis/turn.py`
+- tests: `tests/test_making.py`, `tests/test_script_sync.py`, `tests/test_badge_client.py`
+
+Writing an app is never a turn's work: badge_program settles where it goes and answers at once, the
+writer runs as its own task (one a badge), and words spoken meanwhile neither stop it nor are talked
+over by its result. Its end is told in a turn of kind `result`, which offers no tools, so a failure
+cannot start the work again by itself. Check with a turn started while it writes.
+
+### gen-38
+- paths: `server/jarvis/scripts/writer.py`, `server/jarvis/config.py`
+- tests: `tests/test_script_sync.py`
+
+The writer decides its own steps (a version to try, a library to read, stopping with a reason); code
+guards only what may be installed (lint, the badge's check) and what one app may cost: every model
+answer counts against `[jarvis] app_answers`, and `app_seconds` ends it. A new step for the writer is a
+tool or an answer form it chooses, never a fixed sequence in the loop.
+
+### gen-40
+- paths: `server/jarvis/guides.py`, `server/jarvis/tools.py`, `server/jarvis/face.py`, `server/jarvis/scripts/dataapps.py`, `scripts/turn_eval.py`
+- tests: `tests/test_guides.py`, `tests/test_turn_eval.py`
+
+Every turn carries every tool's text, so a format only one tool needs, and only when it is used, is a
+guide (`guides.py`) the model reads then, never part of the tool's description: the description says
+what the tool is for and names its guide. A refusal, or a read the model will write from, carries the
+guide once a conversation. A tool used in most turns, or one whose answer is waited for (badge_show),
+keeps its format. After moving one, run the live check: the cases that write that format must still pass.
+
+### gen-39
+- paths: `server/jarvis/inbox.py`, `server/jarvis/scripts/repair.py`, `server/jarvis/scripts/making.py`
+- tests: `tests/test_making.py`, `tests/test_repair.py`
+
+What Jarvis should hear of unasked and can wait (a background job's end, a crash) is posted to
+`inbox.py`, never started as a turn where it was noticed: the inbox alone decides when the badge is
+free (online, nobody talking, no turn, no question on screen), one item a turn, each dropped after its
+`keep` seconds.
 ## check: the app check
 
 ### check-1
@@ -1534,6 +1611,23 @@ A group that takes a page row and draws nothing (a blank where a game field or d
 The check's sandbox has its own memory (`BADGE_SCRIPT_CHECK_MEMORY`, 768 KB) for the app plus the
 check's code and exploration, so a large app does not fail a check it runs fine without. The badge
 and check_app keep the same limit.
+
+### check-17
+- paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/writer.py`, `server/jarvis/scripts/install.py`
+- tests: `tests/test_app_corpus.py`, `tests/apps/many_flaws.lua`
+
+A refusal tells the writer all it needs for one more try: every layout flaw of that screen together
+(`flaw`, never `fail`, inside `judge`), then what the screen held, each text and control with its
+place. A new layout rule gathers the same way; only what ends the run (a crash, a slow event) is told
+alone. After changing the report, run the tape through it (`scripts/writer_replay.py`: no REGRESSED).
+
+### check-18
+- paths: `abi/kernel.toml`, `badge_scripts/lib/check.lua`, `firmware/common/badge_script/badge_script.c`, `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/main/app_host.c`
+- tests: `tests/test_app_corpus.py`
+
+An error's text has one size from the check to Jarvis, `limits.error_text`: every buffer it passes
+through is that size (never a literal), the check's `ROOM` leaves room for the kernel's prefix, and
+text cut to fit a buffer or a log line is made valid UTF-8 again before it leaves the badge.
 
 ## apps: Kept apps, versions, stores and sources
 
@@ -1926,3 +2020,20 @@ shake no standing instruction waits for; an app's send() of a shell event, `shel
 abi/kernel.toml, is refused by the kernel, so no app starts one): never in the quiet hours, while the wearer or Jarvis talks,
 past PER_HOUR or GAP, or with initiative off. A moment's [quiet] shows nothing: no thinking face, no
 caption, no history and no failure phrase; check `logs/jarvis_local.out` for "moment" lines after a day.
+
+### mem-5
+- paths: `server/jarvis/memory.py`, `server/jarvis/turn.py`, `server/jarvis/gateway.py`, `server/jarvis/__main__.py`
+- tests: `tests/test_notes.py`
+
+Nothing leaves the conversation unread: what `_trim` cuts goes to the model with its notes so far, and
+it writes its notes anew (code guards only their size; a failed call keeps the old ones). The notes are
+the conversation's first message, known by their words: a message never carries a field of ours to the
+model's service. "Forget everything" clears them.
+
+### mem-6
+- paths: `server/jarvis/memory.py`, `server/jarvis/turn.py`, `server/jarvis/__main__.py`, `.gitignore`
+- tests: `tests/test_notes.py`, `tests/test_ignore_build.py`
+
+The conversation is kept on disk (`history.json` beside the memory file) only by the real server
+(`keeps_talk`, set in `__main__.py` and for a workspace): a test or tool context never writes the
+owner's files, and every file Jarvis keeps of the wearer is ignored by git.

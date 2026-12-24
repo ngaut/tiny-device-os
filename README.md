@@ -112,6 +112,12 @@ waits while the user or Jarvis talks, or while the badge is offline or in `[stan
 and is skipped if that lasts over 30 minutes; event ones run at most once a minute (the online one
 once an hour).
 
+Reminders and alarms do not need Jarvis when they are due. The badge keeps the next 16 times of the
+ones with words to show (`badge_scripts/lib/reminders.lua`), up to a week ahead, and rings itself, lighting the
+screen, when Jarvis is out of reach or did not take one; it always rings alarms itself, even muted. A
+resting badge asks for its link 15 seconds ahead, so Jarvis normally says a reminder in its own voice.
+The badge has no clock: after a restart it knows no times until it has reached Jarvis once.
+
 ## One event stream, one memory
 
 Each badge workspace has one event stream (`server/jarvis/events.py`): the badge connecting and
@@ -119,6 +125,11 @@ disconnecting, its gestures, its apps' `send("<name>")` (`badge:<name>`) and eve
 instruction carried out are published there, with the last 100 kept in memory. Event-triggered
 standing instructions are its subscriber, and Jarvis's status note names the last few (never what an
 app sent with them).
+
+What Jarvis should hear of unasked and can wait has one inbox (`server/jarvis/inbox.py`): an app it was
+writing in the background is ready or did not work, an app it wrote crashed. Each becomes a turn of its
+own when the badge is free (online, nobody talking, no question on the screen), so the model decides
+what to say and nothing is said over the wearer.
 
 Jarvis also speaks first (`server/jarvis/initiative.py`): when the wearer picks the badge up after
 two hours unused (the shell's `back`) or shakes it with no instruction waiting for a shake, the model
@@ -137,6 +148,13 @@ most; not in a program's turn). `apps` is what the badge's apps `remember()` and
 by them all; Jarvis can read it, the apps never read the user's facts. Writes replace the file
 atomically within size limits; an unreadable `memory.json` is never written over.
 
+The conversation itself is kept to a size, and what leaves it is not dropped unread: the model reads
+that part once more with its notes so far and writes its notes anew (what the wearer did, decided,
+planned, with dates), which then stand at the head of the conversation (`notes` in `memory.json`, 2400
+characters at most; one short model call at each cut; `[llm] notes = false` turns it off). "Forget
+everything" clears them too. The conversation is also kept on disk (`history.json` beside the memory
+file, local data), so restarting Jarvis does not end it.
+
 ## Latency
 
 - A live status note (battery, time) goes with each question, so "what is the battery level?" needs
@@ -144,6 +162,9 @@ atomically within size limits; an unreadable `memory.json` is never written over
 - The conversation is append-only (the status notes stay in the history), and the history is cut by
   half at once when it reaches `[llm] history_tokens`, not a turn at a time, so each prompt extends
   the last one and the service's prompt cache can reuse it.
+- The tools' descriptions go with every turn, so a long format only one tool needs is a guide the
+  model reads when it uses that tool (`server/jarvis/guides.py`: the data-app format, the face's parts),
+  one extra model step then and about a fifth less to send on every other turn.
 - Everything Jarvis says is the model's own words: it gets each tool's result and says what changed or
   what went wrong. When the model already spoke along with a quick action (a card on the screen), no
   second model request is made.

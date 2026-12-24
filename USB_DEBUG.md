@@ -61,8 +61,9 @@ when it rests and `standby: screen on` when touch, the key or the wake phrase
 wakes it. Two minutes after the first, the owner stops its hellos and closes the
 Cloud stream, as an unplugged cable would; the second brings it back at the next
 hello, and the badge reconnects in a few seconds. A badge already resting when
-the owner connects is asked its backlight first. While the relay sleeps, Jarvis
-cannot reach the badge, and a wake phrase heard then shows `Ask again` once the
+the owner connects is asked its backlight first. `standby: link wanted` (a
+reminder is due in a moment) opens the relay for another two minutes with the
+screen still off. While the relay sleeps, Jarvis cannot reach the badge, and a wake phrase heard then shows `Ask again` once the
 link is back. A badge with working Wi-Fi reaches Cloud directly instead, so this
 saves Cloud time only for a badge without Wi-Fi.
 

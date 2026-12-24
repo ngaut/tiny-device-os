@@ -58,6 +58,8 @@ class Session:
         self.shell_up = asyncio.Event()    # the system shell runs what the badge keeps: cleared when files
         self.shell_up.set()                # change (it starts again), set on its shell_started
         self.shell_error = None     # the system shell's last error (shell_error), None while it runs
+        self.standing_kept = None   # the reminders the badge got last (standing.keep_on_badge)
+        self.standing_told = False  # it told what it rang by itself since it connected (standing.on_rang)
         self.programs = {}          # SHA-256 of what the badge runs -> the program's code (grants.running)
         self.samples = {}           # url -> what it answered: the check's fetch answers (scripts/samples.py)
         self.samples_on = False     # an install that fetches is tried on: the badge has them, the check asks

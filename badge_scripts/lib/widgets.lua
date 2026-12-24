@@ -95,6 +95,47 @@ function W.current() return w end
 function W.covers() return w~=nil and not w.seconds and not w.under end
 function W.under() if w then w.under=true end end
 
+-- A reminder or an alarm the badge rings by itself (reminders.lua): its time and words over whatever
+-- shows, until tapped. A reminder chimes three times; an alarm sounds until a hand or the voice stops it,
+-- RING_MS at most, and is heard though the speaker is muted or low, as a phone's is.
+local bell
+local ALARM_VOLUME, ALARM_EVERY, CHIME_EVERY, RING_MS = 30, 3500, 10000, 180000
+function W.hush()
+  if not bell or not bell.sounding then return end
+  rt.cancel(bell.sounding)
+  bell.sounding=nil
+  if bell.raised and rt.sys('volume')==ALARM_VOLUME then rt.sys('volume',bell.raised) end
+  bell.raised=nil
+end
+function W.ring(e)
+  local alarm=e.alarm or bell and bell.sounding and bell.alarm   -- (a chime never replaces an alarm)
+  W.hush()
+  bell=bell or {}
+  bell.time,bell.words,bell.more,bell.alarm=e.time or '',e.words or '',bell.words,alarm
+  local since=now()
+  if alarm then
+    local v=rt.sys('volume')
+    if type(v)=='number' and v<ALARM_VOLUME then bell.raised=v rt.sys('volume',ALARM_VOLUME) end
+  end
+  local sound=alarm and 'alarm' or 'chime'
+  bell.sounding=rt.every(alarm and ALARM_EVERY or CHIME_EVERY,function()
+    if ((now()-since)&0xffffffff)>=(alarm and RING_MS or 2*CHIME_EVERY+500) then W.hush() return end
+    sfx.play(sound)
+  end)
+  sfx.play(sound)
+end
+function W.ringing() return bell end
+function W.sounding() return bell and bell.sounding end
+function W.unring() W.hush() bell=nil end
+local function ringing()
+  C.target(0,0,240,240,'dismiss')
+  C.label(120,30,bell.time,C.accent,48)
+  local lines=C.lines(bell.words,24,226,4)
+  for i,line in ipairs(lines) do C.label(120,96+(i-1)*30,line,C.ink,24) end
+  if bell.more and #lines<4 then C.label(120,104+#lines*30,bell.more,C.dim,16,220) end
+  C.ring(nil,'Tap center to close')
+end
+
 local function ask()
   local q=question
   -- (its words are Jarvis's, in the wearer's language: badge_ask's words)
@@ -147,10 +188,12 @@ local function widget()
 end
 -- What the question or widget shows now (chrome's nodes), or nil.
 function W.view()
+  if bell then return C.build(ringing) end
   if question then return C.build(ask) end
   if w then return C.build(widget) end
 end
 function W.tap(id)
+  if bell then W.unring() return end
   local q=question
   if not q then close('tap') return end
   if id=='cancel' then W.cancel() return end

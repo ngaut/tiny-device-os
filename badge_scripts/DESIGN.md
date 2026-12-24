@@ -260,8 +260,12 @@ After every event the view is laid out and judged:
 | `ux-slow` | an event takes more than 1.5 M instructions, ticks need more than 25% of a core, or every frame repaints more canvas than fits 33 ms (about 0.385 µs a pixel: a 240 px canvas fits, a 360 px one does not) |
 | `ux-stale` | a screen showing the time or the battery % shows the same a minute later (only the ticks the app asks for run) |
 
-A failure returns as the install error, naming the rule, the events that led there and what to
-change. The writer fixes the app and tries again. The wearer never sees a broken app. The check
+A failure returns as the install error: every flaw the check found on that screen (each its rule and
+what to change), the events that led there, and what the screen held, each text and control with its
+place in px (`Screen (240 x 240 px): "Score 0" x 81..159 y 43..61; control plus x 12..117 y 155..199`).
+It has 1000 bytes (`abi/kernel.toml` `error_text`): the flaws first, the screen in the room left. The
+check stops at the first screen with a flaw; a crash or a slow event is told alone. The writer fixes
+the screen and tries again. The wearer never sees a broken app. The check
 takes milliseconds, so there is no try-on window. `check_app` (firmware/ear-voice/tests/host) is
 the same kernel, fonts and libraries on the Mac: the corpus and the writer's examples run under it.
 

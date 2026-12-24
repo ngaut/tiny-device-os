@@ -71,7 +71,11 @@ selects the example. For an edit the model also receives the verified source of 
 writes an app, and the badge checks it before it runs it (`lib/check.lua`, [DESIGN.md](DESIGN.md)): the
 app goes through every event the check can make up and every screen is judged against the UX rules
 ([UX.md](UX.md)). A refusal names the rule and the events that led there; it goes back to the LLM to
-fix, three tries at most. Jarvis keeps every version the badge took in `.revisions/` and its app
+fix. The writer works by itself in the background (`server/jarvis/scripts/making.py`): badge_program
+answers at once, the wearer goes on talking, and Jarvis says the result when the badge is free. Each
+step is the writer's own choice: a version to try on the badge, a library's source to read, or stopping
+with its reason; it has `[jarvis] app_answers` model answers (5) and `app_seconds` (300) for one app,
+and "stop making it" cancels it. Jarvis keeps every version the badge took in `.revisions/` and its app
 vault (`server/jarvis/vault.py`), so "bring back the medicine app" works after the badge's Trash was
 emptied. The vault also keeps each app's intent: every ask that made or changed it (create, edits, undo),
 with its interaction and permissions. "Rebuild the medicine app" (badge_program's `rebuild`) writes it

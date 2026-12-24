@@ -84,7 +84,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     space = ctx["workspaces"][device]
                     for body in (swatch, peer):
                         ctx["llm"].stream.return_value = (body, [])
-                        result = await scripts.program(Badge(space, sess), "Create a new app")
+                        result = await scripts.write(Badge(space, sess), "Create a new app")
                         self.assertTrue(result["ok"], result)
                     original = (root / ".jarvis-01").read_text()
                     self.assertEqual(len(original.encode()), scripts.MAX_CODE)
@@ -94,7 +94,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     # Returning the installed bytes cannot grant a newly requested permission.
                     scripts.grants.set_program(space, original, ["speak"])
                     ctx["llm"].stream.return_value = (swatch, [])
-                    unchanged = await scripts.program(Badge(space, sess), "Keep the current app",
+                    unchanged = await scripts.write(Badge(space, sess), "Keep the current app",
                                                       action="edit", allow=["internet"])
                     self.assertTrue(unchanged["ok"], unchanged)
                     self.assertEqual(unchanged["permissions"], ["speak"])
@@ -105,7 +105,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     ctx["llm"].stream.return_value = (peer.replace("0xff0000", "0x0000ff"), [])
                     await select(2)
                     await wait_for(lambda: sess.script_hash == scripts.sha(other))
-                    edited = await scripts.program(Badge(space, sess), "Make it blue", action="edit")
+                    edited = await scripts.write(Badge(space, sess), "Make it blue", action="edit")
                     self.assertTrue(edited["ok"], edited)
                     self.assertNotIn("Kept", edited["done"])
                     other = (root / ".jarvis-02").read_text()
@@ -128,7 +128,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                         await wait_for(lambda: sess.script_hash == scripts.sha(other))
                         return swatch.replace("0x00ff00", "0xffff00"), []
                     ctx["llm"].stream.side_effect = writer
-                    result = await scripts.program(Badge(space, sess), "Change the left half to yellow", action="edit")
+                    result = await scripts.write(Badge(space, sess), "Change the left half to yellow", action="edit")
                     self.assertTrue(result["ok"], result)
                     self.assertIn("Kept", result["done"])
                     self.assertEqual((root / ".jarvis-01").read_text(), original)
@@ -162,7 +162,7 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     await select(2)
                     await wait_for(lambda: sess.script_hash == scripts.sha(other))
                     ctx["llm"].stream.return_value = (swatch, [])
-                    result = await scripts.program(Badge(ctx["workspaces"][device], sess), "Restore the left color",
+                    result = await scripts.write(Badge(ctx["workspaces"][device], sess), "Restore the left color",
                                                    action="edit", app_title=title.upper())
                     self.assertTrue(result["ok"], result)
                     self.assertEqual(sess.script_hash, scripts.sha(other))
@@ -174,10 +174,10 @@ class StagedEdits(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(sess.script_hash, scripts.sha(other))
 
                     # Duplicate visible names require selecting a preview before editing.
-                    result = await scripts.program(Badge(ctx["workspaces"][device], sess), "Create another app")
+                    result = await scripts.write(Badge(ctx["workspaces"][device], sess), "Create another app")
                     self.assertTrue(result["ok"], result)
                     ctx["llm"].stream.reset_mock()
-                    result = await scripts.program(Badge(ctx["workspaces"][device], sess), "Edit the named app",
+                    result = await scripts.write(Badge(ctx["workspaces"][device], sess), "Edit the named app",
                                                    action="edit", app_title=title)
                     self.assertFalse(result["ok"])
                     self.assertIn("Several apps", result["error"])

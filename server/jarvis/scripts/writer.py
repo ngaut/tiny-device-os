@@ -1,6 +1,8 @@
-"""Writing apps: lint, the generation loop with retries (program), languages, permissions."""
+"""Writing apps: lint, where an app goes (aim, place), and the writer: an agent that tries its versions on the
+badge within a budget (program starts it in the background: making.py), languages, permissions."""
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import secrets
@@ -91,7 +93,6 @@ _DRAG_ON = re.compile(r"\bdrag\s*=\s*true\b")
 
 
 _LUA = re.compile(r"```(?:lua)?\s*\n(.*?)```", re.S)
-GEN_TRIES = 3
 UNCHANGED = ("That is the installed revision, unchanged, and the request says it falls short. Find what in this code "
              "keeps the request from showing on the screen and return the whole corrected app.")
 GEN_TEMPERATURES = (0.2, 0.6, 0.9)   # one per try
@@ -217,37 +218,71 @@ async def progress(sess, text):
 
 NEW_APP = "NEW APP"      # the writer's answer when an "edit" asks for a different app
 
-# What the badge says while the writer works is the model's: the caption the model calling badge_program
-# gave, and after a refusal what is being fixed, in the wearer's language, from a short call of its own.
-FIXING_PROMPT = ("Say in at most six words, in {language}, what you are fixing now in an app for a small round "
-                 "screen, from the problem below, for a line on that screen (as 'Making the words fit'). "
-                 "Answer with the words alone.")
+# The writer works as an agent, by itself, in the background (making.py runs it): each answer is its
+# own decision: a version to try on the badge (a ```lua block; the badge's check and first run are what
+# it sees of it), a look at a library's source (read_library), or words alone: it stops, and they are
+# told to the wearer. The code only guards: what may be installed (lint, the badge's check), and what
+# one app may cost (ANSWERS model answers, SECONDS).
+ANSWERS = 5              # [jarvis] app_answers
+SECONDS = 300            # [jarvis] app_seconds
+AGENT = ("You work on this by yourself, in the background, while the user does other things. Each of your "
+         "answers is one step, and you have {answers} in all.\n"
+         "- To try a version: first one line of at most six words, in {language}, saying what you are doing now "
+         "(the badge shows it while you work, as 'Making the words fit'), then the whole app in one ```lua "
+         "block. The badge checks it and runs it, and you are told what happened; the app that runs ends your work.\n"
+         "- read_library shows a library's source, when its guide leaves open how something behaves.\n"
+         "- If the request cannot be met on this badge, or you see no way to make it work, answer without any "
+         "code: one sentence, in {language}, saying why. The user is told that, and your work ends.")
+READ_LINES = 200
+TOOLS = [{"type": "function", "function": {
+    "name": "read_library",
+    "description": f"The source of one of the badge's Lua libraries, {READ_LINES} lines from from_line: how a "
+                   "function really behaves or what a name is called. Without a name: the libraries there are.",
+    "parameters": {"type": "object", "properties": {
+        "name": {"type": "string", "description": "as in use '<name>', e.g. ui, rows, layout, sfx"},
+        "from_line": {"type": "number"},
+        "find": {"type": "string", "description": "instead of from_line: start at the first line holding these letters"}}}}}]
 
 
-async def say_fixing(llm, language, why):
-    """The words for what the writer fixes after refusal `why`, in the wearer's language ("" if none)."""
-    messages = [{"role": "system", "content": FIXING_PROMPT.format(language=language or "the user's language")},
-                {"role": "user", "content": install.brief(why)[:300]}]
+def temperature(tries):
+    """Warmer on each retry: at 0.2 the model answered an error with the same program again."""
+    return GEN_TEMPERATURES[min(tries, len(GEN_TEMPERATURES) - 1)]
+
+
+def readable(ctx):
+    """{name: path} of the libraries the writer may read: the system UI's and the ones Jarvis syncs."""
+    lib = install._dir(ctx) / "lib"
+    return {p.stem: p for p in sorted(lib.glob("*.lua"))} if lib.is_dir() else {}
+
+
+def read_library(ctx, args):
+    """The writer's read_library: text for the model (never an error raised)."""
+    libs = readable(ctx)
+    name = str(args.get("name") or "").strip().removesuffix(".lua")
+    if name not in libs:
+        return ("no library " + repr(name) + "; " if name else "") + "the libraries: " + ", ".join(libs)
     try:
-        text, _ = await llm.stream(messages, None, lambda s: None, overrides={"max_tokens": 40, "temperature": 0.2})
-    except Exception as e:                                       # noqa: BLE001 (a caption is never the app's)
-        log.info("badge: no words for the fix: %s", e)
-        return ""
-    words = " ".join((text or "").strip().splitlines()[:1]).strip(" .\"'“”")
-    return words[:40]
+        lines = libs[name].read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as e:
+        return f"cannot read {name}: {e}"
+    start = 1
+    find = str(args.get("find") or "")
+    if find:
+        start = next((n for n, line in enumerate(lines, 1) if find in line), 0)
+        if not start:
+            return f"{name} has no line with {find!r} ({len(lines)} lines)"
+    else:
+        with contextlib.suppress(TypeError, ValueError):
+            start = max(1, min(len(lines), int(float(args.get("from_line") or 1))))
+    shown = lines[start - 1:start - 1 + READ_LINES]
+    more = f"\n(lines {start} to {start + len(shown) - 1} of {len(lines)})"
+    return "\n".join(shown)[:16000] + more
 
 
-async def program(hv, request, reset=False, allow=(), action="create", interaction="static", app_title=None,
-                  language=None, caption=None):
-    """badge_program: have the LLM write the badge's script for `request` and put it on the badge.
-    allow: permissions the wearer asked for (grants.py; taken only in a turn the wearer started),
-    on top of those the current program has. Returns the tool result for the LLM."""
-    try:
-        return await _program(hv, request, reset, allow, action, interaction, app_title, language, caption)
-    finally:
-        for task in getattr(hv, "fixing", ()):        # (words for a fix that come after the end: not shown)
-            task.cancel()
-        await progress(_target(hv), "")
+def words_of(text):
+    """The line the writer put before its code: what it is doing, for the badge ("" if none)."""
+    first = next((line.strip() for line in (text or "").split("```", 1)[0].splitlines() if line.strip()), "")
+    return first.strip(" .\"'“”")[:40] if len(first) <= 60 else ""
 
 
 class Aim:
@@ -333,14 +368,68 @@ async def place(a, code, allowed=(), title=None):
     return None
 
 
-async def _program(hv, request, reset, allow, action, interaction, app_title, language=None, caption=None):
+class Plan:
+    """One app to write, settled in the turn that asked for it: where it goes (a: an Aim), what the
+    writer is told (messages), and what it is called meanwhile."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def budget(ctx):
+    j = (ctx.get("cfg") or {}).get("jarvis") or {}
+    return int(j.get("app_answers") or ANSWERS), float(j.get("app_seconds") or SECONDS)
+
+
+async def program(hv, request, reset=False, allow=(), action="create", interaction="static", app_title=None,
+                  language=None, caption=None):
+    """badge_program: the tool. A reset, an undo or a cancel is done at once. An app to write is settled
+    here (where it goes, what it may use: plan) and then written in the background (making.py): the
+    result says it started, and Jarvis hears how it ended through its inbox. allow: permissions the
+    wearer asked for (grants.py; taken only in a turn the wearer started)."""
+    from . import making
+    ctx = hv.ctx
+    if action == "cancel":
+        return await making.cancel(ctx)
+    running = making.current(ctx)
+    if running and not reset and action != "undo":
+        return {"ok": False, "retryable": False,
+                "error": f"still writing {running.name or 'an app'} ({running.seconds()} s so far): one at a time. "
+                         "Wait for it, or stop it first (action cancel)."}
+    p = await plan(hv, request, reset, allow, action, interaction, app_title, language, caption)
+    if isinstance(p, dict):
+        return p
+    job = making.start(ctx, p.a.sess, p.name, p.caption, language, lambda job: _write(job, hv, p))
+    return {"ok": True, "started": f"writing {job.name or 'it'} in the background",
+            "note": "It takes 10 to 60 seconds and the badge shows the progress. Tell the user in a few words that "
+                    "you are making it, and nothing more: you are told when it runs or if it did not work, and "
+                    "say so then."}
+
+
+async def write(hv, request, reset=False, allow=(), action="create", interaction="static", app_title=None,
+                language=None, caption=None, job=None):
+    """The whole of it, waited for: the plan, then the writer's work. The result as Jarvis hears it at the
+    end (tests and tools; badge_program itself never waits: program)."""
+    from . import making
+    p = await plan(hv, request, reset, allow, action, interaction, app_title, language, caption)
+    if isinstance(p, dict):
+        return p
+    try:
+        return await _write(job or making.Job(p.name, p.caption, language, p.a.sess), hv, p)
+    finally:
+        await progress(_target(hv), "")
+
+
+async def plan(hv, request, reset, allow, action, interaction, app_title, language=None, caption=None):
+    """A Plan for the app to write, or the tool's result when there is nothing to write: a reset or an
+    undo carried out, or why it cannot go where it was aimed."""
     if action not in ("create", "edit", "rebuild", "undo") and not reset:
-        return {"ok": False, "error": "Choose create, edit, undo or rebuild."}
+        return {"ok": False, "error": "Choose create, edit, undo, rebuild or cancel."}
     a = await aim(hv, action, app_title, reset)
     if isinstance(a, dict):
         return a
-    ctx, sess, target, live, stage, creating = a.ctx, a.sess, a.target, a.live, a.stage, a.creating
-    current, header, app_id, command = a.current, a.header, a.app_id, a.command
+    ctx, sess, target, live = a.ctx, a.sess, a.target, a.live
+    current, header = a.current, a.header
     if reset:
         err = await install.try_on(sess, ctx, "", target=target, command="reset@" + target[0])
         if err:
@@ -360,8 +449,6 @@ async def _program(hv, request, reset, allow, action, interaction, app_title, la
             return {"ok": False, "error": "Jarvis has no record of what this app was asked to do (it is older than "
                     "that record). Ask for the change itself instead.", "retryable": False}
         request, interaction = vault.as_request(spec), spec.get("interaction") or interaction
-    llm = ctx["llm"]
-    libraries = program_libraries(ctx)
     system = prompts.gen_system(allowed, interaction=interaction)
     instruction = (
         "Edit the supplied revision. Its source defines this app. Use earlier dialogue to resolve "
@@ -374,7 +461,10 @@ async def _program(hv, request, reset, allow, action, interaction, app_title, la
     if rebuild:      # from its asks alone: neither its old code nor this conversation
         instruction = ("Write this app from the user's requests below. It replaces an earlier version of the "
                        "same app, which is not shown; keep its purpose and every behaviour the requests ask for.")
-    messages = [{"role": "system", "content": system + "\n" + instruction}, *([] if rebuild else program_dialogue(hv))]
+    answers, seconds = budget(ctx)
+    agent = AGENT.format(answers=answers, language=language or "the language of the request")
+    messages = [{"role": "system", "content": system + "\n" + instruction + "\n" + agent},
+                *([] if rebuild else program_dialogue(hv))]
     if current and not rebuild:
         source = current[header.end():] if header else current
         messages.append({"role": "user", "content": "Source of the requested app revision:\n" + source})
@@ -383,42 +473,81 @@ async def _program(hv, request, reset, allow, action, interaction, app_title, la
             messages.append({"role": "user", "content": seen})
     messages.append({"role": "user", "content": str(request)[:8000] + "\n\n"
                      + language_note(language, editing=bool(current) and not rebuild)})
+    return Plan(a=a, messages=messages, allowed=allowed, rebuild=rebuild, request=request, action=action,
+                interaction=interaction, app_title=app_title, language=language, allow=allow,
+                name=app_title or (header[2] if header else ""), answers=answers, seconds=seconds,
+                caption=" ".join(str(caption or "").split())[:40])     # (the model's words: none, if it gave none)
+
+
+async def _write(job, hv, p):
+    """The writer's work on plan `p`, until an app runs, it stops, or its budget is spent: the result
+    Jarvis hears (making.py tells it). job counts what it cost and carries what the badge shows."""
+    a, messages, allowed, request, action = p.a, p.messages, p.allowed, p.request, p.action
+    ctx, sess, target, live, stage, creating = a.ctx, a.sess, a.target, a.live, a.stage, a.creating
+    current, header, app_id, command = a.current, a.header, a.app_id, a.command
+    llm = ctx["llm"]
+    libraries = program_libraries(ctx)
 
     def asked(code_):
         """The wearer's ask joins the app's intent (vault.py); a rebuild adds no new words."""
-        vault.remember_ask(ctx, code_, action, "" if rebuild else request, interaction, allowed)
+        vault.remember_ask(ctx, code_, action, "" if p.rebuild else request, p.interaction, allowed)
+
+    def cost():
+        return {"seconds": round(time.monotonic() - t0, 1), "answers": job.answers, "tokens": job.tokens}
     t0 = time.monotonic()
     last_err = None
-    code = description = ""  # the last try's app and what it says it is
-    name = app_title or (header[2] if header else "")
-    caption = " ".join(str(caption or "").split())[:40]         # (the model's words: none, if it gave none)
-    await progress(sess, caption)
-    shown = {"attempt": 0}
-
-    async def fixing(why, attempt):
-        """After a refusal: the model's words for the fix, once they come (unless a later try came first)."""
-        words = await say_fixing(llm, language, why)
-        if words and shown["attempt"] == attempt:
-            await progress(sess, f"{words} ({attempt}/{GEN_TRIES})")
-    for attempt in range(GEN_TRIES):
-        if attempt and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
+    code = description = text = ""  # the last try's app and what it says it is
+    tries = 0                       # versions tried so far
+    await progress(sess, p.caption)
+    while job.answers < p.answers and time.monotonic() - t0 < p.seconds:
+        if tries and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
             # The badge answered after Jarvis stopped waiting: it runs this try after all.
             asked(code)
             return {"ok": True, "done": description or "the app is running on the badge",
-                    "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
-        if attempt:
-            shown["attempt"] = attempt + 1
-            await progress(sess, f"{caption} ({attempt + 1}/{GEN_TRIES})".strip())
-            hv.fixing = [*getattr(hv, "fixing", ()), asyncio.create_task(fixing(last_err or "", attempt + 1))]
+                    "permissions": grants.clean(allowed), **cost()}
         blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
+        if getattr(getattr(sess, "ws", None), "closed", False):
+            return {"ok": False, "error": "the badge went offline while the app was being written", "retryable": False}
+        heard, shown = [], [False]
+
+        def narrate(piece):
+            """Its first line, as soon as it is whole: what it is doing, on the badge."""
+            heard.append(piece)
+            so_far = "".join(heard)
+            if "`" in piece and _LUA.search(so_far):
+                return True                          # its app is whole: nothing after it is wanted (a model went
+                                                     # on with blank lines to its token limit)
+            if not shown[0] and tries and ("\n" in so_far.lstrip() or "```" in so_far):
+                shown[0] = True
+                words = words_of(so_far)
+                if words and not NEW_APP.startswith(words.upper()[:7]):
+                    job.show(f"{words} ({tries + 1})")
+        st = {}
         try:
-            # warmer on each retry: at 0.2 the model answered an error with the same program again
-            text, _ = await llm.stream(messages, None, lambda s: None,
-                                       overrides={"temperature": GEN_TEMPERATURES[attempt]})
+            text, calls = await llm.stream(messages, TOOLS, narrate, st, overrides={"temperature": temperature(tries)})
         except Exception as e:                                        # noqa: BLE001
-            return {"ok": False, "error": f"could not write it: {e}"}
+            return {"ok": False, "error": f"could not write it: {e}", **cost()}
+        job.answers += 1
+        if st.get("stopped"):                        # (ended here, before the service's count: about)
+            st = {"prompt": sum(len(str(m.get("content") or "")) for m in messages) // 4, "out": len(text) // 4}
+        job.tokens += int(st.get("prompt") or 0) + int(st.get("out") or 0)
+        left = p.answers - job.answers
+        if calls:                                    # a look at a library: its source is the answer
+            messages.append({"role": "assistant", "content": text or "", "tool_calls": [
+                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                for c in calls]})
+            for c in calls:
+                try:
+                    args = json.loads(c["arguments"] or "{}")
+                except ValueError:
+                    args = {}
+                out = (read_library(ctx, args if isinstance(args, dict) else {}) if c["name"] == "read_library"
+                       else f"no such tool: {c['name']}")
+                log.info("badge: the writer reads %s", str(c["arguments"])[:80])
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": out + f"\n({left} answers left.)"})
+            continue
         blocked = None if stage else program_blocked(sess, creating)
         if blocked:
             return {"ok": False, "error": blocked, "retryable": False}
@@ -429,18 +558,29 @@ async def _program(hv, request, reset, allow, action, interaction, app_title, la
         if current and action == "edit" and text.strip().upper().startswith(NEW_APP):
             # The tool call said edit, the writer saw a different app: it is created as an app of its own,
             # and the open app and its name stay.
-            log.info("badge: %r is a different app from %s: creating it instead", str(request)[:80], name or "the open app")
-            return await _program(hv, request, reset, allow, "create", interaction, None, language, caption)
-        code = _code_of(text)
+            log.info("badge: %r is a different app from %s: creating it instead", str(request)[:80], job.name or "the open app")
+            again = await plan(hv, request, False, p.allow, "create", p.interaction, None, p.language, p.caption)
+            if isinstance(again, dict):
+                return again
+            again.answers = left
+            return await _write(job, hv, again)
+        fenced = "```" in text
+        code = _code_of(text) if fenced or "ui.app" in text else ""
+        if not code and text.strip() and not fenced:
+            # Words alone: the writer stops, and says why. That is its to decide.
+            log.info("badge: the writer stops on %r: %s", str(request)[:80], text.strip()[:200])
+            return {"ok": False, "stopped": text.strip()[:400], "retryable": False, **cost()}
+        tries += 1
         # An edit keeps its app's name (its header's title), whatever the writer's own comment says.
         description = (header[2] if header and current else "") or (_what(code) if code else "")
         if code:
             title = header[2] if header else (description or request or "Jarvis app").splitlines()[0]
             title = " ".join(title.split()).encode("utf-8")[:96].decode("utf-8","ignore") or "Jarvis app"
             code = f"-- jarvis-app {app_id} {title}\n" + code
+            job.name = job.name or title
         last_err = (install.check(code) or lint(code, allowed, libraries)) if code else "Return one complete Lua app and close its code block."
         if not last_err:
-            if (stage or live) and code == current and attempt + 1 < GEN_TRIES:
+            if (stage or live) and code == current and left > 0:
                 # The request asked for a change, so the installed code is what falls short: one more try.
                 last_err = UNCHANGED
             elif (stage or live) and code == current:
@@ -460,13 +600,13 @@ async def _program(hv, request, reset, allow, action, interaction, app_title, la
                 if stage:
                     vault.keep(ctx, code)
                     asked(code)
-                    return {"ok": True, "done": f"Update ready for {app_title or header[2]}. Tap its tile in Kept, then Apply & open.",
-                            "permissions": grants.clean(allowed)}
+                    return {"ok": True, "done": f"Update ready for {p.app_title or header[2]}. Tap its tile in Kept, then Apply & open.",
+                            "permissions": grants.clean(allowed), **cost()}
                 last_err = await install.try_on(sess, ctx, code, target=target, command=command)
-        log.info("badge: program attempt %d for %r: %s", attempt + 1, request[:80], last_err or "running")
-        tape.record(ctx, request=request, interaction=interaction, allowed=allowed, action=action,
-                    attempt=attempt + 1, system=messages[0]["content"], text=text, outcome=last_err)
-        install._events(ctx).appendleft({"name": "program", "data": {"request": request[:200], "attempt": attempt + 1,
+        log.info("badge: program try %d for %r: %s", tries, request[:80], last_err or "running")
+        tape.record(ctx, request=request, interaction=p.interaction, allowed=allowed, action=action,
+                    attempt=tries, system=messages[0]["content"], text=text, outcome=last_err)
+        install._events(ctx).appendleft({"name": "program", "data": {"request": request[:200], "attempt": tries,
                                  "error": last_err, "bytes": len(code)},
                                  "t": time.strftime("%H:%M:%S")})
         if not last_err:
@@ -475,15 +615,19 @@ async def _program(hv, request, reset, allow, action, interaction, app_title, la
             if live:
                 install.remember_undo(ctx, app_id, current)
             return {"ok": True, "done": description or "the app is running on the badge",
-                    "permissions": grants.clean(allowed), "seconds": round(time.monotonic() - t0, 1)}
+                    "permissions": grants.clean(allowed), **cost()}
         if last_err in (LOCAL_APP_ACTIVE, APP_CHANGED):
             return {"ok": False, "error": last_err, "retryable": False}
+        job.show(f"{p.caption} ({tries + 1})".strip())    # (until the writer's own line for its next try comes)
         if last_err == UNCHANGED:
             messages += [{"role": "assistant", "content": text}, {"role": "user", "content": UNCHANGED}]
             continue
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"The badge could not run it: {install.brief(last_err)}\n"
-                                                 "Fix the cause and return the whole app."}]
+                                                 "That names every flaw it found on that screen; \"Screen\", when "
+                                                 "given, is what the screen held, each text and control with its "
+                                                 "place in px. Fix them all and return the whole app. "
+                                                 f"({left} answers left.)"}]
     # Failed launches roll back on the badge. The server copy can be
     # missing, unreadable or older than the app in writable storage.
     blocked = program_blocked(sess, creating)
@@ -491,9 +635,9 @@ async def _program(hv, request, reset, allow, action, interaction, app_title, la
         return {"ok": False, "error": blocked, "retryable": False}
     if not stage and target != (sess.script_hash, getattr(sess, "script_note", None)):
         return {"ok": False, "error": APP_CHANGED, "retryable": False}
-    # Nothing more happens in this turn (turn.py runs badge_program once): a promise to try again
-    # would leave the wearer waiting for an app that never comes.
-    return {"ok": False, "error": f"the app did not work: {last_err}", "retryable": False,
-            "note": f"The writer already tried {GEN_TRIES} times and nothing more happens now. Tell the user in one "
+    # Its budget is spent and nothing more happens by itself: a promise to try again would leave the
+    # wearer waiting for an app that never comes.
+    return {"ok": False, "error": f"the app did not work: {last_err}", "retryable": False, **cost(),
+            "note": f"The writer tried {tries} times and nothing more happens now. Tell the user in one "
                     "short sentence that it did not work and why, and that they can ask again; do not say you "
                     "will try again or adjust it."}

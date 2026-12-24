@@ -51,7 +51,7 @@ def main():
                              "connect as the badge. Set it to a random string first.")
         logging.warning("device_key is still the default (allowed because the server only listens locally)")
 
-    ctx = {"cfg": cfg}
+    ctx = {"cfg": cfg, "keeps_talk": True}      # (the conversation is kept on disk: memory.keep_talk)
 
     async def on_startup(app):
         http = aiohttp.ClientSession()

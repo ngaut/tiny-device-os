@@ -22,6 +22,12 @@ from .protocol import AUDIO_RATE
 
 log = logging.getLogger("jarvis.backends")
 
+# A service out of reach is known in seconds, not after the whole reply's timeout: the Mac's network may be
+# down or just waking. The model is asked once more then (nothing was sent, so nothing is billed twice).
+CONNECT_S = 6               # to connect
+SILENT_S = 60               # between two pieces of a reply, the first included
+_UNREACHED = (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError)
+
 
 # ---------------------------------------------------------------- ASR
 class ASR:
@@ -89,20 +95,28 @@ class LLM:
         return h
 
     async def stream(self, messages, tools, on_text, stats=None, overrides=None):
+        """_stream, once more when the service could not be reached (a request never sent)."""
+        try:
+            return await self._stream(messages, tools, on_text, stats, overrides)
+        except _UNREACHED as e:
+            log.warning("the LLM service could not be reached (%r): trying once more", e)
+            return await self._stream(messages, tools, on_text, stats, overrides)
+
+    async def _stream(self, messages, tools, on_text, stats=None, overrides=None):
         """stream_once; a service that takes only its own temperature (OpenAI's reasoning models: "Only the
         default (1) value is supported") is asked once more without one, and gets none from then on."""
         said = []
 
         def heard(s):
             said.append(s)
-            on_text(s)
+            return on_text(s)
         try:
             return await self.stream_once(messages, tools, heard, stats, overrides)
         except RuntimeError as e:
             if not said and not self.c.get("_no_usage") and "stream_options" in str(e):
                 log.warning("the LLM service takes no stream_options: token use goes unrecorded from now on")
                 self.c["_no_usage"] = True
-                return await self.stream(messages, tools, on_text, stats, overrides)
+                return await self._stream(messages, tools, on_text, stats, overrides)
             if said or self.c.get("_fixed_temperature") or not _FIXED_TEMPERATURE.search(str(e)):
                 raise
             log.warning("the LLM service takes no temperature: sending none from now on")
@@ -110,7 +124,8 @@ class LLM:
             return await self.stream_once(messages, tools, heard, stats, overrides)
 
     async def stream_once(self, messages, tools, on_text, stats=None, overrides=None):
-        """Streaming chat completion. Visible text is passed to on_text(str) as it arrives.
+        """Streaming chat completion. Visible text is passed to on_text(str) as it arrives; when that returns
+        True the caller has all it wants: the stream ends there (stats["stopped"]; no token counts then).
         Returns (full visible text, list of tool calls). stats, if given, gets reasoning_chars and the
         reasoning text when the service sends it, and the tokens it billed: prompt (of them cached: the
         prefix it had seen) and out.
@@ -137,11 +152,14 @@ class LLM:
         finish = None
         think = _ThinkFilter()
 
+        enough = False
+
         def visible_text(s):
             content.append(s)
-            on_text(s)
+            return on_text(s) is True
+        limits = aiohttp.ClientTimeout(total=self.c["timeout"], connect=CONNECT_S, sock_read=SILENT_S)
         async with self.http.post(self.c["url"] + "/chat/completions", json=body, headers=self._headers(),
-                                  timeout=aiohttp.ClientTimeout(total=self.c["timeout"])) as r:
+                                  timeout=limits) as r:
             if r.status != 200:
                 raise RuntimeError(f"LLM server returned {r.status}: {(await r.text())[:300]}")
             async for raw in r.content:
@@ -149,7 +167,7 @@ class LLM:
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
-                if data == "[DONE]":
+                if data == "[DONE]" or enough:
                     break
                 try:
                     chunk = json.loads(data)
@@ -173,8 +191,8 @@ class LLM:
                     piece = d.get("content")                 # reasoning is not spoken
                     if piece:
                         visible = think.feed(piece)
-                        if visible:
-                            visible_text(visible)
+                        if visible and visible_text(visible):
+                            enough = True
                     for tc in d.get("tool_calls") or []:
                         slot = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "arguments": ""})
                         slot["id"] = tc.get("id") or slot["id"]
@@ -182,8 +200,10 @@ class LLM:
                         slot["name"] += fn.get("name") or ""
                         slot["arguments"] += fn.get("arguments") or ""
         tail = think.flush()
-        if tail:
+        if tail and not enough:
             visible_text(tail)
+        if enough and stats is not None:
+            stats["stopped"] = True
         if finish == "length":
             log.warning("LLM output was cut off at max_tokens=%s (reasoning counts too); raise [llm] max_tokens",
                         self.c["max_tokens"])

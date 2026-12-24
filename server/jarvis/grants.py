@@ -63,24 +63,30 @@ class Kind:
                             # the screen they see, answers to Jarvis's questions, tools only for their turns
     shown: bool             # the badge shows it thinking and captions its words, and a failure is said; a
                             # moment shows nothing unless it speaks
+    heard: bool             # its text is words someone said (the wearer, an app for them): the badge shows them
+                            # as heard; any other is an instruction to the model, never put on the screen
     listens: bool           # its reply may leave the badge listening ([listen])
     the_user: bool          # it hears what Jarvis keeps of the user (memory); never a program's or an app's
     habits: bool            # it hears how the user's habits went (notice.py)
     changes_standing: bool  # standing_add / standing_remove: never in a turn an instruction or a moment started
-    tools: str              # "all", "granted" (what the program's permissions allow), "events" (specs saying events)
+    tools: str              # "all", "granted" (what the program's permissions allow), "events" (specs saying
+                            # events), "none"
 
 
 KINDS = {
-    "wearer": Kind(wearer=True, shown=True, listens=True, the_user=True, habits=True, changes_standing=True,
+    "wearer": Kind(wearer=True, shown=True, heard=True, listens=True, the_user=True, habits=True, changes_standing=True,
                    tools="all"),
-    "standing": Kind(wearer=False, shown=True, listens=True, the_user=True, habits=False, changes_standing=False,
+    "standing": Kind(wearer=False, shown=True, heard=False, listens=True, the_user=True, habits=False, changes_standing=False,
                      tools="all"),                    # (an instruction the user gave earlier)
-    "moment": Kind(wearer=False, shown=False, listens=True, the_user=True, habits=True, changes_standing=False,
+    "moment": Kind(wearer=False, shown=False, heard=False, listens=True, the_user=True, habits=True, changes_standing=False,
                    tools="all"),                      # (something happened that may be worth a word: initiative.py)
-    "program": Kind(wearer=False, shown=True, listens=False, the_user=False, habits=False, changes_standing=True,
+    "program": Kind(wearer=False, shown=True, heard=True, listens=False, the_user=False, habits=False, changes_standing=True,
                     tools="granted"),                 # (a badge script's tell())
-    "event": Kind(wearer=False, shown=True, listens=False, the_user=False, habits=False, changes_standing=True,
+    "event": Kind(wearer=False, shown=True, heard=False, listens=False, the_user=False, habits=False, changes_standing=True,
                   tools="events"),                    # (something Jarvis should know of: an app's crash)
+    "result": Kind(wearer=False, shown=True, heard=False, listens=True, the_user=False, habits=False, changes_standing=False,
+                   tools="none"),                     # (what Jarvis did in the background ended: it only says so,
+                                                      # so a failure cannot start the work again by itself)
 }
 
 

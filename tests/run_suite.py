@@ -69,6 +69,11 @@ JOBS = [
     ("release_inputs", "quick", f"{PY} tests/test_release_inputs.py"),
     ("standing", "quick", f"{PY} tests/test_standing.py"),
     ("memory_events", "quick", f"{PY} -m unittest tests.test_memory_events"),
+    ("guides", "quick", f"{PY} -m unittest tests.test_guides"),             # formats read on demand
+    ("making", "quick", f"{PY} -m unittest tests.test_making"),             # apps written in the background, the inbox
+    ("notes", "quick", f"{PY} -m unittest tests.test_notes"),               # the model's own notes, the kept conversation
+    ("reminders", "quick", f"{PY} -m unittest tests.test_reminders"),       # rung by the badge itself
+    ("backends", "quick", f"{PY} -m unittest tests.test_backends"),         # the model out of reach
     ("initiative", "quick", f"{PY} -m unittest tests.test_initiative"),     # speaking first; [wait] and [quiet]
     ("face", "quick", f"{PY} -m unittest tests.test_face"),                 # badge_face: Jarvis's own face
     ("grants", "quick", f"{PY} tests/test_grants.py"),
@@ -172,6 +177,8 @@ CHANGED = [
     ("tests/fixtures/xiangqi.lua", ("chess_app",)),
     ("tests/fixtures/preview_swatch.lua", ("native_journeys", "jarvis_units")),
     ("tests/shell_policy.lua", ("shell_policy",)),
+    ("tests/reminders_lib.lua", ("reminders",)),
+    ("badge_scripts/lib/reminders.lua", ("reminders",)),
     ("tests/lang_lib.lua", ("lang",)),
     ("tests/face_cost.lua", ("ui_cost",)),
     ("tests/appkit_drag.lua", ("appkit_drag",)),
