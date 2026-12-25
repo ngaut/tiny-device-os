@@ -181,6 +181,7 @@ CHANGED = [
     ("badge_scripts/lib/reminders.lua", ("reminders",)),
     ("tests/lang_lib.lua", ("lang",)),
     ("tests/face_cost.lua", ("ui_cost",)),
+    ("tests/layout_cost.lua", ("ui_cost",)),
     ("tests/appkit_drag.lua", ("appkit_drag",)),
     ("tests/writer_tape/*.jsonl", ("writer_replay",)),
     ("tests/screen_lib.lua", ("data_apps",)),

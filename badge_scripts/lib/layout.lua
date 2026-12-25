@@ -7,10 +7,14 @@ local C, Z = theme.colors, theme.zones
 local emit, target, flaw = pen.emit, pen.target, pen.flaw
 local layout = {}
 
--- Reuse: what a layout made, kept per surface (an app, the shell). A row or a shape the same as last
--- time, at the same place, gives the same scene nodes and targets again without being laid out; on
--- the badge laying out is most of an update's time. Rows are compared with a snapshot taken when they
--- were laid out, so a table the app changed in place is never mistaken for the same.
+-- Reuse: what a layout made, kept per surface (an app, the shell). A row, or a shape that measures
+-- text, the same as last time at the same place gives the same scene nodes and targets again without
+-- being laid out; on the badge laying out is most of an update's time. Rows are compared with a
+-- snapshot taken when they were laid out, so a table the app changed in place is never mistaken for
+-- the same. A plain shape (PLAIN below) is laid out afresh each time: that is one call, and comparing
+-- and snapshotting it cost three times as much, moving or still (70 shapes: 20 000 instructions with
+-- reuse against 6 400 without; a frame of them on the badge 113 ms against 71 when all move, 53
+-- against 46 when all but one are still).
 local function snapshot(v, depth)
   if type(v) ~= 'table' or depth > 4 then return v end
   local c = {}
@@ -26,20 +30,30 @@ local function same(a, b, depth)
 end
 
 local place_group, place_canvas, page
+-- The shapes that only record what they are given: nothing to measure, so nothing worth remembering.
+local PLAIN = {rect = true, circle = true, arc = true, line = true, path = true, poly = true, image = true, icon = true,
+  target = true}
 
 -- mem: what this group's children made last time (reuse, above), or nil. row: the group is a page row,
 -- so a shape outside its box would land on the other rows (the check refuses that).
 function place_group(g, x, y, w, h, mem, row)
   local old, kids = mem and mem.x == x and mem.y == y and mem.kids, mem and {}
+  local judging = pen.judging()
   for i, s in ipairs(g) do
     local k = type(s) == 'table' and s.k
-    local o = old and old[i]
+    if judging and k and pen.again(s) then
+      flaw('ux-layout', 'one table is given as two shapes (child %d of a group, a %s): each shape needs a table of its own, as in ui.%s{...} written where it is used',
+        i, k, k)
+    end
+    local keep = kids and not PLAIN[k]
+    local o = keep and old and old[i]
     if o and k ~= 'group' and k ~= 'page' and same(s, o.snap, 0) then
       pen.replay(o.nodes, o.targets)
       kids[i] = o
     else
-      local n0, t0 = pen.mark()
-      local sub = mem and (o and o.sub or {})
+      local n0, t0
+      if keep then n0, t0 = pen.mark() end
+      local sub = keep and (o and o.sub or {}) or nil
       if k == 'group' then place_group(s, x + (s.x or 0), y + (s.y or 0), s.w or w, s.h or h, sub)
       elseif k == 'canvas' then place_canvas(s, x + (s.x or 0), y + (s.y or 0), s.w or w, s.h or h)
       elseif k == 'page' then page(s, x + (s.x or 0), y + (s.y or 0), sub)   -- a page in a 240 square at its x, y
@@ -63,7 +77,7 @@ function place_group(g, x, y, w, h, mem, row)
         end
         if s.id ~= nil and k ~= 'button' and k ~= 'target' then target(x + bx, y + by, bw, bh, s.id, s.pad, {drag = s.drag, ox = x, oy = y}) end
       end
-      if kids then
+      if keep then
         local nodes, targets = pen.since(n0, t0)
         kids[i] = {snap = snapshot(s, 0), nodes = nodes, targets = targets, sub = sub}
       end

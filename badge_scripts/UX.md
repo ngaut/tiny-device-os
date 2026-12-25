@@ -13,9 +13,9 @@ at three **gates**, and kept true by a **corpus** of real apps.
 | ux-cut | words end in "…" | a text the layout had to cut to fit |
 | ux-main | two bright buttons: which one? | more than one main button on a screen |
 | ux-corner | a hard square corner on a rounded panel | a square rect over a rounded rect's corner (a strip along its edge), unless what lies under that corner is the strip's own colour |
-| ux-layout | controls too small or overlapping, text on text, text off the glass, a screen that does not fit | the laid-out targets and texts of every screen |
+| ux-layout | controls too small or overlapping, text on text, text off the glass, a screen that does not fit, one shape drawn twice | the laid-out targets and texts of every screen; a table given as two shapes |
 | ux-dead | a tap that changes nothing | a control whose taps change neither the screen nor the state and ask for nothing, in the rounds and from a fresh start |
-| ux-slow | a tap or tick that lags | instructions per event (1.5 M), per tick against a quarter of the badge, per frame (50 000); canvas pixels repainted every frame (33 ms at 0.385 µs a pixel) |
+| ux-slow | a tap or tick that lags | instructions per event (1.5 M), per tick against a quarter of the badge, per frame (42 000, counted as the badge runs it); canvas pixels repainted every frame (33 ms at 0.385 µs a pixel) |
 | ux-empty | a blank where a game field or drawing should be | a group taking a row with no shapes |
 | ux-stale | a clock or battery level that stops changing | on a screen showing the time or the battery %, the same text a minute later (the made-up clock and battery move on; only the ticks the app asks for run) |
 

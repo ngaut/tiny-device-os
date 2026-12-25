@@ -12,7 +12,11 @@ local C, Z = theme.colors, theme.zones
 local size = spec.full and 360 or 240
 
 -- Budgets (instructions): one event, ticks per second (about a quarter of the badge), one frame.
-local EVENT, TICKS_PER_S, FRAME = 1500000, 1200000, 50000
+-- A frame's budget is 70% of what the kernel lets a frame take (60 000, abi/kernel.toml frame_steps):
+-- the check taps a few times, a wearer many. An animation that took 45 000 here with two bursts on
+-- screen took 85 000 on the badge once it was tapped a dozen times; the kernel cut the frame off
+-- and the app stopped.
+local EVENT, TICKS_PER_S, FRAME = 1500000, 1200000, 42000
 
 -- The app's world while it is checked: a scratch store over the real one, a made-up clock, no sound.
 local real = {store = store, now = now, tone = tone, melody = melody, imu = imu, mic_level = mic_level, battery = battery,
@@ -353,15 +357,23 @@ local function paint(nodes)
   end
 end
 
+-- own: the instructions the check has spent on its own work (judging a layout, the screen's signature),
+-- which the badge never runs: deliver takes them off what an event cost, so the count is the badge's
+-- (a frame of 83 shapes counted 54 000 where its view and layout took 45 000).
+local own = 0
 local function render()
   local facts = {}
   local tree = spec.view(state)
   local out = layout.place(tree, size, pages, facts)
+  local s0 = steps()
   judge(out, facts)
+  own = own + steps() - s0
   paint(out.nodes)
+  s0 = steps()
   local first = ''
   for _, n in ipairs(out.nodes) do if n[1] == 'text' then first = tostring(n[4]) break end end
   last = {targets = out.targets, sig = signature(out.nodes), first = first, nodes = out.nodes}
+  own = own + steps() - s0
   return last
 end
 
@@ -383,13 +395,16 @@ local function snapshot() local out = {} dump(state, 0, out) return table.concat
 local function deliver(e, label, budget)
   step(label)
   e.now = clock_ms
-  local s0 = steps()
+  local s0, own0 = steps(), own
   local result
   if spec.update then result = spec.update(state, e, fx) end
   render()
-  local used = steps() - s0
+  local used = steps() - s0 - (own - own0)
   if used > (budget or EVENT) then
-    fail('ux-slow', '%s took %d instructions (budget %d): do less per event, or keep big tables out of view', label, used, budget or EVENT)
+    -- A frame's cost is mostly its shapes (each is built, laid out and drawn again): say how many.
+    local drawn = e.type == 'frame' and (' drawing %d shapes'):format(#last.nodes) or ''
+    fail('ux-slow', '%s took %d instructions (budget %d)%s: %s', label, used, budget or EVENT, drawn,
+      e.type == 'frame' and 'draw fewer shapes each frame, or work out less for each' or 'do less per event, or keep big tables out of view')
   end
   return result, used
 end

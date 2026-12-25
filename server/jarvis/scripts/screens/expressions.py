@@ -9,7 +9,6 @@ import re
 # or not, ( ), min max floor round abs, and the app's names.
 _TOKEN = re.compile(r"\s*(?:(\d+\.?\d*)|([A-Za-z_]\w*)|(<=|>=|==|!=|[-+*/%<>(),]))")
 FUNCS = {"min", "max", "floor", "round", "abs", "clock", "ago"}
-LATER = {"ago"}                     # functions added after apps were kept: a state name may still be one
 WORDS = {"and", "or", "not", "true", "false"}
 
 

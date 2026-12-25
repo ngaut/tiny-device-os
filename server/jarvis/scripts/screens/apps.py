@@ -6,7 +6,7 @@ import json
 import re
 
 from .text import _text
-from .expressions import FUNCS, LATER, WORDS
+from .expressions import FUNCS, WORDS
 from .rows import APP_ROWS, BACK, GAP, LOG_BYTES, LOG_TEXT, NAME, PAGES, ROOM, _Rules, _head, _ops, all_rows, derived, item_of, row_of
 
 def voice_ops(app, ops):
@@ -84,7 +84,7 @@ def app_of(args):
     if not isinstance(state, dict) or len(state) > 16:
         raise ValueError("state is an object of up to 16 names, each a number or true/false: {\"count\": 0}")
     for name, v in state.items():
-        if not NAME.fullmatch(name) or name in WORDS | (FUNCS - LATER):
+        if not NAME.fullmatch(name) or name in WORDS | FUNCS:
             raise ValueError(f"state: {name!r} is not a name (a-z, 0-9 and _, starting with a letter)")
         if not isinstance(v, (bool, int, float)) or v != v or (not isinstance(v, bool) and abs(v) > 1e9):
             raise ValueError(f"state: {name} starts as a number or true/false")
@@ -130,8 +130,7 @@ def app_of(args):
                          "dots row then shows them; name_yesterday reads the last day)")
     rules = _Rules(True, numbers, [n for n, v in state.items() if isinstance(v, bool)], lists, decks, timers, history,
                    logs, pages)
-    # (a log's key_last came later: an app that kept a state name of that form keeps it, and reads its own)
-    clash = derived(lists, decks, timers, history, logs) & set(state) - {f"{k}_last" for k in logs}
+    clash = derived(lists, decks, timers, history, logs) & set(state)
     if clash:
         raise ValueError(f"state: {', '.join(sorted(clash))} is a checklist's, deck's, timer's or log's own name")
     if history:

@@ -70,6 +70,12 @@ class AppCorpus(unittest.TestCase):
         self.assertLessEqual(len(said.encode()), ROOM, said)
         self.assertRegex(said, r"y \d+\.\.\d+(; \+\d+ more)?$")
 
+    def test_a_frame_too_heavy_is_told_by_its_shapes(self):
+        """A frame over its instructions: the refusal says how many shapes it drew, which the writer can
+        change (told only a number of instructions, it trimmed a little and was refused again)."""
+        said = check(ROOT / "tests" / "apps" / "slow_frame.lua")
+        self.assertRegex(said, r"^ux-slow: frame took \d+ instructions \(budget 42000\) drawing 500 shapes: draw fewer shapes each frame")
+
     def test_every_rule_catches_its_apps_and_good_apps_pass(self):
         self.assertTrue(APPS, "tests/apps holds the corpus")
         for app in APPS:

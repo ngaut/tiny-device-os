@@ -323,9 +323,7 @@ local function derive(def, st)
     local n = 0
     for _, en in ipairs(list) do if en.day == today or en.ms then n = n + 1 end end
     st[key .. '_today'], st[key .. '_total'] = n, #list
-    if not (def.state and def.state[key .. '_last'] ~= nil) then   -- (an older app's own name wins)
-      st[key .. '_last'] = minutes_since(list, st['.clock'])
-    end
+    st[key .. '_last'] = minutes_since(list, st['.clock'])
   end
   local last = st['.h'] and st['.h'][#st['.h']]
   for name in pairs(def.history or {}) do

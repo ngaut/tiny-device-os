@@ -70,6 +70,15 @@ local function children(k, t)
   return n
 end
 
+-- A shape is the table it is given, marked with its kind: nothing is copied. An animation builds
+-- dozens of shapes every frame, and copying each one took 13 ms of a frame of 70 on the badge. So one
+-- table is one shape: given to two builders it is the same shape twice, which the check refuses.
+local function shape(k, t)
+  if type(t) ~= 'table' then error(('ui.%s{...}: give a table'):format(k), 2) end   -- (builders tail-call)
+  t.k = k
+  return t
+end
+
 function ui.page(t) return children('page', t) end
 function ui.row(t) return children('row', t) end
 function ui.group(t) return children('group', t) end
@@ -87,8 +96,8 @@ function ui.stat(label, value, o) return node('stat', o, label, value) end
 function ui.buttons(items, o) return node('buttons', o, items) end
 --@ row ui.choices(items, {cols =})    answers, menus, lists, keypads: items {id, label, bg =} or plain labels
 --@ row+                                (ids 1, 2, 3...); ui.choices(items, id) lights the chosen one. A long list pages by itself.
--- (A chosen id as the second argument was the natural call, e.g. a city picker's ui.choices(cities, s.city):
--- ignored once, then an error that broke apps already kept; it lights that choice.)
+-- (A chosen id as the second argument is the natural call, e.g. a city picker's ui.choices(cities, s.city):
+-- it lights that choice.)
 function ui.choices(items, o)
   if o ~= nil and o ~= false and type(o) ~= 'table' then o = {selected = o} end
   return node('choices', o, items)
@@ -114,23 +123,23 @@ function ui.canvas(t) return children('canvas', t) end
 function ui.gap(px) return {k = 'gap', px} end
 -- Shapes, in a group's own coordinates.
 --@ shape ui.rect{x, y, w, h, color =, radius =}   ui.circle{x, y, r, color =, fill = true, width =}
-function ui.rect(t) return children('rect', t) end
-function ui.circle(t) return children('circle', t) end
+function ui.rect(t) return shape('rect', t) end
+function ui.circle(t) return shape('circle', t) end
 --@ shape ui.arc{x, y, r, from = 0, to = 360, color =, width =}   degrees clockwise from 12 o'clock
-function ui.arc(t) return children('arc', t) end
+function ui.arc(t) return shape('arc', t) end
 --@ shape ui.line{x1, y1, x2, y2, color =, width =}   ui.path{points = {x1, y1, x2, y2, ...}, color =, width =}
-function ui.line(t) return children('line', t) end
-function ui.path(t) return children('path', t) end
+function ui.line(t) return shape('line', t) end
+function ui.path(t) return shape('path', t) end
 --@ shape ui.poly{points = {x1, y1, x2, y2, x3, y3, ...}, color =}   a filled shape with smooth edges
-function ui.poly(t) return children('poly', t) end
+function ui.poly(t) return shape('poly', t) end
 --@ shape ui.label{x, y, text =, size =, align = 'left'|'center'|'right', color =, w =}   (w: cut to fit)
-function ui.label(t) return children('label', t) end
+function ui.label(t) return shape('label', t) end
 --@ shape ui.button{x, y, w, h, id =, label =, main = true}   a pill button
-function ui.button(t) return children('button', t) end
-function ui.target(t) return children('target', t) end
+function ui.button(t) return shape('button', t) end
+function ui.target(t) return shape('target', t) end
 -- A picture the firmware keeps (the shell's tile icons and app previews), by its key.
 -- ui.icon{x, y, w, h, key, radius =}: radius rounds its corners as a rect's (the shell's tiles).
-function ui.icon(t) return children('icon', t) end
+function ui.icon(t) return shape('icon', t) end
 
 -- ------------------------------------------------------------------ showing a tree (the shell)
 -- ui.show(tree [, bg]): lay out and draw a screen; ui.hit(x, y) then names the control there.

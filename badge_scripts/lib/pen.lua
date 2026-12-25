@@ -11,7 +11,16 @@ local L                                     -- the layout being made, or nil
 -- Start a layout. pages: the paging of long lists, kept by the caller; facts: the check's list of
 -- flaws, or nil (not judging).
 function pen.begin(pages, facts)
-  L = {nodes = {}, targets = {}, pages = pages or {}, facts = facts, texts = {}, mains = {}}
+  L = {nodes = {}, targets = {}, pages = pages or {}, facts = facts, texts = {}, mains = {}, seen = facts and {}}
+end
+
+-- While the check judges: has this layout met table t before? (A shape is its own table, ui.lua: one
+-- given to two builders, or twice to a group, is one shape drawn twice in the same place.)
+function pen.judging() return L.facts ~= nil end
+function pen.again(t)
+  local was = L.seen[t]
+  L.seen[t] = true
+  return was
 end
 
 -- End it: {nodes, targets, pages, facts, texts, mains}.

@@ -446,8 +446,8 @@ async def plan(hv, request, reset, allow, action, interaction, app_title, langua
     if rebuild:
         spec = await asyncio.to_thread(vault.intent, ctx, sess, header[1]) if header else None
         if not spec or not any(a.get("words") for a in spec.get("asks", [])):
-            return {"ok": False, "error": "Jarvis has no record of what this app was asked to do (it is older than "
-                    "that record). Ask for the change itself instead.", "retryable": False}
+            return {"ok": False, "error": "Jarvis has no record of what this app was asked to do. Ask for the "
+                    "change itself instead.", "retryable": False}
         request, interaction = vault.as_request(spec), spec.get("interaction") or interaction
     system = prompts.gen_system(allowed, interaction=interaction)
     instruction = (

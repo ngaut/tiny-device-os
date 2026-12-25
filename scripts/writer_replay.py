@@ -107,10 +107,7 @@ def vault_records(file):
     db = sqlite3.connect(f"file:{file}?mode=ro", uri=True)
     try:
         rows = db.execute("SELECT device, app, title, code, allow FROM jarvis_vault ORDER BY first_seen").fetchall()
-        try:
-            specs = {(d, a): json.loads(spec) for d, a, spec in db.execute("SELECT device, app, spec FROM jarvis_specs")}
-        except (sqlite3.Error, ValueError):
-            specs = {}                                        # a vault from before intents were kept
+        specs = {(d, a): json.loads(spec) for d, a, spec in db.execute("SELECT device, app, spec FROM jarvis_specs")}
     finally:
         db.close()
     # Permissions not recorded yet (NULL until the badge's Kept was read): not judged, so every one.

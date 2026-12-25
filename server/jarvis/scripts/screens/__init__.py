@@ -14,7 +14,7 @@ from .text import (  # noqa: F401
 from .pictures import (  # noqa: F401
     NEEDED, POINTS, SHAPES, SHAPE_FIELDS, shapes_of)
 from .expressions import (  # noqa: F401
-    FUNCS, LATER, WORDS, _ARITH, _CMP, _FN, _TOKEN, _ago, _clock, _eq, _n, _names, evaluate, expr_names, fill, parse, text_of)
+    FUNCS, WORDS, _ARITH, _CMP, _FN, _TOKEN, _ago, _clock, _eq, _n, _names, evaluate, expr_names, fill, parse, text_of)
 from .rows import (  # noqa: F401
     LOG_BYTES, LOG_MOST, APP_ROWS, APP_TAKES, BACK, GAP, KINDS, LINE, LIST, LIST_MOST, LOG_TEXT, NAME, PAGES, ROOM, ROWS, SHOWN, SOUNDS, TAKES, TEXT, _Rules, _head, _lines, _ops, all_rows, derived, item_of, row_of, screen_of)
 from .stored import (  # noqa: F401

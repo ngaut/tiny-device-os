@@ -210,8 +210,11 @@ the 0 line), and its labels thin out to every second or third bar rather than be
 
 Laying out is most of an update's time on the badge (its interpreter runs from a 16 KB instruction
 cache over flash: a cold call costs tens of microseconds), so the library keeps what each surface's
-last layout made: a row or a shape the same as last time (compared with a snapshot), at the same
-place, gives the same nodes and targets again without being laid out. A big value (a clock, a timer,
+last layout made: a row, or a shape that measures text (a label, a button), the same as last time
+(compared with a snapshot) at the same place gives the same nodes and targets again without being
+laid out. A plain shape (a circle, a line, a poly) is laid out afresh, which costs a third of comparing
+and remembering it. A shape builder (`ui.circle{...}`) marks the table it is given and returns it,
+copying nothing: one table is one shape, and the check refuses a table given as two. A big value (a clock, a timer,
 a score) is one node a character with its digits in equal cells (tabular, as on a watch): it does not
 jitter as it counts and a tick repaints only the digits that changed.
 

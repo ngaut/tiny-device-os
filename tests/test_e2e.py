@@ -444,6 +444,8 @@ async def e2e():
     async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": paired["device"], "revoke": True}) as r:
         rv = r.status
     closed = await h.ws.receive(timeout=3)
+    while closed.type == aiohttp.WSMsgType.TEXT:       # (what Jarvis sent a badge just connected: its reminders)
+        closed = await h.ws.receive(timeout=3)
     check("revoking a badge on the admin page closes its connection", paired["device"] in listed_dev and rv == 200
           and closed.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING), (rv, closed))
     h.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/badge")

@@ -55,8 +55,7 @@ def state_of(app, data, today=None):
             lines = [line for line in str(data.get(r["log"]) or "").split("\n") if line.strip()]
             days = [line[:10] for line in lines]
             st[r["log"] + "_today"], st[r["log"] + "_total"] = days.count(today), len(days)
-            if r["log"] + "_last" not in (app.get("state") or {}):       # (an older app's own name wins)
-                st[r["log"] + "_last"] = _minutes_since(lines)
+            st[r["log"] + "_last"] = _minutes_since(lines)
     for t in app.get("timers") or {}:
         st[t + "_running"] = False                  # (a timer waits while its app is closed)
     names = sorted(app.get("history") or {})

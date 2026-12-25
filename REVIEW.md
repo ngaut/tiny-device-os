@@ -640,8 +640,8 @@ Check on the badge with long Latin and Chinese names.
 - tests: `tests/test_app_corpus.py`
 
 A builder never silently drops what an app gives it (named children in `ui.group` are an error that
-shows the form; `ui.choices(items, id)` lights that choice). Before making a builder stricter,
-replay the vault (`scripts/writer_replay.py --vault`) so kept apps keep working.
+shows the form; `ui.choices(items, id)` lights that choice). A shape is the table it is given
+(`ui.circle{...}` marks it, nothing is copied): the check refuses one table given as two shapes.
 
 ### ui-18
 - paths: `badge_scripts/lib/rows.lua`
@@ -886,6 +886,16 @@ The script task never holds a core long enough to starve its idle task (the task
 rests every REST_EVERY_MS even while frames are due, and one long call (a load, the app check) gives
 the CPU back every BADGE_SCRIPT_BREATHE_MS (host breathe). Check the badge log while Jarvis writes an
 app and speaks: `kernel: cpu:` keeps script under 100% and no `task_wdt` appears.
+
+### perf-11
+- paths: `badge_scripts/lib/layout.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/shapes.lua`
+- tests: `tests/test_ui_cost.py`, `tests/layout_cost.lua`
+
+Reuse in the layout is kept only where it costs less than laying out again: compare both ways in
+instructions (`tests/layout_cost.lua`) and time a frame on the badge (`scripts/badge.py status`:
+`app_cpu_us.frames` over `app_frames`) with everything moving and with everything still. A plain
+shape is laid out afresh.
+
 ## sleep: sleep, wake and the key
 
 ### sleep-1
@@ -1533,7 +1543,7 @@ too.
 - tests: `tests/test_writer_tape.py`
 
 Before changing the ui library, the writer's lint or the check, replay what the model wrote
-(`.venv/bin/python scripts/writer_replay.py`, plus `--vault`): a REGRESSED answer is a right app the
+(`.venv/bin/python scripts/writer_replay.py`): a REGRESSED answer is a right app the
 platform now refuses. `check_app` and the badge share `BADGE_SCRIPT_CHECK_MEMORY` (768 KB, app plus
 check) and `BADGE_SCRIPT_APP_MEMORY` (512 KB, running app).
 
@@ -1628,6 +1638,16 @@ alone. After changing the report, run the tape through it (`scripts/writer_repla
 An error's text has one size from the check to Jarvis, `limits.error_text`: every buffer it passes
 through is that size (never a literal), the check's `ROOM` leaves room for the kernel's prefix, and
 text cut to fit a buffer or a log line is made valid UTF-8 again before it leaves the badge.
+
+### check-19
+- paths: `badge_scripts/lib/check.lua`, `badge_scripts/lib/appkit.lua`, `badge_scripts/lib/layout.lua`
+- tests: `tests/test_ui_cost.py`, `tests/test_app_corpus.py`, `tests/apps/busy_frame.lua`, `tests/apps/slow_frame.lua`
+
+What the check charges an event is what the badge runs for it: the app's update and view and the
+layout, not the check's own judging or signature, and the layout costs the badge what it costs the
+check. A frame's budget stays under the kernel's limit for a frame (`frame_steps`) by the margin
+check.lua states, since a wearer taps more than the check does. A frame over its budget is refused
+with the number of shapes it drew.
 
 ## apps: Kept apps, versions, stores and sources
 

@@ -231,7 +231,7 @@ def remember_ask(ctx, code, action, words, interaction, allow):
 
 
 def intent(ctx, sess, app):
-    """App `app`'s intent for this badge, or None (no vault, or an app from before intents were kept)."""
+    """App `app`'s intent for this badge, or None (no vault, or an app with no recorded asks: one installed by hand)."""
     vault, device = store(ctx), getattr(sess, "device", None) or device_of(ctx)
     if vault is None or not device:
         return None
