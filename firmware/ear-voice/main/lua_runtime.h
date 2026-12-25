@@ -111,6 +111,10 @@ int script_compose(uint16_t **out, int rects[SCRIPT_RECTS][4]);
 void script_transfer_done(uint16_t **out);
 /* Read-only full 360x360 frame in display byte order. Does not acknowledge damage. */
 bool script_screen_snapshot(uint16_t *out);
+/* The running app's own layer for Jarvis to look at: SCRIPT_PICTURE x SCRIPT_PICTURE pixels (half
+   size), RGB565 little endian, two bytes each. false while no app holds the screen. */
+enum { SCRIPT_PICTURE = 180 };
+bool script_app_picture(uint8_t *out);
 /* Caller frees JSON. No credentials, transcripts or app source. */
 char *script_debug_hit_map(void);
 char *script_debug_state(void);

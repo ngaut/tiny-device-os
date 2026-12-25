@@ -282,6 +282,29 @@ bool script_screen_snapshot(uint16_t *out)
     return ready;
 }
 
+/* The app's own layer at half size, each pixel the mean of four, RGB565 little endian (two bytes a
+   pixel, SCRIPT_PICTURE a side): what Jarvis looks at after it wrote the app (app_host.c "screen").
+   Never the shell's layer: its panels show the wearer's networks and settings. false while no app
+   holds the screen. */
+bool script_app_picture(uint8_t *out)
+{
+    if (!out || !s_pixels_mu || !s_app_screen) return false;
+    jv_lock(s_pixels_mu);
+    const uint16_t *app = s_layer[APP];
+    for (int y = 0; app && y < SCRIPT_PICTURE; y++)
+        for (int x = 0; x < SCRIPT_PICTURE; x++) {
+            unsigned r = 2, g = 2, b = 2;
+            for (int k = 0; k < 4; k++) {
+                unsigned v = swap16(app[(2 * y + k / 2) * SQ + 2 * x + k % 2]);
+                r += v >> 11, g += (v >> 5) & 63, b += v & 31;
+            }
+            unsigned v = (r / 4) << 11 | (g / 4) << 5 | b / 4;
+            *out++ = (uint8_t)v, *out++ = (uint8_t)(v >> 8);
+        }
+    jv_unlock(s_pixels_mu);
+    return app != NULL;
+}
+
 int script_compose(uint16_t **out, int rects[SCRIPT_RECTS][4])
 {
     if (!s_pixels_mu) return 0;

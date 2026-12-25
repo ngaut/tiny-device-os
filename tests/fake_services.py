@@ -30,7 +30,14 @@ async def chat(request):
     if not body.get("stream"):                 # Jarvis always streams
         return web.json_response({"error": {"message": "stream expected"}}, status=400)
     request.app["llm_requests"].append(body)
-    msgs = body["messages"]
+    # A turn with a picture (jarvis/eyes.py: the screen of the app Jarvis wrote): a message of parts. A
+    # model with no vision ("no_vision") refuses it as OpenAI does; otherwise the words are read below.
+    pictured = any(isinstance(m.get("content"), list) for m in body["messages"])
+    if pictured and request.app.get("no_vision"):
+        return web.json_response({"error": {"message": "Invalid content type. image_url is only supported by "
+                                                       "certain models.", "type": "invalid_request_error"}}, status=400)
+    msgs = [dict(m, content=" ".join(p.get("text", "") for p in m["content"] if p.get("type") == "text"))
+            if isinstance(m.get("content"), list) else m for m in body["messages"]]
     last = msgs[-1]
     tools = [t["function"]["name"] for t in body.get("tools", [])]
     if last["role"] == "user" and last["content"] == "boom":
@@ -117,10 +124,25 @@ async def chat(request):
         args = json.dumps({"title": "Tea", "rows": [{"countdown": 2, "say_at_end": "Tea is ready"}]})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "type": "function",
                                                                    "function": {"name": "badge_show", "arguments": args}}]}}]}))
+    elif last["role"] == "user" and last["content"].startswith("(The picture is the app's screen"):
+        # Jarvis looked at the app a tool of this turn just made (jarvis/eyes.py, turn.py): its words now
+        made = next((json.loads(m["content"]).get("done") for m in reversed(msgs) if m["role"] == "tool"), "")
+        await say(f"Done: {made}. I see it on the badge.")
+    elif last["role"] == "user" and "badge_app" in tools and "as a data app" in last["content"]:
+        args = json.dumps({"action": "create", "title": "Water", "request": last["content"], "app": {
+            "title": "Water", "state": {"glasses": 0, "goal": 8}, "daily": ["glasses"],
+            "rows": [{"ring": "glasses / goal", "text": "{glasses}/{goal}"},
+                     {"buttons": [{"label": "+1", "main": True, "do": [{"add": "glasses"}]}]}]}})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_d", "type": "function",
+                                                                   "function": {"name": "badge_app", "arguments": args}}]}}]}))
+    elif last["role"] == "tool" and "badge_app" in called:
+        res = json.loads(last["content"])
+        await say(f"Done: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
     elif last["role"] == "user" and str(last["content"]).startswith("(The app the user asked you for"):
         # what Jarvis was writing in the background ended (scripts/making.py): it tells the wearer
         told = str(last["content"])
-        await say("Done: " + told.split("is finished: ", 1)[1].split(". Tell", 1)[0] + "." if "is finished: " in told
+        await say("Done: " + told.split("is finished: ", 1)[1].split(". Tell", 1)[0] + "."
+                  + (" I see it on the badge." if pictured else "") if "is finished: " in told
                   else "It did not work: " + told.split("\u00ab", 1)[1].split("\u00bb", 1)[0] + ".")
     elif last["role"] == "tool" and "badge_program" in called:
         res = json.loads(last["content"])

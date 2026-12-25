@@ -75,6 +75,16 @@ def clean_transcript(text: str) -> str:
 _FIXED_TEMPERATURE = re.compile(r"returned 400.*'temperature'.*(does not support|Only the default|Unsupported)", re.S)
 
 
+def _pictured(messages):
+    return any(isinstance(m.get("content"), list) for m in messages)
+
+
+def _words_only(messages):
+    """The messages without their pictures (eyes.py): a message of parts becomes its text."""
+    return [dict(m, content=" ".join(p.get("text", "") for p in m["content"] if p.get("type") == "text"))
+            if isinstance(m.get("content"), list) else m for m in messages]
+
+
 class LLM:
     """Any OpenAI-compatible chat service ([llm] in config.toml)."""
 
@@ -104,7 +114,8 @@ class LLM:
 
     async def _stream(self, messages, tools, on_text, stats=None, overrides=None):
         """stream_once; a service that takes only its own temperature (OpenAI's reasoning models: "Only the
-        default (1) value is supported") is asked once more without one, and gets none from then on."""
+        default (1) value is supported") is asked once more without one, and gets none from then on. So
+        is one that refuses a picture (eyes.py: a model with no vision): it gets the words alone."""
         said = []
 
         def heard(s):
@@ -117,6 +128,14 @@ class LLM:
                 log.warning("the LLM service takes no stream_options: token use goes unrecorded from now on")
                 self.c["_no_usage"] = True
                 return await self._stream(messages, tools, on_text, stats, overrides)
+            if (not said and not self.c.get("_no_pictures") and _pictured(messages) and "returned 400" in str(e)
+                    and not _FIXED_TEMPERATURE.search(str(e))):
+                # Words only, once: when that is taken, it was the picture (a refusal for another reason
+                # fails again and leaves pictures on).
+                out = await self._stream(_words_only(messages), tools, on_text, stats, overrides)
+                log.warning("the LLM service refused a turn with a picture (%s): words only from now on", str(e)[:200])
+                self.c["_no_pictures"] = True
+                return out
             if said or self.c.get("_fixed_temperature") or not _FIXED_TEMPERATURE.search(str(e)):
                 raise
             log.warning("the LLM service takes no temperature: sending none from now on")
@@ -132,7 +151,7 @@ class LLM:
         overrides: request fields that replace the configured ones (temperature, max_tokens)."""
         body = {
             "model": self.c["model"],
-            "messages": messages,
+            "messages": _words_only(messages) if self.c.get("_no_pictures") else messages,
             "stream": True,
             "temperature": self.c["temperature"],
             "max_tokens": self.c["max_tokens"],

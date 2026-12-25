@@ -21,6 +21,7 @@ class Badge:
         self.ctx = ctx
         self.sess = sess
         self.turn_messages = []
+        self.made = None            # {fresh, hash}: a tool of this turn put that app on the screen (eyes.py looks)
 
     @property
     def caps(self):

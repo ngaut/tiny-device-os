@@ -56,5 +56,19 @@ int main(void)
     assert(total<=(long)SQ*SQ);
     script_transfer_done(&out);
     puts("Snapshots preserve damage and DMA ownership; shell/app/keyed/sliding frames match LCD composition.");
+    /* What Jarvis looks at: the app's own layer at half size, little endian, each pixel the mean of
+       four; never the shell's layer, and nothing while no app holds the screen. */
+    static uint8_t picture[SCRIPT_PICTURE*SCRIPT_PICTURE*2];
+    for (int i=0;i<SQ*SQ;i++) { shell[i]=swap16(0x001f); app[i]=swap16(0x07e0); }
+    s_layer[SHELL]=shell; s_layer[APP]=app;
+    app[20*SQ+10]=app[20*SQ+11]=swap16(0xffff); app[21*SQ+10]=app[21*SQ+11]=swap16(0x0000);
+    s_app_screen=false;
+    assert(!script_app_picture(picture));
+    s_app_screen=true;
+    assert(script_app_picture(picture));
+    assert(picture[0]==0xe0 && picture[1]==0x07);                       /* green, low byte first */
+    const uint8_t *half=picture+2*(10*SCRIPT_PICTURE+5);                /* two white and two black: grey */
+    assert((half[0] | half[1]<<8)==(16<<11 | 32<<5 | 16));
+    for (int i=0;i<SCRIPT_PICTURE*SCRIPT_PICTURE;i++) assert((picture[2*i] | picture[2*i+1]<<8)!=0x001f);
     return 0;
 }

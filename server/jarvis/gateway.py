@@ -125,7 +125,7 @@ async def target_badge(request, handler):
     root = request.app[CTX]
     ctx = root
     if request.path in {"/api/say", "/api/wifi", "/api/script", "/api/app-data", "/api/script-msg",
-                        "/api/scripts", "/api/standing"} or request.path.startswith("/api/tool/"):
+                        "/api/scripts", "/api/standing", "/api/look"} or request.path.startswith("/api/tool/"):
         if "workspaces" in root:
             device = request.query.get("device")
             if device is None and len(root["sessions"]) == 1:
@@ -307,10 +307,11 @@ def _asking(sess, ctx):
     return getattr(sess, "asking", None)
 
 
-async def start_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
+async def start_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None, picture=None):
     snapshot = app_at_request or (getattr(sess, "script_hash", None), getattr(sess, "script_note", None))
     await sess.cancel_turn()
-    sess.turn_task = asyncio.create_task(run_turn(sess, ctx, text=text, pcm=pcm, origin=origin, allowed=allowed, app_at_request=snapshot))
+    sess.turn_task = asyncio.create_task(run_turn(sess, ctx, text=text, pcm=pcm, origin=origin, allowed=allowed,
+                                                  app_at_request=snapshot, picture=picture))
 
 
 async def ws_badge(request):

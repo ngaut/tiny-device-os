@@ -546,6 +546,8 @@ static uint8_t *decode_b64(const char *b64, size_t *len)
 /* Result ownership moves from the worker to the network loop. */
 /* Signed reads of Kept: catalog (Jarvis apps) and tiles (every Kept app). */
 static bool kept_listing(const char *name) { return !strcmp(name,"catalog") || !strcmp(name,"tiles"); }
+/* A signed read of what the running app shows (its layer, for Jarvis to look at what it wrote). */
+static bool screen_read(const char *name) { return !strcmp(name,"screen"); }
 
 static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
                             const char *hash, const char *error)
@@ -554,7 +556,7 @@ static cJSON *storage_result(jv_client_t *c, bool script, const char *name,
     cJSON_AddStringToObject(a,"name",name);
     cJSON_AddBoolToObject(a,"ok",!error);
     if (error) cJSON_AddStringToObject(a,"error",error);
-    if (script && (kept_listing(name) || !strncmp(name,"source@",7) || !strncmp(name,"data@",5) ||
+    if (script && (kept_listing(name) || screen_read(name) || !strncmp(name,"source@",7) || !strncmp(name,"data@",5) ||
                    !strncmp(name,"stage@",6))) {
         if (!error && !strncmp(name,"stage@",6)) cJSON_AddStringToObject(a,"staged",hash);
     } else if (script) {
@@ -603,7 +605,8 @@ static void storage_task(void *arg)
         cJSON *source=NULL;
         bool catalog=c->storage_script && kept_listing(c->storage_name);
         bool data=c->storage_script && !strncmp(c->storage_name,"data@",5);       /* what an app keeps */
-        bool reading=catalog || data || (c->storage_script && !strncmp(c->storage_name,"source@",7));
+        bool screen=c->storage_script && screen_read(c->storage_name);            /* what the app shows now */
+        bool reading=catalog || data || screen || (c->storage_script && !strncmp(c->storage_name,"source@",7));
         if (current && reading) {
             if (!c->storage_len && c->c.kept_read)
                 source=c->c.kept_read(c->storage_name,&error,c->c.user);
@@ -615,7 +618,7 @@ static void storage_task(void *arg)
         }
         cJSON *reply=current ? storage_result(c,c->storage_script,c->storage_name,c->storage_hash,error) : NULL;
         if (source && reply) {
-            if (cJSON_AddItemToObjectCS(reply, catalog ? "apps" : data ? "data" : "source", source)) {
+            if (cJSON_AddItemToObjectCS(reply, catalog ? "apps" : data ? "data" : screen ? "screen" : "source", source)) {
                 source = NULL; /* reply now owns the snapshot */
             } else {
                 cJSON_Delete(reply);

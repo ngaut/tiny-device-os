@@ -32,6 +32,7 @@ schemas). Each run prints what changed against it, so a prompt change shows its 
     .venv/bin/python scripts/turn_eval.py --yes --repeat 3 game habit   # how steady two cases are (billed)
 """
 import argparse
+import base64
 import hashlib
 import asyncio
 import json
@@ -43,7 +44,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
-from jarvis import config, face, grants, guides, initiative, notice, standing, tools, turn  # noqa: E402
+from jarvis import config, eyes, face, grants, guides, initiative, notice, standing, tools, turn  # noqa: E402
 from jarvis.scripts import dataapps, opening, screens  # noqa: E402
 
 CAPS = {"script"}
@@ -507,6 +508,25 @@ def remembers(content, calls):
     return why or (None if a.get("fact") else "no fact")
 
 
+def fixes_what_it_sees(content, calls):
+    """Shown the screen of the app it just made, plainly not what was asked (the word three times, small,
+    for "once, as large as the screen allows"), it changes the app rather than calling it ready."""
+    if any(c["name"] in ("badge_app", "badge_program") for c in calls):
+        return None
+    return "left a screen that is not what was asked" + (f": {content[:80]!r}" if content else "")
+
+
+# The turn that made an app, up to the tool's answer: the next message is Jarvis's look at it (eyes.NOW).
+MADE_TIDB = [{"role": "user", "content": "Make me an app that shows the word TiDB once, in letters as large as the "
+                                         "screen allows"},
+             {"role": "assistant", "content": "", "tool_calls": [{"id": "m", "type": "function", "function": {
+                 "name": "badge_app", "arguments": json.dumps({"action": "create", "title": "TiDB", "request":
+                     "TiDB in large letters", "app": {"title": "TiDB", "rows": [{"big": "TiDB"}, {"big": "TiDB"},
+                                                                                 {"big": "TiDB"}]}})}}]},
+             {"role": "tool", "tool_call_id": "m", "content": json.dumps({"ok": True, "done": "“TiDB” is on the badge "
+                                                                                             "and in Kept"})}]
+ON_TIDB = ("on screen: the app “TiDB”; a change to this app (its look or behaviour) is a change of it; an app for "
+           "something else is a new app (its own tile; this one stays)")
 ASKED_NET = [{"role": "user", "content": "Let the weather app go online"},
              {"role": "assistant", "content": "", "tool_calls": [{"id": "g", "type": "function", "function": {
                  "name": "badge_permissions", "arguments": '{"action": "grant", "permissions": ["internet"]}'}}]},
@@ -550,6 +570,8 @@ CASES = [
      "judge": diary},
     {"name": "logged at", "say": "My knee hurt at three this afternoon", "status": ON_KNEE, "judge": logged_at},
     {"name": "keep a screen", "say": "Keep it", "history": SHOWN, "judge": keep},
+    {"name": "sees its screen", "say": eyes.NOW, "history": MADE_TIDB, "status": ON_TIDB,
+     "picture": "tests/fixtures/eyes/three_small.png", "judge": fixes_what_it_sees},
     {"name": "write a game", "say": "Make a game where I tilt the badge to dodge falling stars", "judge": game},
     {"name": "edit game zh", "say": "这个游戏太难了，改简单一点", "status": ON_GAME, "judge": edit_zh},
     {"name": "permission yes", "say": "sure, go ahead", "history": ASKED_NET, "waiting": WAITING, "judge": grant},
@@ -619,6 +641,14 @@ def messages_for(cfg, case):
     status = ("Live status (mention it only when asked): local time 20:00 (8:00 pm; 晚上八点整) UTC+08:00, "
               "Tuesday 15 December 2026; " + case.get("status", "on screen: Home, the built-in face") + "."
               + case.get("waiting", ""))
+    if case.get("picture"):
+        # Jarvis's look at an app this turn made (eyes.py): the turn so far (its history here), then the
+        # picture with its words, as turn.run_turn sends it after the tool's answer.
+        url = "data:image/png;base64," + base64.b64encode((ROOT / case["picture"]).read_bytes()).decode()
+        return [{"role": "system", "content": turn.system_prompt(cfg, CAPS)}, {"role": "system", "content": status},
+                *case.get("history", []),
+                {"role": "user", "content": [{"type": "text", "text": case["say"]},
+                                             {"type": "image_url", "image_url": {"url": url}}]}]
     return [{"role": "system", "content": turn.system_prompt(cfg, CAPS)}, *case.get("history", []),
             {"role": "system", "content": status}, {"role": "user", "content": case["say"]}]
 

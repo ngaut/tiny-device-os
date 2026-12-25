@@ -257,6 +257,7 @@ After every event the view is laid out and judged:
 | `ux-cut` | the layout had to cut a text short |
 | `ux-main` | more than one main button on a screen |
 | `ux-corner` | a square rect covers a rounded rect's corner (a strip along its edge squares it), unless the strip's colour is what lies under that corner |
+| `ux-contrast` | a text is too close in colour to what it stands on (contrast under 1.7:1 against the filled rect or disc under it, else the app's background) |
 | `ux-layout` | two controls overlap, a control is under 40 px or outside the touch area, a page is too tall, text runs past the glass, overlaps text or crosses a control's edge |
 | `ux-empty` | a group that takes a row draws nothing (its shapes given under a name, or none at all) |
 | `ux-dead` | a control whose taps never change the screen or the state or ask for anything, in the rounds and as the first tap of a fresh start |

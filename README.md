@@ -131,6 +131,12 @@ writing in the background is ready or did not work, an app it wrote crashed. Eac
 own when the badge is free (online, nobody talking, no question on the screen), so the model decides
 what to say and nothing is said over the wearer.
 
+Jarvis looks at what it made (`server/jarvis/eyes.py`; `GET /api/look` shows it without a model): the
+turn for a finished background app, and the turn that made or changed an app with a tool, get the
+badge's own picture of that app's screen, so Jarvis says what the app shows, not what it meant to
+draw, and can fix it. Only the app's layer leaves the badge, the picture goes to the model with that
+one turn, and an app that keeps data is looked at only when it is new or the wearer let Jarvis read it.
+
 Jarvis also speaks first (`server/jarvis/initiative.py`): when the wearer picks the badge up after
 two hours unused (the shell's `back`) or shakes it with no instruction waiting for a shake, the model
 gets the moment as a turn of its own and decides whether anything is worth saying (the habits it

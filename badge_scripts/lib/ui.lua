@@ -132,8 +132,13 @@ function ui.line(t) return shape('line', t) end
 function ui.path(t) return shape('path', t) end
 --@ shape ui.poly{points = {x1, y1, x2, y2, x3, y3, ...}, color =}   a filled shape with smooth edges
 function ui.poly(t) return shape('poly', t) end
---@ shape ui.label{x, y, text =, size =, align = 'left'|'center'|'right', color =, w =}   (w: cut to fit)
-function ui.label(t) return shape('label', t) end
+--@ shape ui.label{x, y, text =, size =, align = 'left'|'center'|'right', color =, w =}   y: its top, it is size tall (centred on cy: y = cy - size // 2); color: one, or a list taken a letter in turn; w: cut to fit
+function ui.label(t)
+  if type(t) == 'table' and type(t.color) == 'table' and #t.color == 0 then
+    error("ui.label{color = {'#ff3d71', '#ffe600', ...}}: a list of colours needs at least one", 2)
+  end
+  return shape('label', t)
+end
 --@ shape ui.button{x, y, w, h, id =, label =, main = true}   a pill button
 function ui.button(t) return shape('button', t) end
 function ui.target(t) return shape('target', t) end

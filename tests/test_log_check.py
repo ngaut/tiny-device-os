@@ -125,6 +125,29 @@ class LogCheck(unittest.TestCase):
                           "why": ["badge_app failed", "the reply says something failed"]})
         self.assertEqual(kept[0]["did"], [{"name": "badge_app", "args": '{"action": "change"}', "ok": False}])
 
+    def test_what_the_wearer_did_with_apps_is_told(self):
+        import sqlite3
+        vault = self.logs / "vault.sqlite3"
+        db = sqlite3.connect(vault)
+        db.execute("CREATE TABLE jarvis_vault (device, digest, app, title, code, allow, first_seen, last_seen_on_badge, gone_at)")
+        db.execute("CREATE TABLE jarvis_usage (device, app, opens, last_opened, seconds)")
+        db.executemany("INSERT INTO jarvis_vault VALUES ('d', ?, ?, ?, '', '', ?, NULL, NULL)",
+                       [("h1", "a1", "Star", 100.0), ("h2", "a1", "Tiny Star", 200.0), ("h3", "a2", "Counter", 300.0)])
+        db.executemany("INSERT INTO jarvis_usage VALUES ('d', ?, ?, 0, ?)", [("a1", 1, 296.4), ("a2", 4, 20.0)])
+        db.commit()
+        check = lambda: log_check.check(self.logs, tape=self.logs / "none.jsonl", vault=vault)
+        first = check()
+        self.assertEqual(first.apps, {"written": 3, "used": [{"title": "Tiny Star", "opens": 1, "seconds": 296},
+                                                             {"title": "Counter", "opens": 4, "seconds": 20}]})
+        self.assertIn("Apps: 3 versions written; opened 5 times, 316 s on screen: Tiny Star 296 s, Counter 20 s.",
+                      log_check.show(first))
+        self.assertEqual(log_check.show(check()), "Nothing went wrong in the logs since the last check.")
+        db.execute("UPDATE jarvis_usage SET opens = 5, seconds = 80 WHERE app = 'a2'")
+        db.execute("INSERT INTO jarvis_vault VALUES ('d', 'h4', 'a2', 'Counter', '', '', 400.0, NULL, NULL)")
+        db.commit()
+        self.assertEqual(log_check.show(check()), "Nothing went wrong in the logs since the last check.\n"
+                         "Apps: 1 version written; opened 1 time, 60 s on screen: Counter 60 s.")
+
     def test_nothing_says_so(self):
         log_check.check(self.logs, tape=self.logs / "none.jsonl")
         self.assertIn("Nothing went wrong", log_check.show(log_check.check(self.logs, tape=self.logs / "none.jsonl")))

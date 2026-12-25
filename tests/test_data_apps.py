@@ -308,7 +308,7 @@ def aim(current="", live=False, stage=False):
 class Tool(unittest.IsolatedAsyncioTestCase):
     async def run_tool(self, args, current="", ctx=None, stage=False):
         a = aim(current, live=bool(current) and not stage, stage=stage)
-        hv = SimpleNamespace(ctx=ctx if ctx is not None else a.ctx, sess=None)
+        hv = self.hv = SimpleNamespace(ctx=ctx if ctx is not None else a.ctx, sess=None)
         with patch.object(writer, "aim", new=AsyncMock(return_value=a)), \
              patch.object(writer, "place", new=AsyncMock(return_value=None)) as place, \
              patch("jarvis.vault.remember_ask") as remember:
@@ -322,6 +322,7 @@ class Tool(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(S.definition_of(code), APPS["Water"])
         self.assertEqual(remember.call_args.args[2:4], ("create", "a water log"))
+        self.assertEqual(self.hv.made, {"fresh": True, "hash": install.sha(code)})    # (on the screen: the turn looks at it)
         # a change: the whole app again; it keeps its name and id
         changed = dict(APPS["Water"], state={"glasses": 0, "goal": 10})
         result, new, remember = await self.run_tool({"action": "change", "request": "goal 10", "app": changed}, current=code)
@@ -331,9 +332,11 @@ class Tool(unittest.IsolatedAsyncioTestCase):
         self.assertIn('fresh = {"goal"}', new.rsplit("\nScreen.app(", 1)[1])        # (the goal starts at 10 once)
         self.assertIn("fresh = {}", code.rsplit("\nScreen.app(", 1)[1])
         self.assertEqual(remember.call_args.args[2], "edit")
+        self.assertEqual(self.hv.made, {"fresh": False, "hash": install.sha(new)})    # (a changed app: only where Jarvis may read it)
         result, again, _ = await self.run_tool({"action": "change", "app": changed}, current=new)
         self.assertIn("nothing changed", result["done"])
         self.assertIsNone(again)
+        self.assertFalse(hasattr(self.hv, "made"))                          # (nothing new to see)
         result, _, _ = await self.run_tool({"action": "change", "app": dict(changed, state={"glasses": 0, "goal": 12})},
                                            current=new, stage=True)
         self.assertIn("Tap its tile in Kept", result["done"])

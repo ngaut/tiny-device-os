@@ -1352,7 +1352,8 @@ static void read_node(lua_State *L, badge_script_t *s, int t, int node, node_t *
             lua_pop(L, 1);
             n->width = OPT(7, "width", 2);
         } else n->width = OPT(8, "width", 4);
-        box[0] = n->x - n->r - 1, box[1] = n->y - n->r - 1, box[2] = n->x + n->r + 2, box[3] = n->y + n->r + 2;
+        if (n->kind == N_ARC) raster_arc_box(n->x, n->y, n->r, n->a, n->b, n->width, box);
+        else box[0] = n->x - n->r - 1, box[1] = n->y - n->r - 1, box[2] = n->x + n->r + 2, box[3] = n->y + n->r + 2;
         break;
     }
     case N_LINE:

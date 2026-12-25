@@ -42,6 +42,7 @@ RIGHT = {
         {"log": "pain", "show": 5}, {"buttons": [{"label": "Hurts", "main": True, "do": [{"log": "pain", "text": "hurts"}]}]}]})]),
     "logged at": ("", [call("badge_app", action="do", do=[{"log": "pain", "text": "hurt", "at": "15:00"}])]),
     "keep a screen": ("", [call("badge_app", action="keep", title="TiDB")]),
+    "sees its screen": ("I'll make it one large word.", [call("badge_program", action="create", request="TiDB once, large")]),
     "write a game": ("", [call("badge_program", action="create", request="a tilt game", language="English",
                                caption="Writing your star game")]),
     "edit game zh": ("", [call("badge_program", action="edit", request="easier", language="简体中文", caption="正在改简单")]),
@@ -97,6 +98,7 @@ WRONG = {
         "rows": [{"big": "{times}"}, {"buttons": [{"label": "Hurts", "do": [{"add": "times"}]}]}]})]),
     "logged at": ("", [call("badge_app", action="do", do=[{"log": "pain", "text": "hurt"}])]),
     "keep a screen": ("", [call("badge_show", rows=[{"big": "TiDB"}])]),
+    "sees its screen": ("Your TiDB app is ready and saved in Kept.", []),
     "write a game": ("", [call("badge_program", action="create", request="a tilt game")]),
     "edit game zh": ("", [call("badge_program", action="edit", request="easier", language="English", caption="Easier")]),
     "permission yes": ("", [call("badge_permissions", action="grant", permissions=["internet"])]),
@@ -145,6 +147,15 @@ class Judges(unittest.TestCase):
         self.assertIn("agreed = true", m[-2]["content"])            # (the status note says a question waits)
         self.assertEqual(m[1:-2], case["history"])
         self.assertTrue(all(t["function"]["name"] not in ("status_get", "time_now") for t in E.tool_list()))
+
+    def test_a_look_is_sent_as_the_turn_sends_it(self):
+        cfg = {"jarvis": {"system_prompt": "", "name": "Jarvis"}}
+        case = next(c for c in E.CASES if c["name"] == "sees its screen")
+        m = E.messages_for(cfg, case)
+        self.assertEqual([x["role"] for x in m], ["system", "system", "user", "assistant", "tool", "user"])
+        text, picture = m[-1]["content"]
+        self.assertEqual(text, {"type": "text", "text": E.eyes.NOW})
+        self.assertTrue(picture["image_url"]["url"].startswith("data:image/png;base64,iVBOR"))
 
     def test_a_failed_turn_replays_as_the_model_saw_it(self):
         import tempfile

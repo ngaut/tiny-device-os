@@ -988,6 +988,7 @@ ui.app{{
         for key, text in [("happy", "make the badge show a happy face"),
                           ("broken", "badge: broken first, then love while speaking"),
                           ("fails", "a badge program that fails"),
+                          ("data", "a water counter as a data app"),
                           ("reset", "badge back to normal")]:
             n0, t0 = len(fake["program_requests"]), ctx["turn_seq"]
             async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": text}) as r:
@@ -998,7 +999,7 @@ ui.app{{
                 await asyncio.sleep(0.05)
             asked = ctx["turns"][0] if ctx["turn_seq"] > t0 else {}
             # written in the background: the turn only starts it, and Jarvis says the result in a turn of its own
-            for _ in range(900 if key != "reset" else 0):
+            for _ in range(900 if key not in ("reset", "data") else 0):   # (a data app is made within its turn)
                 if ctx["turn_seq"] > t0 + 1:
                     break
                 await asyncio.sleep(0.05)
@@ -1007,19 +1008,48 @@ ui.app{{
             out[key] = {"tools": asked.get("tools"), "first": asked.get("reply"),
                         "turns": [(str(t.get("transcript"))[:50], t.get("reply"), t.get("cancelled"), t.get("error"))
                                   for t in list(ctx["turns"])[:3]],
-                        "made": (ctx.get("making").result if ctx.get("making") else None) if key != "reset" else None,
+                        "made": (ctx.get("making").result if ctx.get("making") else None) if key not in ("reset", "data") else None,
                         "staged": [p.read_text().partition("\n")[2] for p in pending],
                         "reply": ctx["turns"][0].get("reply") if ctx["turn_seq"] > t0 else None,
+                        "eyes": ctx["turns"][0].get("eyes") if ctx["turn_seq"] > t0 else None,
+                        "history": [type(m.get("content")).__name__ for m in sess.history],
                         "attempts": len(fake["program_requests"]) - n0,
                         "file": code, "hash": sess.script_hash}
         return out
     fake["program_requests"].clear()
+    asked_before = len(fake["llm_requests"])
     pg, soutp, serrp = await script_run(60, programmed)
-    hp, br, fl, rs = (pg.get(k, {}) for k in ("happy", "broken", "fails", "reset"))
+    hp, br, fl, rs, da = (pg.get(k, {}) for k in ("happy", "broken", "fails", "reset", "data"))
     check("app creation and reset: Jarvis says only the model's words about the result (nothing canned)",
           all((item.get("reply") or "").startswith("Done") for item in (hp, br, rs))
           and all(item.get("first") == "Writing it." for item in (hp, br, fl))
           and (fl.get("reply") or "").startswith("It did not work"), [(i.get("reply"), i.get("turns")) for i in (hp, br, fl, rs)])
+    # Jarvis looks at what it wrote (jarvis/eyes.py): the kernel's own picture of the app's layer goes
+    # with the turn that tells the wearer, and only with it.
+    seen = [b["messages"][-1]["content"] for b in fake["llm_requests"][asked_before:]
+            if isinstance(b["messages"][-1].get("content"), list)]
+    words = [" ".join(p.get("text", "") for p in c) for c in seen]
+    shots = []
+    for c in seen:
+        import base64
+        import io
+        from PIL import Image
+        url = next(p["image_url"]["url"] for p in c if p.get("type") == "image_url")
+        img = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])))
+        shots.append((img.size, len(img.convert("RGB").getcolors(1 << 16) or ()) > 1))
+    check("a finished app's turn carries the badge's picture of its screen; a failed app's does not, and the "
+          "conversation keeps the words alone",
+          hp.get("eyes") and br.get("eyes") and not fl.get("eyes") and len(seen) == 3
+          and all("is finished" in w and "The picture is that app's screen" in w for w in words[:2])
+          and shots == [((360, 360), True)] * 3 and (hp.get("reply") or "").endswith("I see it on the badge.")
+          and (br.get("reply") or "").endswith("I see it on the badge.")     # (an edit of an app that keeps nothing)
+          and set(rs.get("history") or ["?"]) <= {"str", "NoneType"}
+          and not any(isinstance(m.get("content"), list) for b in fake["llm_requests"] for m in b["messages"][:-1]),
+          (hp.get("eyes"), br.get("eyes"), fl.get("eyes"), words, shots, rs.get("history")))
+    check("an app made within a turn (a data app): the model sees its screen before it speaks of it, once",
+          da.get("tools") and [t["name"] for t in da["tools"]] == ["badge_app"] and da["tools"][0]["ok"]
+          and (da.get("eyes") or {}).get("looks") == 1 and words[2:] and words[2].startswith("(The picture is the app's screen")
+          and (da.get("reply") or "").endswith("I see it on the badge."), (da.get("tools"), da.get("eyes"), da.get("reply"), words[2:]))
     check("'make the badge show a happy face': Jarvis calls badge_program, its LLM writes the Lua, the badge runs it",
           hp.get("tools") and hp["tools"][0]["name"] == "badge_program" and hp["tools"][0]["ok"]
           and hp["attempts"] == 1 and "happy face and arcs" in (hp.get("file") or "")

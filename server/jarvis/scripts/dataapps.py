@@ -65,6 +65,7 @@ async def _install(hv, action, app, title, request, app_title=None):
         await widgets.show(hv, {"clear": True}, keep=False)       # (the kept app is what shows now)
     if a.stage:
         return {"ok": True, "done": f"Update ready for “{title}”. Tap its tile in Kept, then Apply & open."}
+    hv.made = {"fresh": action != "change", "hash": inst.sha(code)}    # (on the screen now: the turn looks at it, eyes.py)
     return {"ok": True, "done": f"“{title}” is on the badge" + (" and in Kept" if action != "change" else ", changed")}
 
 

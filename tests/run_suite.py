@@ -73,7 +73,8 @@ JOBS = [
     ("making", "quick", f"{PY} -m unittest tests.test_making"),             # apps written in the background, the inbox
     ("notes", "quick", f"{PY} -m unittest tests.test_notes"),               # the model's own notes, the kept conversation
     ("reminders", "quick", f"{PY} -m unittest tests.test_reminders"),       # rung by the badge itself
-    ("backends", "quick", f"{PY} -m unittest tests.test_backends"),         # the model out of reach
+    ("backends", "quick", f"{PY} -m unittest tests.test_backends"),         # the model out of reach, or blind
+    ("eyes", "quick", f"{PY} -m unittest tests.test_eyes"),                 # Jarvis's look at the app it wrote
     ("initiative", "quick", f"{PY} -m unittest tests.test_initiative"),     # speaking first; [wait] and [quiet]
     ("face", "quick", f"{PY} -m unittest tests.test_face"),                 # badge_face: Jarvis's own face
     ("grants", "quick", f"{PY} tests/test_grants.py"),

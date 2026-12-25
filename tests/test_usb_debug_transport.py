@@ -170,6 +170,21 @@ class DebugTransport(unittest.TestCase):
         self.assertEqual({f[2] for f in frames},{frames[0][2]})   # one wire id for the whole transfer
         self.assertEqual(debugger.status(),{'after':True})
 
+    def test_a_transfer_longer_than_255_frames_numbers_them_round_again(self):
+        code=bytes(range(256))*1100                  # 281 600 bytes: 275 chunks and the empty frame that ends it
+        numbers=[]
+        def reply(request):
+            numbers.append(request[3])
+            last=not request[4:-2]
+            self.bridge.on_frame(raw(frame(b'V',request[2],bytes([1 if last else 0]),request[3])))
+        self.reply=reply
+        done=[]
+        t=threading.Thread(target=lambda: done.append(transfer(self.client(),b'U',b'V',b'JUI1',code)))
+        t.start(); t.join(20)
+        self.assertEqual(done[0][0],1)
+        self.assertEqual(numbers,[0]+[(i-1)%255+1 for i in range(1,277)])     # 0 only starts it: never again
+        self.assertEqual(numbers.count(0),1)
+
     def test_closing_mid_turn_frees_the_badge_for_others(self):
         self.reply=lambda request: None
         quitter=self.client()

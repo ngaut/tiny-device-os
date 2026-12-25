@@ -6,7 +6,8 @@ must not stop the work. So badge_program only starts a Job here and answers at o
 task, one a badge at a time, with a budget the writer cannot pass (writer.ANSWERS, SECONDS). The badge
 shows what the writer says it is doing. When it ends, the result is an event (events.py: "made") and an
 item in Jarvis's inbox (inbox.py): a turn of kind "result", in which the model tells the wearer in its
-own words and can start nothing, so a failure never writes again by itself. badge_program's cancel
+own words and can start nothing, so a failure never writes again by itself. A finished app's turn comes
+with the badge's picture of its screen (eyes.py): Jarvis says what the app shows, not what it meant. badge_program's cancel
 stops a job; the status note names the one running, so Jarvis can answer "is it ready?".
 """
 import asyncio
@@ -33,8 +34,9 @@ STOPPED = ("(You stopped writing the app the user asked you for, {name}, and gav
 class Job:
     """One app being written: what it is called, what the badge shows, what it cost so far."""
 
-    def __init__(self, name="", caption="", language=None, sess=None):
+    def __init__(self, name="", caption="", language=None, sess=None, fresh=False):
         self.name, self.caption, self.language, self.sess = name, caption, language, sess
+        self.fresh = fresh                      # a new app (nothing kept in it yet: eyes.py may look at it)
         self.started = time.monotonic()
         self.answers = self.tokens = 0          # the model's answers and tokens spent on it
         self.task = self.result = None
@@ -63,9 +65,10 @@ def current(ctx):
     return job if job is not None and job.task is not None and not job.task.done() else None
 
 
-def start(ctx, sess, name, caption, language, work):
-    """Start writing in the background: work(job) is the writer's coroutine, its result what Jarvis hears."""
-    job = Job(name, caption, language, sess)
+def start(ctx, sess, name, caption, language, work, fresh=False):
+    """Start writing in the background: work(job) is the writer's coroutine, its result what Jarvis hears.
+    fresh: a new app, not a change to one."""
+    job = Job(name, caption, language, sess, fresh)
     ctx["making"] = job
     job.task = asyncio.get_running_loop().create_task(_run(ctx, job, work))
     log.info("badge: writing %s in the background", name or "an app")
@@ -104,7 +107,9 @@ def tell(ctx, job, result):
         text = STOPPED.format(name=name, why=quote(result["stopped"]))
     else:
         text = FAILED.format(name=name, why=quote(result.get("error")))
-    inbox.post(ctx, text, origin="result", keep=TELL_FOR,
+    made = ok and result.get("hash")                # (the app now on the badge; a staged update shows nothing yet)
+    inbox.post(ctx, text, origin="result", keep=TELL_FOR,              # (a finished app: Jarvis sees its screen)
+               look={"fresh": job.fresh, "made": made} if made else None,
                what=f"{name} {'is written' if ok else 'was not written'}")
 
 

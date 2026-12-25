@@ -68,8 +68,14 @@ static void circle_rows(const raster_t *g, float cx, float cy, float r,
         if (left < g->clip[0]) left = g->clip[0];
         if (right >= g->clip[2]) right = g->clip[2] - 1;
         if (left > right) continue;
+        int hl = 1, hr = 0;                                           /* a ring's hole in this row: */
+        if (inner * inner > dy2) {                                    /* nothing is drawn there, so it */
+            float xi = sqrtf(inner * inner - dy2);                    /* is not visited (a thin arc cost */
+            hl = (int)ceilf(cx - xi), hr = (int)floorf(cx + xi);      /* its whole disc) */
+        }
         unsigned edge = 0;
         for (int x = left; x <= right; x++) {
+            if (x >= hl && x <= hr) { x = hr; continue; }
             bool solid = x >= fl && x <= fr && (inner <= 0 || x <= ql || x >= qr);
             if (solid) continue;                                      /* (drawn by span) */
             edge++;
@@ -81,16 +87,54 @@ static void circle_rows(const raster_t *g, float cx, float cy, float r,
     }
 }
 
+static const float RAD = 3.14159265358979323846f / 180;
+
+/* An arc's ends within 0..360 and how far it sweeps, clockwise from a (360: the whole ring). */
+static float arc_sweep(double *a, double *b)
+{
+    *a = fmod(*a, 360); if (*a < 0) *a += 360;
+    *b = fmod(*b, 360); if (*b < 0) *b += 360;
+    float sweep = *b - *a;
+    return sweep <= 0 ? sweep + 360 : sweep;
+}
+
+/* The box an arc's pixels lie in (badge_raster.h): its two ends at both edges of its width and where
+   it crosses an axis, not its whole circle. */
+void raster_arc_box(float x, float y, float r, double a, double b, float width, float box[4])
+{
+    float sweep = arc_sweep(&a, &b), out = r + 1, in = fmaxf(0, r - width);
+    box[0] = x - r - 1, box[1] = y - r - 1, box[2] = x + r + 2, box[3] = y + r + 2;      /* (the ring's) */
+    if (sweep == 360) return;
+    float lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    for (int i = 0; i < 6; i++) {                          /* its two ends, then the axes it crosses */
+        float deg = i == 0 ? (float)a : i == 1 ? (float)b : (i - 2) * 90.0f;
+        if (i >= 2 && fmodf(deg - (float)a + 360, 360) > sweep) continue;
+        float at[2] = {cosf(deg * RAD), sinf(deg * RAD)};
+        for (int k = 0; k < 2; k++)
+            for (int axis = 0; axis < 2; axis++) {
+                float v = at[axis] * (k ? in : out);
+                lo[axis] = fminf(lo[axis], v), hi[axis] = fmaxf(hi[axis], v);
+            }
+    }
+    box[0] = fmaxf(box[0], x + lo[0] - 1), box[1] = fmaxf(box[1], y + lo[1] - 1);
+    box[2] = fminf(box[2], x + hi[0] + 2), box[3] = fminf(box[3], y + hi[1] + 2);
+}
+
 void raster_arc(const raster_t *g, float x, float y, float r, double a, double b,
                      uint16_t color, float width)
 {
-    a = fmod(a, 360); if (a < 0) a += 360;
-    b = fmod(b, 360); if (b < 0) b += 360;
-    float sweep = b - a; if (sweep <= 0) sweep += 360;
-    const float rad = 3.14159265358979323846f / 180;
+    float sweep = arc_sweep(&a, &b);
+    if (sweep == 360) { circle_rows(g, x, y, r, width, color, NULL); return; }
     /* Degrees clockwise from 3 o'clock (the screen's y grows down). */
-    wedge_t w = {cosf((float)a * rad), sinf((float)a * rad), cosf((float)b * rad), sinf((float)b * rad), sweep > 180};
-    circle_rows(g, x, y, r, width, color, sweep == 360 ? NULL : &w);
+    wedge_t w = {cosf((float)a * RAD), sinf((float)a * RAD), cosf((float)b * RAD), sinf((float)b * RAD), sweep > 180};
+    float box[4];                                          /* only the rows and columns it reaches */
+    raster_arc_box(x, y, r, a, b, width, box);
+    int clip[4] = {(int)fmaxf((float)g->clip[0], floorf(box[0])), (int)fmaxf((float)g->clip[1], floorf(box[1])),
+                   (int)fminf((float)g->clip[2], ceilf(box[2])), (int)fminf((float)g->clip[3], ceilf(box[3]))};
+    if (clip[0] >= clip[2] || clip[1] >= clip[3]) return;
+    raster_t part = *g;
+    part.clip = clip;
+    circle_rows(&part, x, y, r, width, color, &w);
 }
 
 /* Scan-convert a thick segment and its round caps once per visible row, the pixels near its edge by

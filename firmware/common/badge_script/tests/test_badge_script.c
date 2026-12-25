@@ -805,16 +805,22 @@ static void test_ui(badge_script_t *s)
 
     /* Tried on (rt.trial), the check runs first: a broken app never starts (the corpus and the writer's
        examples run under the real fonts in tests/test_app_corpus.py). */
+    /* (In a sandbox with the check's own memory, as the badge tries an app on: lua_runtime.c check_trial.
+       The 256 KB of the other tests no longer held the ui libraries, the check and an app.) */
+    badge_script_host_t ht = host();
+    ht.mem_limit = BADGE_SCRIPT_CHECK_MEMORY;
+    badge_script_t *t = badge_script_new(&ht);
     trying = true;
     reset();
-    e = badge_script_load(s, "new", "local ui = use 'ui' ui.app{init = {n = 0}, view = function(s) return ui.page{ui.title 'Hi', "
+    e = badge_script_load(t, "new", "local ui = use 'ui' ui.app{init = {n = 0}, view = function(s) return ui.page{ui.title 'Hi', "
                                     "ui.buttons{{'a', 'A', main = true}, {'b', 'B', main = true}}} end, update = function() end}");
     CHECK(e && strstr(e, "ux-main") && !strstr(e, "traceback") && presents == 0, "a flaw refuses it before it draws: %s", e ? e : "");
     reset();
     CHECK(read_file(LIB_DIR "/../../tests/apps/stopwatch.lua", code, sizeof code), "stopwatch source");
-    e = badge_script_load(s, "new", code);
+    e = badge_script_load(t, "new", code);
     CHECK(!e && presents == 0, "a good app passes, and only the check ran: %s", e ? e : "");
     trying = false;
+    badge_script_free(t);
 }
 
 /* ------------------------------------------------------------------ a long call breathes */

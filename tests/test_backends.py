@@ -101,5 +101,63 @@ class Enough(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stats["stopped"])
 
 
+class Pictures(unittest.IsolatedAsyncioTestCase):
+    """A turn with a picture (jarvis/eyes.py) to a model with no vision: the words alone, from then on."""
+
+    async def test_a_service_that_refuses_a_picture_gets_the_words_alone(self):
+        sent = []
+
+        class Refusal(Reply):
+            status = 400
+
+            async def text(self):
+                return '{"error": {"message": "Invalid content type. image_url is only supported by certain models."}}'
+
+        class Blind(Http):
+            def post(self, url, json=None, headers=None, timeout=None):
+                sent.append(json["messages"])
+                return Refusal(None) if backends._pictured(json["messages"]) else Reply(None)
+        pictured = [{"role": "system", "content": "You are Jarvis."},
+                    {"role": "user", "content": [{"type": "text", "text": "(The app is finished.)"},
+                                                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]
+        service, said = llm(Blind()), []
+        self.assertEqual(await service.stream(pictured, None, said.append), ("Done.", []))
+        self.assertEqual(said, ["Done."])
+        self.assertEqual(sent[1], [pictured[0], {"role": "user", "content": "(The app is finished.)"}])
+        await service.stream(pictured, None, said.append)                # the next one: not asked twice
+        self.assertEqual(len(sent), 3)
+        self.assertFalse(backends._pictured(sent[2]))
+
+    async def test_a_refusal_for_another_reason_leaves_pictures_on(self):
+        class Refusal(Reply):
+            status = 400
+
+            async def text(self):
+                return '{"error": {"message": "context length exceeded"}}'
+
+        class Full(Http):
+            def post(self, *a, **kw):
+                return Refusal(None)
+        service = llm(Full())
+        pictured = [{"role": "user", "content": [{"type": "text", "text": "(The app is finished.)"},
+                                                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]
+        with self.assertRaises(RuntimeError):
+            await service.stream(pictured, None, lambda s: None)
+        self.assertFalse(service.c.get("_no_pictures"))
+
+    async def test_another_refusal_is_still_an_error(self):
+        class Refusal(Reply):
+            status = 400
+
+            async def text(self):
+                return '{"error": {"message": "context length exceeded"}}'
+
+        class Full(Http):
+            def post(self, *a, **kw):
+                return Refusal(None)
+        with self.assertRaises(RuntimeError):
+            await llm(Full()).stream([{"role": "user", "content": "hello"}], None, lambda s: None)
+
+
 if __name__ == "__main__":
     unittest.main()

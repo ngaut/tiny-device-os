@@ -230,10 +230,13 @@ def transfer(device, kind, ack, title, code, log=lambda _: None):
             replies[data[3]] = data[4]
 
     decoder = Deframer(accept,log)
-    for seq,payload in enumerate(packets):
+    for i,payload in enumerate(packets):
+        # Frame numbers: 0 starts a transfer, then 1 to 255 round and round (usb_link.c import_frame).
+        # Numbered past 255, a system UI over 259 KB wrapped to 0 and the badge took it as a new start.
+        seq = (i-1) % 255 + 1 if i else 0
         device.write(frame(kind,cid,payload,seq))
         # The first frame may wait behind other tools' requests; the last for the badge's checks.
-        until = time.monotonic() + (45 if not seq else 8 if payload else 25)
+        until = time.monotonic() + (45 if not i else 8 if payload else 25)
         while seq not in replies:
             if time.monotonic()>until:
                 raise TimeoutError("No badge acknowledgement. Retrying the whole file is safe.")

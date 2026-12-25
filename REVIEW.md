@@ -670,6 +670,16 @@ and its time on the badge). Its description says which choices keep the face
 still (perf-9), and a calm restyled face keeps its still key. A new face draws afresh (the
 canvas's key reset) and reset brings the built-in one back.
 
+### ui-21
+- paths: `badge_scripts/lib/ui.lua`, `badge_scripts/lib/shapes.lua`, `badge_scripts/lib/pen.lua`
+- tests: `tests/test_app_corpus.py`, `tests/test_script_sync.py`
+
+A shape's guide line says where its box is: a label's `y` is its top and it is `size` tall, its `x`
+the left, centre or right edge by `align`. A list as a label's `color` colours its letters in turn
+(one text node a letter, judged as one text). Render a changed builder with
+`scripts/app_lab.py OUT --code DIR` and look at the picture.
+
+
 ## gfx: drawing, previews and status rings
 
 ### gfx-1
@@ -778,6 +788,16 @@ Over the shell layer's see-through key (`BADGE_KEY565`, #ff00ff), an edge or a g
 the colour or the key, never a blend with it: the blend is a near-magenta the composer cannot tell
 from a colour, a fringe around shell pills and text over an app. Check a caption over an app with
 `badge.py screen`: no pixel near magenta.
+
+### gfx-15
+- paths: `firmware/common/badge_script/raster.c`, `firmware/common/badge_script/badge_script.c`, `firmware/common/badge_script/include/badge_raster.h`
+- tests: `firmware/ear-voice/tests/host/test_raster.c`
+
+A shape costs the pixels it draws, not the box around it: a ring or an arc visits only its band in
+each row, and a scene bounds an arc by `raster_arc_box`, not by its circle. For a new or changed shape,
+compare its pixels with a per-pixel reference and bound its work count in test_raster.c, then time an
+app that moves it on the badge (`scripts/badge.py status`: `app_cpu_us.frames` over `app_frames`).
+
 ## text: fonts and glyphs
 
 ### text-1
@@ -1500,6 +1520,22 @@ What Jarvis should hear of unasked and can wait (a background job's end, a crash
 `inbox.py`, never started as a turn where it was noticed: the inbox alone decides when the badge is
 free (online, nobody talking, no turn, no question on screen), one item a turn, each dropped after its
 `keep` seconds.
+
+### gen-41
+- paths: `server/jarvis/eyes.py`, `server/jarvis/inbox.py`, `server/jarvis/turn.py`, `server/jarvis/backends.py`, `server/jarvis/scripts/making.py`, `server/jarvis/scripts/dataapps.py`
+- tests: `tests/test_eyes.py`, `tests/test_making.py`, `tests/test_backends.py`, `tests/test_data_apps.py`, `tests/test_badge_client.py`
+
+Jarvis tells the wearer what an app it made shows from the badge's picture of its screen (`eyes.py`),
+not from what was meant: in the turn that reports a background app, and right after the tool that
+made or changed an app within a turn. The picture and the words about it go with that turn's model
+calls only: the history holds text, a model that refuses pictures gets the words alone from then on,
+and no picture (Home, an older badge, a slow link, a check that fails) is no failure, never an error.
+Jarvis looks only at the app the turn is about (its hash), and then by the rule for an app's data: a
+new app or one whose code keeps nothing, never one that reads the apps' shared memory (`fx.recall`)
+or keeps data unless the wearer let Jarvis read it. Check that no kept message is a list and that
+the turn's record has `eyes`.
+
+
 ## check: the app check
 
 ### check-1
@@ -1648,6 +1684,24 @@ layout, not the check's own judging or signature, and the layout costs the badge
 check. A frame's budget stays under the kernel's limit for a frame (`frame_steps`) by the margin
 check.lua states, since a wearer taps more than the check does. A frame over its budget is refused
 with the number of shapes it drew.
+
+### check-20
+- paths: `badge_scripts/lib/shapes.lua`, `badge_scripts/lib/check.lua`, `badge_scripts/lib/pen.lua`
+- tests: `tests/test_app_corpus.py`
+
+A refusal's advice is the change that fixes it: a label too large for the width its app gave it is
+told the size that fits that width, never to shorten its text; a text that wraps past its lines is
+told to shorten. Replay the tape (`scripts/writer_replay.py`) after changing a refusal's advice.
+
+### check-21
+- paths: `badge_scripts/lib/check.lua`, `server/jarvis/scripts/prompts.py`, `badge_scripts/UX.md`
+- tests: `tests/test_app_corpus.py`, `tests/apps/faint_text.lua`
+
+Text must be readable against what it stands on: the check refuses a text within `FAINT` of the
+filled rect or disc under its middle, or of the app's background (`ux-contrast`), and leaves alone
+what it cannot know (a text over a polygon, a canvas or a picture, a named colour). The writer's
+guide says which theme colours are for text and which are backgrounds. After changing the threshold,
+replay the tape and the vault (`scripts/writer_replay.py`, `--vault`) and read each new refusal.
 
 ## apps: Kept apps, versions, stores and sources
 
@@ -1879,6 +1933,16 @@ checklist on a page is the app's. Each page is opened by a button (`go`) and has
 opens on its first page. A log's `key_last` and `ago()` give the same on the Mac and the badge, and an
 app with a log ticks each minute while open so how long ago moves on.
 
+### apps-32
+- paths: `firmware/ear-voice/main/app_host.c`, `firmware/ear-voice/main/lua_runtime.c`, `firmware/ear-voice/main/jarvis/jv_client.c`, `abi/kernel.toml`, `server/jarvis/scripts/install.py`
+- tests: `firmware/ear-voice/tests/host/test_screen_snapshot.c`, `tests/test_badge_client.py`
+
+A picture leaves the badge only as a running Jarvis app's own layer, on Jarvis's signed read
+(`screen`): never the shell's layer (its panels show networks, settings and the keyboard), never a
+local app's (USB, Inbox), and nothing while no app holds the screen. Check `GET /api/look` on local
+Jarvis with a Jarvis app open, with a local app open and on Home.
+
+
 ## release: UI packages, the kernel interface and firmware builds
 
 ### release-1
@@ -1947,6 +2011,15 @@ Put large firmware buffers in PSRAM, made on first use, not in static arrays tha
 RAM the voice task needs; after flashing, read the boot log for `ESP_ERR_NO_MEM`. A copy of what Jarvis
 sends (a message, an event's data) is made with `jv_alloc_big`, never `malloc` or `strdup`: internal RAM
 often has no single block of that size, and a copy that fails logs what it dropped.
+
+### release-11
+- paths: `firmware/ear-voice/main/usb_link.c`, `scripts/badge_usb.py`, `scripts/update_badge_ui.py`, `abi/kernel.toml`
+- tests: `tests/test_usb_debug_transport.py`
+
+What the contract allows is what the link carries: a USB transfer's frames are numbered 0 to start,
+then 1 to 255 round again, so a system UI up to `limits.ui_bytes` installs (numbers that ended at 254
+refused a package over 259 KB, with "check version, size and checksum"). After the UI grows, install
+it on the badge with `badge.py ui-install` before anything else depends on it.
 
 ## journey: scripted journeys
 

@@ -276,7 +276,8 @@ static void gone(const char *why)
 }
 
 /* USB-only review import. L/0 carries SHA256 (64 hex bytes) and a
-   UTF-8 title. Subsequent numbered chunks end with an empty frame.
+   UTF-8 title. Subsequent numbered chunks end with an empty frame; their numbers run 1 to 255 and
+   then round again from 1 (0 always starts a transfer): a system UI is more than 254 frames.
    U uses the same framing with a binary system UI package and the tag JUI1.
    W replaces a Kept app in its slot: W/0 carries the new SHA256 and the old one.
    R acknowledges L and W; V acknowledges U. Nonzero status ends a transfer. */
@@ -302,7 +303,7 @@ static void import_frame(uint8_t kind,uint8_t cid,uint8_t seq,const uint8_t *dat
             used=0; transfer=cid; next=1;
             if (upload) status=0;
         }
-    } else if (upload && type==kind && transfer==cid && seq==next && seq<255) {
+    } else if (upload && type==kind && transfer==cid && seq==next) {
         if (!len && used) {
             upload[used]=0;
             if (replace) {
@@ -312,7 +313,7 @@ static void import_frame(uint8_t kind,uint8_t cid,uint8_t seq,const uint8_t *dat
             } else status=system ? script_install_ui(id,upload,used) : (uint8_t)app_catalog_import(id,title,upload);
         } else if (len && len<=limit-used && (system || !memchr(data,0,len))) {
             memcpy(upload+used,data,len);
-            used+=len; next++; status=0;
+            used+=len; next=next==255 ? 1 : next+1; status=0;
         }
     }
     upload_at=esp_timer_get_time();

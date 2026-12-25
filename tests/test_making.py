@@ -41,6 +41,7 @@ class Making(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(scripts.grants, "set_program"))
         self.enterContext(patch.object(scripts.grants, "recorded", return_value=set()))
         self.turns = []
+        self.look = self.enterContext(patch("jarvis.eyes.look", new=AsyncMock(return_value=None)))   # (no badge here)
 
         async def start_turn(sess, ctx, **kw):
             self.turns.append(kw)
@@ -84,6 +85,61 @@ class Making(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([k for k, v in grants.KINDS.items() if v.heard], ["wearer", "program"])   # (never shown as heard)
         self.assertEqual(events.recent(self.ctx)[0]["name"], "made")
         self.assertIn("runs on the badge", events.status_line(self.ctx))
+
+    async def test_a_finished_app_is_told_with_the_badges_picture_of_it(self):
+        picture = {"url": "data:image/png;base64,AAAA", "note": " (The picture is that app's screen.)"}
+        self.look.return_value = picture
+        self.gate.set()
+        await self.ask()
+        await self.ctx["making"].task
+        await asyncio.sleep(0.01)
+        made = self.ctx["making"].result["hash"]
+        self.assertRegex(made, "^[0-9a-f]{64}$")
+        self.look.assert_awaited_once_with(self.sess, self.ctx, fresh=True, made=made)   # (a new app, and that app:
+                                                                                         # not one opened since)
+        self.assertEqual(self.turns[0]["picture"], picture)
+        self.assertNotIn("picture", self.turns[0]["text"])               # (the words about it: this turn's calls only)
+        self.install.return_value = "first frame failed"                  # an app that did not work: nothing to see
+        await self.ask(request="another")
+        await self.ctx["making"].task
+        await asyncio.sleep(0.01)
+        self.look.assert_awaited_once()
+        self.assertNotIn("picture", self.turns[1])
+
+    async def test_words_spoken_during_the_look_come_first(self):
+        async def look(sess, ctx, **how):
+            sess.listening = True                                         # the wearer starts talking meanwhile
+            return {"url": "data:image/png;base64,AAAA", "note": ""}
+        self.look.side_effect = look
+        self.gate.set()
+        await self.ask()
+        await self.ctx["making"].task
+        await asyncio.sleep(0.01)
+        self.assertEqual(self.turns, [])
+        self.sess.listening = False
+        self.assertTrue(await inbox.tick(self.ctx))
+        self.assertIn("is finished", self.turns[0]["text"])
+        self.look.assert_awaited_once()                                   # said without another look
+        self.assertNotIn("picture", self.turns[0])
+
+    async def test_one_look_at_a_time_and_the_oldest_stays_first(self):
+        started = asyncio.Event()
+
+        async def look(sess, ctx, **how):
+            started.set()
+            await asyncio.sleep(0.05)
+            return {"url": "data:image/png;base64,AAAA", "note": ""}
+        self.look.side_effect = look
+        inbox.post(self.ctx, "(the app is finished)", origin="result", look={"fresh": True, "made": "a" * 64})
+        inbox.post(self.ctx, "(a crash)", origin="event")
+        await started.wait()
+        self.assertFalse(await inbox.tick(self.ctx))                     # (the loop's tick while the look runs)
+        self.assertEqual(self.turns, [])
+        await asyncio.sleep(0.1)
+        self.assertEqual([t["text"] for t in self.turns], ["(the app is finished)"])
+        self.assertIn("picture", self.turns[0])
+        self.assertTrue(await inbox.tick(self.ctx))
+        self.assertEqual(self.turns[1]["text"], "(a crash)")
 
     async def test_a_failure_and_a_stop_are_told_with_their_reason_as_data(self):
         self.gate.set()

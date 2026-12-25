@@ -76,6 +76,23 @@ class AppCorpus(unittest.TestCase):
         said = check(ROOT / "tests" / "apps" / "slow_frame.lua")
         self.assertRegex(said, r"^ux-slow: frame took \d+ instructions \(budget 42000\) drawing 500 shapes: draw fewer shapes each frame")
 
+    def test_a_label_too_large_is_told_the_size_that_fits(self):
+        """A short text at a size wider than its label: the size is the fix, so the refusal gives it."""
+        said = check(ROOT / "tests" / "apps" / "big_label.lua")
+        self.assertRegex(said, r'^ux-cut: 1 label too large for the width given \(ui\.label\{w =\}\), use the size that fits '
+                               r'or give more width: "TiDB" \(size 1[23]\d fits its 320 px\)\. After: the first screen')
+        self.assertNotIn("shorten", said)
+
+    def test_an_empty_list_of_colours_says_how_a_label_takes_them(self):
+        said = check(ROOT / "tests" / "apps" / "no_colours.lua")
+        self.assertIn("ui.label{color = {'#ff3d71', '#ffe600', ...}}: a list of colours needs at least one", said)
+
+    def test_text_too_faint_to_read_is_told_with_its_colours(self):
+        said = check(ROOT / "tests" / "apps" / "faint_text.lua")
+        self.assertRegex(said, r'^ux-contrast: the text "there" in #502538 on #09111e is too faint to read \(contrast 1\.5, '
+                               r'at least 1\.7\): for text use ui\.colors\.ink, dim, accent, warn or danger')
+        self.assertNotIn('"ok"', said.split(". After:")[0])                 # (dark on its own light panel: readable)
+
     def test_every_rule_catches_its_apps_and_good_apps_pass(self):
         self.assertTrue(APPS, "tests/apps holds the corpus")
         for app in APPS:

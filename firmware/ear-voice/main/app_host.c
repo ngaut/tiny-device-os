@@ -5,6 +5,7 @@
 #include "app_catalog.h"
 #include "app_state.h"
 #include "jv_crypto.h"
+#include "jv_ws.h"
 #include "lua_runtime.h"
 #include "cJSON.h"
 #include "kernel_abi.h"
@@ -199,8 +200,36 @@ static cJSON *app_data_json(const char *id, const char **error)
     return o;
 }
 
+/* What the running app shows now, for Jarvis to look at what it wrote (screen): {w, h, rgb565: the
+   app's layer at half size, base64}. Read on Jarvis's signed request only, only the app's layer, and
+   only of a Jarvis app: a local app (USB, Inbox) is the wearer's own, and Jarvis gets nothing of it. */
+static cJSON *app_screen_json(const char **error)
+{
+    enum { BYTES = SCRIPT_PICTURE * SCRIPT_PICTURE * 2 };
+    if (local_app) { *error = "A local app is on the screen: Jarvis does not look at it."; return NULL; }
+    uint8_t *pixels = jv_alloc_big(BYTES);
+    char *text = pixels ? jv_alloc_big((BYTES + 2) / 3 * 4 + 1) : NULL;
+    cJSON *o = NULL;
+    if (!text) *error = "Insufficient memory.";
+    else if (!script_app_picture(pixels)) *error = "No app is on the screen.";
+    else {
+        jv_base64(pixels, BYTES, text);
+        o = cJSON_CreateObject();
+        if (!o || !cJSON_AddNumberToObject(o, "w", SCRIPT_PICTURE) || !cJSON_AddNumberToObject(o, "h", SCRIPT_PICTURE) ||
+            !cJSON_AddStringToObject(o, "rgb565", text)) {
+            cJSON_Delete(o);
+            o = NULL;
+            *error = "Insufficient memory.";
+        }
+    }
+    free(text);
+    free(pixels);
+    return o;
+}
+
 cJSON *script_kept_read(const char *operation, const char **error, void *user)
 {
+    if (!strcmp(operation,"screen")) return app_screen_json(error);     /* (pixels: no catalog to hold) */
     jv_lock(app_switch);
     bool listing=!strcmp(operation,"catalog") || !strcmp(operation,"tiles");
     cJSON *code=!strcmp(operation,"catalog") ? app_catalog_kept_json() :

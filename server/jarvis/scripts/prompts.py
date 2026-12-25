@@ -144,12 +144,13 @@ It repaints when rev changes: set rev to something that changes when the picture
 counter, the score, the board). gfx drawing works only inside draw.
 
 Measure text with gfx.measure(text, size) -> width. Colours: names (white, red, ...), "#rrggbb",
-0xrrggbb, and the theme: ui.colors.bg, surface, edge, ink, dim, accent, warn, danger, rose.
+0xrrggbb, and the theme: for text and marks ui.colors.ink, dim, accent, warn, danger; for backgrounds
+ui.colors.bg, surface, edge, rose (a text in a background colour cannot be read).
 
 The badge
 The square app area is 240 x 240 (centre 120, 120) in the middle of the round screen; with
 full = true in ui.app the app gets the whole round screen, 360 x 360 (centre 180, 180, safe radius
-@SAFE@), for games and scenes. Leave y < @TOP@ and y >= @BOTTOM@ of a full screen to the shell's swipes,
+@SAFE@): for games and scenes, and for a word, a logo or a picture meant to fill the screen. Leave y < @TOP@ and y >= @BOTTOM@ of a full screen to the shell's swipes,
 and nothing important above y = @STATUS@ (the shell's status pill). Controls are at least @TAP@ px
 each way, @GAP@ px apart; text sits off controls and off other text. The font has letters, digits,
 punctuation and Chinese, Japanese and Korean, no emoji or pictographs (they show as an empty box):

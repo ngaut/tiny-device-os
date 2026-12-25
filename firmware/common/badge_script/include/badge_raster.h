@@ -67,6 +67,9 @@ enum { RASTER_FB = 360, RASTER_POLY_MAX = 1024 };
 void raster_circle(const raster_t *g, float cx, float cy, float r, float width, uint16_t color);
 /* Degrees clockwise from 3 o'clock, a to b. */
 void raster_arc(const raster_t *g, float x, float y, float r, double a, double b, uint16_t color, float width);
+/* The box that arc's pixels lie in (x0, y0, x1, y1, exclusive): what a scene repaints when it moves. A
+   short arc far from its centre takes a small part of its circle's box. */
+void raster_arc_box(float x, float y, float r, double a, double b, float width, float box[4]);
 void raster_line(const raster_t *g, float ax, float ay, float bx, float by, uint16_t color, float width);
 void raster_rect(const raster_t *g, float x, float y, float w, float h, uint16_t color, float r);
 /* xy: m points; n: they are polygons of n points each, filled as one shape (non-zero winding). */

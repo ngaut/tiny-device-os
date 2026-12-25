@@ -9,7 +9,7 @@ import time
 
 from . import protocol as P
 from .badge import Badge
-from . import conversation, events, face, grants, home, initiative, memory, notice, scripts, standing, tools, waiting  # noqa: F401  (initiative: its subscriber)
+from . import conversation, events, eyes, face, grants, home, initiative, memory, notice, scripts, standing, tools, waiting  # noqa: F401  (initiative: its subscriber)
 from .scripts import dataapps
 
 log = logging.getLogger("jarvis.turn")
@@ -186,7 +186,7 @@ async def _speak(queue, tts, sess, delivered, mark):
         await asyncio.gather(producer, return_exceptions=True)
 
 
-async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None):
+async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None, app_at_request=None, picture=None):
     """origin: who started the turn, a grants.KINDS name: "wearer" (the user), "standing" (an instruction
     the user gave earlier), "program" (a badge script's tell(): its tools are what `allowed` permits),
     "event" (something on the badge Jarvis should know of, as an app's crash) or "moment" (something
@@ -290,6 +290,13 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
             status["content"] += " " + asked
         new = [status, {"role": "user", "content": text}]
         hv.turn_messages = new
+        # A picture ({url, note}; eyes.py: the screen of the app Jarvis wrote) and the words about it go
+        # with this turn's calls only: the history keeps what was said, so no later turn pays for the
+        # pixels or reads of a picture it does not have.
+        shown = picture and {"role": "user", "content": [{"type": "text", "text": text + picture.get("note", "")},
+                                                          {"type": "image_url", "image_url": {"url": picture["url"]}}]}
+        if shown:
+            m["eyes"] = {"kb": round(len(picture["url"]) * 3 / 4 / 1024)}
         m["history_turns"] = sum(msg["role"] == "user" for msg in sess.history)
         # What the model saw, so a failed turn can become a draft check case (log_check, turn_eval --drafts).
         m["status"] = status["content"]
@@ -298,8 +305,11 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                        and msg["content"].strip()][-4:]
         tool_list = offered(hv, caps, kind, allowed)
         m["tools"] = []
-        for _ in range(4):                                  # at most 4 tool rounds
-            messages = [{"role": "system", "content": system}] + sess.history + [status] + new[1:]
+        # What this turn's calls see: `new` (which the history keeps), and the pictures it leaves out.
+        sent, looks, rounds = [status, shown or new[1]], 0, 0
+        while rounds < 4 + looks:                           # at most 4 tool rounds, and one more for each look:
+            rounds += 1                                     # a fix after a look still leaves a round for words
+            messages = [{"role": "system", "content": system}] + sess.history + sent
             st = {}
             content, calls = await llm.stream(messages, tool_list, on_text, st)
             m.setdefault("rounds", []).append({"ms": round((time.monotonic() - t0) * 1000), "said": len(content or ""),
@@ -317,6 +327,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                                       "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
                                      for c in calls]
             new.append(msg)
+            sent.append(msg)
             if not calls:
                 break
             results = []
@@ -334,10 +345,21 @@ async def run_turn(sess, ctx, text=None, pcm=None, origin="wearer", allowed=None
                                    "ms": round((time.monotonic() - t1) * 1000)})
                 new.append({"role": "tool", "tool_call_id": c["id"],
                             "content": json.dumps(result, ensure_ascii=False)})
+                sent.append(new[-1])
             if all(c["name"] in tools.FAST for c in calls) and all(r.get("ok") for r in results):
                 if (content or "").strip():
                     m["fast_path"] = "llm"
                     break
+            # A tool of this round put an app on the screen: the model sees it before it speaks of it
+            # (eyes.py), and may change it once more.
+            made, hv.made = hv.made, None
+            glance = made and looks < eyes.MOST and await eyes.look(sess, ctx, fresh=made["fresh"], made=made["hash"],
+                                                                    note=eyes.NOW, settle=eyes.SETTLE / 2)
+            if glance:
+                looks += 1
+                sent.append({"role": "user", "content": [{"type": "text", "text": glance["note"]},
+                                                         {"type": "image_url", "image_url": {"url": glance["url"]}}]})
+                m["eyes"] = {"kb": round(len(glance["url"]) * 3 / 4 / 1024), "looks": looks}
         mark("llm_done_ms")
         waits = (kind.wearer and splitter.wait and not replies and not m["tools"])
         if waits:                                   # not finished: the badge listens on, the words wait

@@ -27,11 +27,13 @@ def _items(ctx):
     return ctx["inbox"]
 
 
-def post(ctx, text, *, origin="event", what="", keep=KEEP, app_at_request=None):
+def post(ctx, text, *, origin="event", what="", keep=KEEP, app_at_request=None, look=None):
     """Jarvis should hear `text` (words for the model, a turn of kind `origin`) once the badge is free.
-    what: a few words for the log. Tried at once; the loop (standing.loop) tries again every second."""
+    what: a few words for the log. look ({fresh, made}: an app made just now or changed, and its hash):
+    the turn also gets the badge's picture of that app's screen (eyes.py), taken when the turn starts,
+    where Jarvis may look. Tried at once; the loop (standing.loop) tries again every second."""
     _items(ctx).append({"text": text, "origin": origin, "what": what or text[:60], "until": time.time() + keep,
-                        "app_at_request": app_at_request})
+                        "app_at_request": app_at_request, "look": look})
     log.info("inbox: %s", what or text[:60])
     task = asyncio.get_running_loop().create_task(tick(ctx))
     ctx.setdefault("inbox_tasks", set()).add(task)
@@ -48,7 +50,7 @@ def free(sess):
 async def tick(ctx):
     """Start the turn of the oldest item still worth saying, if the badge is free. True when one started."""
     items = ctx.get("inbox")
-    if not items:
+    if not items or ctx.get("inbox_looking"):        # (a tick is looking at the app for the oldest item)
         return False
     now = time.time()
     while items and items[0]["until"] < now:
@@ -59,8 +61,21 @@ async def tick(ctx):
     sess = standing.badge(ctx)
     if sess is None or not free(sess):
         return False
-    item = items.popleft()
+    item = items[0]                                  # (it stays the oldest until its turn starts)
+    picture = None
+    if item.get("look"):
+        from . import eyes
+        look, item["look"] = item["look"], None      # (one look: said later, it is said without another)
+        ctx["inbox_looking"] = True
+        try:
+            picture = await eyes.look(sess, ctx, fresh=look.get("fresh"), made=look.get("made"))
+        finally:
+            ctx["inbox_looking"] = False
+        if sess.ws.closed or not free(sess) or not items or items[0] is not item:
+            return False                             # the wearer spoke meanwhile: theirs first, this after
+    items.popleft()
     from .gateway import start_turn
-    log.info("inbox: Jarvis hears: %s", item["what"])
-    await start_turn(sess, ctx, text=item["text"], origin=item["origin"], app_at_request=item["app_at_request"])
+    log.info("inbox: Jarvis hears: %s%s", item["what"], " (with the app's screen)" if picture else "")
+    await start_turn(sess, ctx, text=item["text"], origin=item["origin"], app_at_request=item["app_at_request"],
+                     **({"picture": picture} if picture else {}))
     return True

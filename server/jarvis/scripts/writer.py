@@ -399,7 +399,8 @@ async def program(hv, request, reset=False, allow=(), action="create", interacti
     p = await plan(hv, request, reset, allow, action, interaction, app_title, language, caption)
     if isinstance(p, dict):
         return p
-    job = making.start(ctx, p.a.sess, p.name, p.caption, language, lambda job: _write(job, hv, p))
+    job = making.start(ctx, p.a.sess, p.name, p.caption, language, lambda job: _write(job, hv, p),
+                       fresh=p.action == "create")
     return {"ok": True, "started": f"writing {job.name or 'it'} in the background",
             "note": "It takes 10 to 60 seconds and the badge shows the progress. Tell the user in a few words that "
                     "you are making it, and nothing more: you are told when it runs or if it did not work, and "
@@ -503,7 +504,7 @@ async def _write(job, hv, p):
         if tries and code and not stage and last_err != UNCHANGED and sess.script_hash == install.sha(code):
             # The badge answered after Jarvis stopped waiting: it runs this try after all.
             asked(code)
-            return {"ok": True, "done": description or "the app is running on the badge",
+            return {"ok": True, "done": description or "the app is running on the badge", "hash": install.sha(code),
                     "permissions": grants.clean(allowed), **cost()}
         blocked = None if stage else program_blocked(sess, creating)
         if blocked:
@@ -614,7 +615,7 @@ async def _write(job, hv, p):
             asked(code)
             if live:
                 install.remember_undo(ctx, app_id, current)
-            return {"ok": True, "done": description or "the app is running on the badge",
+            return {"ok": True, "done": description or "the app is running on the badge", "hash": install.sha(code),
                     "permissions": grants.clean(allowed), **cost()}
         if last_err in (LOCAL_APP_ACTIVE, APP_CHANGED):
             return {"ok": False, "error": last_err, "retryable": False}

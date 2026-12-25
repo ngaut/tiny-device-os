@@ -67,7 +67,7 @@ end
 -- Texts cut short are gathered over the whole run and told at once: stopping at the first, a learning
 -- game spent all three tries fixing one long text a time, each on a deeper screen, and was not made.
 -- (Each text is named by its start: a refusal has ROOM bytes, and the screen's picture wants some.)
-local cuts, cut_seen, first_cut = {}, {}, nil
+local cuts, cut_seen, first_cut, cut_labels = {}, {}, nil, 0
 local function short(s, n)
   local stop = utf8.offset(s, n + 1)
   return stop and s:sub(1, stop - 1) .. '...' or s
@@ -77,14 +77,26 @@ local function note_cut(text)
   cut_seen[text] = true
   first_cut = first_cut or where()
   local quoted = text:match('the text "(.-)" needs') or text:match('"(.-)"') or text
-  cuts[#cuts + 1] = '"' .. short(quoted, 18) .. '"'
+  local item = '"' .. short(quoted, 18) .. '"'
+  -- A label too large for the width its app gave it: the size that fits is the fix, not fewer letters.
+  local fits, room = text:match('size (%d+) fits its (%d+) px')
+  if fits then
+    item = item .. (' (size %s fits its %s px)'):format(fits, room)
+    cut_labels = cut_labels + 1
+  end
+  cuts[#cuts + 1] = item
 end
 local function cut_report()
   if #cuts == 0 then return nil end
   local after = first_cut
   if #after > 48 then after = '...' .. after:sub(-45) end
-  return ('ux-cut: %d text%s too long (ui.text 3 lines, ui.note 2; ~20 letters or 10 Chinese a line), shorten each: %s. After: %s')
-    :format(#cuts, #cuts == 1 and '' or 's', table.concat(cuts, ', ', 1, math.min(#cuts, 8)), after)
+  local list = table.concat(cuts, ', ', 1, math.min(#cuts, 8))
+  if cut_labels == #cuts then
+    return ('ux-cut: %d label%s too large for the width given (ui.label{w =}), use the size that fits or give more width: %s. After: %s')
+      :format(#cuts, #cuts == 1 and '' or 's', list, after)
+  end
+  return ('ux-cut: %d text%s too long (ui.text 3 lines, ui.note 2; ~20 letters or 10 Chinese a line), shorten each%s: %s. After: %s')
+    :format(#cuts, #cuts == 1 and '' or 's', cut_labels > 0 and ', or use the size given' or '', list, after)
 end
 
 -- Requests: recorded, answered by the check.
@@ -255,6 +267,62 @@ local function told(out)
   error(setmetatable({text = text .. '. After: ' .. where(), screen = picture(out)}, Flaw), 0)
 end
 
+-- Text the wearer cannot read: its colour too close to what it stands on (a word written in the theme's
+-- rose, a background tint, on the dark screen). Judged at the text's middle against the last filled rect
+-- or disc painted under it, else the app's background; a text over a drawing whose colours the check
+-- does not know (a polygon, a canvas, a picture), or in a named colour, is left alone.
+-- The least contrast (WCAG's ratio: 1 the same colour, 21 black on white). A disabled control's dim
+-- label (edge on surface, 1.8) stays; a background tint as text (rose on the screen 1.5, surface 1.3) does not.
+local FAINT = 1.7
+local function light(c)
+  c = rgb(c)
+  if math.type(c) ~= 'integer' then return nil end
+  local function part(v) v = v / 255 return v <= 0.03928 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+  return 0.2126 * part(c >> 16 & 255) + 0.7152 * part(c >> 8 & 255) + 0.0722 * part(c & 255)
+end
+local function over(n, px, py)           -- what node n paints at px, py: a colour, true (unknown), or nil (nothing)
+  local k = n[1]
+  if k == 'rect' then return holds(n, px, py) and n[6] or nil end
+  if k == 'circle' then
+    return n[6] and (px - n[2]) ^ 2 + (py - n[3]) ^ 2 <= n[4] ^ 2 and n[5] or nil
+  end
+  if k == 'canvas' or k == 'pixels' or k == 'indexed' or k == 'image' then
+    return px >= n[2] and py >= n[3] and px <= n[2] + n[4] and py <= n[3] + n[5] or nil
+  end
+  if k == 'poly' then
+    local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+    for i = 1, #n[2], 2 do
+      x0, y0, x1, y1 = math.min(x0, n[2][i]), math.min(y0, n[2][i + 1]), math.max(x1, n[2][i]), math.max(y1, n[2][i + 1])
+    end
+    return px >= x0 and py >= y0 and px <= x1 and py <= y1 or nil
+  end
+end
+local function faint_text(nodes)
+  for i, n in ipairs(nodes) do
+    local ink = n[1] == 'text' and tostring(n[4]):find('%S') and light(n[5])
+    if ink then
+      local size = tonumber(n[6]) or 16
+      local w = (gfx.measure(tostring(n[4]), size))
+      local px = (n[7] == 'center' and n[2] or n[7] == 'right' and n[2] - w // 2 or n[2] + w // 2)
+      local py = n[3] + size * 9 // 16
+      local under = C.bg
+      for j = i - 1, 1, -1 do
+        local c = over(nodes[j], px, py)
+        if c then under = c break end
+      end
+      local ground = under ~= true and light(under)
+      if ground then
+        local ratio = (math.max(ink, ground) + 0.05) / (math.min(ink, ground) + 0.05)
+        if ratio < FAINT then
+          flaw('ux-contrast', 'the text %q in #%06x on #%06x is too faint to read (contrast %.1f, at least %.1f): for text use '
+            .. 'ui.colors.ink, dim, accent, warn or danger, or a bright colour; bg, surface, edge and rose are backgrounds',
+            tostring(n[4]), rgb(n[5]), rgb(under), ratio, FAINT)
+        end
+      end
+    end
+  end
+end
+
 local function judge(out, facts)
   found = {seen = {}}
   for _, f in ipairs(facts) do
@@ -264,6 +332,7 @@ local function judge(out, facts)
   -- (What the layout itself refused, as a page too tall, leaves nothing placed to judge further.)
   if #found > 0 then return told(out) end
   round_corners(out.nodes)
+  faint_text(out.nodes)
   if #out.mains > 1 then
     flaw('ux-main', 'buttons %s and %s are both main (accent): give only the screen\'s main action main = true',
       tostring(out.mains[1]), tostring(out.mains[2]))

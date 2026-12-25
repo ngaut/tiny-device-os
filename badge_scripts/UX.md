@@ -12,6 +12,7 @@ at three **gates**, and kept true by a **corpus** of real apps.
 | ux-glyph | an empty box instead of a character | text the font cannot draw (`gfx.measure`'s second answer), and the writer's lint on string literals |
 | ux-cut | words end in "…" | a text the layout had to cut to fit |
 | ux-main | two bright buttons: which one? | more than one main button on a screen |
+| ux-contrast | words too faint to read | a text whose colour is within 1.7:1 of the filled rect or disc under its middle, or of the app's background (a background tint used as a text colour) |
 | ux-corner | a hard square corner on a rounded panel | a square rect over a rounded rect's corner (a strip along its edge), unless what lies under that corner is the strip's own colour |
 | ux-layout | controls too small or overlapping, text on text, text off the glass, a screen that does not fit, one shape drawn twice | the laid-out targets and texts of every screen; a table given as two shapes |
 | ux-dead | a tap that changes nothing | a control whose taps change neither the screen nor the state and ask for nothing, in the rounds and from a fresh start |

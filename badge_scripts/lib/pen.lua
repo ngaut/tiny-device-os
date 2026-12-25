@@ -92,6 +92,35 @@ local function text(x, y, s, color, size, align, kind)
 end
 pen.text = text
 
+-- Text with a colour a letter, the colours taken in turn (a logo, a rainbow word): one text node a
+-- letter, placed by each letter's own width; judged as one text. Returns its width.
+function pen.letters(x, y, s, colors, size, align, kind)
+  s = tostring(s)
+  if #colors == 0 then return text(x, y, s, C.ink, size, align, kind) end   -- (never dropped: ui.label refuses it)
+  if s == '' then return 0 end
+  local chars, widths, w = {}, {}, 0
+  for _, code in utf8.codes(s) do
+    local c = utf8.char(code)
+    chars[#chars + 1], widths[#widths + 1] = c, measure(c, size)
+    w = w + widths[#widths]
+  end
+  local pen_x = align == 'center' and x - w // 2 or align == 'right' and x - w or x
+  local left, n = pen_x, 0
+  for i, c in ipairs(chars) do
+    if c ~= ' ' then
+      n = n + 1
+      emit({'text', pen_x, y, c, colors[(n - 1) % #colors + 1], size, 'left'})
+    end
+    pen_x = pen_x + widths[i]
+  end
+  if L.facts then
+    local _, drawable = gfx.measure(s, size)
+    if not drawable then flaw('ux-glyph', 'the font cannot draw a letter of %q (it shows as an empty box)', s) end
+    L.texts[#L.texts + 1] = {left, y + size // 8, w, size - size // 8, s, kind}
+  end
+  return w
+end
+
 -- A value that changes while it shows (a clock, a timer, a score), centred on x: one text node a
 -- character, digits in cells as wide as the widest digit (tabular, as on a watch), so the value does
 -- not jitter as it counts and a tick repaints only the digits that changed. Judged as one text.

@@ -3,8 +3,8 @@
 -- in the group, so layout.lua can make a shape with an id take a press.
 local theme, typeset, pen = use 'theme', use 'typeset', use 'pen'
 local C = theme.colors
-local fit = typeset.fit
-local emit, text, target, pill, cut = pen.emit, pen.text, pen.target, pen.pill, pen.cut
+local fit, measure = typeset.fit, typeset.measure
+local emit, text, target, pill, flaw = pen.emit, pen.text, pen.target, pen.pill, pen.flaw
 
 local SHAPE = {}
 function SHAPE.rect(s, ox, oy) emit({'rect', ox + s.x, oy + s.y, s.w, s.h, s.color or C.ink, s.radius or 0}) return s.x, s.y, s.w, s.h end
@@ -50,10 +50,19 @@ function SHAPE.label(s, ox, oy)
   local t = tostring(s.text or s[1] or '')
   if s.w then
     local shown, was_cut = fit(t, size, s.w)
-    if was_cut then cut(t, size, s.w, shown) end
+    if was_cut then
+      -- The app chose this size and width: the writer is told the size that fits, not to shorten the
+      -- text (told to shorten the four letters of a logo, it tried twice more before it shrank them).
+      local needs = measure(t, size)
+      local fits = math.max(8, size * s.w // needs)
+      while fits > 8 and measure(t, fits) > s.w do fits = fits - 1 end
+      flaw('ux-cut', 'the label %q is %d px wide at size %d and has %d: size %d fits its %d px, or give it more width',
+        t, needs, size, s.w, fits, s.w)
+    end
     t = shown
   end
-  local w = text(ox + s.x, oy + s.y, t, s.color or C.ink, size, align, 'label')
+  local w = type(s.color) == 'table' and pen.letters(ox + s.x, oy + s.y, t, s.color, size, align, 'label')
+    or text(ox + s.x, oy + s.y, t, s.color or C.ink, size, align, 'label')
   local left = align == 'center' and s.x - w // 2 or align == 'right' and s.x - w or s.x
   return left, s.y, w, size
 end

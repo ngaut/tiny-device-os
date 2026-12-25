@@ -305,7 +305,7 @@ def revision_source(ctx, sess, digest=None):
 
 async def revision_request(sess, ctx, operation, digest="", code=""):
     """Authenticate a Kept revision read or stage. Neither changes the running session."""
-    listing = operation in ("catalog", "tiles")
+    listing = operation in ("catalog", "tiles", "screen")
     if not listing and not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
         return {"error": APP_CHANGED}
     why = check(code)
@@ -319,7 +319,7 @@ async def revision_request(sess, ctx, operation, digest="", code=""):
         sess.revision_waiter = (name, reply)
         try:
             await sess.send(P.SCRIPT, name=name, code=code, sig=auth.script_sig(key, sn, cn, name, code))
-            return await asyncio.wait_for(reply, transfer_wait(code, reading=operation in ("source", "data")))
+            return await asyncio.wait_for(reply, transfer_wait(code, reading=operation in ("source", "data", "screen")))
         except asyncio.TimeoutError:
             return {"error": "The badge did not acknowledge the revision. Check Kept before retrying."}
         finally:
@@ -552,7 +552,7 @@ def handle(sess, ctx, m):
         return
     if t == P.SCRIPT_STATUS:
         name = m.get("name")
-        if isinstance(name, str) and (name in ("catalog", "tiles") or name.startswith(("stage@", "source@", "data@"))):
+        if isinstance(name, str) and (name in ("catalog", "tiles", "screen") or name.startswith(("stage@", "source@", "data@"))):
             waiter = getattr(sess, "revision_waiter", None)
             if waiter and waiter[0] == name and not waiter[1].done():
                 waiter[1].set_result(m)
@@ -619,6 +619,17 @@ def setup(app, ctx_key):
         async def owner(hv, title):                      # (the local admin: the owner, as for permissions)
             return await opening.data_by_title(hv, title, asked_by_owner=True, let_read=let)
         return await by_title(request, owner)
+
+    async def api_look(request):
+        """What the app on the online badge shows now, as a PNG (eyes.app_screen without a model)."""
+        from .. import eyes, standing
+        ctx = request["badge_ctx"]
+        sess = standing.badge(ctx)
+        data = await eyes.app_screen(sess, ctx) if sess else None
+        if data is None:
+            return web.json_response({"ok": False, "error": "no picture: the badge is offline or no app is on its screen"},
+                                     status=409)
+        return web.Response(body=data, content_type="image/png")
 
     async def api_script(request):
         """Install a program on the online badge as a Jarvis app (as_app), with the permissions it
@@ -699,6 +710,7 @@ def setup(app, ctx_key):
     app.router.add_post("/api/tool/{name}", api_tool)
     app.router.add_post("/api/app-data", api_app_data)
     app.router.add_post("/api/script", api_script)
+    app.router.add_get("/api/look", api_look)
     app.router.add_post("/api/script-msg", api_script_msg)
     app.router.add_get("/api/scripts", api_scripts)
 

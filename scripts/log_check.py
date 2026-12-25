@@ -15,6 +15,10 @@ file is read from its start) and prints what went wrong, grouped and counted, mo
                  replayed through today's platform (scripts/writer_replay.py: no model, no bill), and
                  an app the model got right that now fails (REGRESSED) is serious
 
+    apps         vault.sqlite3         not trouble, one line: the app versions written, and what the wearer
+                 opened and for how long (Jarvis's count of use, server/jarvis/usage.py): whether what
+                 was made got used is the measure of it, and nobody read it
+
     python3 scripts/log_check.py            since the last check (the first: the last 3000 lines)
     python3 scripts/log_check.py --peek     the same, without moving the mark
     python3 scripts/log_check.py --json     for tools
@@ -26,6 +30,7 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -55,12 +60,15 @@ class Findings:
     def sorted(self):
         out = Report(sorted(self.items.values(), key=lambda f: (f["level"], -f["count"])))
         out.use = self.use
+        out.apps = getattr(self, "apps", None)
         return out
 
 
 class Report(list):
-    """The findings, most serious first, with .use: what the model was asked since the last check."""
+    """The findings, most serious first, with .use: what the model was asked since the last check, and
+    .apps: what was written and what the wearer opened."""
     use = None
+    apps = None
 
 
 # ---------------------------------------------------------------- reading only what is new
@@ -298,7 +306,35 @@ def keep_drafts(path, new, out, peek):
         os.replace(tmp, path)
 
 
-def check(logs=ROOT / "logs", peek=False, tape=TAPE, replay=True):
+def apps(vault, marks, peek, out):
+    """What the wearer did with apps since the last check: versions written, and each app's opens and
+    seconds on screen (the vault's running totals, less what the last check saw)."""
+    if not Path(vault).exists():
+        return
+    try:
+        db = sqlite3.connect(f"file:{vault}?mode=ro", uri=True)
+        titles = dict(db.execute("SELECT app, title FROM jarvis_vault ORDER BY first_seen"))
+        titles.update(db.execute("SELECT digest, title FROM jarvis_vault"))       # (use is kept by either)
+        written = db.execute("SELECT COUNT(*), MAX(first_seen) FROM jarvis_vault WHERE first_seen > ?",
+                             (marks.get("apps", {}).get("written", 0),)).fetchone()
+        totals = {app: [opens, seconds] for app, opens, seconds in
+                  db.execute("SELECT app, SUM(opens), SUM(seconds) FROM jarvis_usage GROUP BY app")}
+        db.close()
+    except sqlite3.Error:
+        return                                        # (an older vault, or one being written: next time)
+    seen = marks.get("apps", {}).get("seen", {})
+    used = []
+    for app, (opens, seconds) in totals.items():
+        was = seen.get(app, [0, 0])
+        if opens > was[0] or seconds - was[1] >= 1:
+            used.append({"title": titles.get(app) or app[:8], "opens": opens - was[0], "seconds": round(seconds - was[1])})
+    used.sort(key=lambda u: -u["seconds"])
+    out.apps = {"written": written[0], "used": used}
+    if not peek:
+        marks["apps"] = {"written": written[1] or marks.get("apps", {}).get("written", 0), "seen": totals}
+
+
+def check(logs=ROOT / "logs", peek=False, tape=TAPE, replay=True, vault=None):
     mark_file = logs / ".log_check.json"
     try:
         marks = json.loads(mark_file.read_text())
@@ -313,6 +349,7 @@ def check(logs=ROOT / "logs", peek=False, tape=TAPE, replay=True):
     keep_drafts(logs / "turn_eval" / "drafts.jsonl", drafts, out, peek)
     dumps(logs / "usb_corrupt", marks, peek, out)
     writer(tape, marks, peek, out, replay)
+    apps(vault or logs.parent / "vault.sqlite3", marks, peek, out)
     if not peek:
         tmp = mark_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(marks))
@@ -331,8 +368,19 @@ def use_line(use):
             f"provider's cache), {use['out']:,} out.")
 
 
+def apps_line(apps):
+    """One line of what was written and what the wearer opened, or "" when neither happened."""
+    if not apps or not (apps["written"] or apps["used"]):
+        return ""
+    opens, seconds = sum(u["opens"] for u in apps["used"]), sum(u["seconds"] for u in apps["used"])
+    most = ", ".join(f"{u['title']} {u['seconds']} s" for u in apps["used"][:4])
+    more = f", and {len(apps['used']) - 4} more" if len(apps["used"]) > 4 else ""
+    return (f"Apps: {apps['written']} version{'' if apps['written'] == 1 else 's'} written; opened {opens} "
+            f"time{'' if opens == 1 else 's'}, {seconds} s on screen" + (f": {most}{more}." if most else "."))
+
+
 def show(findings):
-    model = use_line(getattr(findings, "use", None))
+    model = "\n".join(x for x in (use_line(getattr(findings, "use", None)), apps_line(getattr(findings, "apps", None))) if x)
     if not findings:
         return "\n".join(x for x in ("Nothing went wrong in the logs since the last check.", model) if x)
     lines = []

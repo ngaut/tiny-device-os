@@ -62,6 +62,11 @@ CASES = {
     "aquarium": ("An aquarium: fish swim around, bubbles rise, and a tap drops food the fish chase.", "animated", ()),
     "fireworks": ("Tap to launch fireworks that burst into colourful sparks and fade.", "animated", ()),
     "snake": ("A snake game: tap the left or right half to turn, eat the dots, show the score.", "animated", ()),
+    # Big words: a label's size, where it sits and its colours (asked for "much, much larger" five times).
+    "logo": ("Show the word TiDB once, in colourful letters as large as the screen allows.", "static", ()),
+    "badge": ("A name badge: the name ALEX in huge letters, each letter its own colour, in the middle of the "
+              "screen, with the word Hello small above it.", "static", ()),
+    "hello": ("在屏幕正中显示「你好」两个大字，每个字一种颜色。", "static", ()),
 }
 TAPE = LIB.parent / ".evals" / "writer.jsonl"   # the local writer tape (jarvis/scripts/tape.py)
 MIN = 40                  # ui.zones.tap; hit-map boxes are screen pixels at the same scale
@@ -190,16 +195,31 @@ async def make(llm, name, request, interaction, allow, out):
     folder = out / name
     folder.mkdir(parents=True, exist_ok=True)
     allowed = set(allow)
-    libs = S.program_libraries({"cfg": {"server": {"scripts_dir": str(LIB.parent)}}})
+    ctx = {"cfg": {"server": {"scripts_dir": str(LIB.parent)}}}
+    libs = S.program_libraries(ctx)
     system = S.gen_system(allowed, interaction=interaction)
-    messages = [{"role": "system", "content": system + "\nCreate a separate app."},
-                {"role": "user", "content": request + "\n\n" + S.language_note(None)}]
+    agent = S.writer.AGENT.format(answers=S.ANSWERS, language="the language of the request")
+    messages = [{"role": "system", "content": system + "\nCreate a separate app.\n" + agent},      # (as writer.plan)
+                {"role": "user", "content": request + "\n\n" + S.writer.language_note(None)}]
     report = {"request": request, "interaction": interaction, "attempts": []}
     app_id = secrets.token_hex(16)
     for attempt in range(S.ANSWERS):
         t0 = time.monotonic()
-        text, _ = await llm.stream(messages, None, lambda s: None,
-                                   overrides={"temperature": S.writer.temperature(attempt)})
+        text, calls = await llm.stream(messages, S.writer.TOOLS, lambda s: None,
+                                       overrides={"temperature": S.writer.temperature(attempt)})
+        if calls:                                    # a look at a library, as the writer answers it: a step
+            messages.append({"role": "assistant", "content": text or "", "tool_calls": [
+                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                for c in calls]})
+            for c in calls:
+                try:
+                    args = json.loads(c["arguments"] or "{}")
+                except ValueError:
+                    args = {}
+                messages.append({"role": "tool", "tool_call_id": c["id"],
+                                 "content": S.writer.read_library(ctx, args if isinstance(args, dict) else {})})
+            print(f"{name} step {attempt + 1}: read a library", flush=True)
+            continue
         code = S._code_of(text)
         if code:
             title = " ".join((S._what(code) or name).split())[:60]
